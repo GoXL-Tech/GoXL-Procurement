@@ -21,6 +21,7 @@ __all__ = [
     "CompanyProfile",
     "InvalidIdentifier",
     "OrgStatus",
+    "activate",
     "create_registered_organisation",
     "get_kind",
     "get_status",
@@ -139,3 +140,15 @@ def create_registered_organisation(db: Session, *, kind: str, profile: CompanyPr
         },
     )
     return org_id
+
+
+def activate(
+    db: Session, *, org_id: uuid.UUID, actor: uuid.UUID, actor_org: uuid.UUID, reason: str | None
+) -> OrgStatus:
+    """pending_activation -> active (platform context). Used by onboarding, which first
+    appoints the initial Super Admin in the same transaction."""
+    from app.platform.organisations.service import change_status
+
+    return change_status(
+        db, org_id=org_id, action="activate", actor=actor, actor_org=actor_org, reason=reason
+    )

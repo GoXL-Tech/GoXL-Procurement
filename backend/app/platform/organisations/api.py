@@ -104,12 +104,11 @@ def list_organisations(ctx: PlatformCtx, status: str | None = None) -> list[dict
     return service.list_by_status(ctx.db, status)
 
 
-@router.post("/platform/organisations/{org_id}/{action}")
-def change_status(
-    org_id: uuid.UUID,
-    action: Literal["activate", "suspend", "reinstate"],
-    body: StatusChange,
-    ctx: PlatformCtx,
+# Activation lives in onboarding: it must appoint the initial Super Admin atomically.
+
+
+def _change(
+    org_id: uuid.UUID, action: str, body: StatusChange, ctx: RequestContext
 ) -> dict[str, str]:
     new = service.change_status(
         ctx.db,
@@ -120,3 +119,13 @@ def change_status(
         reason=body.reason,
     )
     return {"status": new.value}
+
+
+@router.post("/platform/organisations/{org_id}/suspend")
+def suspend(org_id: uuid.UUID, body: StatusChange, ctx: PlatformCtx) -> dict[str, str]:
+    return _change(org_id, "suspend", body, ctx)
+
+
+@router.post("/platform/organisations/{org_id}/reinstate")
+def reinstate(org_id: uuid.UUID, body: StatusChange, ctx: PlatformCtx) -> dict[str, str]:
+    return _change(org_id, "reinstate", body, ctx)
