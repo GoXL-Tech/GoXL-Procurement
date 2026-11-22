@@ -8,7 +8,7 @@ An ADR may be Accepted in principle with named sub-points still open.
 |---|---|---|
 | 0001 | Product name and branding | Accepted — Go Procurement Suite |
 | 0002 | Self-service registration (email or mobile OTP) | Accepted; sub-points open |
-| 0003 | Super Admin (buyer) vs Platform Administrator (provider) | Accepted in principle |
+| 0003 | Roles and Super Admin appointment policy | Accepted (revised 22 Nov) |
 | 0004 | Global vendor profile, platform verification, buyer relationships | Accepted; details proposed |
 | 0005 | Multi-tenant data model | Proposed |
 | 0006 | Approval ladders and thresholds | Accepted (founder defaults); 2 gaps |
@@ -19,6 +19,8 @@ An ADR may be Accepted in principle with named sub-points still open.
 | 0011 | Technology stack | Backend proposed; frontend open (blocked) |
 | 0012 | Approval engine foundation | Accepted for Phase 1 |
 | 0013 | Entitlement enforcement and module boundaries | Accepted for Phase 1 |
+| 0014 | Super Admin recovery | Accepted; procedural details to confirm |
+| 0015 | Workstream ownership and module split | Proposed |
 
 Source precedence: see `docs/founder-requirements/founder-direction.md` — founder brief
 v2.0, then the journey PDF, then the Screen Flow screenshots, then the earlier plan and

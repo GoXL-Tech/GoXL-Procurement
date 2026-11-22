@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -10,7 +10,7 @@ from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
 from app.core.db import tenant_session
-from app.core.errors import Unauthenticated
+from app.core.errors import Forbidden, NotAvailable, Unauthenticated
 from app.core.principal import Authenticator, Principal
 
 
@@ -38,3 +38,20 @@ def get_context(
 
 
 ContextDep = Annotated[RequestContext, Depends(get_context)]
+
+
+def requires_platform(permission: str) -> Callable[..., RequestContext]:
+    """Route dependency for provider-level endpoints (Platform Administrator).
+
+    Tenants get 404 so platform endpoints are not disclosed; platform users without the
+    permission get 403.
+    """
+
+    def dependency(ctx: ContextDep) -> RequestContext:
+        if not ctx.principal.is_platform:
+            raise NotAvailable()
+        if permission not in ctx.principal.permissions:
+            raise Forbidden()
+        return ctx
+
+    return dependency

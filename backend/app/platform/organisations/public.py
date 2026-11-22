@@ -3,18 +3,61 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from enum import StrEnum
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.platform.organisations.models import Organisation
+from app.platform.organisations.validation import (
+    InvalidIdentifier,
+    normalise_ids,
+    suggest_company_size,
+)
+
+__all__ = [
+    "BUSINESS_MODELS",
+    "CompanyProfile",
+    "InvalidIdentifier",
+    "OrgStatus",
+    "activate",
+    "create_registered_organisation",
+    "get_kind",
+    "get_status",
+    "hidden_modules",
+    "suggest_company_size",
+]
+
+BUSINESS_MODELS = ("epc", "civil", "manufacturer", "general_contractor")
+COMPANY_SIZES = ("small", "medium", "large")
 
 
 class OrgStatus(StrEnum):
     PENDING_ACTIVATION = "pending_activation"
     ACTIVE = "active"
     SUSPENDED = "suspended"
+
+
+@dataclass(frozen=True)
+class CompanyProfile:
+    """Wizard step 2 fields (screen 2, JM p.7)."""
+
+    legal_name: str
+    business_model: str
+    gstin: str | None = None
+    pan: str | None = None
+    cin: str | None = None
+    address: str | None = None
+    city: str | None = None
+    state: str | None = None
+    employees: int | None = None
+    purchase_team_size: int | None = None
+    sites: int | None = None
+    contact_name: str | None = None
+    contact_email: str | None = None
+    contact_phone: str | None = None
+    company_size: str | None = None
 
 
 def get_status(db: Session, org_id: uuid.UUID) -> OrgStatus | None:
@@ -25,3 +68,87 @@ def get_status(db: Session, org_id: uuid.UUID) -> OrgStatus | None:
 
 def get_kind(db: Session, org_id: uuid.UUID) -> str | None:
     return db.scalar(select(Organisation.kind).where(Organisation.id == org_id))
+
+
+def hidden_modules(db: Session, org_id: uuid.UUID) -> set[str]:
+    """Modules the organisation's business-model profile hides (configuration layer)."""
+    rows = db.execute(
+        text(
+            "SELECT p.hidden_modules FROM organisation_settings s"
+            " JOIN business_model_profiles p ON p.code = s.business_model"
+            " WHERE s.org_id = :o"
+        ),
+        {"o": org_id},
+    ).scalar()
+    return set(rows or [])
+
+
+def create_registered_organisation(db: Session, *, kind: str, profile: CompanyProfile) -> uuid.UUID:
+    """Create a self-registered organisation (status pending_activation) with its profile
+    and default settings. Switches the transaction into the new organisation's context.
+    """
+    from app.core.db import set_tenant_context
+    from app.core.principal import OrgKind
+
+    if profile.business_model not in BUSINESS_MODELS:
+        raise InvalidIdentifier(f"business type must be one of {', '.join(BUSINESS_MODELS)}")
+    if profile.company_size is not None and profile.company_size not in COMPANY_SIZES:
+        raise InvalidIdentifier("company size must be small, medium or large")
+    gstin, pan, cin = normalise_ids(profile.gstin, profile.pan, profile.cin)
+    org_id = uuid.uuid4()
+    db.execute(
+        text("SELECT organisations_register(:id, :kind, :name)"),
+        {"id": org_id, "kind": kind, "name": profile.legal_name.strip()},
+    )
+    set_tenant_context(db, org_id=org_id, org_kind=OrgKind(kind), user_id=None)
+    db.execute(
+        text(
+            "INSERT INTO organisation_profiles (org_id, org_kind, legal_name, gstin, pan, cin,"
+            " address, city, state, employees, purchase_team_size, sites, contact_name,"
+            " contact_email, contact_phone) VALUES (:o, :k, :n, :g, :p, :c, :addr, :city,"
+            " :state, :emp, :team, :sites, :cn, :ce, :cp)"
+        ),
+        {
+            "o": org_id,
+            "k": kind,
+            "n": profile.legal_name.strip(),
+            "g": gstin,
+            "p": pan,
+            "c": cin,
+            "addr": profile.address,
+            "city": profile.city,
+            "state": profile.state,
+            "emp": profile.employees,
+            "team": profile.purchase_team_size,
+            "sites": profile.sites,
+            "cn": profile.contact_name,
+            "ce": profile.contact_email,
+            "cp": profile.contact_phone,
+        },
+    )
+    suggested = suggest_company_size(profile.employees) if profile.employees is not None else None
+    db.execute(
+        text(
+            "INSERT INTO organisation_settings (org_id, business_model, company_size,"
+            " company_size_suggested) VALUES (:o, :bm, :size, :sugg)"
+        ),
+        {
+            "o": org_id,
+            "bm": profile.business_model,
+            "size": profile.company_size or suggested,
+            "sugg": suggested,
+        },
+    )
+    return org_id
+
+
+def activate(
+    db: Session, *, org_id: uuid.UUID, actor: uuid.UUID, actor_org: uuid.UUID, reason: str | None
+) -> OrgStatus:
+    """pending_activation -> active (platform context). Used by onboarding, which first
+    appoints the initial Super Admin in the same transaction."""
+    from app.platform.organisations.service import change_status
+
+    return change_status(
+        db, org_id=org_id, action="activate", actor=actor, actor_org=actor_org, reason=reason
+    )

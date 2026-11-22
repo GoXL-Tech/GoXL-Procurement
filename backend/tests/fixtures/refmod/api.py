@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 
 from app.core.http import RequestContext
+from app.platform.access.public import in_scope
 from app.platform.entitlements.public import requires
 
 router = APIRouter(prefix="/refmod")
@@ -74,3 +75,11 @@ def delete(item_id: uuid.UUID, ctx: Write) -> None:
 def export(ctx: Export) -> dict[str, int]:
     n = ctx.db.execute(text("SELECT count(*) FROM ref_items")).scalar_one()
     return {"rows": int(n)}
+
+
+@router.get("/projects/{project_id}/summary")
+def project_summary(project_id: uuid.UUID, ctx: Read) -> dict[str, str]:
+    """Scope-checked route used by access-control tests."""
+    if not in_scope(ctx.db, ctx.principal, "project", project_id):
+        raise HTTPException(404, "Not found")
+    return {"project": str(project_id)}

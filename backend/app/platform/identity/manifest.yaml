@@ -1,0 +1,13 @@
+id: identity
+name: Identity and sessions
+version: 0.1.0
+kind: platform
+depends_on: [organisations, audit]
+owns_tables:
+  - users
+  - user_credentials
+  - sessions
+  - password_reset_tokens
+  - otp_challenges
+api_prefix: /auth
+docs: docs/architecture/decisions/0002-self-service-registration.md

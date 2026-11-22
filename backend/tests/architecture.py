@@ -1,7 +1,7 @@
 """Static architecture checks for module boundaries (ADR-0010, ADR-0013).
 
 Rules
-1. `app.core` imports no module code.
+1. `app.core` and `app.integrations` import no module code.
 2. Code in module X may import another module Y only through `Y.public`, and only if Y is
    a declared hard dependency of X, or Y is a platform module and X is optional
    (platform modules are always installed).
@@ -172,8 +172,10 @@ def module_sources(package: str, root: Path) -> list[Source]:
 
 
 def check_core(root: Path) -> list[Violation]:
+    """app.core and app.integrations are shared infrastructure: no module imports."""
     out = []
-    for p in sorted((root / "app" / "core").rglob("*.py")):
+    paths = [*(root / "app" / "core").rglob("*.py"), *(root / "app" / "integrations").rglob("*.py")]
+    for p in sorted(paths):
         tree = ast.parse(p.read_text("utf-8"))
         for target in _imports(tree):
             if target.startswith(("app.platform", "app.modules", "tests")):

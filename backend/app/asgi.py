@@ -1,7 +1,7 @@
 """ASGI entry point: `uvicorn app.asgi:app`.
 
-Until core.identity lands (Phase 1, PR 3) no authenticator is installed, so every
-protected route answers 401. This is intentional: there is no demo login.
+Sessions come from the identity module. There are no demo logins; users are created by
+registration (organisations / vendors) or by an organisation's Super Admin.
 """
 
 from app.main import create_app
