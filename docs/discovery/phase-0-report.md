@@ -11,7 +11,7 @@ decisions in `open-decisions.md` are unconfirmed. **No application code exists.*
 | Item | Result |
 |---|---|
 | Repository working tree | Contains only the documentation from revision 1 and the 40 screenshots. No source code, schema, tests, scripts or CI configuration. |
-| Remote repository | `ayush-kumar-24/GoXL-Procurement` now returns "not found" to this session and is absent from the list of reachable repositories. It was reachable on 21 Nov. All work is committed locally and **could not be pushed** (D28). |
+| Remote repository | `ayush-kumar-24/GoXL-Procurement` was briefly unreachable on 22 Nov; access restored the same day. Its only branch is `claude/exciting-wright-nmaspm`, so there is no base branch for pull requests (D28). |
 | Session uploads | Re-checked. No new files since 21 Nov; no prototype source. |
 | Execution brief | Read in full; now the requirements baseline pending D27. |
 | Implementation plan, testing playbook, journey PDF (33 pp.), Screen Flow HTML, journey diagram | Re-read. Findings unchanged from revision 1 except where noted. |
@@ -108,7 +108,7 @@ Summary of `docs/architecture/system-architecture.md` and ADR-0004, 0005, 0010:
 | Severity | Item | Status |
 |---|---|---|
 | Blocker | Reference app source missing (M1) | Unchanged |
-| Blocker | Repository access lost; nothing can be pushed (D28) | **New** |
+| Medium | No `main` branch, so changes cannot be reviewed as pull requests (D28) | **New** |
 | High | If the prototype is a single HTML file with inline script, "same frontend" means preserving markup and CSS while replacing the script layer — a controlled port that needs approval (ADR-0011) | New analysis |
 | High | Self-registration adds public attack surface: abuse, fake vendors, GSTIN squatting | New (ADR-0002) |
 | High | Vendor bank details held centrally for many buyers — a high-value target | New (ADR-0004) |
@@ -125,7 +125,7 @@ Summary of `docs/architecture/system-architecture.md` and ADR-0004, 0005, 0010:
 Phase 1 backend (auth, registration, organisations, tenancy, RBAC, audit, registry,
 entitlements, migrations) can start when:
 
-1. Repository access is restored (D28).
+1. A `main` branch exists for pull-request review (D28).
 2. D02, D03, D04, D05, D06, D20 and D27 are confirmed or the recommended defaults accepted.
 3. D07 email provider chosen, or the simulated adapter accepted for Phase 1.
 

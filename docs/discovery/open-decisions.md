@@ -32,7 +32,7 @@ default so work is not blocked on silence; a default becomes binding only when c
 | D25 | Market-rate data source | None identified; module stays manual-entry until chosen | 0009 | Phase 6 |
 | D26 | Frontend: keep prototype framework, or controlled port if prototype is plain HTML | Depends on D01 | 0011 | Phase 1 frontend |
 | D27 | Is the execution brief the requirements baseline in place of the missing PRD? | Yes; commit it to the repository | — | Phase 1 |
-| D28 | Restore repository access (see checklist) | — | — | Any push |
+| D28 | Create a `main` branch so work can be reviewed as pull requests (access restored 22 Nov) | Create `main` from the current branch | — | Phase 1 |
 
 ## Confirmed by the product owner (22 Nov 2026)
 

@@ -39,8 +39,6 @@ Updated 22 Nov 2026. "Location" is where a copy lives in this repository, if any
 
 ## Repository state
 
-The GitHub repository `ayush-kumar-24/GoXL-Procurement` was reachable on 21 Nov 2026 and
-branch `claude/exciting-wright-nmaspm` was pushed then. On 22 Nov 2026 the repository
-returns "not found" to this session (renamed, deleted, or access withdrawn), and it no
-longer appears in the list of repositories this session can reach. Work is committed
-locally; it cannot be pushed until access is restored.
+`ayush-kumar-24/GoXL-Procurement` was unreachable from this session for part of 22 Nov 2026
+and access was restored the same day. Branch `claude/exciting-wright-nmaspm` is the only
+branch and is the repository's default; there is no `main` to open a pull request against.
