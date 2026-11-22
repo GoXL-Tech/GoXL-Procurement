@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.errors import Conflict, Forbidden, NotAvailable
@@ -204,25 +205,43 @@ def _check_roles_assignable(db: Session, actor: Principal, roles: set[str]) -> N
         raise Forbidden(f"you cannot assign a role with permissions you do not hold: {missing}")
 
 
-def _super_admin_count(db: Session, org_id: uuid.UUID) -> int:
+def _active_super_admin_count(db: Session, org_id: uuid.UUID) -> int:
+    """Super Admins whose accounts are active (RLS limits this to the caller's org)."""
     return int(
         db.scalar(
-            text("SELECT count(*) FROM user_roles WHERE org_id = :o AND role_code = 'super_admin'"),
+            text(
+                "SELECT count(*) FROM user_roles WHERE org_id = :o AND role_code = 'super_admin'"
+                " AND identity_user_active(user_id)"
+            ),
             {"o": org_id},
         )
         or 0
     )
 
 
+def _require_super_admin(db: Session, actor: Principal, what: str) -> None:
+    """Only an existing Super Admin may appoint, remove, disable or enable Super Admins."""
+    if SUPER_ADMIN not in user_roles(db, actor.user_id):
+        raise Forbidden(f"only a Super Admin can {what}")
+
+
 def set_roles(db: Session, actor: Principal, *, user_id: uuid.UUID, roles: set[str]) -> None:
+    """Assign roles. Appointing or removing a Super Admin is an organisation-level act
+    reserved to existing Super Admins (the platform appoints only the first one)."""
     _check_target(db, actor, user_id)
     _lock(db, actor.org_id)
     current = user_roles(db, user_id)
     added, removed = roles - current, current - roles
+    if SUPER_ADMIN in added | removed:
+        _require_super_admin(db, actor, "appoint or remove Super Admins")
     if added:
         _check_roles_assignable(db, actor, added)
-    if SUPER_ADMIN in removed and _super_admin_count(db, actor.org_id) <= 1:
-        raise Conflict("cannot remove the last Super Admin")
+    if (
+        SUPER_ADMIN in removed
+        and user_active(db, user_id)
+        and _active_super_admin_count(db, actor.org_id) <= 1
+    ):
+        raise Conflict("cannot remove the last active Super Admin")
     for role in sorted(removed):
         db.execute(
             text("DELETE FROM user_roles WHERE user_id = :u AND role_code = :r"),
@@ -251,6 +270,59 @@ def set_roles(db: Session, actor: Principal, *, user_id: uuid.UUID, roles: set[s
                 "removed": sorted(removed),
             },
         )
+    for action, changed in (
+        ("access.super_admin_appointed", SUPER_ADMIN in added),
+        ("access.super_admin_removed", SUPER_ADMIN in removed),
+    ):
+        if changed:
+            record(
+                db,
+                org_id=actor.org_id,
+                action=action,
+                actor_user_id=actor.user_id,
+                subject_type="user",
+                subject_id=str(user_id),
+                data={"via": "access_control"},
+            )
+
+
+def user_active(db: Session, user_id: uuid.UUID) -> bool:
+    return bool(db.scalar(text("SELECT identity_user_active(:u)"), {"u": user_id}))
+
+
+def set_user_status(
+    db: Session, actor: Principal, *, user_id: uuid.UUID, status: str, reason: str | None
+) -> None:
+    """Enable or disable (suspend) an account. Disabling revokes its sessions. The last
+    active Super Admin can never be disabled (checked here and in the database)."""
+    if status not in ("active", "disabled"):
+        raise Conflict("status must be active or disabled")
+    _check_target(db, actor, user_id)
+    is_admin = SUPER_ADMIN in user_roles(db, user_id)
+    if is_admin:
+        _require_super_admin(db, actor, "disable or enable a Super Admin")
+    before = "active" if user_active(db, user_id) else "disabled"
+    if before == status:
+        return
+    try:
+        with db.begin_nested():
+            db.execute(text("SELECT access_set_user_status(:u, :s)"), {"u": user_id, "s": status})
+    except DBAPIError as exc:
+        raise Conflict(_db_message(exc, "status change refused")) from exc
+    record(
+        db,
+        org_id=actor.org_id,
+        action="access.user_disabled" if status == "disabled" else "access.user_enabled",
+        actor_user_id=actor.user_id,
+        subject_type="user",
+        subject_id=str(user_id),
+        data={"before": before, "after": status, "reason": reason, "super_admin": is_admin},
+    )
+
+
+def _db_message(exc: DBAPIError, default: str) -> str:
+    diag = getattr(exc.orig, "diag", None)
+    return str(getattr(diag, "message_primary", None) or default)
 
 
 def set_overrides(
