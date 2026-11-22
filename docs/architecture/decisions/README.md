@@ -17,6 +17,8 @@ An ADR may be Accepted in principle with named sub-points still open.
 | 0009 | Real versus simulated integrations | Principle accepted; providers open |
 | 0010 | Module boundaries, dependencies and packaging | Accepted (38-module baseline) |
 | 0011 | Technology stack | Backend proposed; frontend open (blocked) |
+| 0012 | Approval engine foundation | Accepted for Phase 1 |
+| 0013 | Entitlement enforcement and module boundaries | Accepted for Phase 1 |
 
 Source precedence: see `docs/founder-requirements/founder-direction.md` — founder brief
 v2.0, then the journey PDF, then the Screen Flow screenshots, then the earlier plan and

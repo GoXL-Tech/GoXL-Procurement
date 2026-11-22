@@ -1,6 +1,6 @@
 # ADR-0006: Approval ladders and thresholds
 
-**Status:** Accepted (founder brief v2.0 §6). Two gaps and two conflicts await confirmation.
+**Status:** Accepted (founder brief v2.0 §6). Gaps and conflicts listed below await confirmation. Revised 22 Nov after founder review.
 
 ## Decision
 - One workflow engine serves three ladders: requisition, vendor award/order, payment.
@@ -14,9 +14,18 @@
 - Engine rules in approval-matrix §6 (requester skipped, snapshot on submit, project-scoped
   steps, approve/reject/clarify/resubmit, full audit).
 
+- **Company size and rule preset are separate fields** (approval-matrix C1). Presets carry
+  the ladders; company size is the wizard's classification. Their mapping is D16.
+- Chain steps target an approval authority (system role, project-assigned role,
+  designation or named user), never a hard-coded mapping from a designation to a role
+  (C2, D32).
+- The engine reports approval outcomes; owning modules map outcomes to their own statuses
+  (keeps requisition statuses intact while C7/D17c is open).
+- Undocumented bands are **not** created. The Large award ladder is seeded with bands 1–4
+  and marked incomplete (C5, D17).
+
 ## Open
-- G1: Large award band above ₹2 Cr is cut off in screenshot 03; Super Admin added per JM.
-- G2: whether payment ladders vary by preset.
-- C1: three sizes (wizard) vs four presets (setup) — proposed four.
-- C7: store `APPROVED`, display "Submitted".
-- D18 consecutive-step rule; D19 delegation.
+D16 size↔preset mapping; D17 Large band above ₹2 Cr; D17b payment ladder per preset;
+D17c requisition Approved vs Submitted; D17d confirm screenshot 03 is the award ladder;
+D17e Simple band 3 (CEO vs Engineer-in-charge); D18 consecutive steps; D19 delegation;
+D32 designation/role/authority mapping.
