@@ -1,7 +1,7 @@
 # System architecture (initial, proposed)
 
-Status: proposed for Phase 1. Depends on ADR-0004, 0005, 0010 and 0011. Nothing here is
-implemented.
+Go Procurement Suite (GoXL). Status: proposed for Phase 1. Depends on ADR-0004, 0005,
+0010 and 0011. Nothing here is implemented.
 
 ## 1. Shape
 
@@ -73,9 +73,9 @@ The same checks run in workers before processing a job or event.
 ## 4. Vendor access path
 
 A vendor user's session carries `org_kind = vendor`. Vendor-facing routes live in
-`vendor_portal` and query only rows where `vendor_org_id` matches **and** the relationship
-with that row's buyer is `APPROVED` **and** the row is addressed to this vendor (invitation,
-order, invoice). Buyer routes are unreachable for vendor sessions regardless of permission.
+`vendor_portal` and query only rows where `vendor_org_id` matches **and** the vendor is
+platform-verified (Layer A `APPROVED`) **and** the relationship with that row's buyer is
+`APPROVED` **and** the row is addressed to this vendor (invitation, order, invoice). Buyer routes are unreachable for vendor sessions regardless of permission.
 
 ## 5. Money and calculation
 

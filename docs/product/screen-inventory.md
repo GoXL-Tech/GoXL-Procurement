@@ -1,5 +1,8 @@
 # Screen inventory
 
+Founder's 22 specified screens are transcribed in
+`docs/founder-requirements/screen-specifications.md`.
+
 Source: 40 reference screenshots (`docs/reference/screens/`), the journey PDF and the
 implementation plan. **Not** derived from prototype source, which has not been supplied.
 
@@ -14,6 +17,7 @@ implementation plan. **Not** derived from prototype source, which has not been s
 | 1 | — | Sign in | S | core.identity | — | 01 |
 | 2 | — | Buyer registration (public) | new | core.identity, core.organisations | — | none — new requirement |
 | 3 | — | Vendor registration (public) | new | vendors | core.identity | none — new requirement; form fields in 06a |
+| 3a | Platform | Vendor verification queue (Layer A) | new | vendors | core.admin | none — founder brief §8 |
 | 4 | Overview | CEO Summary | N | analytics | all entitled | — |
 | 5 | Overview | Dashboard (per role) | N | analytics | all entitled | — |
 | 6 | Overview | Department Views | S | analytics | core.projects, budgets, requisitions | 09 |

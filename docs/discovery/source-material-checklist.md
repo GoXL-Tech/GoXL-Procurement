@@ -1,25 +1,26 @@
 # Source material checklist
 
-Updated 22 Nov 2026. "Location" is where a copy lives in this repository, if any.
+Updated 22 Nov 2026 (revision 3, founder brief v2.0). "Location" is where a copy lives in this repository, if any.
 
 ## Received
 
 | Item | Version | Location | Notes |
 |---|---|---|---|
-| Execution brief ("Master Execution Prompt") | 22 Nov 2026 | chat message only | Should be committed as `docs/product/execution-brief.md` if it is to be the requirements baseline |
+| Founder brief v2.0 ("Master Product & Execution Prompt — Go Procurement Suite") | 2.0, 22 Nov 2026 | chat message; summarised in `docs/founder-requirements/` | Primary direction. Supersedes the earlier execution brief |
+| Earlier execution brief ("Master Execution Prompt — Meridian") | 22 Nov 2026 | chat message only | Superseded where it differs |
 | Claude Code Implementation Plan (PDF) | 1.0 | not committed | Received twice, identical. §11 prompt truncated |
 | Testing Manager Playbook (PDF) | 1.0 | not committed | §11 prompt truncated |
 | User journey and screen map (PDF, 33 pp.) | 17 Nov 2026 | not committed | Screens 18–22 show placeholders instead of images |
 | Screen Flow walkthrough (HTML) | — | screenshots extracted | 40 screenshots, 1200×750, desktop only |
-| Journey diagram (image) | — | not committed | Six-stage overview |
+| Journey diagram (`Procurement-Suite-user-journey.png`) | — | received inline in chat, not as a file; transcribed in `six-stage-journey.md` | Six-stage overview |
 | Reference screenshots | — | `docs/reference/screens/` (40) | Two show demo passwords |
 
 ## Missing — blocking
 
 | # | Item | Blocks |
 |---|---|---|
-| M1 | **Reference app source** (the "Meridian Procurement Suite" prototype: HTML/CSS/JS or framework project, including its simulated data) | Frontend technology decision, visual parity, tokens, approval default values, the 11 unspecified screens, Phase 1 frontend shell |
-| M2 | **Product Requirements Document** (cited by the plan as "PRD release gates") | Release criteria; precedence of rules |
+| M1 | **Reference app source** (the Go Procurement Suite reference app, branded with the example tenant "Meridian": HTML/CSS/JS or framework project, including its simulated data) | Frontend technology decision, visual parity, tokens, approval default values, the 11 unspecified screens, Phase 1 frontend shell |
+| M2 | ~~PRD~~ — resolved: founder brief v2.0 is the baseline; `docs/product/PRD.md` derived from it | — |
 | M3 | Decisions in `open-decisions.md` marked "before Phase 1" | Phase 1 backend |
 
 ## Missing — needed later
@@ -32,10 +33,11 @@ Updated 22 Nov 2026. "Location" is where a copy lives in this repository, if any
 | M7 | Mobile (390×844) reference for every screen, or confirmation that the prototype's own responsive CSS is the reference | Visual regression |
 | M8 | Full list of the 26 modules and 16 rights in Access Control, and the 13 designations' default permissions | RBAC seed data |
 | M9 | Per-business-model differences (EPC, civil, manufacturer, general contractor) | ADR-0007 |
-| M10 | Approval ladder default values | ADR-0006 |
+| M10 | ~~Approval defaults~~ — resolved from JM p.2–3 and screenshot 03, except G1, G2 | ADR-0006 |
 | M11 | AI golden-set documents: sample tenders, BOQs, quotations (PDF, scans, Excel), invoices, GSTR-2B files | AI evaluation (playbook §7) |
 | M12 | Integration provider choices and credentials (email first) | ADR-0009 |
-| M13 | Brand assets: logo, product name decision | ADR-0001 |
+| M13 | Brand assets: Go Procurement Suite logo and colour tokens (the screen-flow page uses GoXL green #1B4332 and lime #C8E600; the app screenshots use a navy sidebar) | ADR-0001 |
+| M14 | Original application source for the 7 menu groups' full navigation (sidebar is cut off below "Bulk Orders & Call-offs" in every screenshot) | Frontend |
 
 ## Repository state
 

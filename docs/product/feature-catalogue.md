@@ -1,6 +1,8 @@
 # Feature catalogue and module map
 
-Status: **proposed** — module granularity needs approval (ADR-0010).
+Status: **accepted as engineering baseline** (founder brief v2.0 §9, ADR-0010). Reconciled
+with the founder's screens in revision 3: platform vendor verification added; reference
+"optional module" switch list still unknown (G3).
 
 ## Capabilities versus modules
 
@@ -17,14 +19,14 @@ with every one of the 70 capabilities mapped to exactly one owner. Capabilities 
 module can still be switched individually by feature flag.
 
 Evidence column: **S** screenshot and spec · **P** partial (named or visible as a field,
-tab or permission) · **N** screen name only · **B** execution brief only, nothing in the
-reference.
+tab or permission) · **N** screen name only · **F** founder brief v2.0 only · **B** earlier
+execution brief only, nothing in the founder sources.
 
 ## Platform modules (always installed, not sold separately)
 
 | Module | Capabilities (brief no.) | Evidence | Notes |
 |---|---|---|---|
-| core.identity | 1 Authentication and Registration | S sign-in; B self-registration | Reference has owner-created logins only |
+| core.identity | 1 Authentication and Registration | S sign-in; F self-registration with email or mobile OTP | Reference has owner-created logins only; founder requires self-registration |
 | core.organisations | 2 Organisation Onboarding, 3 Organisation Setup, 4 Multi-Tenant Management, 9 Company Configuration, 67 Procurement Policy Configuration | S | Size wizard, presets, rules, business-model profile |
 | core.access | 5 Users and Access Control, 6 Roles and Permissions | S | 13 designations; project, department, site scope |
 | core.projects | 7 Project and Site Management, 8 Department Management | S | Projects, sites, stores, departments, teams |
@@ -46,7 +48,7 @@ reference.
 | materials | 21 Material Master (and Service Master) | S | — | — |
 | requisitions | 22 Material Requisitions, 23 Service Requisitions, 24 Small Store Items | S / P / P | materials | inventory (stock guard), procurement_planner |
 | site_purchases | 25 Site Purchases | P | materials | inventory, payables |
-| vendors | 26 Vendor Management, 27 Vendor Registration, 28 Vendor Approval, 29 Buyer–Vendor Relationship Management, 37 Vendor Performance | S / B / S / B / P | — | — |
+| vendors | 26 Vendor Management, 27 Vendor Registration, 28 Vendor Approval (Layer A platform verification and Layer B buyer approval), 29 Buyer–Vendor Relationship Management, 37 Vendor Performance | S / S / S / B / P | — | — |
 | vendor_portal | 30 Vendor Portal | S | vendors | rfq, quotations, negotiation, purchase_orders, service_orders, invoices, gst, payables |
 | rfq | 31 RFQ Management | S | vendors, materials | requisitions, vendor_portal |
 | quotations | 32 Vendor Quotation Submission, 33 AI Quotation Extraction | S / B | rfq | vendor_portal, core.ai_gateway |
@@ -106,3 +108,14 @@ Self-registration, buyer–vendor relationship view, AI quotation extraction fro
 files, material returns, procurement performance, spend analysis, document intelligence,
 integration configuration, platform administration. These need a short written requirement
 each before they are built; the reference cannot be consulted for them.
+
+## Business-model defaults (ADR-0007)
+
+| Capability | EPC | Civil | Manufacturer | General contractor |
+|---|---|---|---|---|
+| Market Rate Intelligence | on | unknown | unknown | **off** |
+| Negotiation & Auction | on | unknown | unknown | **off** |
+| Tender & Project Plan label | "Tender & Project Plan" | unknown | "Capex Approval and Plan" | unknown |
+| All other capabilities | on | unknown | unknown | unknown |
+
+"Unknown" defaults to *on* in seed data until the founder supplies the list (D21).

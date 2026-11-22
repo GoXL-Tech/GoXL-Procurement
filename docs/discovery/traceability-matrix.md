@@ -5,7 +5,7 @@ tests that will prove it. **No API or test exists yet**; the API column is the p
 prefix, and the test column names playbook scenarios (E2E-xx, SEC-xx from the testing
 playbook §4–5) or new IDs to be written. Rows are added as modules are specified.
 
-Sources: **EB** execution brief · **IP** implementation plan · **TP** testing playbook ·
+Sources: **FD** founder brief v2.0 · **EB** earlier execution brief · **IP** implementation plan · **TP** testing playbook ·
 **JM** journey map · **SC** screenshot.
 
 ## Platform
@@ -36,6 +36,9 @@ Sources: **EB** execution brief · **IP** implementation plan · **TP** testing 
 | R-104 | Vendor with several buyers sees separate contexts with no cross-leak | EB §6E | Vendor Portal | vendor_portal | `/api/v1/portal` | SEC-V05 |
 | R-105 | Bank details encrypted, finance-only, audited on read | ADR-0004 | Vendor Management | vendors | — | SEC-V06 |
 | R-106 | Duplicate registration blocked on GSTIN | ADR-0004 | Vendor registration | vendors | — | VEN-03 |
+| R-107 | Platform Administrator verifies global vendor profile (Layer A); eligibility needs Layer A and Layer B approved | Founder v2.0 §8 | Vendor verification queue (new) | vendors | `/api/v1/platform/vendors` | VEN-MB-01…05, VEN-04 |
+| R-108 | Approval defaults per preset seeded exactly as founder matrix | Founder v2.0 §6 | Approval Workflow Setup | core.workflow | `/api/v1/workflows` | APR-01…xx |
+| R-109 | Business-model profile: GC hides Market Rate Intelligence and Negotiation | Founder v2.0 §9 | all | core.organisations | `/api/v1/me/capabilities` | BM-01…04 |
 
 ## Procurement flow (stages 3–6)
 

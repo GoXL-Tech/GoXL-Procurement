@@ -1,6 +1,8 @@
 # ADR-0011: Technology stack
 
-**Status:** Backend proposed. Frontend open — blocked on the prototype source.
+**Status:** Backend proposed. Frontend open. Founder brief v2.0 §11: do not reconstruct the
+frontend from screenshots; build backend foundations and API contracts first; request the
+original source before building the reference-matched frontend.
 
 ## Context
 The repository contains no code, so there is no existing technology to preserve on the
