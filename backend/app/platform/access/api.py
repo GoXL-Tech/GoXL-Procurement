@@ -5,16 +5,19 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
+from app.core.config import Settings, get_settings
 from app.core.errors import Forbidden, NotAvailable
-from app.core.http import ContextDep, RequestContext
-from app.platform.access import service
+from app.core.http import ContextDep, RequestContext, requires_platform
+from app.integrations.messaging import Messaging
+from app.platform.access import recovery, service
 from app.platform.identity.public import user_status
 
-router = APIRouter(prefix="/access", tags=["access"])
+tenant = APIRouter(prefix="/access", tags=["access"])
+router = APIRouter()
 
 
 def manage(ctx: ContextDep) -> RequestContext:
@@ -55,7 +58,7 @@ class Scopes(BaseModel):
     scopes: list[Scope] = Field(max_length=500)
 
 
-@router.get("/roles")
+@tenant.get("/roles")
 def roles(ctx: ManageCtx) -> list[dict[str, Any]]:
     rows = ctx.db.execute(
         text("SELECT code, name, source FROM system_roles WHERE org_kind = 'buyer' ORDER BY name")
@@ -72,7 +75,7 @@ def roles(ctx: ManageCtx) -> list[dict[str, Any]]:
     ]
 
 
-@router.get("/users/{user_id}/permissions")
+@tenant.get("/users/{user_id}/permissions")
 def user_permissions(user_id: uuid.UUID, ctx: ManageCtx) -> dict[str, Any]:
     if user_status(ctx.db, user_id) is None:
         raise NotAvailable()
@@ -82,32 +85,152 @@ def user_permissions(user_id: uuid.UUID, ctx: ManageCtx) -> dict[str, Any]:
     return e.__dict__
 
 
-@router.put("/users/{user_id}/roles", status_code=204)
+@tenant.put("/users/{user_id}/roles", status_code=204)
 def put_roles(user_id: uuid.UUID, body: Roles, ctx: ManageCtx) -> None:
     service.set_roles(ctx.db, ctx.principal, user_id=user_id, roles=set(body.roles))
 
 
-@router.put("/users/{user_id}/overrides", status_code=204)
+@tenant.put("/users/{user_id}/overrides", status_code=204)
 def put_overrides(user_id: uuid.UUID, body: Overrides, ctx: ManageCtx) -> None:
     service.set_overrides(
         ctx.db, ctx.principal, user_id=user_id, grant=set(body.grant), deny=set(body.deny)
     )
 
 
-@router.put("/users/{user_id}/scopes", status_code=204)
+@tenant.put("/users/{user_id}/scopes", status_code=204)
 def put_scopes(user_id: uuid.UUID, body: Scopes, ctx: ManageCtx) -> None:
     service.set_scopes(
         ctx.db, ctx.principal, user_id=user_id, scopes=[(s.type, s.id) for s in body.scopes]
     )
 
 
-@router.put("/roles/{role}/permissions", status_code=204)
+@tenant.put("/roles/{role}/permissions", status_code=204)
 def put_role_defaults(role: str, body: RoleDefaults, ctx: ManageCtx) -> None:
     service.set_role_defaults(
         ctx.db, ctx.principal, role=role, grant=set(body.grant), revoke=set(body.revoke)
     )
 
 
-@router.put("/roles/{role}/inherits", status_code=204)
+@tenant.put("/roles/{role}/inherits", status_code=204)
 def put_inheritance(role: str, body: Inheritance, ctx: ManageCtx) -> None:
     service.set_inheritance(ctx.db, ctx.principal, role=role, inherits=set(body.inherits))
+
+
+class StatusIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    status: Literal["active", "disabled"]
+    reason: str | None = Field(default=None, max_length=500)
+
+
+@tenant.put("/users/{user_id}/status", status_code=204)
+def put_status(user_id: uuid.UUID, body: StatusIn, ctx: ManageCtx) -> None:
+    service.set_user_status(
+        ctx.db, ctx.principal, user_id=user_id, status=body.status, reason=body.reason
+    )
+
+
+# -- Super Admin recovery: organisation side ---------------------------------------------
+
+
+class CancelIn(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class AcceptIn(BaseModel):
+    code: str = Field(pattern=r"^\s*\d{8}\s*$")
+
+
+def buyer_member(ctx: ContextDep) -> RequestContext:
+    if ctx.principal.org_kind.value != "buyer":
+        raise NotAvailable()
+    return ctx
+
+
+MemberCtx = Annotated[RequestContext, Depends(buyer_member)]
+
+
+@tenant.get("/recovery-cases")
+def org_recovery_cases(ctx: ManageCtx) -> list[dict[str, Any]]:
+    return recovery.list_cases(ctx.db, ctx.principal.org_id)
+
+
+@tenant.post("/recovery-cases/{case_id}/cancel", status_code=204)
+def org_cancel(case_id: uuid.UUID, body: CancelIn, ctx: ManageCtx) -> None:
+    recovery.cancel_case(ctx.db, ctx.principal, case_id=case_id, reason=body.reason)
+
+
+@tenant.post("/recovery-cases/{case_id}/accept")
+def accept(
+    case_id: uuid.UUID,
+    body: AcceptIn,
+    ctx: MemberCtx,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, str]:
+    result = recovery.accept_case(settings, ctx.principal, case_id=case_id, code=body.code)
+    errors = {
+        "not_found": 404,
+        "closed": 409,
+        "not_ready": 409,
+        "expired": 410,
+        "locked": 429,
+        "invalid": 400,
+    }
+    if result != "ok":
+        raise HTTPException(errors[result], f"recovery {result.replace('_', ' ')}")
+    return {"status": "completed"}
+
+
+router.include_router(tenant)
+
+# -- Super Admin recovery: platform side (explicit recovery authority only) --------------
+
+RecoveryCtx = Annotated[RequestContext, Depends(requires_platform("access.recover_super_admin"))]
+
+
+class Verification(BaseModel):
+    """How the requester's identity and authority were verified. Recorded verbatim."""
+
+    model_config = {"extra": "forbid"}
+    method: str = Field(min_length=3, max_length=100)
+    reference: str = Field(min_length=3, max_length=200)
+    documents_checked: list[str] = Field(min_length=1, max_length=20)
+    verified_by: str = Field(min_length=3, max_length=200)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class OpenCase(BaseModel):
+    model_config = {"extra": "forbid"}
+    nominee_user_id: uuid.UUID
+    verification: Verification
+
+
+@router.post("/platform/organisations/{org_id}/recovery-cases", status_code=201)
+def open_case(org_id: uuid.UUID, body: OpenCase, ctx: RecoveryCtx) -> dict[str, Any]:
+    return recovery.open_case(
+        ctx.db,
+        ctx.principal,
+        org_id=org_id,
+        nominee_user_id=body.nominee_user_id,
+        verification=body.verification.model_dump(),
+    )
+
+
+@router.get("/platform/organisations/{org_id}/recovery-cases")
+def platform_cases(org_id: uuid.UUID, ctx: RecoveryCtx) -> list[dict[str, Any]]:
+    return recovery.list_cases(ctx.db, org_id)
+
+
+@router.post("/platform/recovery-cases/{case_id}/approve")
+def approve(
+    case_id: uuid.UUID,
+    request: Request,
+    ctx: RecoveryCtx,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    messaging: Messaging = request.app.state.messaging
+    return recovery.approve_case(ctx.db, ctx.principal, settings, messaging, case_id=case_id)
+
+
+@router.post("/platform/recovery-cases/{case_id}/cancel", status_code=204)
+def platform_cancel(case_id: uuid.UUID, body: CancelIn, ctx: RecoveryCtx) -> None:
+    recovery.cancel_case(ctx.db, ctx.principal, case_id=case_id, reason=body.reason)

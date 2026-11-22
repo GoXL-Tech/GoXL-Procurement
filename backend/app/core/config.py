@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     password_reset_ttl_minutes: int = 30
     public_base_url: str = "http://localhost:8000"
 
+    # Super Admin recovery: time existing Super Admins have to cancel after approval, and
+    # lifetime of the code sent to the nominee.
+    recovery_waiting_hours: int = 24
+    recovery_code_ttl_hours: int = 72
+
     @property
     def is_production(self) -> bool:
         return self.environment is Environment.PRODUCTION
