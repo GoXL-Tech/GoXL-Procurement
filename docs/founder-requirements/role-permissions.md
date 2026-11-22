@@ -29,6 +29,28 @@ orders; certify contractor RA bills; issue/transfer/adjust stock; add, transfer 
 assets; place bulk orders (rate contracts); assign bulk quantities to sites; call off site
 quantities from bulk orders. **Gap:** the complete lists and designation defaults (M8).
 
+## 1a. Designation, system role and approval authority are three concepts
+
+The reference already separates them: screenshot 02c shows a person whose **designation**
+is "Director – Projects" and whose **system role** is "Super Admin"; designation names are
+renameable (screen 3).
+
+| Concept | What it is | Examples | Owned by |
+|---|---|---|---|
+| Organisational designation | The person's title in the org chart; free text per organisation | CMD, Director – Projects, Head – Engineering, Finance Officer | core.organisations (org chart) |
+| System role | One of the 13 reference roles; carries default permissions | Super Admin, Accounts / Finance, CEO | core.access |
+| Approval authority | What a workflow step targets | a system role; a project-assigned role ("of the project"); possibly a designation or a named person | core.workflow |
+
+The approval engine supports step targets of type **system role**, **project-assigned
+role**, **designation** and **named user**. Which types the founder wants enabled, and how
+the wizard's "CMD" and "Finance Officer" steps resolve, is open decision **D32**. Proposed
+for confirmation (not implemented as a fixed mapping):
+
+| Name in 02a | Same position in JM | Proposal for confirmation |
+|---|---|---|
+| CMD | Super Admin | Step target = designation "CMD" if the organisation has one; otherwise founder to choose between system role Super Admin and CEO |
+| Finance Officer | Finance | Step target = system role Accounts / Finance |
+
 ## 2. Provider-level role (not a reference designation)
 
 | Role | Belongs to | May | May not |

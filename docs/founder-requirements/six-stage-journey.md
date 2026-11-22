@@ -28,7 +28,7 @@ AI/platform purple, shared grey.
 
 | Record | Path | Interruptions |
 |---|---|---|
-| Requisition | Draft → Awaiting Approval → Submitted | Rejected, Clarification (return to requester) |
+| Requisition | Draft → Awaiting Approval → Submitted (JM p.5). Founder brief v2.0 §5 also lists **Approved**; screen 12 shows live labels such as "Awaiting Procurement Manager". All are preserved as distinct statuses; their order and meaning is open (D17c). | Rejected, Clarification (return to requester) |
 | Sourcing | RFQ Issued → Quotes Received → Negotiation → Pending Approval | — |
 | RFQ | Pending Release → Open → Closed | — |
 | Order | PO Issued → Acknowledged → Part Delivered → Delivered | — |

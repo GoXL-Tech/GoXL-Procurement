@@ -20,38 +20,94 @@ it then runs alongside the backend phases against the API contracts.
 
 ---
 
-# Phase 1 — detailed plan (awaiting approval)
+# Phase 1 — detailed plan (approved 22 Nov 2026, with corrections)
 
-## Scope
-Backend and infrastructure only. No frontend (founder brief §11).
+Backend and infrastructure only; no frontend (no original source). Delivered as small PRs
+into `main`, each stacked on the previous until merged. Each PR description repeats its
+area report below and lists the tests actually executed.
 
-## Work packages, in order
+| PR | Area | Status |
+|---|---|---|
+| 1 | Phase 0 corrections, decision register, this plan | in review |
+| 2 | Foundation: repo skeleton, local dev environment, CI, migrations framework, tenancy + RLS, module registry with dependency closure, entitlement enforcement (HTTP + jobs), boundary checks, audit — with tenant-isolation, boundary and entitlement tests | next |
+| 3 | Identity: OTP (email + SMS ports), registration, sessions, password policy | planned |
+| 4 | Organisations: buyer organisation, GoXL activation, company size, rule presets, business-model profiles, org chart designations | planned |
+| 5 | Access control: 13 system roles, permissions from manifests, overrides, scopes; RBAC tests | planned |
+| 6 | Approval engine foundation (ADR-0012) with founder seeds | planned |
+| 7 | Vendors: global profile, Layer A verification, Layer B relationships, documents, encrypted bank details | planned |
 
-| # | Package | Owning module(s) | Main deliverables | DB impact | Tests |
-|---|---|---|---|---|---|
-| 1.1 | Repository skeleton and CI | — | `backend/` FastAPI app factory, settings, Docker Compose (PostgreSQL, Redis), ruff, mypy strict, pytest, import-linter, GitHub Actions workflow | Alembic environment, empty | CI runs lint, types, tests |
-| 1.2 | Module framework | core.entitlements | Manifest schema and loader, registry, dependency resolver, router mounting, capability decorator on routes | `modules`, `capabilities` | ARCH-01…03, PKG-01 |
-| 1.3 | Tenancy and persistence | core | Session-derived tenant context, `SET LOCAL` per transaction, RLS policies, app vs migration DB roles, RLS-coverage CI check, outbox and idempotency tables | `organisations`, infra tables | SEC-T01…T07 |
-| 1.4 | Audit | core.audit | Append-only audit writer used by all modules | `audit_events` | SEC-A01 |
-| 1.5 | Identity | core.identity | OTP (email; SMS via adapter), registration, login, sessions (HttpOnly cookie), password hashing (Argon2id), reset, rate limits | identity tables | AUTH-01…06 |
-| 1.6 | Organisations | core.organisations | Buyer organisation, settings, seeded size presets and business-model profiles (founder values), designation labels | org tables, seeds | REG-01, BM-01 |
-| 1.7 | Access control | core.access | 13 designations, permission catalogue from manifests, overrides, project/department/site/store scopes, `/me/capabilities` | access tables | SEC-R01 |
-| 1.8 | Entitlements and packages | core.entitlements | Packages, organisation entitlements, licence-file loader (single-tenant), effective capability computation (entitlement ∩ configuration ∩ permission) | entitlement tables | SEC-E01, MOD-01 |
-| 1.9 | Vendor foundation | vendors | Vendor registration, profile, documents (via core.documents), bank details (encrypted), Layer A verification by Platform Administrator, Layer B relationships with history | vendor tables | REG-02, REG-03, VEN-MB-01…05 |
-| 1.10 | Documents | core.documents | Upload with type/size validation, storage adapter (local + S3-compatible), signed URLs | `documents` | SEC-F01 (private file access) |
-| 1.11 | Integration ports | integrations | Email, SMS, GSTIN/PAN verification ports with simulated adapters marked; production guard | — | INT-01 (simulated adapter refused in production) |
+Order follows the founder condition: tenant-isolation tests, module-boundary checks and
+RBAC tests exist (PRs 2 and 5) before any business feature (PRs 6–7).
 
-Approval workflow engine, projects and the company wizard are Phase 2 (founder order);
-Phase 1 seeds the presets and profiles they will use.
+## Area reports
 
-## Security implications
-Public registration endpoints; OTP abuse; encrypted bank data and key management;
-RLS correctness; session handling. Each has tests in the list above.
+### PR 2 — Foundation
+- **Scope:** `backend/` FastAPI application factory; settings; SQLAlchemy 2 async engine;
+  Alembic with one branch per module; Docker Compose (PostgreSQL 16, Redis) and a
+  no-Docker script for a local PostgreSQL; Makefile/uv commands; GitHub Actions CI
+  (ruff, mypy strict, pytest with PostgreSQL service). Platform modules:
+  `core.tenancy`, `core.entitlements` (manifest, registry, dependency closure, capability
+  availability), `core.audit`, `core.jobs` (tenant- and entitlement-checked job runner).
+  One reference optional module (`reference_items`, test-only) to prove enforcement.
+- **Affected modules:** core infrastructure; `core.entitlements`; `core.audit`;
+  `core.organisations` (minimal `organisations` table only, extended in PR 4).
+- **Database:** `organisations` (id, kind, status), `modules`, `capabilities`,
+  `packages`, `package_capabilities`, `organisation_entitlements`,
+  `organisation_capability_settings`, `audit_events` (append-only), `outbox_events`;
+  RLS on tenant tables; separate migration and application roles (application role cannot
+  bypass RLS, cannot update/delete audit rows).
+- **Security:** tenant context only from the authenticated principal; `SET LOCAL` per
+  transaction; RLS as second line; 404 for unavailable capabilities; jobs re-check tenant
+  and entitlement; audit immutability enforced by grants and a trigger.
+- **Acceptance tests:** cross-tenant read/update/delete via API and direct SQL under the
+  app role fail; tenant id supplied by the client is ignored; tables without RLS fail CI;
+  dependency closure resolves and refuses removal of a depended-on capability; inactive
+  workspace and no-package workspace get 404 on every module route; unentitled job is
+  refused and audited; forbidden cross-module import fails the boundary check; a module
+  writing another module's table fails the ownership check; audit rows cannot be updated
+  or deleted by the app role.
 
-## What Phase 1 will not claim
-No UI, no visual parity, no procurement workflow, no real GST/PAN/bank verification
-(simulated adapters, clearly marked), no production deployment.
+### PR 3 — Identity
+- **Scope:** OTP challenge/verify over provider-independent `EmailSender` and
+  `SmsSender` ports; simulated providers marked and refused when `ENVIRONMENT=production`;
+  registration start (verified contact → choose buyer or vendor); login, logout, sessions
+  (opaque token, HttpOnly cookie, server-side store), Argon2id hashing, reset by link,
+  rate limits and attempt limits.
+- **Database:** `users`, `user_credentials`, `otp_challenges`, `sessions`,
+  `password_reset_tokens`.
+- **Security:** OTP hashed at rest, single use, expiry, attempt cap; no password ever
+  returned; enumeration-safe responses; session rotation on login.
+- **Acceptance tests:** AUTH-01…06; INT-01 (simulated provider refused in production).
 
-## Decisions needed to start Phase 1
-D03b, D04, D05, D06/D07, D08 (only for deployment, not for coding), D20, D27 — see
-`docs/discovery/open-decisions.md`. Recommended defaults exist for all except D08.
+### PR 4 — Organisations
+- **Scope:** buyer organisation creation on registration, status `PENDING_ACTIVATION` →
+  `ACTIVE` by Platform Administrator; `company_size` (wizard classification) and
+  `rule_preset` as **separate fields** (D16 open); rule values (min quotes, stock guard,
+  tolerance in basis points, non-L1 reason, GST hold); business-model profiles; org-chart
+  designations as free titles.
+- **Database:** `organisation_settings`, `rule_presets` (seeded), `business_model_profiles`
+  (seeded), `org_designations`.
+- **Security:** only Platform Administrator activates; Super Admin edits own organisation.
+- **Acceptance tests:** REG-01, activation gate, preset application, BM-01…04 at API level.
+
+### PR 5 — Access control
+- **Scope:** 13 system roles; permission catalogue collected from manifests; role defaults;
+  per-user overrides; project/department/site/store scopes; `/me/capabilities`.
+- **Database:** `system_roles`, `permissions`, `role_permissions`, `user_roles`,
+  `user_permission_overrides`, `user_scopes`.
+- **Acceptance tests:** SEC-R01 matrix (role × permission × scope), override precedence,
+  vendor sessions cannot reach buyer routes.
+
+### PR 6 — Approval engine foundation
+- Per ADR-0012. **Acceptance tests:** every seeded band boundary (at, below, above) per
+  preset and ladder; requester skip; project-role step restriction; snapshot unaffected by
+  later edits; reject/clarify/resubmit; incomplete ladder refuses amounts above its last
+  band; outcome events emitted once.
+
+### PR 7 — Vendors
+- Per ADR-0004. **Acceptance tests:** REG-02/03, VEN-MB-01…05, Layer A suspension revokes
+  eligibility everywhere, bank-detail access audited and restricted.
+
+## Not in Phase 1
+Frontend; procurement workflows beyond the approval engine; real GST/PAN/bank verification;
+production deployment.
