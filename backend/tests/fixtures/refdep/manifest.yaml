@@ -1,0 +1,11 @@
+# Test-only optional module with a hard dependency on refmod.
+id: refdep
+name: Dependent reference module (tests only)
+version: 0.1.0
+kind: optional
+depends_on: [refmod]
+capabilities:
+  - id: refdep.basic
+    name: Dependent feature
+    default: true
+api_prefix: /refdep
