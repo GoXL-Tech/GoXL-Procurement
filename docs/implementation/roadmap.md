@@ -33,7 +33,7 @@ area report below and lists the tests actually executed.
 | 3 | Identity: OTP (email + SMS ports), signup tickets, sessions, password reset, password policy | in review (#3) |
 | 4 | Organisations and buyer registration: GoXL activation, company size and rule preset (separate), business-model profiles | in review (#4) |
 | 5 | Access control: roles, permissions (deny by default), overrides, company defaults, inheritance, scopes, initial Super Admin bootstrap; RBAC tests | in review (#5) |
-| 5b | Org chart (wizard step 3), user invitations, enable/disable with last-admin guard | planned |
+| 5b | Org chart (wizard step 3), user invitations | planned |
 | 6 | Approval engine foundation (ADR-0012) with founder seeds | planned |
 | 7 | Vendors: global profile, Layer A verification, Layer B relationships, documents, encrypted bank details | planned |
 
@@ -164,8 +164,11 @@ RBAC tests exist (PRs 2 and 5) before any business feature (PRs 6–7).
     *requires* the Platform Administrator to name the initial Super Admin from the
     organisation's own active, contact-verified users; assignment and activation happen in
     one transaction, so an organisation can never be active without one. The platform can
-    do this only once — once an organisation has a Super Admin, the platform cannot add
-    more (no platform escalation into tenants).
+    do this only once. **Revised 22 Nov (founder):** after activation, existing Super
+    Admins appoint further Super Admins; only Super Admins can appoint, remove, disable or
+    enable Super Admins; the last *active* Super Admin can never be removed or disabled
+    (service + database, serialised by a per-organisation lock); user enable/disable moved
+    into PR 5 from 5b; recovery procedure per ADR-0014.
   - **Escalation guards:** `access.manage` required; nobody changes their own roles,
     overrides or scopes; you can grant only permissions you hold yourself and assign only
     roles whose permissions you hold; platform-only permissions cannot be granted in a
@@ -174,8 +177,8 @@ RBAC tests exist (PRs 2 and 5) before any business feature (PRs 6–7).
   - **Audit:** every role, override, designation-default, inheritance, scope and bootstrap
     change, with before/after.
   - **Permission-gap register** (`docs/founder-requirements/permission-gap-register.md`).
-- **Moved to PR 5b (before PR 6):** org chart (wizard step 3) and user management —
-  invite users with a set-password link, enable/disable (with the last-Super-Admin guard).
+- **Moved to PR 5b (before PR 6):** org chart (wizard step 3) and user invitations with a
+  set-password link. (Enable/disable moved back into PR 5 with the founder correction.)
 - **Affected modules:** new `access`; `onboarding` (activation endpoint with initial Super
   Admin); `organisations` (activate route removed, suspend/reinstate stay);
   `identity` (permission resolver hook, platform-facing user listing function); `app.cli`

@@ -95,8 +95,8 @@ are not mistaken for gaps.
 
 | # | Missing | Designation | Screen / action | Recommended default | Founder |
 |---|---|---|---|---|---|
-| G-01 | Recovery when an organisation's only Super Admin leaves or loses access | Super Admin, Platform Administrator | — | No platform override exists (by design). Propose a documented, audited recovery procedure requiring written authorisation from the customer | Yes |
-| G-02 | Who may create further Platform Administrators | Platform Administrator | — | Operational CLI only (`create-platform-admin`), never the API | Yes |
-| G-03 | Whether Super Admin may appoint further Super Admins without limit | Super Admin | Access Control | Allowed (implemented); propose an optional maximum | Yes |
+| G-01 | Recovery when an organisation loses access to all Super Admin accounts | Super Admin, Platform Administrator | Recovery cases | **Implemented (ADR-0014):** explicit recovery authority, recorded verification, four eyes, code to nominee's verified contact, Super Admin warning + 24 h cooling-off, audit. Still to confirm: acceptable verification documents, waiting period, code lifetime | Yes (details) |
+| G-02 | Who may create further Platform Administrators, and who holds recovery authority | Platform Administrator | — | Operational CLI only (`create-platform-admin`, `grant-recovery-authority`), never the API; both audited | Yes |
+| G-03 | Limit on the number of Super Admins | Super Admin | Access Control | **Policy confirmed 22 Nov:** existing Super Admins appoint further Super Admins (only Super Admins, not other managers). No maximum implemented; propose optional maximum | Yes (maximum only) |
 | G-04 | Separation of duties between administering access and approving money | Super Admin | Approval chains | Not enforced; flagged for founder decision with D18 | Yes |
 | G-05 | Password minimum (reference: 6 characters) | all | Access Control "create user" | 12 characters implemented (security baseline); confirm | Yes |

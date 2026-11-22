@@ -75,9 +75,21 @@ Deny by default. Seeded role defaults are only the documented ones (see
 `docs/founder-requirements/permission-gap-register.md`). A buyer workspace becomes active
 only when a Platform Administrator appoints its initial Super Admin from the
 organisation's own verified users (`POST /api/v1/platform/organisations/{id}/activate`);
-the platform cannot add further Super Admins afterwards. The first Platform Administrator
-is created with `python -m app.cli create-platform-admin NAME EMAIL`, which prints a
-one-time set-password link.
+that bootstrap is one-time. After activation only existing Super Admins appoint, remove,
+disable or enable Super Admins, and the last active Super Admin can never be removed or
+disabled (enforced in the database). Lost access to every Super Admin is handled by the
+recovery procedure in ADR-0014.
+
+Operational commands (owner role):
+
+```bash
+uv run python -m app.cli create-platform-admin "Name" email@example.com  # prints a one-time link
+uv run python -m app.cli grant-recovery-authority email@example.com      # named recovery officer
+```
+
+The set-password link is single-use, expires after `GOXL_PASSWORD_RESET_TTL_MINUTES`
+(default 30), is stored only as a hash, and carries the token in the URL fragment so it is
+never sent to servers or proxies in a request line.
 
 ## Not yet present
 

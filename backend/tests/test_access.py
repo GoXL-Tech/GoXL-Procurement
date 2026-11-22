@@ -6,130 +6,15 @@ Uses real sessions and the real permission resolver (no test token authenticator
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
-from dataclasses import dataclass
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind
-from app.integrations.messaging import Messaging, SimulatedMessenger
-from app.main import create_app
-from app.platform.identity.public import VerifiedContact, create_user
-from tests.conftest import EXTRA, Org, World
-
-PW = "an adequately long password"
-BOOTSTRAP = ("organisations.manage", "access.assign_initial_admin")
-
-
-@dataclass
-class Buyer:
-    org_id: uuid.UUID
-    admin_id: uuid.UUID
-    admin: dict[str, str]
-
-
-class Acx:
-    def __init__(self, client: TestClient, world: World) -> None:
-        self.client, self.world = client, world
-
-    def user(
-        self, org_id: uuid.UUID, *, verified: bool = True, kind: OrgKind = OrgKind.BUYER
-    ) -> tuple[uuid.UUID, str]:
-        email = f"u{uuid.uuid4().hex[:12]}@example.com"
-        with tenant_session(org_id=org_id, org_kind=kind) as db:
-            uid = create_user(
-                db,
-                org_id=org_id,
-                full_name="User",
-                password=PW,
-                email=None if verified else email,
-                verified=VerifiedContact("email", email) if verified else None,
-            )
-        return uid, email
-
-    def login(self, email: str) -> dict[str, str]:
-        r = self.client.post("/api/v1/auth/login", json={"identifier": email, "password": PW})
-        assert r.status_code == 200, r.text
-        return {"Authorization": f"Bearer {r.json()['token']}"}
-
-    def grant_role(self, org_id: uuid.UUID, user_id: uuid.UUID, role: str) -> None:
-        with owner_engine().begin() as conn:
-            conn.execute(
-                text("INSERT INTO user_roles (org_id, user_id, role_code) VALUES (:o, :u, :r)"),
-                {"o": org_id, "u": user_id, "r": role},
-            )
-
-    def platform_admin(self) -> dict[str, str]:
-        org = self.world.org(OrgKind.PLATFORM)
-        uid, email = self.user(org.id, kind=OrgKind.PLATFORM)
-        self.grant_role(org.id, uid, "platform_administrator")
-        return self.login(email)
-
-    def pending_buyer(self) -> tuple[uuid.UUID, uuid.UUID, str]:
-        org = self.world.org(status="pending_activation")
-        uid, email = self.user(org.id)
-        return org.id, uid, email
-
-    def activate(
-        self, org_id: uuid.UUID, user_id: uuid.UUID, platform: dict[str, str] | None = None
-    ) -> int:
-        r = self.client.post(
-            f"/api/v1/platform/organisations/{org_id}/activate",
-            json={"initial_super_admin_user_id": str(user_id)},
-            headers=platform or self.platform_admin(),
-        )
-        return r.status_code
-
-    def buyer(self) -> Buyer:
-        org_id, uid, email = self.pending_buyer()
-        assert self.activate(org_id, uid) == 200
-        return Buyer(org_id, uid, self.login(email))
-
-    def member(self, b: Buyer, *roles: str) -> tuple[uuid.UUID, dict[str, str]]:
-        uid, email = self.user(b.org_id)
-        for role in roles:
-            self.grant_role(b.org_id, uid, role)
-        return uid, self.login(email)
-
-    def perms(self, b: Buyer, user_id: uuid.UUID) -> list[str]:
-        r = self.client.get(f"/api/v1/access/users/{user_id}/permissions", headers=b.admin)
-        assert r.status_code == 200, r.text
-        return list(r.json()["effective"])
-
-    def status(self, org_id: uuid.UUID) -> str:
-        with owner_engine().connect() as conn:
-            return str(
-                conn.execute(
-                    text("SELECT status FROM organisations WHERE id = :o"), {"o": org_id}
-                ).scalar_one()
-            )
-
-    def audit(self, org_id: uuid.UUID) -> list[tuple[str, dict[str, object]]]:
-        with owner_engine().connect() as conn:
-            return [
-                (r.action, r.data)
-                for r in conn.execute(
-                    text("SELECT action, data FROM audit_events WHERE org_id = :o ORDER BY id"),
-                    {"o": org_id},
-                )
-            ]
-
-
-@pytest.fixture(scope="module")
-def acx(world: World) -> Iterator[Acx]:
-    outbox = SimulatedMessenger()
-    app = create_app(extra_packages=EXTRA, messaging=Messaging(email=outbox, sms=outbox))
-    with TestClient(app) as client:
-        yield Acx(client, world)
-
-
-def put(acx: Acx, h: dict[str, str], path: str, body: dict[str, object]) -> int:
-    return acx.client.put(f"/api/v1/access/{path}", json=body, headers=h).status_code
-
+from tests.access_harness import Acx, put
+from tests.conftest import Org
 
 # -- initial Super Admin bootstrap --------------------------------------------------------
 
@@ -225,7 +110,7 @@ def test_bootstrap_endpoints_need_both_platform_permissions(acx: Acx) -> None:
 # -- an active organisation always keeps a Super Admin ------------------------------------
 
 
-def test_last_super_admin_cannot_be_removed(acx: Acx) -> None:
+def test_non_super_admin_manager_cannot_remove_a_super_admin(acx: Acx) -> None:
     b = acx.buyer()
     manager, mh = acx.member(b)
     with owner_engine().begin() as conn:
@@ -238,13 +123,13 @@ def test_last_super_admin_cannot_be_removed(acx: Acx) -> None:
                 {"o": b.org_id, "u": manager, "p": p},
             )
     r = acx.client.put(f"/api/v1/access/users/{b.admin_id}/roles", json={"roles": []}, headers=mh)
-    assert r.status_code == 409 and "last Super Admin" in r.text
+    assert r.status_code == 403 and "only a Super Admin" in r.text
 
 
 def test_database_refuses_removing_last_super_admin_even_as_owner(acx: Acx) -> None:
     b = acx.buyer()
     with (
-        pytest.raises(DBAPIError, match="must keep at least one Super Admin"),
+        pytest.raises(DBAPIError, match="must keep at least one active Super Admin"),
         owner_engine().begin() as conn,
     ):
         conn.execute(text("DELETE FROM user_roles WHERE org_id = :o"), {"o": b.org_id})
@@ -259,7 +144,7 @@ def test_concurrent_removal_of_both_super_admins_is_refused(acx: Acx) -> None:
         c1.execute(text("DELETE FROM user_roles WHERE user_id = :u"), {"u": b.admin_id})
         c2.execute(text("DELETE FROM user_roles WHERE user_id = :u"), {"u": second})
         t1.commit()
-        with pytest.raises(DBAPIError, match="must keep at least one Super Admin"):
+        with pytest.raises(DBAPIError, match="must keep at least one active Super Admin"):
             t2.commit()
     finally:
         c1.close()
