@@ -1,0 +1,19 @@
+# Local development database. Equivalent to scripts/local-postgres.sh for machines with Docker.
+# Port 5433 on the host so the default settings in app/core/config.py work unchanged.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: postgres_dev_only
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./scripts:/goxl-scripts:ro
+      - ./scripts/docker-init.sh:/docker-entrypoint-initdb.d/10-goxl.sh:ro
+      - goxl-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 5s
+      retries: 10
+volumes:
+  goxl-pg:

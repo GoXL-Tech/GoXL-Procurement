@@ -28,8 +28,8 @@ area report below and lists the tests actually executed.
 
 | PR | Area | Status |
 |---|---|---|
-| 1 | Phase 0 corrections, decision register, this plan | in review |
-| 2 | Foundation: repo skeleton, local dev environment, CI, migrations framework, tenancy + RLS, module registry with dependency closure, entitlement enforcement (HTTP + jobs), boundary checks, audit — with tenant-isolation, boundary and entitlement tests | next |
+| 1 | Phase 0 corrections, decision register, this plan | in review (#1) |
+| 2 | Foundation: repo skeleton, local dev environment, CI, migrations framework, tenancy + RLS, module registry with dependency closure, entitlement enforcement (HTTP + jobs), boundary checks, audit — with tenant-isolation, boundary and entitlement tests | in review (#2) |
 | 3 | Identity: OTP (email + SMS ports), registration, sessions, password policy | planned |
 | 4 | Organisations: buyer organisation, GoXL activation, company size, rule presets, business-model profiles, org chart designations | planned |
 | 5 | Access control: 13 system roles, permissions from manifests, overrides, scopes; RBAC tests | planned |

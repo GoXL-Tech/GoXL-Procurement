@@ -1,0 +1,6 @@
+id: audit
+name: Audit log
+version: 0.1.0
+kind: platform
+owns_tables: [audit_events]
+docs: docs/architecture/decisions/0013-entitlement-enforcement.md
