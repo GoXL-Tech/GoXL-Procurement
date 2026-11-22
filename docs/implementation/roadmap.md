@@ -1,5 +1,8 @@
 # Roadmap and Phase 1 implementation plan
 
+> **Updated 22 Nov 2026:** workstream split (ADR-0015). The authoritative PR order after
+> PR #5 is `pr-sequence-and-branches.md`; module owners are in `ownership-register.md`.
+
 Phases follow founder brief v2.0 §14. Each phase ends at a gate; no phase starts with
 open P0/P1 defects in the previous one.
 
@@ -35,7 +38,7 @@ area report below and lists the tests actually executed.
 | 5 | Access control: roles, permissions (deny by default), overrides, company defaults, inheritance, scopes, initial Super Admin bootstrap; RBAC tests | in review (#5) |
 | 5b | Org chart (wizard step 3), user invitations | planned |
 | 6 | Approval engine foundation (ADR-0012) with founder seeds | planned |
-| 7 | Vendors: global profile, Layer A verification, Layer B relationships, documents, encrypted bank details | planned |
+| 7 | Vendors: global profile, Layer A verification, Layer B relationships, documents, encrypted bank details | **Aarya's workstream** (ADR-0015) |
 
 Order follows the founder condition: tenant-isolation tests, module-boundary checks and
 RBAC tests exist (PRs 2 and 5) before any business feature (PRs 6–7).

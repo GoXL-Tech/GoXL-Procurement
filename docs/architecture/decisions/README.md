@@ -20,6 +20,7 @@ An ADR may be Accepted in principle with named sub-points still open.
 | 0012 | Approval engine foundation | Accepted for Phase 1 |
 | 0013 | Entitlement enforcement and module boundaries | Accepted for Phase 1 |
 | 0014 | Super Admin recovery | Accepted; procedural details to confirm |
+| 0015 | Workstream ownership and module split | Proposed |
 
 Source precedence: see `docs/founder-requirements/founder-direction.md` — founder brief
 v2.0, then the journey PDF, then the Screen Flow screenshots, then the earlier plan and
