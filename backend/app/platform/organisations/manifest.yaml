@@ -2,5 +2,17 @@ id: organisations
 name: Organisations
 version: 0.1.0
 kind: platform
-owns_tables: [organisations]
+depends_on: [audit]
+permissions:
+  - id: organisations.configure
+    description: Edit own company profile, rule preset and organisation rules (Super Admin)
+  - id: organisations.manage
+    description: Activate, suspend and reinstate organisations (Platform Administrator)
+owns_tables:
+  - organisations
+  - organisation_profiles
+  - organisation_settings
+  - rule_presets
+  - business_model_profiles
+api_prefix: /organisation
 docs: docs/architecture/decisions/0005-multi-tenant-data-model.md

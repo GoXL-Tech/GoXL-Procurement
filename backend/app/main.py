@@ -19,6 +19,7 @@ PLATFORM_PACKAGES: tuple[str, ...] = (
     "app.platform.identity",
     "app.platform.entitlements",
     "app.platform.jobs",
+    "app.platform.onboarding",
 )
 
 # Optional (licensable) modules are added here as they are built.

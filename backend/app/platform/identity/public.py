@@ -7,6 +7,7 @@ from collections.abc import Callable
 from fastapi import HTTPException, Request
 
 from app.core.principal import Principal
+from app.platform.identity.security import InvalidInput
 from app.platform.identity.service import (
     SessionInfo,
     VerifiedContact,
@@ -18,6 +19,7 @@ from app.platform.identity.service import (
 __all__ = [
     "COOKIE",
     "CSRF_HEADER",
+    "InvalidInput",
     "SessionAuthenticator",
     "VerifiedContact",
     "consume_signup_ticket",
