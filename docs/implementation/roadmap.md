@@ -30,7 +30,7 @@ area report below and lists the tests actually executed.
 |---|---|---|
 | 1 | Phase 0 corrections, decision register, this plan | in review (#1) |
 | 2 | Foundation: repo skeleton, local dev environment, CI, migrations framework, tenancy + RLS, module registry with dependency closure, entitlement enforcement (HTTP + jobs), boundary checks, audit — with tenant-isolation, boundary and entitlement tests | in review (#2) |
-| 3 | Identity: OTP (email + SMS ports), registration, sessions, password policy | planned |
+| 3 | Identity: OTP (email + SMS ports), signup tickets, sessions, password reset, password policy | in review (#3) |
 | 4 | Organisations: buyer organisation, GoXL activation, company size, rule presets, business-model profiles, org chart designations | planned |
 | 5 | Access control: 13 system roles, permissions from manifests, overrides, scopes; RBAC tests | planned |
 | 6 | Approval engine foundation (ADR-0012) with founder seeds | planned |
@@ -68,16 +68,40 @@ RBAC tests exist (PRs 2 and 5) before any business feature (PRs 6–7).
   or deleted by the app role.
 
 ### PR 3 — Identity
-- **Scope:** OTP challenge/verify over provider-independent `EmailSender` and
-  `SmsSender` ports; simulated providers marked and refused when `ENVIRONMENT=production`;
-  registration start (verified contact → choose buyer or vendor); login, logout, sessions
-  (opaque token, HttpOnly cookie, server-side store), Argon2id hashing, reset by link,
-  rate limits and attempt limits.
-- **Database:** `users`, `user_credentials`, `otp_challenges`, `sessions`,
-  `password_reset_tokens`.
-- **Security:** OTP hashed at rest, single use, expiry, attempt cap; no password ever
-  returned; enumeration-safe responses; session rotation on login.
-- **Acceptance tests:** AUTH-01…06; INT-01 (simulated provider refused in production).
+- **Scope:** platform module `identity`.
+  - OTP sign-up verification over provider-independent `EmailSender` / `SmsSender` ports
+    (`app/integrations/messaging`). Only a *simulated* adapter exists until providers are
+    chosen (D07); every simulated message is tagged `simulated=True`, logged with a
+    `[SIMULATED]` prefix, and the application **refuses to start** in production with a
+    simulated provider or the development secret key.
+  - Verified contact → short-lived single-use *signup ticket*, consumed by buyer
+    registration (PR 4) and vendor registration (PR 7). PR 3 creates no organisations.
+  - Password login (Argon2id), opaque session tokens (HttpOnly, SameSite=Lax, Secure
+    outside dev/test cookie, or Bearer header), logout, password reset by single-use link,
+    session revocation on reset.
+  - `SessionAuthenticator` replaces the reject-all authenticator. Permissions stay empty
+    until RBAC (PR 5) supplies a resolver.
+- **Affected modules:** new `identity`; `app/integrations/messaging`; `app.main` (wiring,
+  start-up guards). No changes to other modules.
+- **Database:** `users`, `user_credentials`, `sessions`, `password_reset_tokens`
+  (tenant tables, RLS), `otp_challenges` (pre-tenant, RLS with no app policies — reachable
+  only through functions). Pre-authentication lookups (find login by identifier, resolve
+  session, OTP create/verify, ticket and reset-token consumption) are narrow
+  `SECURITY DEFINER` functions with fixed `search_path`, executable only by `goxl_app`, so
+  the app role never gets cross-tenant read access to identity tables.
+- **Security:** OTP codes and tokens stored only as HMAC/SHA-256 hashes; OTP 10-minute
+  expiry, 5 verify attempts, 5 requests per destination per hour; login lockout after 10
+  failures for 15 minutes; generic responses (no account enumeration); session rotation
+  on login; CSRF guard for cookie-authenticated unsafe requests (custom header required);
+  password policy (12–128 chars, must not contain the identifier). Per-IP rate limiting is
+  left to the edge proxy and noted for deployment.
+- **Acceptance tests:** OTP request/verify happy path; wrong code counts attempts and locks
+  after 5; expired code refused; per-destination request limit; ticket single-use and
+  expiry; login success sets a session that authenticates; wrong password and unknown
+  user give the same response; lockout; disabled user cannot log in or use an existing
+  session; logout revokes; password reset revokes all sessions and is single-use; CSRF
+  guard; passwords and hashes never appear in any response; simulated provider and dev
+  secret refused in production; identity tables unreadable across tenants and directly.
 
 ### PR 4 — Organisations
 - **Scope:** buyer organisation creation on registration, status `PENDING_ACTIVATION` →

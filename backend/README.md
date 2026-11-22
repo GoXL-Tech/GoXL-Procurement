@@ -29,7 +29,8 @@ The passwords in `scripts/init-db.sql` and `.env.example` are local placeholders
 
 ```
 app/core/        shared infrastructure (config, tenant sessions, manifests, outbox, SQL helpers)
-app/platform/    always-installed modules: organisations, audit, entitlements, jobs
+app/platform/    always-installed modules: organisations, audit, identity, entitlements, jobs
+app/integrations/ provider-independent ports (messaging); simulated adapters are marked
 app/modules/     licensable modules (none yet)
 app/migrations/  Alembic env; each module keeps its own versions/ under <module>/migrations
 tests/           isolation, entitlement, job, audit, RLS-coverage and boundary tests
@@ -47,7 +48,19 @@ tests/fixtures/  test-only reference modules used to prove enforcement
   and touch only their own tables (`test_boundaries.py`).
 - The audit log cannot be updated, deleted or truncated (`test_audit.py`).
 
+## Identity
+
+OTP sign-up verification (email or SMS), password login, sessions (HttpOnly cookie or
+Bearer token), logout and password reset under `/api/v1/auth`. Cookie-authenticated
+state-changing requests must send `X-Goxl-Csrf: 1`.
+
+Email and SMS go through `app/integrations/messaging`. Only the simulated adapter exists
+(decision D07): messages are kept in memory and logged as `[SIMULATED] … not delivered`,
+never with their content. With `GOXL_ENVIRONMENT=production` the app refuses to start while
+a provider is `simulated` or `GOXL_SECRET_KEY` is the development default.
+
 ## Not yet present
 
-Authentication (PR 3 — until then every protected route returns 401), the outbox relay,
-Redis/Celery transport for jobs, a production container image.
+Registration endpoints that create organisations (PR 4 buyers, PR 7 vendors), RBAC
+permissions (PR 5 — until then sessions carry no permissions), the outbox relay,
+Redis/Celery transport for jobs, real messaging providers, a production container image.
