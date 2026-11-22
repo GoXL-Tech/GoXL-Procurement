@@ -2,6 +2,6 @@ id: onboarding
 name: Self-service registration
 version: 0.1.0
 kind: platform
-depends_on: [organisations, identity, audit]
+depends_on: [organisations, identity, access, audit]
 api_prefix: /register
 docs: docs/architecture/decisions/0002-self-service-registration.md

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, EmailStr, Field
 
-from app.platform.identity.public import InvalidInput
+from app.core.errors import Forbidden
+from app.core.http import RequestContext, requires_platform
+from app.platform.identity.public import InvalidInput, org_users_brief
 from app.platform.onboarding import service
 from app.platform.organisations.public import (
     CompanyProfile,
@@ -16,7 +18,9 @@ from app.platform.organisations.public import (
     suggest_company_size,
 )
 
-router = APIRouter(prefix="/register", tags=["registration"])
+router = APIRouter(tags=["registration"])
+router_platform = router
+PlatformCtx = Annotated[RequestContext, Depends(requires_platform("organisations.manage"))]
 
 
 class CompanyIn(BaseModel):
@@ -64,12 +68,12 @@ class SizeSuggestion(BaseModel):
     )
 
 
-@router.get("/size-suggestion", response_model=SizeSuggestion)
+@router.get("/register/size-suggestion", response_model=SizeSuggestion)
 def size_suggestion(employees: int = Query(ge=0, le=10_000_000)) -> SizeSuggestion:
     return SizeSuggestion(employees=employees, suggested=suggest_company_size(employees))
 
 
-@router.post("/buyer", response_model=Registered, status_code=201)
+@router.post("/register/buyer", response_model=Registered, status_code=201)
 def register_buyer(body: BuyerRegistration) -> Registered:
     try:
         result = service.register_buyer(
@@ -85,3 +89,39 @@ def register_buyer(body: BuyerRegistration) -> Registered:
     except service.Duplicate as exc:
         raise HTTPException(409, str(exc)) from exc
     return Registered(org_id=result.org_id, user_id=result.user_id)
+
+
+# -- GoXL activation with the initial Super Admin (Platform Administrator) ---------------
+
+
+class Activation(BaseModel):
+    model_config = {"extra": "forbid"}
+    initial_super_admin_user_id: uuid.UUID
+    reason: str | None = Field(default=None, max_length=500)
+
+
+def _platform_bootstrap(ctx: PlatformCtx) -> RequestContext:
+    if "access.assign_initial_admin" not in ctx.principal.permissions:
+        raise Forbidden()
+    return ctx
+
+
+BootstrapCtx = Annotated[RequestContext, Depends(_platform_bootstrap)]
+
+
+@router_platform.get("/platform/organisations/{org_id}/users")
+def organisation_users(org_id: uuid.UUID, ctx: BootstrapCtx) -> list[dict[str, object]]:
+    """Candidates for initial Super Admin: name, contact, verification and status only."""
+    return org_users_brief(ctx.db, org_id)
+
+
+@router_platform.post("/platform/organisations/{org_id}/activate")
+def activate(org_id: uuid.UUID, body: Activation, ctx: BootstrapCtx) -> dict[str, str]:
+    status = service.activate_with_initial_super_admin(
+        ctx.db,
+        org_id=org_id,
+        user_id=body.initial_super_admin_user_id,
+        actor=ctx.principal,
+        reason=body.reason,
+    )
+    return {"status": status}

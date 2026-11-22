@@ -175,6 +175,82 @@ def create_user(
     return user_id
 
 
+def create_invited_user(
+    db: Session,
+    *,
+    org_id: uuid.UUID,
+    full_name: str,
+    email: str | None = None,
+    phone: str | None = None,
+) -> uuid.UUID:
+    """Create a user who has no usable password yet; they set one via a setup link."""
+    return create_user(
+        db,
+        org_id=org_id,
+        full_name=full_name,
+        password=security.new_token() + security.new_token(),
+        email=email,
+        phone=phone,
+    )
+
+
+def issue_password_setup(
+    db: Session, *, user_id: uuid.UUID, org_id: uuid.UUID, ttl_minutes: int
+) -> str:
+    """Single-use set-password token (same mechanism as reset). Caller delivers it."""
+    token = security.new_token()
+    db.execute(
+        text(
+            "INSERT INTO password_reset_tokens (id, user_id, org_id, token_hash, expires_at)"
+            " VALUES (:id, :u, :o, :h, now() + make_interval(mins => :ttl))"
+        ),
+        {
+            "id": uuid.uuid4(),
+            "u": user_id,
+            "o": org_id,
+            "h": security.token_hash(token),
+            "ttl": ttl_minutes,
+        },
+    )
+    record(
+        db,
+        org_id=org_id,
+        action="identity.password_setup_issued",
+        subject_type="user",
+        subject_id=str(user_id),
+    )
+    return token
+
+
+def user_status(db: Session, user_id: uuid.UUID) -> str | None:
+    """Status of a user visible in the current tenant context, else None."""
+    status = db.scalar(text("SELECT status FROM users WHERE id = :u"), {"u": user_id})
+    return str(status) if status is not None else None
+
+
+def verified_contact(db: Session, user_id: uuid.UUID) -> tuple[str | None, str | None]:
+    """(verified email, verified phone) of a user visible in the current tenant context."""
+    row = db.execute(
+        text(
+            "SELECT CASE WHEN email_verified_at IS NOT NULL THEN email END AS email,"
+            " CASE WHEN phone_verified_at IS NOT NULL THEN phone END AS phone"
+            " FROM users WHERE id = :u"
+        ),
+        {"u": user_id},
+    ).first()
+    return (row.email, row.phone) if row else (None, None)
+
+
+def org_users_brief(db: Session, org_id: uuid.UUID) -> list[dict[str, object]]:
+    """Platform context only (enforced by the database function)."""
+    rows = (
+        db.execute(text("SELECT * FROM identity_org_users_brief(:o)"), {"o": org_id})
+        .mappings()
+        .all()
+    )
+    return [dict(r) for r in rows]
+
+
 # -- login, sessions ---------------------------------------------------------------------
 
 

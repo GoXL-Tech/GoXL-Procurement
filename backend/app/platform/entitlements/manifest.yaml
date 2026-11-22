@@ -6,6 +6,7 @@ depends_on: [organisations, audit]
 permissions:
   - id: entitlements.manage
     description: Assign packages and capabilities to organisations (Platform Administrator)
+    platform_only: true
 owns_tables:
   - registry_modules
   - registry_capabilities

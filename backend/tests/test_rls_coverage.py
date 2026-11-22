@@ -14,6 +14,8 @@ NO_RLS_ALLOWED = {
     "registry_capabilities",
     "rule_presets",
     "business_model_profiles",
+    "system_roles",
+    "role_default_permissions",
 }
 
 

@@ -17,6 +17,7 @@ PLATFORM_PACKAGES: tuple[str, ...] = (
     "app.platform.organisations",
     "app.platform.audit",
     "app.platform.identity",
+    "app.platform.access",
     "app.platform.entitlements",
     "app.platform.jobs",
     "app.platform.onboarding",
@@ -47,9 +48,10 @@ def create_app(
     app = FastAPI(title=settings.product_name, version="0.1.0")
     app.state.registry = registry
     if authenticator is None:
+        from app.platform.access.public import resolve_for_session
         from app.platform.identity.public import SessionAuthenticator
 
-        authenticator = SessionAuthenticator()
+        authenticator = SessionAuthenticator(permissions=resolve_for_session)
     app.state.authenticator = authenticator
     app.state.messaging = messaging or build_messaging(
         settings.email_provider, settings.sms_provider

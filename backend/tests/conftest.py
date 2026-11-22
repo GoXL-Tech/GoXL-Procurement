@@ -10,6 +10,7 @@ import os
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import Any
 
 import pytest
 
@@ -135,3 +136,15 @@ def world() -> Iterator[World]:
     sync_registry(app.state.registry)
     with TestClient(app) as client:
         yield World(client=client, auth=auth)
+
+
+@pytest.fixture(scope="module")
+def acx(world: World) -> Iterator[Any]:
+    """App with real sessions and the real permission resolver (access-control tests)."""
+    from app.integrations.messaging import Messaging, SimulatedMessenger
+    from tests.access_harness import Acx
+
+    outbox = SimulatedMessenger()
+    app = create_app(extra_packages=EXTRA, messaging=Messaging(email=outbox, sms=outbox))
+    with TestClient(app) as client:
+        yield Acx(client, world)

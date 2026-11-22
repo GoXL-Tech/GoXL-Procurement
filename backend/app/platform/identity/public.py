@@ -12,8 +12,13 @@ from app.platform.identity.service import (
     SessionInfo,
     VerifiedContact,
     consume_signup_ticket,
+    create_invited_user,
     create_user,
+    issue_password_setup,
+    org_users_brief,
     resolve_session,
+    user_status,
+    verified_contact,
 )
 
 __all__ = [
@@ -21,9 +26,15 @@ __all__ = [
     "CSRF_HEADER",
     "InvalidInput",
     "SessionAuthenticator",
+    "SessionInfo",
     "VerifiedContact",
     "consume_signup_ticket",
+    "create_invited_user",
     "create_user",
+    "issue_password_setup",
+    "org_users_brief",
+    "user_status",
+    "verified_contact",
 ]
 
 COOKIE = "goxl_session"

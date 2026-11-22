@@ -32,7 +32,8 @@ area report below and lists the tests actually executed.
 | 2 | Foundation: repo skeleton, local dev environment, CI, migrations framework, tenancy + RLS, module registry with dependency closure, entitlement enforcement (HTTP + jobs), boundary checks, audit — with tenant-isolation, boundary and entitlement tests | in review (#2) |
 | 3 | Identity: OTP (email + SMS ports), signup tickets, sessions, password reset, password policy | in review (#3) |
 | 4 | Organisations and buyer registration: GoXL activation, company size and rule preset (separate), business-model profiles | in review (#4) |
-| 5 | Access control: 13 system roles, permissions from manifests, overrides, scopes, org chart (wizard step 3); RBAC tests | planned |
+| 5 | Access control: roles, permissions (deny by default), overrides, company defaults, inheritance, scopes, initial Super Admin bootstrap; RBAC tests | in review (#5) |
+| 5b | Org chart (wizard step 3), user invitations | planned |
 | 6 | Approval engine foundation (ADR-0012) with founder seeds | planned |
 | 7 | Vendors: global profile, Layer A verification, Layer B relationships, documents, encrypted bank details | planned |
 
@@ -142,13 +143,58 @@ RBAC tests exist (PRs 2 and 5) before any business feature (PRs 6–7).
   application copies the documented rule values; GC profile hides its modules through the
   entitlement guard; tenant cannot read another organisation's profile or settings.
 
-### PR 5 — Access control
-- **Scope:** 13 system roles; permission catalogue collected from manifests; role defaults;
-  per-user overrides; project/department/site/store scopes; `/me/capabilities`.
-- **Database:** `system_roles`, `permissions`, `role_permissions`, `user_roles`,
-  `user_permission_overrides`, `user_scopes`.
-- **Acceptance tests:** SEC-R01 matrix (role × permission × scope), override precedence,
-  vendor sessions cannot reach buyer routes.
+### PR 5 — Access control and initial Super Admin (founder direction 22 Nov: option 2)
+- **Scope:** platform module `access`.
+  - **Five separate concepts:** organisational designation (org-chart title, PR 5b), system
+    role (13 reference roles + provider `platform_administrator`), permission (declared in
+    module manifests), approval authority (workflow, PR 6), scope (project / department /
+    site / store).
+  - **Deny by default.** Seeded role defaults are only the documented ones: Platform
+    Administrator → `organisations.manage`, `entitlements.manage`,
+    `access.assign_initial_admin`; Super Admin → `organisations.configure`,
+    `access.manage` (JM p.5 "manages access"). Vendor-relationship approval is added with
+    the vendors module (PR 7). Every other role starts with no permissions.
+  - **Resolution:** union over the user's roles (plus roles they inherit, only where an
+    organisation explicitly configures inheritance) of global defaults adjusted by
+    company-specific designation defaults; then per-user overrides, where deny beats grant.
+    Platform-only permissions are never effective in a buyer organisation.
+  - **Scopes:** deny by default; Super Admin covers the whole organisation (documented);
+    everyone else only what is assigned.
+  - **Initial Super Admin bootstrap:** registration grants nothing. GoXL activation now
+    *requires* the Platform Administrator to name the initial Super Admin from the
+    organisation's own active, contact-verified users; assignment and activation happen in
+    one transaction, so an organisation can never be active without one. The platform can
+    do this only once. **Revised 22 Nov (founder):** after activation, existing Super
+    Admins appoint further Super Admins; only Super Admins can appoint, remove, disable or
+    enable Super Admins; the last *active* Super Admin can never be removed or disabled
+    (service + database, serialised by a per-organisation lock); user enable/disable moved
+    into PR 5 from 5b; recovery procedure per ADR-0014.
+  - **Escalation guards:** `access.manage` required; nobody changes their own roles,
+    overrides or scopes; you can grant only permissions you hold yourself and assign only
+    roles whose permissions you hold; platform-only permissions cannot be granted in a
+    tenant; removing the last Super Admin is refused (service check under an
+    organisation lock, plus a deferred database constraint trigger).
+  - **Audit:** every role, override, designation-default, inheritance, scope and bootstrap
+    change, with before/after.
+  - **Permission-gap register** (`docs/founder-requirements/permission-gap-register.md`).
+- **Moved to PR 5b (before PR 6):** org chart (wizard step 3) and user invitations with a
+  set-password link. (Enable/disable moved back into PR 5 with the founder correction.)
+- **Affected modules:** new `access`; `onboarding` (activation endpoint with initial Super
+  Admin); `organisations` (activate route removed, suspend/reinstate stay);
+  `identity` (permission resolver hook, platform-facing user listing function); `app.cli`
+  (bootstrap the first Platform Administrator).
+- **Database:** `system_roles` (seeded catalogue), `role_default_permissions` (seeded,
+  documented only), `user_roles`, `org_role_permissions`, `org_role_inheritance`,
+  `user_permission_overrides`, `user_scopes` — tenant tables with RLS;
+  `access_assign_initial_super_admin()` and `identity_org_users_brief()` SECURITY DEFINER
+  functions; constraint trigger keeping ≥1 Super Admin in active organisations.
+- **Acceptance tests:** initial Super Admin assignment (required, eligible users only,
+  once only, audited); platform cannot read buyer-private data; Super Admin cannot reach
+  another organisation; vendor cannot reach buyer administration; overrides (grant, deny
+  wins); company designation defaults; explicit inheritance only, no cycles; scopes deny by
+  default; escalation attempts (self-change, granting unheld permissions, assigning
+  stronger roles, platform-only permissions, removing the last Super Admin, concurrent
+  removal); audit history for each change.
 
 ### PR 6 — Approval engine foundation
 - Per ADR-0012. **Acceptance tests:** every seeded band boundary (at, below, above) per
