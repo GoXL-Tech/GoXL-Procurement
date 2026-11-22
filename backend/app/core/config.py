@@ -15,6 +15,9 @@ class Environment(StrEnum):
     PRODUCTION = "production"
 
 
+DEV_SECRET_KEY = "development-only-secret-key-do-not-deploy"  # noqa: S105
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="GOXL_", env_file=".env", extra="ignore")
 
@@ -26,9 +29,45 @@ class Settings(BaseSettings):
     # Owner connection: migrations and registry sync only. Never used to serve requests.
     database_owner_url: str = "postgresql+psycopg://goxl_owner:goxl_owner_dev@localhost:5433/goxl"
 
+    # HMAC key for OTP codes. Must be overridden outside development and test.
+    secret_key: str = DEV_SECRET_KEY
+
+    # Messaging providers (provider-independent ports, app/integrations/messaging).
+    # Only "simulated" exists until providers are chosen (decision D07).
+    email_provider: str = "simulated"
+    sms_provider: str = "simulated"
+
+    session_ttl_hours: int = 12
+    otp_ttl_minutes: int = 10
+    signup_ticket_ttl_minutes: int = 30
+    password_reset_ttl_minutes: int = 30
+    public_base_url: str = "http://localhost:8000"
+
     @property
     def is_production(self) -> bool:
         return self.environment is Environment.PRODUCTION
+
+    @property
+    def secure_cookies(self) -> bool:
+        return self.environment not in (Environment.DEVELOPMENT, Environment.TEST)
+
+
+class ConfigurationError(RuntimeError):
+    """Raised at start-up when settings are unsafe for the environment."""
+
+
+def validate_for_environment(settings: Settings) -> None:
+    """Refuse to start production with development secrets or simulated providers."""
+    if not settings.is_production:
+        return
+    problems = []
+    if settings.secret_key == DEV_SECRET_KEY or len(settings.secret_key) < 32:
+        problems.append("GOXL_SECRET_KEY must be set to a random value of 32+ characters")
+    for name in ("email_provider", "sms_provider"):
+        if getattr(settings, name) == "simulated":
+            problems.append(f"GOXL_{name.upper()} is 'simulated'; choose a real provider")
+    if problems:
+        raise ConfigurationError("unsafe production configuration: " + "; ".join(problems))
 
 
 @lru_cache
