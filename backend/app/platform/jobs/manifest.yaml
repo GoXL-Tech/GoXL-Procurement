@@ -1,0 +1,6 @@
+id: jobs
+name: Background jobs
+version: 0.1.0
+kind: platform
+depends_on: [organisations, entitlements, audit]
+docs: docs/architecture/decisions/0013-entitlement-enforcement.md

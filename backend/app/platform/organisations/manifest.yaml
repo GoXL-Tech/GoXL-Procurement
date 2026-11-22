@@ -1,0 +1,6 @@
+id: organisations
+name: Organisations
+version: 0.1.0
+kind: platform
+owns_tables: [organisations]
+docs: docs/architecture/decisions/0005-multi-tenant-data-model.md
