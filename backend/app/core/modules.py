@@ -38,6 +38,9 @@ class PermissionSpec(BaseModel):
 
     id: str
     description: str
+    # Provider-level permission: only ever effective for Platform Administrators, never
+    # grantable inside a buyer or vendor organisation.
+    platform_only: bool = False
 
 
 class Manifest(BaseModel):

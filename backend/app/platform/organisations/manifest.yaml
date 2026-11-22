@@ -8,6 +8,7 @@ permissions:
     description: Edit own company profile, rule preset and organisation rules (Super Admin)
   - id: organisations.manage
     description: Activate, suspend and reinstate organisations (Platform Administrator)
+    platform_only: true
 owns_tables:
   - organisations
   - organisation_profiles
