@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 
 from app.core.config import Settings, get_settings
@@ -159,6 +161,21 @@ def org_cancel(case_id: uuid.UUID, body: CancelIn, ctx: ManageCtx) -> None:
     recovery.cancel_case(ctx.db, ctx.principal, case_id=case_id, reason=body.reason)
 
 
+@tenant.post("/recovery-cases/{case_id}/request-code", status_code=202)
+def request_code(
+    case_id: uuid.UUID,
+    request: Request,
+    ctx: MemberCtx,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    messaging: Messaging = request.app.state.messaging
+    result = recovery.request_code(settings, messaging, ctx.principal, case_id=case_id)
+    errors = {"not_found": 404, "closed": 409, "not_ready": 409, "locked": 429, "rate_limited": 429}
+    if result != "ok":
+        raise HTTPException(errors[result], f"recovery {result.replace('_', ' ')}")
+    return {"status": "code sent", "valid_minutes": settings.recovery_code_ttl_minutes}
+
+
 @tenant.post("/recovery-cases/{case_id}/accept")
 def accept(
     case_id: uuid.UUID,
@@ -174,6 +191,7 @@ def accept(
         "expired": 410,
         "locked": 429,
         "invalid": 400,
+        "no_code": 409,
     }
     if result != "ok":
         raise HTTPException(errors[result], f"recovery {result.replace('_', ' ')}")
@@ -187,15 +205,50 @@ router.include_router(tenant)
 RecoveryCtx = Annotated[RequestContext, Depends(requires_platform("access.recover_super_admin"))]
 
 
-class Verification(BaseModel):
-    """How the requester's identity and authority were verified. Recorded verbatim."""
+class AuthorityEvidence(BaseModel):
+    """Independent evidence that the requester may act for the organisation."""
 
     model_config = {"extra": "forbid"}
-    method: str = Field(min_length=3, max_length=100)
-    reference: str = Field(min_length=3, max_length=200)
-    documents_checked: list[str] = Field(min_length=1, max_length=20)
+    type: str = Field(min_length=3, max_length=100)  # e.g. board resolution, authority letter
+    reference: str = Field(min_length=1, max_length=100)
+
+
+class Verification(BaseModel):
+    """Recovery identity verification (founder decision 22 Nov 2026, ADR-0014).
+
+    Records method, document type, reference, verifier and timestamp only. There is no
+    field for document images or copies: full identity documents are not retained.
+    Aadhaar is accepted only masked (last four digits).
+    """
+
+    model_config = {"extra": "forbid"}
+    method: Literal["in_person", "video_call"]
+    document_type: Literal["passport", "driving_licence", "voter_id", "masked_aadhaar"]
+    document_reference: str = Field(min_length=4, max_length=40)
     verified_by: str = Field(min_length=3, max_length=200)
-    notes: str | None = Field(default=None, max_length=2000)
+    verified_at: datetime
+    authority_evidence: list[AuthorityEvidence] = Field(default_factory=list, max_length=10)
+    notes: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _rules(self) -> Verification:
+        ref = self.document_reference.strip().upper()
+        if self.document_type == "masked_aadhaar":
+            if not re.fullmatch(r"(?:[X*]{4}[\s-]?){2}\d{4}|\d{4}", ref):
+                raise ValueError(
+                    "Aadhaar must be masked: only the last four digits (e.g. XXXX-XXXX-1234)"
+                )
+            ref = "XXXX-XXXX-" + ref[-4:]
+        elif re.fullmatch(r"\d{12}", ref.replace(" ", "").replace("-", "")):
+            raise ValueError("reference looks like an unmasked Aadhaar number")
+        self.document_reference = ref
+        now = datetime.now(UTC)
+        verified = (
+            self.verified_at if self.verified_at.tzinfo else self.verified_at.replace(tzinfo=UTC)
+        )
+        if verified > now + timedelta(minutes=5):
+            raise ValueError("verified_at cannot be in the future")
+        return self
 
 
 class OpenCase(BaseModel):
@@ -211,7 +264,7 @@ def open_case(org_id: uuid.UUID, body: OpenCase, ctx: RecoveryCtx) -> dict[str, 
         ctx.principal,
         org_id=org_id,
         nominee_user_id=body.nominee_user_id,
-        verification=body.verification.model_dump(),
+        verification=body.verification.model_dump(mode="json"),
     )
 
 

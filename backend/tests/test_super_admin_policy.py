@@ -245,19 +245,25 @@ def officer(acx: Acx) -> dict[str, str]:
 
 
 VERIFICATION = {
-    "method": "video call with company director",
-    "reference": "GOXL-REC-0001",
-    "documents_checked": ["board resolution", "director's PAN"],
+    "method": "video_call",
+    "document_type": "passport",
+    "document_reference": "z1234567",
     "verified_by": "Recovery Officer A",
+    "verified_at": "2026-11-22T10:00:00+00:00",
+    "authority_evidence": [{"type": "board resolution", "reference": "BR-2026-17"}],
 }
 
 
 def open_case(
-    acx: Acx, b: Buyer, nominee: uuid.UUID, h: dict[str, str]
+    acx: Acx,
+    b: Buyer,
+    nominee: uuid.UUID,
+    h: dict[str, str],
+    verification: dict[str, object] | None = None,
 ) -> tuple[int, dict[str, object]]:
     r = acx.client.post(
         f"/api/v1/platform/organisations/{b.org_id}/recovery-cases",
-        json={"nominee_user_id": str(nominee), "verification": VERIFICATION},
+        json={"nominee_user_id": str(nominee), "verification": verification or VERIFICATION},
         headers=h,
     )
     return r.status_code, (r.json() if r.status_code < 300 else {})
@@ -269,13 +275,14 @@ def outbox(acx: Acx) -> list[object]:
 
 def last_code(acx: Acx) -> str:
     for msg in reversed(outbox(acx)):
-        m = re.search(r"enter code (\d{8})", msg.body)  # type: ignore[attr-defined]
+        m = re.search(r"recovery code is (\d{8})", msg.body)  # type: ignore[attr-defined]
         if m:
             return m.group(1)
     raise AssertionError("no recovery code sent")
 
 
 def ready(case_id: str) -> None:
+    """Skip the 24-hour cancellation window."""
     with owner_engine().begin() as conn:
         conn.execute(
             text(
@@ -286,10 +293,26 @@ def ready(case_id: str) -> None:
         )
 
 
+def request_code(acx: Acx, h: dict[str, str], case_id: str) -> int:
+    return acx.client.post(
+        f"/api/v1/access/recovery-cases/{case_id}/request-code", headers=h
+    ).status_code
+
+
 def accept(acx: Acx, h: dict[str, str], case_id: str, code: str) -> int:
     return acx.client.post(
         f"/api/v1/access/recovery-cases/{case_id}/accept", json={"code": code}, headers=h
     ).status_code
+
+
+def approved_case(acx: Acx) -> tuple[Buyer, uuid.UUID, dict[str, str], str]:
+    b = acx.buyer()
+    nominee, nh = acx.member(b)
+    o1, o2 = officer(acx), officer(acx)
+    _, case = open_case(acx, b, nominee, o1)
+    r = acx.client.post(f"/api/v1/platform/recovery-cases/{case['id']}/approve", headers=o2)
+    assert r.status_code == 200, r.text
+    return b, nominee, nh, str(case["id"])
 
 
 def test_recovery_happy_path_with_four_eyes_waiting_period_and_audit(acx: Acx) -> None:
@@ -298,27 +321,38 @@ def test_recovery_happy_path_with_four_eyes_waiting_period_and_audit(acx: Acx) -
     o1, o2 = officer(acx), officer(acx)
     code_status, case = open_case(acx, b, nominee, o1)
     assert code_status == 201 and case["status"] == "open" and "code_hash" not in case
+    cid = str(case["id"])
     before = len(outbox(acx))
-    r = acx.client.post(f"/api/v1/platform/recovery-cases/{case['id']}/approve", headers=o2)
+    r = acx.client.post(f"/api/v1/platform/recovery-cases/{cid}/approve", headers=o2)
     assert r.status_code == 200 and r.json()["status"] == "approved"
     sent = outbox(acx)[before:]
-    assert any("cancel it now" in m.body for m in sent)  # type: ignore[attr-defined]  # SA warned
+    assert any("cancel it now" in m.body for m in sent)  # type: ignore[attr-defined]
+    assert not any(re.search(r"\d{8}", m.body.split("case")[0]) for m in sent)  # type: ignore[attr-defined]  # no code at approval
+    assert request_code(acx, nh, cid) == 409  # cancellation window still open
+    ready(cid)
+    assert request_code(acx, nh, cid) == 202
     code = last_code(acx)
-    assert accept(acx, nh, str(case["id"]), code) == 409  # waiting period not over
-    ready(str(case["id"]))
-    assert accept(acx, nh, str(case["id"]), code) == 200
+    assert accept(acx, nh, cid, code) == 200
     assert "access.manage" in acx.perms(b, nominee)
     log = actions(acx, b.org_id)
     for a in (
         "access.recovery_opened",
         "access.recovery_approved",
+        "access.recovery_code_issued",
         "access.recovery_completed",
         "access.super_admin_appointed",
     ):
         assert a in log
-    assert accept(acx, nh, str(case["id"]), code) == 409  # closed; single use
-    opened = dict(acx.audit(b.org_id))["access.recovery_opened"]
-    assert opened["verification"] == {**VERIFICATION, "notes": None}
+    assert accept(acx, nh, cid, code) == 409  # closed: single use
+    opened = dict(acx.audit(b.org_id))["access.recovery_opened"]["verification"]
+    assert opened["document_type"] == "passport" and opened["document_reference"] == "Z1234567"
+    assert opened["verified_by"] == "Recovery Officer A" and opened["verified_at"]
+    with owner_engine().connect() as conn:
+        row = conn.execute(
+            text("SELECT code_hash, code_expires_at FROM super_admin_recovery_cases WHERE id = :c"),
+            {"c": cid},
+        ).one()
+    assert row.code_hash is None and row.code_expires_at is None  # cleared after use
 
 
 def test_recovery_needs_explicit_authority(acx: Acx) -> None:
@@ -363,61 +397,145 @@ def test_recovery_nominee_and_organisation_rules(acx: Acx) -> None:
 
 
 def test_existing_super_admin_can_cancel_recovery(acx: Acx) -> None:
-    b = acx.buyer()
-    nominee, nh = acx.member(b)
-    o1, o2 = officer(acx), officer(acx)
-    _, case = open_case(acx, b, nominee, o1)
-    acx.client.post(f"/api/v1/platform/recovery-cases/{case['id']}/approve", headers=o2)
-    code = last_code(acx)
+    b, nominee, nh, cid = approved_case(acx)
     cases = acx.client.get("/api/v1/access/recovery-cases", headers=b.admin).json()
-    assert cases[0]["id"] == case["id"]
+    assert cases[0]["id"] == cid
     r = acx.client.post(
-        f"/api/v1/access/recovery-cases/{case['id']}/cancel",
+        f"/api/v1/access/recovery-cases/{cid}/cancel",
         json={"reason": "not requested by us"},
         headers=b.admin,
     )
     assert r.status_code == 204
-    ready(str(case["id"]))
-    assert accept(acx, nh, str(case["id"]), code) == 409
+    ready(cid)
+    assert request_code(acx, nh, cid) == 409
+    assert accept(acx, nh, cid, "12345678") == 409
     assert "access.manage" not in acx.perms(b, nominee)
     assert "access.recovery_cancelled" in actions(acx, b.org_id)
 
 
 def test_recovery_code_rules(acx: Acx) -> None:
-    b = acx.buyer()
-    nominee, nh = acx.member(b)
+    b, _, nh, cid = approved_case(acx)
     _, other_h = acx.member(b)
-    o1, o2 = officer(acx), officer(acx)
-    _, case = open_case(acx, b, nominee, o1)
-    acx.client.post(f"/api/v1/platform/recovery-cases/{case['id']}/approve", headers=o2)
-    code = last_code(acx)
-    cid = str(case["id"])
     ready(cid)
-    assert accept(acx, other_h, cid, code) == 404  # only the nominee
+    assert accept(acx, nh, cid, "12345678") == 409  # no code requested yet
+    assert request_code(acx, other_h, cid) == 404  # only the nominee
+    assert request_code(acx, nh, cid) == 202
+    code = last_code(acx)
+    assert accept(acx, other_h, cid, code) == 404
     wrong = "00000000" if code != "00000000" else "11111111"
     results = [accept(acx, nh, cid, wrong) for _ in range(5)]
     assert results == [400, 400, 400, 400, 429]
     assert accept(acx, nh, cid, code) == 429  # locked even with the right code
+    assert request_code(acx, nh, cid) == 429  # and no new codes once locked
     assert "access.recovery_code_rejected" in actions(acx, b.org_id)
 
 
+def test_recovery_code_lives_30_minutes(acx: Acx) -> None:
+    _, _, nh, cid = approved_case(acx)
+    ready(cid)
+    request_code(acx, nh, cid)
+    with owner_engine().connect() as conn:
+        minutes = conn.execute(
+            text(
+                "SELECT extract(epoch FROM code_expires_at - now()) / 60 FROM"
+                " super_admin_recovery_cases WHERE id = :c"
+            ),
+            {"c": cid},
+        ).scalar_one()
+    assert 29 < float(minutes) <= 30
+
+
 def test_expired_recovery_code_refused(acx: Acx) -> None:
-    b = acx.buyer()
-    nominee, nh = acx.member(b)
-    o1, o2 = officer(acx), officer(acx)
-    _, case = open_case(acx, b, nominee, o1)
-    acx.client.post(f"/api/v1/platform/recovery-cases/{case['id']}/approve", headers=o2)
+    _, _, nh, cid = approved_case(acx)
+    ready(cid)
+    request_code(acx, nh, cid)
     code = last_code(acx)
     with owner_engine().begin() as conn:
         conn.execute(
             text(
-                "UPDATE super_admin_recovery_cases SET earliest_completion_at ="
-                " now() - interval '2 seconds', code_expires_at = now() -"
+                "UPDATE super_admin_recovery_cases SET code_expires_at = now() -"
                 " interval '1 second' WHERE id = :c"
             ),
-            {"c": case["id"]},
+            {"c": cid},
         )
-    assert accept(acx, nh, str(case["id"]), code) == 410
+    assert accept(acx, nh, cid, code) == 410
+
+
+def test_new_code_replaces_the_previous_one(acx: Acx) -> None:
+    _, _, nh, cid = approved_case(acx)
+    ready(cid)
+    request_code(acx, nh, cid)
+    first = last_code(acx)
+    request_code(acx, nh, cid)
+    second = last_code(acx)
+    if first != second:
+        assert accept(acx, nh, cid, first) == 400
+    assert accept(acx, nh, cid, second) == 200
+
+
+def test_code_requests_are_rate_limited(acx: Acx) -> None:
+    _, _, nh, cid = approved_case(acx)
+    ready(cid)
+    assert [request_code(acx, nh, cid) for _ in range(4)] == [202, 202, 202, 429]
+    with owner_engine().begin() as conn:  # an hour later the limit resets
+        conn.execute(
+            text(
+                "UPDATE super_admin_recovery_cases SET code_request_times ="
+                " ARRAY(SELECT t - interval '61 minutes' FROM"
+                " unnest(code_request_times) t) WHERE id = :c"
+            ),
+            {"c": cid},
+        )
+    assert request_code(acx, nh, cid) == 202
+
+
+def test_recovery_code_stored_only_as_hash_and_never_logged(
+    acx: Acx, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    b, _, nh, cid = approved_case(acx)
+    ready(cid)
+    request_code(acx, nh, cid)
+    code = last_code(acx)
+    assert code not in caplog.text
+    with owner_engine().connect() as conn:
+        stored = conn.execute(
+            text("SELECT code_hash FROM super_admin_recovery_cases WHERE id = :c"), {"c": cid}
+        ).scalar_one()
+        audit = conn.execute(
+            text("SELECT string_agg(data::text, ' ') FROM audit_events WHERE org_id = :o"),
+            {"o": b.org_id},
+        ).scalar_one()
+    assert bytes(stored) != code.encode() and len(bytes(stored)) == 32  # HMAC-SHA256
+    assert code not in audit
+
+
+@pytest.mark.parametrize(
+    ("change", "ok"),
+    [
+        ({"document_type": "masked_aadhaar", "document_reference": "XXXX-XXXX-1234"}, True),
+        ({"document_type": "masked_aadhaar", "document_reference": "1234"}, True),
+        ({"document_type": "driving_licence", "document_reference": "GJ01 20110012345"}, True),
+        ({"document_type": "voter_id", "document_reference": "ABC1234567"}, True),
+        ({"document_type": "masked_aadhaar", "document_reference": "1234 5678 9012"}, False),
+        ({"document_type": "passport", "document_reference": "123456789012"}, False),
+        ({"document_type": "pan_card"}, False),
+        ({"method": "email"}, False),
+        ({"verified_at": "2099-01-01T00:00:00+00:00"}, False),
+        ({"document_image": "data:image/png;base64,AAAA"}, False),
+        ({"verified_by": ""}, False),
+    ],
+)
+def test_verification_record_rules(acx: Acx, change: dict[str, object], ok: bool) -> None:
+    b = acx.buyer()
+    nominee, _ = acx.member(b)
+    code, case = open_case(acx, b, nominee, officer(acx), {**VERIFICATION, **change})
+    assert code == (201 if ok else 422), case
+    if change.get("document_type") == "masked_aadhaar" and ok:
+        assert str(case["verification"]["document_reference"]).endswith("1234")  # type: ignore[index]
+        assert str(case["verification"]["document_reference"]).startswith("XXXX-XXXX-")  # type: ignore[index]
 
 
 def test_recovery_gives_the_platform_no_tenant_access(acx: Acx) -> None:
@@ -427,7 +545,8 @@ def test_recovery_gives_the_platform_no_tenant_access(acx: Acx) -> None:
     _, case = open_case(acx, b, nominee, o1)
     acx.client.post(f"/api/v1/platform/recovery-cases/{case['id']}/approve", headers=o2)
     ready(str(case["id"]))
-    accept(acx, nh, str(case["id"]), last_code(acx))
+    request_code(acx, nh, str(case["id"]))
+    assert accept(acx, nh, str(case["id"]), last_code(acx)) == 200
     for h in (o1, o2):
         assert acx.client.get("/api/v1/access/roles", headers=h).status_code == 404
         assert (

@@ -228,6 +228,19 @@ def user_status(db: Session, user_id: uuid.UUID) -> str | None:
     return str(status) if status is not None else None
 
 
+def verified_contact(db: Session, user_id: uuid.UUID) -> tuple[str | None, str | None]:
+    """(verified email, verified phone) of a user visible in the current tenant context."""
+    row = db.execute(
+        text(
+            "SELECT CASE WHEN email_verified_at IS NOT NULL THEN email END AS email,"
+            " CASE WHEN phone_verified_at IS NOT NULL THEN phone END AS phone"
+            " FROM users WHERE id = :u"
+        ),
+        {"u": user_id},
+    ).first()
+    return (row.email, row.phone) if row else (None, None)
+
+
 def org_users_brief(db: Session, org_id: uuid.UUID) -> list[dict[str, object]]:
     """Platform context only (enforced by the database function)."""
     rows = (

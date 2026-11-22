@@ -18,6 +18,7 @@ from app.platform.identity.service import (
     org_users_brief,
     resolve_session,
     user_status,
+    verified_contact,
 )
 
 __all__ = [
@@ -33,6 +34,7 @@ __all__ = [
     "issue_password_setup",
     "org_users_brief",
     "user_status",
+    "verified_contact",
 ]
 
 COOKIE = "goxl_session"

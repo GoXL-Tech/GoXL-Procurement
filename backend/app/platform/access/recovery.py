@@ -9,11 +9,14 @@ For an active organisation that has lost access to all its Super Admin accounts.
    verified). Stored on the case and in the audit log.
 3. **Four eyes.** A different authorised platform user must approve (also a database
    CHECK constraint).
-4. **Possession of a verified contact.** The nominee must be an existing, active user of
-   that organisation with a verified email or phone; an 8-digit code is sent there and the
-   nominee must sign in and enter it.
-5. **Warning and cooling-off.** On approval every current Super Admin is notified and the
-   case cannot complete until the waiting period ends; any Super Admin can cancel it.
+4. **Warning and cooling-off.** On approval every current Super Admin and the nominee are
+   notified; nothing can complete during the 24-hour cancellation window, and any Super
+   Admin can cancel.
+5. **Possession of a verified contact.** The nominee must be an existing, active user of
+   that organisation with a verified email or phone. After the window, the signed-in
+   nominee requests an 8-digit code, sent to that contact: valid 30 minutes, single use,
+   only its HMAC stored, a new code replaces the previous one, at most 3 requests per hour
+   and 5 wrong entries per case.
 6. **Audit.** Every step is an immutable audit event in the organisation's log.
 
 The platform never gains access to the organisation's data through this process: it only
@@ -42,10 +45,10 @@ from app.core.principal import Principal
 from app.integrations.messaging import Messaging
 from app.platform.access.service import SUPER_ADMIN, user_roles
 from app.platform.audit.public import record
-from app.platform.identity.public import org_users_brief
+from app.platform.identity.public import org_users_brief, verified_contact
 from app.platform.organisations.public import OrgStatus, get_status
 
-MAX_ATTEMPTS = 5
+MAX_ATTEMPTS = 5  # wrong code entries per case, across all codes
 
 
 def _code_hash(settings: Settings, case_id: uuid.UUID, code: str) -> bytes:
@@ -125,28 +128,21 @@ def approve_case(
     *,
     case_id: uuid.UUID,
 ) -> dict[str, Any]:
+    """Second authorised person approves. No code is issued yet: the nominee requests one
+    after the cancellation window, because codes live only 30 minutes."""
     case = _case(db, case_id)
     if case["status"] != "open":
         raise Conflict(f"case is {case['status']}")
     if case["opened_by"] == actor.user_id:
         raise Forbidden("a different authorised person must approve (four-eyes rule)")
-    code = f"{secrets.randbelow(10**8):08d}"
     now = datetime.now(UTC)
     earliest = now + timedelta(hours=settings.recovery_waiting_hours)
     db.execute(
         text(
             "UPDATE super_admin_recovery_cases SET status = 'approved', approved_by = :a,"
-            " approved_at = :now, earliest_completion_at = :e, code_hash = :h,"
-            " code_expires_at = :x WHERE id = :c AND status = 'open'"
+            " approved_at = :now, earliest_completion_at = :e WHERE id = :c AND status = 'open'"
         ),
-        {
-            "a": actor.user_id,
-            "now": now,
-            "e": earliest,
-            "c": case_id,
-            "h": _code_hash(settings, case_id, code),
-            "x": now + timedelta(hours=settings.recovery_code_ttl_hours),
-        },
+        {"a": actor.user_id, "now": now, "e": earliest, "c": case_id},
     )
     org_id = case["org_id"]
     nominee = next(
@@ -164,12 +160,16 @@ def approve_case(
         data={"earliest_completion_at": earliest.isoformat(), "super_admins_notified": len(admins)},
     )
     body = (
-        f"GoXL approved a Super Admin recovery naming you for your organisation. After "
-        f"{earliest:%Y-%m-%d %H:%M} UTC, sign in to Go Procurement Suite and enter code "
-        f"{code} (case {case_id}). Do not share this code."
+        f"GoXL approved a Super Admin recovery naming you (case {case_id}). After "
+        f"{earliest:%Y-%m-%d %H:%M} UTC, sign in to Go Procurement Suite and request your "
+        f"verification code; it will be valid for {settings.recovery_code_ttl_minutes} minutes."
     )
     _send(
-        messaging, _opt(nominee["email"]), _opt(nominee["phone"]), "Super Admin recovery code", body
+        messaging,
+        _opt(nominee["email"]),
+        _opt(nominee["phone"]),
+        "Super Admin recovery approved",
+        body,
     )
     warning = (
         f"A Super Admin recovery for your organisation was approved by GoXL (case "
@@ -179,6 +179,48 @@ def approve_case(
     for admin in admins:
         _send(messaging, admin.email, admin.phone, "Super Admin recovery approved", warning)
     return _public(_case(db, case_id))
+
+
+def request_code(
+    settings: Settings, messaging: Messaging, actor: Principal, *, case_id: uuid.UUID
+) -> str:
+    """Nominee only, after the cancellation window. Rate-limited; replaces any earlier code."""
+    code = f"{secrets.randbelow(10**8):08d}"
+    with tenant_session(org_id=actor.org_id, org_kind=actor.org_kind, user_id=actor.user_id) as db:
+        result = str(
+            db.scalar(
+                text("SELECT access_recovery_issue_code(:c, :u, :h, :ttl, :rate, :max)"),
+                {
+                    "c": case_id,
+                    "u": actor.user_id,
+                    "h": _code_hash(settings, case_id, code),
+                    "ttl": settings.recovery_code_ttl_minutes,
+                    "rate": settings.recovery_code_requests_per_hour,
+                    "max": MAX_ATTEMPTS,
+                },
+            )
+        )
+        if result != "ok":
+            return result
+        email, phone = verified_contact(db, actor.user_id)
+        record(
+            db,
+            org_id=actor.org_id,
+            action="access.recovery_code_issued",
+            actor_user_id=actor.user_id,
+            subject_type="recovery_case",
+            subject_id=str(case_id),
+            data={"valid_minutes": settings.recovery_code_ttl_minutes},
+        )
+    _send(
+        messaging,
+        email,
+        phone,
+        "Super Admin recovery code",
+        f"Your Go Procurement Suite recovery code is {code} (case {case_id}). It is valid for "
+        f"{settings.recovery_code_ttl_minutes} minutes and can be used once. Do not share it.",
+    )
+    return result
 
 
 def _opt(value: object) -> str | None:
