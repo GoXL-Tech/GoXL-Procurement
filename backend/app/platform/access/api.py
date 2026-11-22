@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -205,6 +206,38 @@ router.include_router(tenant)
 RecoveryCtx = Annotated[RequestContext, Depends(requires_platform("access.recover_super_admin"))]
 
 
+@dataclass(frozen=True)
+class DocumentRule:
+    pattern: re.Pattern[str]
+    message: str
+
+
+# Each document type is validated on its own (founder correction 22 Nov 2026). Only the
+# Aadhaar rule concerns 12-digit numbers: the full Aadhaar number is never accepted.
+DOCUMENT_RULES: dict[str, DocumentRule] = {
+    # Passport numbers (Indian: one letter + seven digits; other countries vary).
+    "passport": DocumentRule(
+        re.compile(r"[A-Z0-9]{6,15}"), "passport number must be 6-15 letters or digits"
+    ),
+    # Indian driving licence numbers, with or without spaces, hyphens or slashes.
+    "driving_licence": DocumentRule(
+        re.compile(r"[A-Z0-9](?:[A-Z0-9 /-]{4,22})[A-Z0-9]"),
+        "driving licence number must be 6-24 letters, digits, spaces, '-' or '/'",
+    ),
+    # Voter ID (EPIC): current format three letters + seven digits; legacy state formats
+    # include digits and '/'.
+    "voter_id": DocumentRule(
+        re.compile(r"[A-Z0-9](?:[A-Z0-9 /-]{4,18})[A-Z0-9]"),
+        "voter ID number must be 6-20 letters, digits, spaces, '-' or '/'",
+    ),
+    # Masked Aadhaar only: last four digits, optionally with an XXXX-XXXX- prefix.
+    "masked_aadhaar": DocumentRule(
+        re.compile(r"(?:[X*]{4}[ -]?){2}\d{4}|\d{4}"),
+        "Aadhaar must be masked: only the last four digits (e.g. XXXX-XXXX-1234)",
+    ),
+}
+
+
 class AuthorityEvidence(BaseModel):
     """Independent evidence that the requester may act for the organisation."""
 
@@ -232,15 +265,12 @@ class Verification(BaseModel):
 
     @model_validator(mode="after")
     def _rules(self) -> Verification:
-        ref = self.document_reference.strip().upper()
+        ref = re.sub(r"\s+", " ", self.document_reference.strip().upper())
+        rule = DOCUMENT_RULES[self.document_type]
+        if not rule.pattern.fullmatch(ref):
+            raise ValueError(rule.message)
         if self.document_type == "masked_aadhaar":
-            if not re.fullmatch(r"(?:[X*]{4}[\s-]?){2}\d{4}|\d{4}", ref):
-                raise ValueError(
-                    "Aadhaar must be masked: only the last four digits (e.g. XXXX-XXXX-1234)"
-                )
             ref = "XXXX-XXXX-" + ref[-4:]
-        elif re.fullmatch(r"\d{12}", ref.replace(" ", "").replace("-", "")):
-            raise ValueError("reference looks like an unmasked Aadhaar number")
         self.document_reference = ref
         now = datetime.now(UTC)
         verified = (

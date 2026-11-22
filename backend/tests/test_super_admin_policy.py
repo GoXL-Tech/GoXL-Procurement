@@ -515,12 +515,24 @@ def test_recovery_code_stored_only_as_hash_and_never_logged(
 @pytest.mark.parametrize(
     ("change", "ok"),
     [
+        # masked Aadhaar: last four digits only; the full 12-digit number is refused
         ({"document_type": "masked_aadhaar", "document_reference": "XXXX-XXXX-1234"}, True),
+        ({"document_type": "masked_aadhaar", "document_reference": "xxxx xxxx 1234"}, True),
         ({"document_type": "masked_aadhaar", "document_reference": "1234"}, True),
-        ({"document_type": "driving_licence", "document_reference": "GJ01 20110012345"}, True),
-        ({"document_type": "voter_id", "document_reference": "ABC1234567"}, True),
         ({"document_type": "masked_aadhaar", "document_reference": "1234 5678 9012"}, False),
-        ({"document_type": "passport", "document_reference": "123456789012"}, False),
+        ({"document_type": "masked_aadhaar", "document_reference": "123456789012"}, False),
+        # other documents are validated on their own; 12 digits alone is not a reason to refuse
+        ({"document_type": "passport", "document_reference": "Z1234567"}, True),
+        ({"document_type": "passport", "document_reference": "123456789012"}, True),
+        ({"document_type": "passport", "document_reference": "Z12-34567"}, False),
+        ({"document_type": "driving_licence", "document_reference": "GJ01 20110012345"}, True),
+        ({"document_type": "driving_licence", "document_reference": "MH12/123456789012"}, True),
+        ({"document_type": "driving_licence", "document_reference": "GJ1"}, False),
+        ({"document_type": "voter_id", "document_reference": "ABC1234567"}, True),
+        ({"document_type": "voter_id", "document_reference": "123456789012"}, True),
+        ({"document_type": "voter_id", "document_reference": "GJ/01/123/456789"}, True),
+        ({"document_type": "voter_id", "document_reference": "AB#123"}, False),
+        # record structure
         ({"document_type": "pan_card"}, False),
         ({"method": "email"}, False),
         ({"verified_at": "2099-01-01T00:00:00+00:00"}, False),
@@ -664,3 +676,150 @@ def test_cli_grants_recovery_authority_only_to_platform_administrators(
     buyer_email = acx.user(b.org_id)[1]
     with pytest.raises(SystemExit):  # buyer users can never receive it
         cli.grant_recovery_authority(buyer_email)
+
+
+# -- server-side enforcement under concurrent requests ---------------------------------------
+
+
+def _parallel(n: int, fn: object) -> list[str]:
+    """Run fn() n times at once (separate threads, separate database transactions)."""
+    barrier = threading.Barrier(n)
+    results: list[str] = []
+    lock = threading.Lock()
+
+    def run() -> None:
+        barrier.wait()
+        value = fn()  # type: ignore[operator]
+        with lock:
+            results.append(value)
+
+    threads = [threading.Thread(target=run) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    return sorted(results)
+
+
+def _nominee_principal(b: Buyer, nominee: uuid.UUID) -> object:
+    from app.core.principal import Principal
+
+    return Principal(nominee, b.org_id, OrgKind.BUYER, frozenset())
+
+
+def test_concurrent_code_requests_respect_the_hourly_limit(acx: Acx) -> None:
+    from app.core.config import get_settings
+    from app.platform.access import recovery
+
+    b, nominee, _, cid = approved_case(acx)
+    ready(cid)
+    me = _nominee_principal(b, nominee)
+    messaging = acx.client.app.state.messaging  # type: ignore[attr-defined]
+    results = _parallel(
+        8, lambda: recovery.request_code(get_settings(), messaging, me, case_id=uuid.UUID(cid))
+    )  # type: ignore[arg-type]
+    assert results.count("ok") == 3 and results.count("rate_limited") == 5
+    with owner_engine().connect() as conn:
+        n = conn.execute(
+            text(
+                "SELECT cardinality(code_request_times) FROM"
+                " super_admin_recovery_cases WHERE id = :c"
+            ),
+            {"c": cid},
+        ).scalar_one()
+    assert n == 3
+
+
+def test_concurrent_correct_codes_complete_exactly_once(acx: Acx) -> None:
+    from app.core.config import get_settings
+    from app.platform.access import recovery
+
+    b, nominee, nh, cid = approved_case(acx)
+    ready(cid)
+    request_code(acx, nh, cid)
+    code = last_code(acx)
+    me = _nominee_principal(b, nominee)
+    results = _parallel(
+        6, lambda: recovery.accept_case(get_settings(), me, case_id=uuid.UUID(cid), code=code)
+    )  # type: ignore[arg-type]
+    assert results.count("ok") == 1 and results.count("closed") == 5
+    assert actions(acx, b.org_id).count("access.recovery_completed") == 1
+
+
+def test_concurrent_wrong_codes_cannot_exceed_the_attempt_limit(acx: Acx) -> None:
+    from app.core.config import get_settings
+    from app.platform.access import recovery
+
+    b, nominee, nh, cid = approved_case(acx)
+    ready(cid)
+    request_code(acx, nh, cid)
+    code = last_code(acx)
+    wrong = "00000000" if code != "00000000" else "11111111"
+    me = _nominee_principal(b, nominee)
+    results = _parallel(
+        12, lambda: recovery.accept_case(get_settings(), me, case_id=uuid.UUID(cid), code=wrong)
+    )  # type: ignore[arg-type]
+    assert results.count("invalid") == 4 and results.count("locked") == 8
+    with owner_engine().connect() as conn:
+        attempts = conn.execute(
+            text("SELECT attempts FROM super_admin_recovery_cases WHERE id = :c"), {"c": cid}
+        ).scalar_one()
+    assert attempts == 5
+    assert accept(acx, nh, cid, code) == 429
+
+
+def test_code_issue_and_accept_race_never_accepts_a_replaced_code(acx: Acx) -> None:
+    """A new code issued concurrently with acceptance of the old one: the old code is either
+    accepted before the replacement or rejected after it, never both outcomes at once."""
+    from app.core.config import get_settings
+    from app.platform.access import recovery
+
+    b, nominee, nh, cid = approved_case(acx)
+    ready(cid)
+    request_code(acx, nh, cid)
+    old = last_code(acx)
+    me = _nominee_principal(b, nominee)
+    messaging = acx.client.app.state.messaging  # type: ignore[attr-defined]
+    calls = iter(
+        [
+            lambda: (
+                "accept:"
+                + recovery.accept_case(get_settings(), me, case_id=uuid.UUID(cid), code=old)
+            ),  # type: ignore[arg-type]
+            lambda: (
+                "issue:"
+                + recovery.request_code(get_settings(), messaging, me, case_id=uuid.UUID(cid))
+            ),  # type: ignore[arg-type]
+        ]
+    )
+    lock = threading.Lock()
+
+    def next_call() -> str:
+        with lock:
+            fn = next(calls)
+        return fn()
+
+    results = _parallel(2, next_call)
+    accept_result = next(r for r in results if r.startswith("accept:"))
+    issue_result = next(r for r in results if r.startswith("issue:"))
+    assert (accept_result, issue_result) in {
+        ("accept:ok", "issue:closed"),  # accepted first; issue then sees a closed case
+        ("accept:invalid", "issue:ok"),  # replaced first; the old code no longer works
+    }
+
+
+def test_window_and_nominee_are_enforced_in_the_database(acx: Acx) -> None:
+    """Calling the database functions directly (bypassing the API) still enforces the
+    cancellation window and the nominee's identity."""
+    b, nominee, _, cid = approved_case(acx)
+    other, _ = acx.member(b)
+    with tenant_session(org_id=b.org_id, org_kind=OrgKind.BUYER) as db:
+        early = db.scalar(
+            text("SELECT access_recovery_issue_code(:c, :u, :h, 30, 3, 5)"),
+            {"c": cid, "u": nominee, "h": b"x" * 32},
+        )
+        wrong_user = db.scalar(
+            text("SELECT access_recovery_issue_code(:c, :u, :h, 30, 3, 5)"),
+            {"c": cid, "u": other, "h": b"x" * 32},
+        )
+    assert (early, wrong_user) == ("not_ready", "not_found")

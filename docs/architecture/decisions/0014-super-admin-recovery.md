@@ -28,15 +28,27 @@ the database inside the nominee's own tenant context: they check organisation, n
 status, cancellation window, expiry, rate limit and attempts, then grant Super Admin and
 close the case.
 
+**Server-side and concurrency-safe.** The cancellation window, nominee identity (and that
+the nominee's account is active), hourly request limit, attempt lockout, code replacement
+and single use are all checked inside these database functions while holding a row lock
+on the case (`SELECT … FOR UPDATE`), using the database clock. Concurrent requests are
+therefore serialised: tested with parallel code requests (exactly 3 of 8 succeed), parallel
+correct codes (exactly one completes), parallel wrong codes (attempts stop at 5) and an
+issue/accept race; removing either lock makes those tests fail.
+
 Why the code is issued *after* the window, not at approval: a 30-minute code sent at
 approval would always expire before the 24-hour window ends.
 
 ## Identity verification (founder decision, 22 Nov 2026)
 - **Accepted government-issued photo ID:** Passport, Driving Licence, Voter ID, and
   **masked** Aadhaar where necessary.
+- **Each document type validated independently** (founder correction, 22 Nov):
+  passport 6–15 letters/digits; driving licence 6–24 letters, digits, spaces, `-`, `/`;
+  voter ID 6–20 of the same; masked Aadhaar as below. A reference is **not** refused
+  merely for containing 12 digits unless the document type is Aadhaar.
 - **Masked Aadhaar only:** the reference must be the last four digits
-  (`XXXX-XXXX-1234` or `1234`) and is stored as `XXXX-XXXX-1234`. A reference that is
-  exactly 12 digits is refused for every document type.
+  (`XXXX-XXXX-1234`, `XXXX XXXX 1234` or `1234`) and is stored as `XXXX-XXXX-1234`. The
+  full 12-digit Aadhaar number is refused.
 - **Organisational authority:** independent evidence (for example a board resolution or
   authority letter) recorded as type and reference where applicable.
 - **No document copies retained by default:** the API has no field for document images
