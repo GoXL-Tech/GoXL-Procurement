@@ -222,24 +222,44 @@ def test_chosen_company_size_overrides_suggestion(world: World) -> None:
 
 # -- activation and capabilities ---------------------------------------------------------
 
+BOOTSTRAP = ("organisations.manage", "access.assign_initial_admin")
+
+
+def registrant(world: World, org_id: uuid.UUID, admin: dict[str, str]) -> str:
+    users = world.client.get(f"/api/v1/platform/organisations/{org_id}/users", headers=admin)
+    assert users.status_code == 200, users.text
+    return str(users.json()[0]["user_id"])
+
+
+def activate(world: World, org_id: uuid.UUID) -> None:
+    admin = platform(world, *BOOTSTRAP)
+    r = world.client.post(
+        f"/api/v1/platform/organisations/{org_id}/activate",
+        json={"initial_super_admin_user_id": registrant(world, org_id, admin)},
+        headers=admin,
+    )
+    assert r.status_code == 200, r.text
+
 
 def test_new_workspace_has_nothing_until_activated_and_entitled(world: World) -> None:
     org_id, _, _ = register(world)
     h = as_user(world, org_id)
     world.entitle(Org(org_id, OrgKind.BUYER), "refmod.basic")
     assert world.client.get("/api/v1/refmod/items", headers=h).status_code == 404
-    admin = platform(world, "organisations.manage")
-    r = world.client.post(
-        f"/api/v1/platform/organisations/{org_id}/activate", json={}, headers=admin
-    )
-    assert r.status_code == 200 and r.json()["status"] == "active"
+    activate(world, org_id)
     assert world.client.get("/api/v1/refmod/items", headers=h).status_code == 200
 
 
 def test_activated_without_package_has_nothing(world: World) -> None:
     org_id, _, _ = register(world)
-    admin = platform(world, "organisations.manage")
-    world.client.post(f"/api/v1/platform/organisations/{org_id}/activate", json={}, headers=admin)
+    activate(world, org_id)
+    with owner_engine().connect() as conn:
+        assert (
+            conn.execute(
+                text("SELECT status FROM organisations WHERE id = :o"), {"o": org_id}
+            ).scalar_one()
+            == "active"
+        )
     caps = world.client.get("/api/v1/me/capabilities", headers=as_user(world, org_id)).json()
     assert caps["capabilities"] == []
 
@@ -247,13 +267,16 @@ def test_activated_without_package_has_nothing(world: World) -> None:
 def test_status_lifecycle_permissions_and_audit(world: World) -> None:
     org_id, _, _ = register(world)
     url = f"/api/v1/platform/organisations/{org_id}"
-    tenant = as_user(world, org_id, "organisations.manage")
-    assert world.client.post(f"{url}/activate", json={}, headers=tenant).status_code == 404
-    assert world.client.post(f"{url}/activate", json={}, headers=platform(world)).status_code == 403
-    admin = platform(world, "organisations.manage")
+    admin = platform(world, *BOOTSTRAP)
+    body = {"initial_super_admin_user_id": registrant(world, org_id, admin)}
+    tenant = as_user(world, org_id, *BOOTSTRAP)
+    assert world.client.post(f"{url}/activate", json=body, headers=tenant).status_code == 404
+    assert (
+        world.client.post(f"{url}/activate", json=body, headers=platform(world)).status_code == 403
+    )
     assert world.client.post(f"{url}/suspend", json={}, headers=admin).status_code == 409
-    assert world.client.post(f"{url}/activate", json={}, headers=admin).status_code == 200
-    assert world.client.post(f"{url}/activate", json={}, headers=admin).status_code == 409
+    assert world.client.post(f"{url}/activate", json=body, headers=admin).status_code == 200
+    assert world.client.post(f"{url}/activate", json=body, headers=admin).status_code == 409
     world.entitle(Org(org_id, OrgKind.BUYER), "refmod.basic")
     h = as_user(world, org_id)
     r = world.client.post(f"{url}/suspend", json={"reason": "non-payment"}, headers=admin)
@@ -270,8 +293,15 @@ def test_status_lifecycle_permissions_and_audit(world: World) -> None:
             .all()
         )
     assert [
-        a for a in actions if a.startswith("organisation.") and a != "organisation.registered"
-    ] == ["organisation.activated", "organisation.suspended", "organisation.reinstated"]
+        a
+        for a in actions
+        if a.startswith(("organisation.", "access.")) and a != "organisation.registered"
+    ] == [
+        "access.initial_super_admin_assigned",
+        "organisation.activated",
+        "organisation.suspended",
+        "organisation.reinstated",
+    ]
 
 
 def test_platform_cannot_change_platform_org_or_unknown_org(world: World) -> None:

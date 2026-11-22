@@ -29,8 +29,8 @@ The passwords in `scripts/init-db.sql` and `.env.example` are local placeholders
 
 ```
 app/core/        shared infrastructure (config, tenant sessions, manifests, outbox, SQL helpers)
-app/platform/    always-installed modules: organisations, audit, identity, entitlements, jobs,
-                 onboarding
+app/platform/    always-installed modules: organisations, audit, identity, access,
+                 entitlements, jobs, onboarding
 app/integrations/ provider-independent ports (messaging); simulated adapters are marked
 app/modules/     licensable modules (none yet)
 app/migrations/  Alembic env; each module keeps its own versions/ under <module>/migrations
@@ -65,11 +65,21 @@ a provider is `simulated` or `GOXL_SECRET_KEY` is the development default.
 `POST /api/v1/register/buyer` takes a signup ticket (from `/auth/otp/verify`) and the
 wizard's company details. The organisation starts `pending_activation` with no
 capabilities; a Platform Administrator activates it
-(`POST /api/v1/platform/organisations/{id}/activate`) and assigns a package. Company size
+(`POST /api/v1/platform/organisations/{id}/activate`, naming the initial Super Admin)
+and assigns a package. Company size
 and rule preset are separate settings; registration never picks a preset.
+
+## Access control
+
+Deny by default. Seeded role defaults are only the documented ones (see
+`docs/founder-requirements/permission-gap-register.md`). A buyer workspace becomes active
+only when a Platform Administrator appoints its initial Super Admin from the
+organisation's own verified users (`POST /api/v1/platform/organisations/{id}/activate`);
+the platform cannot add further Super Admins afterwards. The first Platform Administrator
+is created with `python -m app.cli create-platform-admin NAME EMAIL`, which prints a
+one-time set-password link.
 
 ## Not yet present
 
-Vendor registration (PR 7), RBAC
-permissions (PR 5 — until then sessions carry no permissions), the outbox relay,
+Org chart and user invitations (PR 5b), vendor registration (PR 7), the outbox relay,
 Redis/Celery transport for jobs, real messaging providers, a production container image.
