@@ -8,7 +8,13 @@ from app.core.db import owner_engine
 from tests.conftest import World
 
 # Tables deliberately without RLS: no tenant data, and the app role may only read them.
-NO_RLS_ALLOWED = {"alembic_version", "registry_modules", "registry_capabilities"}
+NO_RLS_ALLOWED = {
+    "alembic_version",
+    "registry_modules",
+    "registry_capabilities",
+    "rule_presets",
+    "business_model_profiles",
+}
 
 
 def test_all_tables_have_forced_rls_unless_allow_listed(world: World) -> None:

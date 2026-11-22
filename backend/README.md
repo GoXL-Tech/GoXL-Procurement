@@ -29,7 +29,8 @@ The passwords in `scripts/init-db.sql` and `.env.example` are local placeholders
 
 ```
 app/core/        shared infrastructure (config, tenant sessions, manifests, outbox, SQL helpers)
-app/platform/    always-installed modules: organisations, audit, identity, entitlements, jobs
+app/platform/    always-installed modules: organisations, audit, identity, entitlements, jobs,
+                 onboarding
 app/integrations/ provider-independent ports (messaging); simulated adapters are marked
 app/modules/     licensable modules (none yet)
 app/migrations/  Alembic env; each module keeps its own versions/ under <module>/migrations
@@ -59,8 +60,16 @@ Email and SMS go through `app/integrations/messaging`. Only the simulated adapte
 never with their content. With `GOXL_ENVIRONMENT=production` the app refuses to start while
 a provider is `simulated` or `GOXL_SECRET_KEY` is the development default.
 
+## Buyer registration
+
+`POST /api/v1/register/buyer` takes a signup ticket (from `/auth/otp/verify`) and the
+wizard's company details. The organisation starts `pending_activation` with no
+capabilities; a Platform Administrator activates it
+(`POST /api/v1/platform/organisations/{id}/activate`) and assigns a package. Company size
+and rule preset are separate settings; registration never picks a preset.
+
 ## Not yet present
 
-Registration endpoints that create organisations (PR 4 buyers, PR 7 vendors), RBAC
+Vendor registration (PR 7), RBAC
 permissions (PR 5 — until then sessions carry no permissions), the outbox relay,
 Redis/Celery transport for jobs, real messaging providers, a production container image.
