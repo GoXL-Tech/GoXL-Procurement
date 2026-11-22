@@ -29,7 +29,8 @@ The passwords in `scripts/init-db.sql` and `.env.example` are local placeholders
 
 ```
 app/core/        shared infrastructure (config, tenant sessions, manifests, outbox, SQL helpers)
-app/platform/    always-installed modules: organisations, audit, identity, entitlements, jobs
+app/platform/    always-installed modules: organisations, audit, identity, access,
+                 entitlements, jobs, onboarding
 app/integrations/ provider-independent ports (messaging); simulated adapters are marked
 app/modules/     licensable modules (none yet)
 app/migrations/  Alembic env; each module keeps its own versions/ under <module>/migrations
@@ -59,8 +60,38 @@ Email and SMS go through `app/integrations/messaging`. Only the simulated adapte
 never with their content. With `GOXL_ENVIRONMENT=production` the app refuses to start while
 a provider is `simulated` or `GOXL_SECRET_KEY` is the development default.
 
+## Buyer registration
+
+`POST /api/v1/register/buyer` takes a signup ticket (from `/auth/otp/verify`) and the
+wizard's company details. The organisation starts `pending_activation` with no
+capabilities; a Platform Administrator activates it
+(`POST /api/v1/platform/organisations/{id}/activate`, naming the initial Super Admin)
+and assigns a package. Company size
+and rule preset are separate settings; registration never picks a preset.
+
+## Access control
+
+Deny by default. Seeded role defaults are only the documented ones (see
+`docs/founder-requirements/permission-gap-register.md`). A buyer workspace becomes active
+only when a Platform Administrator appoints its initial Super Admin from the
+organisation's own verified users (`POST /api/v1/platform/organisations/{id}/activate`);
+that bootstrap is one-time. After activation only existing Super Admins appoint, remove,
+disable or enable Super Admins, and the last active Super Admin can never be removed or
+disabled (enforced in the database). Lost access to every Super Admin is handled by the
+recovery procedure in ADR-0014.
+
+Operational commands (owner role):
+
+```bash
+uv run python -m app.cli create-platform-admin "Name" email@example.com  # prints a one-time link
+uv run python -m app.cli grant-recovery-authority email@example.com      # named recovery officer
+```
+
+The set-password link is single-use, expires after `GOXL_PASSWORD_RESET_TTL_MINUTES`
+(default 30), is stored only as a hash, and carries the token in the URL fragment so it is
+never sent to servers or proxies in a request line.
+
 ## Not yet present
 
-Registration endpoints that create organisations (PR 4 buyers, PR 7 vendors), RBAC
-permissions (PR 5 — until then sessions carry no permissions), the outbox relay,
+Org chart and user invitations (PR 5b), vendor registration (PR 7), the outbox relay,
 Redis/Celery transport for jobs, real messaging providers, a production container image.
