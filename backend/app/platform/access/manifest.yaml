@@ -1,0 +1,25 @@
+id: access
+name: Users and access control
+version: 0.1.0
+kind: platform
+depends_on: [organisations, identity, audit]
+permissions:
+  - id: access.manage
+    description: Manage roles, permission overrides, designation defaults and scopes in own organisation (Super Admin)
+  - id: access.assign_initial_admin
+    description: Appoint an organisation's initial Super Admin at activation (Platform Administrator)
+    platform_only: true
+  - id: access.recover_super_admin
+    description: Open and approve Super Admin recovery cases. Never a default; granted explicitly to named platform staff
+    platform_only: true
+owns_tables:
+  - system_roles
+  - role_default_permissions
+  - user_roles
+  - org_role_permissions
+  - org_role_inheritance
+  - user_permission_overrides
+  - user_scopes
+  - super_admin_recovery_cases
+api_prefix: /access
+docs: docs/founder-requirements/role-permissions.md

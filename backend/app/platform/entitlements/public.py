@@ -15,13 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import Forbidden, NotAvailable
-from app.core.http import RequestContext, get_context
+from app.core.http import RequestContext, get_context, requires_platform
 from app.core.registry_state import get_registry
 from app.platform.entitlements.models import (
     OrganisationCapabilitySetting,
     OrganisationEntitlement,
 )
-from app.platform.organisations.public import OrgStatus, get_status
+from app.platform.organisations.public import OrgStatus, get_status, hidden_modules
 
 # Capabilities named by route guards, validated against the registry at start-up
 # (`validate_declared`), because routers are imported while the registry is being built.
@@ -35,7 +35,8 @@ def validate_declared() -> None:
 
 
 def available_capabilities(db: Session, org_id: uuid.UUID) -> set[str]:
-    """Effective capabilities: workspace active ∩ entitled ∩ not switched off ∩ deps met."""
+    """Effective capabilities: workspace active ∩ entitled ∩ not switched off (by the
+    organisation or its business-model profile) ∩ dependencies met."""
     if get_status(db, org_id) is not OrgStatus.ACTIVE:
         return set()
     entitled = set(
@@ -53,7 +54,11 @@ def available_capabilities(db: Session, org_id: uuid.UUID) -> set[str]:
             )
         )
     )
-    return get_registry().effective(entitled, switched_off)
+    registry = get_registry()
+    for module_id in hidden_modules(db, org_id):
+        if module_id in registry.modules:
+            switched_off.update(c.id for c in registry.caps_of(module_id))
+    return registry.effective(entitled, switched_off)
 
 
 def is_available(db: Session, org_id: uuid.UUID, capability: str) -> bool:
@@ -86,14 +91,11 @@ def requires(capability: str, permission: str | None = None) -> Callable[..., Re
     return dependency
 
 
-def requires_platform(permission: str) -> Callable[..., RequestContext]:
-    """Route dependency for provider-level endpoints (Platform Administrator)."""
-
-    def dependency(ctx: Annotated[RequestContext, Depends(get_context)]) -> RequestContext:
-        if not ctx.principal.is_platform:
-            raise NotAvailable()
-        if permission not in ctx.principal.permissions:
-            raise Forbidden()
-        return ctx
-
-    return dependency
+__all__ = [
+    "available_capabilities",
+    "ensure_available",
+    "is_available",
+    "requires",
+    "requires_platform",
+    "validate_declared",
+]

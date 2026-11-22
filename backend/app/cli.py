@@ -64,6 +64,81 @@ def bootstrap_platform(name: str) -> uuid.UUID:
     return org_id
 
 
+def create_platform_admin(full_name: str, email: str) -> str:
+    """Create a Platform Administrator in the platform organisation. Returns a one-time
+    set-password link. Platform administrators are created only by this operational
+    command, never through the API."""
+    from app.core.config import get_settings
+    from app.core.db import tenant_session
+    from app.core.principal import OrgKind
+    from app.platform.audit.public import record
+    from app.platform.identity.public import create_invited_user, issue_password_setup
+
+    settings = get_settings()
+    with owner_engine().connect() as conn:
+        org_id = conn.scalar(text("SELECT id FROM organisations WHERE kind = 'platform'"))
+    if org_id is None:
+        raise SystemExit("run bootstrap-platform first")
+    with tenant_session(org_id=org_id, org_kind=OrgKind.PLATFORM, engine=owner_engine()) as db:
+        user_id = create_invited_user(db, org_id=org_id, full_name=full_name, email=email)
+        db.execute(
+            text(
+                "INSERT INTO user_roles (org_id, user_id, role_code)"
+                " VALUES (:o, :u, 'platform_administrator')"
+            ),
+            {"o": org_id, "u": user_id},
+        )
+        record(
+            db,
+            org_id=org_id,
+            action="access.platform_admin_created",
+            subject_type="user",
+            subject_id=str(user_id),
+            data={"via": "cli"},
+        )
+        token = issue_password_setup(
+            db, user_id=user_id, org_id=org_id, ttl_minutes=settings.password_reset_ttl_minutes
+        )
+    return f"{settings.public_base_url}/reset-password#token={token}"
+
+
+def grant_recovery_authority(email: str) -> None:
+    """Grant access.recover_super_admin to an existing Platform Administrator. Never a role
+    default: each recovery officer is named explicitly, and the grant is audited."""
+    from app.core.db import tenant_session
+    from app.core.principal import OrgKind
+    from app.platform.audit.public import record
+
+    with owner_engine().connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT u.id, u.org_id FROM users u JOIN organisations o ON o.id = u.org_id"
+                " JOIN user_roles r ON r.user_id = u.id AND r.role_code = 'platform_administrator'"
+                " WHERE o.kind = 'platform' AND lower(u.email) = lower(:e)"
+            ),
+            {"e": email},
+        ).first()
+    if row is None:
+        raise SystemExit("no Platform Administrator with that email")
+    with tenant_session(org_id=row.org_id, org_kind=OrgKind.PLATFORM, engine=owner_engine()) as db:
+        db.execute(
+            text(
+                "INSERT INTO user_permission_overrides (org_id, user_id, permission_id, effect)"
+                " VALUES (:o, :u, 'access.recover_super_admin', 'grant')"
+                " ON CONFLICT (org_id, user_id, permission_id) DO UPDATE SET effect = 'grant'"
+            ),
+            {"o": row.org_id, "u": row.id},
+        )
+        record(
+            db,
+            org_id=row.org_id,
+            action="access.recovery_authority_granted",
+            subject_type="user",
+            subject_id=str(row.id),
+            data={"via": "cli"},
+        )
+
+
 def main(argv: Sequence[str]) -> int:
     if not argv:
         print(__doc__)
@@ -71,6 +146,14 @@ def main(argv: Sequence[str]) -> int:
     if argv[0] == "sync-registry":
         sync_registry(build_registry())
         print("registry synchronised")
+        return 0
+    if argv[0] == "create-platform-admin" and len(argv) == 3:
+        print("One-time set-password link (expires soon, share securely):")
+        print(create_platform_admin(argv[1], argv[2]))
+        return 0
+    if argv[0] == "grant-recovery-authority" and len(argv) == 2:
+        grant_recovery_authority(argv[1])
+        print("recovery authority granted")
         return 0
     if argv[0] == "bootstrap-platform" and len(argv) == 2:
         print(bootstrap_platform(argv[1]))
