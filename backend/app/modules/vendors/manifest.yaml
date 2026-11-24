@@ -1,0 +1,29 @@
+id: vendors
+name: Vendor management
+version: 0.1.0
+kind: optional
+capabilities:
+  - id: vendors.management
+    name: Vendor management (buyer relationships and approval)
+    default: true
+permissions:
+  - id: vendors.view
+    description: See this buyer's vendor relationships and search the vendor directory
+  - id: vendors.manage
+    description: Invite vendors and edit this buyer's vendor code, categories and terms
+  - id: vendors.relationship.approve
+    description: Approve, reject, suspend or reinstate this buyer's vendor relationships (Super Admin)
+  - id: vendors.profile.manage
+    description: Edit own vendor profile and answer buyer invitations (vendor users)
+  - id: vendors.verify
+    description: Global vendor verification - Layer A (Platform Administrator)
+    platform_only: true
+owns_tables:
+  - vendor_profiles
+  - vendor_verification_history
+  - buyer_vendor_relationships
+  - vendor_relationship_history
+api_prefix: /vendors
+events_published:
+  - vendors.relationship_status_changed
+docs: docs/architecture/decisions/0004-global-vendor-identity.md
