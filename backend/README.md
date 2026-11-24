@@ -91,7 +91,22 @@ The set-password link is single-use, expires after `GOXL_PASSWORD_RESET_TTL_MINU
 (default 30), is stored only as a hash, and carries the token in the URL fragment so it is
 never sent to servers or proxies in a request line.
 
+## Vendors (optional module `vendors`, ADR-0004)
+
+Two layers, both required before a buyer may use a vendor (`vendors.public.is_eligible`):
+
+- **Layer A — GoXL verification.** `POST /api/v1/vendors/register` (signup ticket, vendor
+  form) creates one global vendor per GSTIN, pending verification. A Platform
+  Administrator approves, suspends, reinstates or blacklists it under
+  `/api/v1/platform/vendors`. Suspension or blacklisting applies to every buyer at once.
+- **Layer B — each buyer's approval.** The buyer finds vendors under
+  `/api/v1/vendors/directory` (minimal card only), invites them
+  (`POST /api/v1/vendors/relationships`), the vendor accepts under
+  `/api/v1/vendors/me/relationships`, and the buyer's Super Admin approves.
+
+Details, status rules and open questions: `../docs/implementation/module-specifications/vendors.md`.
+
 ## Not yet present
 
-Org chart and user invitations (PR 5b), vendor registration (PR 7), the outbox relay,
+Org chart and user invitations (PR 5b), vendor documents and bank details, the outbox relay,
 Redis/Celery transport for jobs, real messaging providers, a production container image.

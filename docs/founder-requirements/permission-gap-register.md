@@ -19,7 +19,10 @@ confirmation is required.
 | Super Admin | `organisations.configure` (company configuration) | Founder review 22 Nov |
 | Super Admin | `access.manage` (manages access) | JM p.5; founder review 22 Nov |
 | Super Admin | scope: whole organisation | JM p.5 role table |
-| Super Admin | buyer-specific vendor approval | Founder review 22 Nov — **added with the vendors module (PR 7)**, because the permission belongs to that module |
+| Super Admin | `vendors.relationship.approve` (buyer-specific vendor approval) | Founder review 22 Nov — added with the vendors module (PR 7), migration `acc_0003` |
+| Super Admin | `vendors.view`, `vendors.manage` (see / invite vendors) | JM p.5: "verifies vendors"; held so the Super Admin can delegate them |
+| Platform Administrator | `vendors.verify` (global verification, Layer A) | ADR-0003 / ADR-0004 |
+| Vendor | `vendors.profile.manage` (own vendor profile, answer buyer invitations) | JM p.5: "Vendor Portal only" |
 
 ## 2. Designation defaults (13 designations)
 
@@ -38,7 +41,8 @@ The reference has a "Designation defaults" tab (screen 5) whose contents are not
 | D-09 | Default modules and rights | CEO | Read-only company summary; approvals above band | Deny | Yes |
 | D-10 | Default modules and rights | Store Manager | Raise stock requisitions; manage inventory | Deny | Yes |
 | D-11 | Default modules and rights | Store In-charge | Receive material; challan and GRN | Deny | Yes |
-| D-12 | Default modules and rights | Vendor | Vendor Portal only | Deny; vendor access designed in PR 7 | Yes |
+| D-12 | Default modules and rights | Vendor | Vendor Portal only | PR 7 grants only `vendors.profile.manage`; further portal rights (quotes, POs, invoices) arrive with those modules | Yes |
+| D-15 | Who in procurement sees / invites vendors by default (Procurement Manager / Officer) | Procurement roles | Screen 06 "Procurement browses" | Deny; the Super Admin delegates `vendors.view` / `vendors.manage` per person | Yes |
 | D-13 | Super Admin defaults beyond configuration, access and vendor approval | Super Admin | 17a: "all modules" | Deny anything not listed in §1 | Yes |
 | D-14 | Default scope per designation (e.g. Project Manager → own projects, department user → own department) | all except Super Admin | Every scoped screen | Deny; scopes assigned per person | Yes |
 
