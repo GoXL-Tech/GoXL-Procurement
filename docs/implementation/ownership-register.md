@@ -7,24 +7,31 @@ conversation and must be reconciled with that plan when it is available.
 
 ## Rules
 1. One owner per module. The owner writes its code, migrations, tests and docs.
-2. Nobody edits another owner's module. Cross-module needs go through that module's
-   published `public` interface, versioned events, or a change request to its owner.
-3. **Ayush coordinates shared architecture**: module boundaries, integration contracts,
-   platform modules and shared files (below). Contract changes are agreed by both owners.
-4. Completed foundation work (PRs #1–#5) is preserved; nothing is recreated.
+2. Nobody edits another owner's *business* module. Cross-module needs go through that
+   module's published `public` interface, versioned events, or a change request to its
+   owner.
+3. **Platform modules are shared by Ayush and Aarya** (decision of 24 Nov 2026, Aarya:
+   "it will not only belong to Ayush but to Aarya also"). Either may change them; changes
+   are additive where possible, made in small separate commits, and the other owner is
+   told. Ayush still coordinates module boundaries and integration contracts; contract
+   changes are agreed by both owners.
+4. The automated module-boundary checks (`tests/test_boundaries.py`) stay in force for
+   everyone: they decide which *code* may touch which tables, independently of who owns
+   the code.
+5. Completed foundation work (PRs #1–#5) is preserved; nothing is recreated.
 
 ## Platform (always installed)
 
 | Module | Owner | Status |
 |---|---|---|
-| core (tenancy, sessions, registry, outbox, SQL helpers) | Ayush (coordinator) | PR #2 |
-| organisations | Ayush (coordinator) | PRs #2, #4 |
-| audit | Ayush (coordinator) | PR #2 |
-| entitlements | Ayush (coordinator) | PR #2 |
-| jobs | Ayush (coordinator) | PR #2 |
-| identity | Ayush (coordinator) | PR #3 |
-| onboarding | Ayush (coordinator) | PR #4 |
-| access (roles, permissions, scopes, Super Admin policy, recovery) | Ayush (coordinator) | PR #5 |
+| core (tenancy, sessions, registry, outbox, SQL helpers) | Ayush + Aarya (shared) | PR #2 |
+| organisations | Ayush + Aarya (shared) | PRs #2, #4 |
+| audit | Ayush + Aarya (shared) | PR #2 |
+| entitlements | Ayush + Aarya (shared) | PR #2 |
+| jobs | Ayush + Aarya (shared) | PR #2 |
+| identity | Ayush + Aarya (shared) | PR #3 |
+| onboarding | Ayush + Aarya (shared) | PR #4 |
+| access (roles, permissions, scopes, Super Admin policy, recovery) | Ayush + Aarya (shared) | PR #5 |
 | org chart / team management | Ayush (coordinator) | PR 5b — foundation |
 | workflow (approval engine) | Ayush (coordinator) | PR #6 — foundation |
 | projects (projects, departments, members) | **Ayush** | Workstream A |
