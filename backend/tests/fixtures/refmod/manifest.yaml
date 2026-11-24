@@ -1,0 +1,18 @@
+# Test-only optional module used to prove entitlement and tenant enforcement.
+# Never installed in an application build (see app.main.OPTIONAL_PACKAGES).
+id: refmod
+name: Reference module (tests only)
+version: 0.1.0
+kind: optional
+capabilities:
+  - id: refmod.basic
+    name: Reference items
+    default: true
+  - id: refmod.export
+    name: Reference export
+    requires: [refmod.basic]
+permissions:
+  - id: refmod.write
+    description: Create and change reference items
+owns_tables: [ref_items]
+api_prefix: /refmod

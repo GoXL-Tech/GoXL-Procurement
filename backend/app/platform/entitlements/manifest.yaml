@@ -1,0 +1,18 @@
+id: entitlements
+name: Module registry and entitlements
+version: 0.1.0
+kind: platform
+depends_on: [organisations, audit]
+permissions:
+  - id: entitlements.manage
+    description: Assign packages and capabilities to organisations (Platform Administrator)
+    platform_only: true
+owns_tables:
+  - registry_modules
+  - registry_capabilities
+  - packages
+  - package_capabilities
+  - organisation_entitlements
+  - organisation_capability_settings
+api_prefix: /platform
+docs: docs/architecture/decisions/0013-entitlement-enforcement.md
