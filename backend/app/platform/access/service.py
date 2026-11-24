@@ -153,6 +153,28 @@ def in_scope(db: Session, principal: Principal, scope_type: str, scope_id: uuid.
     )
 
 
+# -- vendor registrant ---------------------------------------------------------------------
+
+VENDOR = "vendor"
+
+
+def assign_vendor_registrant(db: Session, *, org_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    """Give the person who self-registers a vendor organisation the Vendor role.
+
+    Called only by vendor registration, in the new vendor organisation's own tenant
+    context and in the same transaction that created it, so the user can only ever be
+    the registrant. Refused for any organisation that already has users with roles.
+    """
+    if db.scalar(text("SELECT current_setting('app.org_kind', true)")) != "vendor":
+        raise Forbidden("vendor role can only be assigned inside a vendor organisation")
+    if db.scalar(text("SELECT EXISTS (SELECT 1 FROM user_roles WHERE org_id = :o)"), {"o": org_id}):
+        raise Conflict("vendor organisation already has a registered user")
+    db.execute(
+        text("INSERT INTO user_roles (org_id, user_id, role_code) VALUES (:o, :u, :r)"),
+        {"o": org_id, "u": user_id, "r": VENDOR},
+    )
+
+
 # -- guarded changes -------------------------------------------------------------------------
 
 

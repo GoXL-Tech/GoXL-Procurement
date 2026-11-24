@@ -24,6 +24,7 @@ __all__ = [
     "activate",
     "create_registered_organisation",
     "get_kind",
+    "get_name",
     "get_status",
     "hidden_modules",
     "suggest_company_size",
@@ -44,7 +45,7 @@ class CompanyProfile:
     """Wizard step 2 fields (screen 2, JM p.7)."""
 
     legal_name: str
-    business_model: str
+    business_model: str | None = None  # buyers only; vendor organisations have none
     gstin: str | None = None
     pan: str | None = None
     cin: str | None = None
@@ -70,6 +71,12 @@ def get_kind(db: Session, org_id: uuid.UUID) -> str | None:
     return db.scalar(select(Organisation.kind).where(Organisation.id == org_id))
 
 
+def get_name(db: Session, org_id: uuid.UUID) -> str | None:
+    """Name of an organisation visible in the current tenant context (normally the
+    caller's own organisation), else None."""
+    return db.scalar(select(Organisation.name).where(Organisation.id == org_id))
+
+
 def hidden_modules(db: Session, org_id: uuid.UUID) -> set[str]:
     """Modules the organisation's business-model profile hides (configuration layer)."""
     rows = db.execute(
@@ -85,12 +92,16 @@ def hidden_modules(db: Session, org_id: uuid.UUID) -> set[str]:
 
 def create_registered_organisation(db: Session, *, kind: str, profile: CompanyProfile) -> uuid.UUID:
     """Create a self-registered organisation (status pending_activation) with its profile
-    and default settings. Switches the transaction into the new organisation's context.
+    and, for buyers, default settings. Switches the transaction into the new
+    organisation's context.
+
+    Vendor organisations (registered by the vendors module) have no business model and
+    no buyer settings: rule presets, ladders and hidden modules do not apply to them.
     """
     from app.core.db import set_tenant_context
     from app.core.principal import OrgKind
 
-    if profile.business_model not in BUSINESS_MODELS:
+    if kind == "buyer" and profile.business_model not in BUSINESS_MODELS:
         raise InvalidIdentifier(f"business type must be one of {', '.join(BUSINESS_MODELS)}")
     if profile.company_size is not None and profile.company_size not in COMPANY_SIZES:
         raise InvalidIdentifier("company size must be small, medium or large")
@@ -126,6 +137,8 @@ def create_registered_organisation(db: Session, *, kind: str, profile: CompanyPr
             "cp": profile.contact_phone,
         },
     )
+    if kind != "buyer":
+        return org_id
     suggested = suggest_company_size(profile.employees) if profile.employees is not None else None
     db.execute(
         text(
