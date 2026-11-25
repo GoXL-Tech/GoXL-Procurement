@@ -101,9 +101,55 @@ def buyer(acx: Acx) -> Buyer:
     return b
 
 
-def verify(
-    acx: Acx, plat: dict[str, str], v: Vendor, action: str = "approve", reason: str | None = None
+PDF = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
+
+
+def upload_doc(acx: Acx, v: Vendor, doc_type: str, data: bytes = PDF, **form: Any) -> Any:
+    files = {"file": (f"{doc_type}.pdf", data + uuid.uuid4().bytes, "application/pdf")}
+    fields = {"doc_type": doc_type, **{k: str(val) for k, val in form.items()}}
+    return acx.client.post(f"{API}/vendors/me/documents", data=fields, files=files, headers=v.h)
+
+
+def accept_doc(
+    acx: Acx,
+    plat: dict[str, str],
+    v: Vendor,
+    doc_id: str,
+    action: str = "accept",
+    reason: str | None = None,
 ) -> int:
+    return acx.client.post(
+        f"{API}/platform/vendors/{v.org_id}/documents/{doc_id}/{action}",
+        json={"reason": reason},
+        headers=plat,
+    ).status_code
+
+
+def kyc(acx: Acx, plat: dict[str, str], v: Vendor) -> None:
+    """Upload and accept the documents GoXL needs before approving a vendor (D14)."""
+    have = {
+        d["doc_type"]
+        for d in acx.client.get(f"{API}/vendors/me/documents", headers=v.h).json()
+        if d["status"] == "accepted" and not d["expired"]
+    }
+    for doc_type in ("gst_certificate", "pan_card"):
+        if doc_type not in have:
+            r = upload_doc(acx, v, doc_type)
+            assert r.status_code == 201, r.text
+            assert accept_doc(acx, plat, v, r.json()["id"]) == 200
+
+
+def verify(
+    acx: Acx,
+    plat: dict[str, str],
+    v: Vendor,
+    action: str = "approve",
+    reason: str | None = None,
+    *,
+    docs: bool = True,
+) -> int:
+    if action == "approve" and docs:
+        kyc(acx, plat, v)
     r = acx.client.post(
         f"{API}/platform/vendors/{v.org_id}/{action}", json={"reason": reason}, headers=plat
     )
@@ -298,7 +344,7 @@ def test_platform_routes_need_platform_and_permission(acx: Acx) -> None:
     _uid, email = acx.user(org.id, kind=OrgKind.PLATFORM)
     no_perm = acx.login(email)
     assert acx.client.get(f"{API}/platform/vendors", headers=no_perm).status_code == 403
-    assert verify(acx, no_perm, v) == 403
+    assert verify(acx, no_perm, v, docs=False) == 403
 
 
 def test_verification_history_is_append_only(acx: Acx, plat: dict[str, str]) -> None:

@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.core.crypto import field_cipher
 from app.core.errors import Conflict, NotAvailable
 from app.core.principal import Principal
+from app.modules.vendors import compliance
 from app.platform.audit.public import record
 
 IFSC = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
@@ -304,6 +305,8 @@ def platform_decide(
         raise NotAvailable()
     if row.status != "pending_verification":
         raise Conflict(f"cannot {action} a bank account that is {row.status}")
+    if to == "verified" and not compliance.has_accepted_cheque(db, vendor_org_id, account_id):
+        raise Conflict("accept a cancelled cheque for this account first")
     db.execute(
         text(
             "UPDATE vendor_bank_accounts SET status = :s, status_reason = :r,"

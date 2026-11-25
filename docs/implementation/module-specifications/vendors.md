@@ -1,8 +1,8 @@
 # Module specification — `vendors` (optional)
 
 Owner: Aarya (Workstream B) · Consumers: rfq, quotations, purchase_orders (contract X1),
-payables, vendor_portal · Status: **steps 1–2 built** (PR 7) — registration, global
-verification, buyer relationships, eligibility, bank accounts. ADR-0004 is the design.
+payables, vendor_portal · Status: **steps 1–3 built** — registration, global
+verification, buyer relationships, eligibility, bank accounts, compliance documents. ADR-0004 is the design.
 
 ## Built in step 1
 
@@ -32,6 +32,22 @@ D15 as implemented: a new or changed bank account starts pending and is never us
 payment until GoXL verifies it. The vendor's overall verification is **not** reset by a
 bank change (see V8).
 
+## Compliance documents (step 3)
+
+Files are stored by the `documents` platform module (owner `vendors`); `vendor_documents`
+records the type and GoXL's review.
+
+| Who | Can |
+|---|---|
+| Vendor | upload GST certificate, PAN card, cancelled cheque (per bank account), certificates (name, optional expiry) and other files; a new GST/PAN/cheque supersedes the old one; withdraw a pending or rejected one; open its own files |
+| GoXL (`vendors.verify`) | list and open a vendor's files; accept, or reject with a reason, each pending one |
+| Buyer (`vendors.view`) | once the vendor has accepted the invitation: list and open *accepted* documents — never cheques |
+
+D14 (proposed default, now applied): GoXL can approve a vendor only with an accepted,
+unexpired GST certificate and PAN card, and can verify a bank account only with an accepted
+cancelled cheque for that account. Every file is opened through a five-minute link bound
+to the person who asked for it; every link and download is audited.
+
 ## Status rules
 
 Layer A: `pending_verification → approved → suspended ⇄ approved`; any of these →
@@ -57,12 +73,9 @@ can be re-invited. A buyer cannot approve a vendor GoXL has not verified.
 
 ## Not yet built (next steps, in order)
 
-1. Documents (GST certificate, PAN, cancelled cheque, certificates) — needs the
-   `documents` platform module (Ayush, A1). The cancelled cheque will then be attached to
-   the bank account being verified.
-2. Vendor dashboard and RFQ inbox / quotation submission — needs `rfq` and `quotations`
+1. Vendor dashboard and RFQ inbox / quotation submission — needs `rfq` and `quotations`
    (Ayush) and contract X2.
-3. Real GSTIN/PAN verification integration (BR-002, D22) — today the Platform
+2. Real GSTIN/PAN verification integration (BR-002, D22) — today the Platform
    Administrator verifies manually; nothing is marked "verified" automatically.
 
 ## Open questions (not decided; current behaviour in brackets)
@@ -78,3 +91,5 @@ can be re-invited. A buyer cannot approve a vendor GoXL has not verified.
 | V7 | Several users per vendor company (vendor admin vs staff) | One registrant per vendor |
 | V8 | Should a bank-account change also send the whole vendor back to "pending verification" (D15 wording), making it unusable for RFQs until re-checked? | No — only the new account is held; RFQs continue |
 | V9 | Can a buyer pay a vendor whose relationship or GoXL status is suspended (for goods already delivered)? | No bank details are shown unless the relationship is approved |
+| V10 | Should an expired certificate (e.g. ISO) affect eligibility, or only be shown as expired? | Shown as expired; only GST/PAN are required |
+| V11 | Should buyers see documents while the relationship is only "invited"? | No — only after the vendor accepts |
