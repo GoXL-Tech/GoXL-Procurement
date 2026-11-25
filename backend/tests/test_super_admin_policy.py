@@ -57,7 +57,13 @@ def test_super_admin_appoints_another_super_admin(acx: Acx) -> None:
     b = acx.buyer()
     member, mh = acx.member(b)
     assert put(acx, b.admin, f"users/{member}/roles", {"roles": ["super_admin"]}) == 204
-    assert set(acx.perms(b, member)) == {"access.manage", "organisations.configure"}
+    assert set(acx.perms(b, member)) == {
+        "access.manage",
+        "organisations.configure",
+        "vendors.view",
+        "vendors.manage",
+        "vendors.relationship.approve",
+    }
     assert acx.client.get("/api/v1/access/roles", headers=mh).status_code == 200
     events = acx.audit(b.org_id)
     assert ("access.super_admin_appointed", {"via": "access_control"}) in events

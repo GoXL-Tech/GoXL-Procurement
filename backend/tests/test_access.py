@@ -58,7 +58,13 @@ def test_initial_admin_must_be_eligible_and_activation_is_atomic(acx: Acx) -> No
 def test_activation_appoints_super_admin_and_audits(acx: Acx) -> None:
     b = acx.buyer()
     assert acx.status(b.org_id) == "active"
-    assert set(acx.perms(b, b.admin_id)) == {"access.manage", "organisations.configure"}
+    assert set(acx.perms(b, b.admin_id)) == {
+        "access.manage",
+        "organisations.configure",
+        "vendors.view",
+        "vendors.manage",
+        "vendors.relationship.approve",
+    }
     actions = [a for a, _ in acx.audit(b.org_id)]
     assert actions.index("access.initial_super_admin_assigned") < actions.index(
         "organisation.activated"
@@ -237,15 +243,23 @@ def test_deny_by_default(acx: Acx) -> None:
         ("platform_administrator", "access.assign_initial_admin"),
         ("super_admin", "organisations.configure"),
         ("super_admin", "access.manage"),
+        # vendors module (PR 7): documented in permission-gap-register.md
+        ("super_admin", "vendors.view"),
+        ("super_admin", "vendors.manage"),
+        ("super_admin", "vendors.relationship.approve"),
+        ("platform_administrator", "vendors.verify"),
+        ("vendor", "vendors.profile.manage"),
+        ("accounts_finance", "vendors.bank.view"),  # ADR-0004: finance sees bank details
     }
     nobody, h = acx.member(b)
     assert acx.perms(b, nobody) == []
     roles = acx.client.get("/api/v1/access/roles", headers=b.admin).json()
+    documented = {"accounts_finance": ["vendors.bank.view"]}
     for role in roles:
         if role["code"] != "super_admin":
-            assert role["default_permissions"] == [], role["code"]
+            assert role["default_permissions"] == documented.get(role["code"], []), role["code"]
     everyone, _ = acx.member(b, *(r["code"] for r in roles if r["code"] != "super_admin"))
-    assert acx.perms(b, everyone) == []
+    assert acx.perms(b, everyone) == ["vendors.bank.view"]
     assert acx.client.get("/api/v1/access/roles", headers=h).status_code == 403
 
 
