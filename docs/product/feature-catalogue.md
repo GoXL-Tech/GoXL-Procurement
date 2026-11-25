@@ -1,6 +1,6 @@
 # Feature catalogue and module map
 
-Status: **accepted as engineering baseline** (founder brief v2.0 §9, ADR-0010). Reconciled
+Owners per module: `docs/implementation/ownership-register.md` (ADR-0015). Status: **accepted as engineering baseline** (founder brief v2.0 §9, ADR-0010). Reconciled
 with the founder's screens in revision 3: platform vendor verification added; reference
 "optional module" switch list still unknown (G3).
 
@@ -29,7 +29,7 @@ execution brief only, nothing in the founder sources.
 | core.identity | 1 Authentication and Registration | S sign-in; F self-registration with email or mobile OTP | Reference has owner-created logins only; founder requires self-registration |
 | core.organisations | 2 Organisation Onboarding, 3 Organisation Setup, 4 Multi-Tenant Management, 9 Company Configuration, 67 Procurement Policy Configuration | S | Size wizard, presets, rules, business-model profile |
 | core.access | 5 Users and Access Control, 6 Roles and Permissions | S | 13 designations; project, department, site scope |
-| core.projects | 7 Project and Site Management, 8 Department Management | S | Projects, sites, stores, departments, teams |
+| core.projects → `projects` (platform, ADR-0015) | 7 Project and Site Management, 8 Department Management | S | Projects, departments, members; sites and stores later (BRG-P12) |
 | core.entitlements | 10 Module Registry and Entitlements | B | Manifests, packages, dependency closure |
 | core.audit | 11 Audit Log | P | "Complete audit trail" on Approval Workflow |
 | core.notifications | 12 Notification Centre, 68 Notification Configuration | N | |
@@ -45,7 +45,8 @@ execution brief only, nothing in the founder sources.
 | budgets | 18 Projects and Budgets, 19 CAPEX Planning | N / S (CAPEX in setup) | — | tender_planning |
 | tender_planning | 16 Tender and Project Planning | S | — | core.ai_gateway |
 | procurement_planner | 17 AI Procurement Planner | S | materials | requisitions, tender_planning |
-| materials | 21 Material Master (and Service Master) | S | — | — |
+| materials | 21 Material Master | S | — | capex, purchase_orders, grn (events) |
+| services | Service Master (screen 10) | S | — | capex, service orders (events) |
 | requisitions | 22 Material Requisitions, 23 Service Requisitions, 24 Small Store Items | S / P / P | materials | inventory (stock guard), procurement_planner |
 | site_purchases | 25 Site Purchases | P | materials | inventory, payables |
 | vendors | 26 Vendor Management, 27 Vendor Registration, 28 Vendor Approval (Layer A platform verification and Layer B buyer approval), 29 Buyer–Vendor Relationship Management, 37 Vendor Performance | S / S / S / B / P | — | — |

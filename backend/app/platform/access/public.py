@@ -7,6 +7,7 @@ from app.platform.access.service import (
     SCOPE_TYPES,
     SUPER_ADMIN,
     assign_initial_super_admin,
+    assign_vendor_registrant,
     effective_permissions,
     in_scope,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "SCOPE_TYPES",
     "SUPER_ADMIN",
     "assign_initial_super_admin",
+    "assign_vendor_registrant",
     "effective_permissions",
     "in_scope",
     "resolve_for_session",
