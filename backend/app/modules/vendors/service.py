@@ -33,14 +33,19 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.db import tenant_session
+from app.core.db import set_tenant_context, tenant_session
 from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
-from app.core.principal import Principal
+from app.core.principal import OrgKind, Principal
 from app.modules.vendors import compliance
 from app.platform.access.public import assign_vendor_registrant
 from app.platform.audit.public import record
-from app.platform.identity.public import consume_signup_ticket, create_user
+from app.platform.identity.public import (
+    consume_signup_ticket,
+    create_invited_user,
+    create_user,
+    issue_password_setup,
+)
 from app.platform.organisations.public import (
     CompanyProfile,
     create_registered_organisation,
@@ -66,6 +71,51 @@ class InvalidVendorData(ValueError):
 
 
 # -- shared helpers -----------------------------------------------------------------------
+
+# The 15 product categories of the reference "Register new vendor" form (JM p.14), as
+# code -> name. Service / work categories stay free labels for now (founder, 25 Nov 2026).
+PRODUCT_CATEGORIES: dict[str, str] = {
+    "structural_steel": "Structural Steel",
+    "reinforcement_steel": "Reinforcement Steel",
+    "cement": "Cement",
+    "cables_conductors": "Cables & Conductors",
+    "aluminium_copper": "Aluminium & Copper",
+    "piping_fittings": "Piping & Fittings",
+    "valves": "Valves",
+    "pumps": "Pumps",
+    "transformers_switchgear": "Transformers & Switchgear",
+    "motors_drives": "Motors & Drives",
+    "bearings_power_transmission": "Bearings & Power Transmission",
+    "hydraulics_pneumatics": "Hydraulics & Pneumatics",
+    "automation_controls": "Automation & Controls",
+    "tools_consumables": "Tools & Consumables",
+    "fuel_lubricants": "Fuel & Lubricants",
+}
+_PRODUCT_LOOKUP = {
+    **{code: code for code in PRODUCT_CATEGORIES},
+    **{" ".join(name.lower().split()): code for code, name in PRODUCT_CATEGORIES.items()},
+}
+
+
+def product_category(value: str) -> str | None:
+    """The category code for a code or a name (any case), else None."""
+    return _PRODUCT_LOOKUP.get(" ".join(value.lower().split()))
+
+
+def normalise_product_categories(values: Iterable[str]) -> list[str]:
+    out: list[str] = []
+    for raw in values:
+        if not raw.strip():
+            continue
+        code = product_category(raw)
+        if code is None:
+            raise InvalidVendorData(
+                f"unknown product category {raw!r}; choose from: "
+                + ", ".join(PRODUCT_CATEGORIES.values())
+            )
+        if code not in out:
+            out.append(code)
+    return out
 
 
 def normalise_categories(values: Iterable[str]) -> list[str]:
@@ -127,11 +177,56 @@ def _check_details(d: VendorDetails) -> tuple[list[str], list[str]]:
         raise InvalidVendorData(f"vendor kind must be one of {', '.join(VENDOR_KINDS)}")
     if d.vendor_type is not None and d.vendor_type not in VENDOR_TYPES:
         raise InvalidVendorData(f"vendor type must be one of {', '.join(VENDOR_TYPES)}")
-    products = normalise_categories(d.product_categories)
+    products = normalise_product_categories(d.product_categories)
     services = normalise_categories(d.service_categories)
     if not products and not services:
         raise InvalidVendorData("choose at least one product or service category")  # BR-101
     return products, services
+
+
+def _insert_profile(
+    db: Session,
+    org_id: uuid.UUID,
+    details: VendorDetails,
+    products: list[str],
+    services: list[str],
+    *,
+    claimed: bool,
+    registered_by_org: uuid.UUID | None = None,
+    claim_user_id: uuid.UUID | None = None,
+) -> None:
+    """Insert the vendor profile. Must run in the vendor organisation's own context."""
+    db.execute(
+        text(
+            "INSERT INTO vendor_profiles (org_id, display_name, gstin, pan, contact_name,"
+            " contact_email, contact_phone, address, city, state, vendor_kind, vendor_type,"
+            " product_categories, service_categories, payment_terms, certificates,"
+            " claimed_at, registered_by_org, claim_user_id) VALUES (:o, :n, :g, :p, :cn, :ce,"
+            " :cp, :addr, :city, :state, :kind, :type, :prod, :serv, :terms, :certs,"
+            " CASE WHEN :claimed THEN now() END, :rb, :cu)"
+        ),
+        {
+            "o": org_id,
+            "n": details.legal_name.strip(),
+            "g": details.gstin.strip().upper(),
+            "p": details.pan.strip().upper() if details.pan else None,
+            "cn": details.contact_name,
+            "ce": details.contact_email,
+            "cp": details.contact_phone,
+            "addr": details.address,
+            "city": details.city,
+            "state": details.state,
+            "kind": details.vendor_kind,
+            "type": details.vendor_type,
+            "prod": products,
+            "serv": services,
+            "terms": details.payment_terms,
+            "certs": [c.strip() for c in details.certificates if c.strip()],
+            "claimed": claimed,
+            "rb": registered_by_org,
+            "cu": claim_user_id,
+        },
+    )
 
 
 def register_vendor(
@@ -166,33 +261,7 @@ def register_vendor(
                 db, org_id=org_id, full_name=full_name, password=password, verified=contact
             )
             assign_vendor_registrant(db, org_id=org_id, user_id=user_id)
-            db.execute(
-                text(
-                    "INSERT INTO vendor_profiles (org_id, display_name, gstin, pan,"
-                    " contact_name, contact_email, contact_phone, address, city, state,"
-                    " vendor_kind, vendor_type, product_categories, service_categories,"
-                    " payment_terms, certificates) VALUES (:o, :n, :g, :p, :cn, :ce, :cp,"
-                    " :addr, :city, :state, :kind, :type, :prod, :serv, :terms, :certs)"
-                ),
-                {
-                    "o": org_id,
-                    "n": details.legal_name.strip(),
-                    "g": details.gstin.strip().upper(),
-                    "p": details.pan.strip().upper() if details.pan else None,
-                    "cn": details.contact_name,
-                    "ce": details.contact_email,
-                    "cp": details.contact_phone,
-                    "addr": details.address,
-                    "city": details.city,
-                    "state": details.state,
-                    "kind": details.vendor_kind,
-                    "type": details.vendor_type,
-                    "prod": products,
-                    "serv": services,
-                    "terms": details.payment_terms,
-                    "certs": [c.strip() for c in details.certificates if c.strip()],
-                },
-            )
+            _insert_profile(db, org_id, details, products, services, claimed=True)
             record(
                 db,
                 org_id=org_id,
@@ -218,7 +287,7 @@ def register_vendor(
 PROFILE_COLUMNS = (
     "org_id, display_name, gstin, pan, contact_name, contact_email, contact_phone, address,"
     " city, state, vendor_kind, vendor_type, product_categories, service_categories,"
-    " payment_terms, certificates, created_at, updated_at"
+    " payment_terms, certificates, claimed_at, created_at, updated_at"
 )
 EDITABLE = (
     "contact_name",
@@ -254,6 +323,17 @@ def own_profile(db: Session, principal: Principal) -> dict[str, Any]:
     return _profile(db, principal.org_id)
 
 
+def mark_claimed(db: Session, principal: Principal) -> None:
+    """A vendor added by a company is claimed the first time its user signs in and uses
+    the vendor side. No-op for every later request."""
+    db.execute(
+        text(
+            "UPDATE vendor_profiles SET claimed_at = now() WHERE org_id = :o AND claimed_at IS NULL"
+        ),
+        {"o": principal.org_id},
+    )
+
+
 def update_own_profile(
     db: Session, principal: Principal, changes: dict[str, Any]
 ) -> dict[str, Any]:
@@ -271,9 +351,12 @@ def update_own_profile(
         raise InvalidVendorData(f"vendor kind must be one of {', '.join(VENDOR_KINDS)}")
     if merged["vendor_type"] is not None and merged["vendor_type"] not in VENDOR_TYPES:
         raise InvalidVendorData(f"vendor type must be one of {', '.join(VENDOR_TYPES)}")
-    for key in ("product_categories", "service_categories"):
-        if key in changes:
-            changes[key] = normalise_categories(changes[key] or [])
+    if "product_categories" in changes:
+        changes["product_categories"] = normalise_product_categories(
+            changes["product_categories"] or []
+        )
+    if "service_categories" in changes:
+        changes["service_categories"] = normalise_categories(changes["service_categories"] or [])
     if "certificates" in changes:
         changes["certificates"] = [c.strip() for c in changes["certificates"] or [] if c.strip()]
     products = changes.get("product_categories", current["product_categories"])
@@ -344,7 +427,7 @@ def respond(
     return str(row.to_status)
 
 
-REASON_REQUIRED = {"reject", "request_info", "suspend", "deactivate"}
+REASON_REQUIRED = {"reject", "request_info", "suspend", "deactivate", "blacklist"}
 
 
 # -- buyer: directory and relationships ---------------------------------------------------
@@ -354,8 +437,11 @@ REL_COLUMNS = (
     " r.payment_terms, r.status_reason, r.approved_at, r.created_at, r.updated_at,"
     " p.display_name AS vendor_name, p.gstin, p.city, p.state, p.vendor_kind, p.vendor_type,"
     " p.product_categories, p.service_categories, r.checked_at, r.check_note,"
-    " (r.status = 'approved') AS eligible"
+    " p.claimed_at IS NOT NULL AS claimed, (r.status = 'approved') AS eligible"
 )
+# Reference columns (JM p.13) that need purchase orders and deliveries, which are not
+# built yet: returned as null, never as zero.
+PERFORMANCE_COLUMNS = ("performance_score", "on_time_pct", "orders")
 REL_FROM = " FROM buyer_vendor_relationships r JOIN vendor_profiles p ON p.org_id = r.vendor_org_id"
 
 
@@ -368,7 +454,8 @@ def directory(
     limit: int = 20,
 ) -> list[dict[str, Any]]:
     if search is not None:
-        search = search.strip().lower() or None
+        search = search.strip()
+        search = product_category(search) or search.lower() or None
     if gstin is not None:
         gstin = gstin.strip().upper() or None
     rows = db.execute(
@@ -378,29 +465,56 @@ def directory(
     return [dict(r) for r in rows]
 
 
-def list_relationships(db: Session, status: str | None) -> list[dict[str, Any]]:
+def list_relationships(
+    db: Session,
+    *,
+    status: str | None = None,
+    kind: str | None = None,
+    category: str | None = None,
+    state: str | None = None,
+    search: str | None = None,
+) -> list[dict[str, Any]]:
+    """The Vendor Management table (JM p.13): this company's vendors, filtered by status,
+    kind, category, state and a search over name, city, GSTIN and vendor code."""
+    if category is not None:
+        category = product_category(category) or " ".join(category.lower().split())
+    q = f"%{search.strip()}%" if search and search.strip() else None
     rows = db.execute(
         text(
             f"SELECT {REL_COLUMNS}{REL_FROM}"
-            " WHERE CAST(:s AS text) IS NULL OR r.status = :s ORDER BY p.display_name"
+            " WHERE (CAST(:s AS text) IS NULL OR r.status = :s)"
+            " AND (CAST(:k AS text) IS NULL OR p.vendor_kind = :k"
+            "      OR (p.vendor_kind = 'both' AND :k <> 'both'))"
+            " AND (CAST(:c AS text) IS NULL OR :c = ANY (p.product_categories)"
+            "      OR :c = ANY (p.service_categories) OR :c = ANY (r.categories))"
+            " AND (CAST(:st AS text) IS NULL OR lower(p.state) = lower(:st))"
+            " AND (CAST(:q AS text) IS NULL OR p.display_name ILIKE :q OR p.city ILIKE :q"
+            "      OR p.gstin ILIKE :q OR r.vendor_code ILIKE :q)"
+            " ORDER BY p.display_name"
         ),
-        {"s": status},
+        {"s": status, "k": kind, "c": category, "st": state, "q": q},
     ).mappings()
-    return [dict(r) for r in rows]
+    return [{**dict(r), **dict.fromkeys(PERFORMANCE_COLUMNS)} for r in rows]
 
 
 def summary(db: Session) -> dict[str, int]:
-    """Counts for the Vendor Management screen (screen 06), over this company's vendors."""
+    """Counts for the Vendor Management screen (JM p.13), over this company's vendors:
+    the four reference boxes first, then the detail behind them."""
     row = (
         db.execute(
             text(
                 "SELECT count(*) AS registered,"
                 " count(*) FILTER (WHERE status = 'approved') AS approved_eligible,"
+                " count(*) FILTER (WHERE status IN ('pending_check', 'pending_approval',"
+                "   'info_requested')) AS pending_verification,"
+                " count(*) FILTER (WHERE status IN ('suspended', 'blacklisted'))"
+                "   AS suspended_or_blacklisted,"
                 " count(*) FILTER (WHERE status = 'pending_check') AS pending_check,"
                 " count(*) FILTER (WHERE status = 'pending_approval') AS pending_approval,"
                 " count(*) FILTER (WHERE status = 'info_requested') AS info_requested,"
                 " count(*) FILTER (WHERE status = 'invited') AS invited,"
-                " count(*) FILTER (WHERE status = 'suspended') AS suspended"
+                " count(*) FILTER (WHERE status = 'suspended') AS suspended,"
+                " count(*) FILTER (WHERE status = 'blacklisted') AS blacklisted"
                 " FROM buyer_vendor_relationships"
             )
         )
@@ -547,6 +661,8 @@ def invite(
                     },
                 )
                 before = None
+            elif existing.status == "blacklisted":
+                raise Conflict("your company has blacklisted this vendor; it cannot be invited")
             elif existing.status in ("rejected", "inactive"):
                 rel_id = existing.id
                 before = existing.status
@@ -579,6 +695,179 @@ def invite(
         reason=None,
     )
     return rel_id
+
+
+# -- a company adds a vendor that has not signed up yet ----------------------------------
+
+CLAIM_LINK_TTL_MINUTES = 7 * 24 * 60  # the emailed claim link works for seven days
+
+
+@dataclass(frozen=True)
+class AddedVendor:
+    relationship_id: uuid.UUID
+    vendor_org_id: uuid.UUID
+    already_registered: bool
+    claim_email: str | None = None
+    claim_token: str | None = None  # delivered by email only; never returned to the company
+
+
+def _as_vendor(db: Session, vendor_org_id: uuid.UUID) -> None:
+    set_tenant_context(db, org_id=vendor_org_id, org_kind=OrgKind.VENDOR, user_id=None)
+
+
+def _back_to_company(db: Session, actor: Principal) -> None:
+    set_tenant_context(db, org_id=actor.org_id, org_kind=OrgKind.BUYER, user_id=actor.user_id)
+
+
+def add_vendor_for_company(
+    db: Session,
+    actor: Principal,
+    details: VendorDetails,
+    *,
+    categories: list[str],
+    vendor_code: str | None,
+) -> AddedVendor:
+    """The company fills in the vendor form (JM p.13 "Register vendor"). A vendor already on
+    the system (same GSTIN) is simply invited. Otherwise an unclaimed vendor account is
+    created with the contact email as its user, the company's invitation is attached, and a
+    claim link is issued for the vendor to set its password. The vendor still accepts the
+    invitation itself, and the company still checks and approves it in two steps."""
+    products, services = _check_details(details)
+    if not details.contact_email:
+        raise InvalidVendorData("give the vendor's contact email; the claim link is sent there")
+    existing = directory(db, search=None, gstin=details.gstin, limit=1)
+    if existing:
+        rel_id = invite(
+            db,
+            actor,
+            vendor_org_id=existing[0]["vendor_org_id"],
+            gstin=None,
+            categories=categories,
+            vendor_code=vendor_code,
+            payment_terms=details.payment_terms,
+        )
+        return AddedVendor(rel_id, existing[0]["vendor_org_id"], already_registered=True)
+    try:
+        with db.begin_nested():
+            vendor_org = create_registered_organisation(
+                db,
+                kind="vendor",
+                profile=CompanyProfile(
+                    legal_name=details.legal_name,
+                    gstin=details.gstin,
+                    pan=details.pan,
+                    address=details.address,
+                    city=details.city,
+                    state=details.state,
+                    contact_name=details.contact_name,
+                    contact_email=details.contact_email,
+                    contact_phone=details.contact_phone,
+                ),
+            )  # now in the new vendor's context
+            user_id = create_invited_user(
+                db,
+                org_id=vendor_org,
+                full_name=details.contact_name or details.legal_name,
+                email=details.contact_email,
+            )
+            assign_vendor_registrant(db, org_id=vendor_org, user_id=user_id)
+            _insert_profile(
+                db,
+                vendor_org,
+                details,
+                products,
+                services,
+                claimed=False,
+                registered_by_org=actor.org_id,
+                claim_user_id=user_id,
+            )
+            token = issue_password_setup(
+                db, user_id=user_id, org_id=vendor_org, ttl_minutes=CLAIM_LINK_TTL_MINUTES
+            )
+            record(
+                db,
+                org_id=vendor_org,
+                action="vendors.added_by_company",
+                actor_user_id=actor.user_id,
+                actor_org_id=actor.org_id,
+                subject_type="vendor",
+                subject_id=str(vendor_org),
+                data={"company_org_id": str(actor.org_id)},
+            )
+            _back_to_company(db, actor)
+    except IntegrityError as exc:
+        _back_to_company(db, actor)
+        constraint = _constraint(exc)
+        if "gstin" in constraint:
+            raise Duplicate("a vendor with this GSTIN is already registered") from exc
+        if "email" in constraint or "phone" in constraint:
+            raise Duplicate("an account with this email or phone already exists") from exc
+        raise
+    rel_id = invite(
+        db,
+        actor,
+        vendor_org_id=vendor_org,
+        gstin=None,
+        categories=categories,
+        vendor_code=vendor_code,
+        payment_terms=details.payment_terms,
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="vendors.vendor_added",
+        actor_user_id=actor.user_id,
+        actor_org_id=actor.org_id,
+        subject_type="vendor_relationship",
+        subject_id=str(rel_id),
+        data={"vendor_org_id": str(vendor_org)},
+    )
+    return AddedVendor(
+        rel_id,
+        vendor_org,
+        already_registered=False,
+        claim_email=details.contact_email,
+        claim_token=token,
+    )
+
+
+def resend_claim(db: Session, actor: Principal, relationship_id: uuid.UUID) -> tuple[str, str]:
+    """A new claim link for a vendor this company added that has not claimed its account
+    yet. Earlier links stay valid until they expire. Returns (email, token)."""
+    row = db.execute(
+        text(
+            "SELECT r.vendor_org_id, p.claimed_at, p.registered_by_org, p.claim_user_id,"
+            " p.contact_email FROM buyer_vendor_relationships r"
+            " JOIN vendor_profiles p ON p.org_id = r.vendor_org_id WHERE r.id = :id"
+        ),
+        {"id": relationship_id},
+    ).first()
+    if row is None:
+        raise NotAvailable()
+    if row.registered_by_org != actor.org_id or row.claim_user_id is None:
+        raise Conflict("only the company that added this vendor can resend its claim link")
+    if row.claimed_at is not None:
+        raise Conflict("the vendor has already claimed its account")
+    _as_vendor(db, row.vendor_org_id)
+    try:
+        token = issue_password_setup(
+            db,
+            user_id=row.claim_user_id,
+            org_id=row.vendor_org_id,
+            ttl_minutes=CLAIM_LINK_TTL_MINUTES,
+        )
+    finally:
+        _back_to_company(db, actor)
+    record(
+        db,
+        org_id=actor.org_id,
+        action="vendors.claim_link_resent",
+        actor_user_id=actor.user_id,
+        actor_org_id=actor.org_id,
+        subject_type="vendor_relationship",
+        subject_id=str(relationship_id),
+    )
+    return str(row.contact_email), token
 
 
 def update_relationship(
@@ -633,6 +922,20 @@ APPROVE_ACTIONS = {
     "deactivate": (
         {"invited", "pending_check", "pending_approval", "info_requested", "approved", "suspended"},
         "inactive",
+    ),
+    # Final for this company: a blacklisted vendor cannot be reinstated or invited again.
+    "blacklist": (
+        {
+            "invited",
+            "pending_check",
+            "pending_approval",
+            "info_requested",
+            "approved",
+            "suspended",
+            "rejected",
+            "inactive",
+        },
+        "blacklisted",
     ),
 }
 

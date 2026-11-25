@@ -9,9 +9,13 @@ vendors), with the vendor profile and per-company relationships of ADR-0004.
 | Area | What it does |
 |---|---|
 | Vendor self-registration | `POST /vendors/register` with an OTP signup ticket. Name, GSTIN and at least one category required (BR-101); GSTIN/PAN format and PAN-in-GSTIN checked; one vendor account per GSTIN (BR-105). Creates the vendor organisation, its profile and the registrant with the Vendor role, all or nothing. |
+| Company adds a vendor | `POST /vendors/relationships/add-vendor` (`vendors.manage`, JM p.13 "Register vendor"): the company fills in the vendor form. A vendor already registered (same GSTIN) is just invited. Otherwise an unclaimed vendor account is created and a seven-day claim link (set password) is emailed to the contact email — never shown to the company. The vendor is *claimed* once it signs in and opens its portal; until then the adding company may resend the link (`…/resend-claim`). |
+| Product categories | The 15 fixed categories of JM p.14, stored as codes (`GET /vendors/categories`); names or codes accepted in any case. Service / work categories stay free labels for now (founder, 25 Nov 2026). |
 | Vendor's own profile | `GET/PATCH /vendors/me/profile` — contact, address, kind, type, categories, payment terms, certificate names. Legal name, GSTIN and PAN cannot be edited (D15). |
 | Directory | `/vendors/directory`: a minimal card (name, GSTIN, city, state, kind, type, categories — D12) for any registered vendor, by name, category or GSTIN. |
-| Relationships | The company invites by GSTIN or id; the vendor accepts or declines; per-company vendor code (unique per company), categories and payment terms. Counts for screen 06 at `/vendors/relationships/summary`. |
+| Relationships | The company invites by GSTIN or id; the vendor accepts or declines; per-company vendor code (unique per company), categories and payment terms. |
+| Vendor Management table | `GET /vendors/relationships` filtered by status, kind, category, state and a search over name, city, GSTIN and vendor code (JM p.13). Columns performance score, on-time % and orders are null until POs and deliveries exist. `…/summary` gives the four reference boxes (registered, approved, pending verification, suspended or blacklisted) and the detail behind them. |
+| Blacklist | `…/{id}/blacklist` (approver, reason required): final for that company — no reinstatement, no new invitation. Other companies are not affected. |
 | Two-step approval | Step 1 check and step 2 final approval, both by the company (below). |
 | Documents | The vendor uploads GST certificate, PAN, cancelled cheques (one per bank account), certificates and other files once; each company accepts or rejects each for itself. |
 | Bank accounts | Encrypted account numbers; each company verifies each account for itself after accepting its cheque; finance sees only accounts its company verified. |
@@ -59,7 +63,9 @@ five-minute, per-person links; company-side status changes publish
 |---|---|---|
 | V3 | Should a company see the vendor's contact details while the invitation is unanswered? | Yes — the company already knows the GSTIN |
 | V4 | Can a vendor apply to a company by itself (D11 "both")? | Company invites only |
-| V5 | Shared category list with Material / Service Masters (BRG-O2) | Free lower-case labels |
+| V5 | Shared category list with Material / Service Masters (BRG-O2); fixed service categories | Product categories fixed (15, JM p.14); service categories free labels |
+| V13 | Can a company remove a vendor from its blacklist (e.g. blacklisted by mistake)? | No — final |
+| V14 | A company adds a vendor with a wrong contact email: the GSTIN is then taken by an account nobody can claim. Who fixes it? | The adding company can resend the link to the same email only |
 | V6 | Which roles check vendors by default (step 1) | Super Admin only; delegable |
 | V7 | Several users per vendor company | One registrant per vendor |
 | V8 | Should a bank-account change send the vendor back to step 1? | No — only the new account waits for each company's check |

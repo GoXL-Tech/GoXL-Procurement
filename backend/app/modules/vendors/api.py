@@ -7,9 +7,20 @@ import uuid
 from datetime import date
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel, EmailStr, Field
 
+from app.core.config import get_settings
 from app.core.errors import Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
@@ -18,7 +29,7 @@ from app.modules.vendors.public import CAPABILITY
 from app.platform.documents.public import InvalidDocument
 from app.platform.entitlements.public import requires
 from app.platform.identity.public import InvalidInput
-from app.platform.organisations.public import InvalidIdentifier
+from app.platform.organisations.public import InvalidIdentifier, get_name
 
 router = APIRouter(tags=["vendors"])
 
@@ -32,11 +43,13 @@ BuyerCheck = Annotated[RequestContext, Depends(requires(CAPABILITY, "vendors.rel
 
 
 def _vendor(ctx: ContextDep) -> RequestContext:
-    """Vendor-side routes: vendor organisations only (others get 404), then permission."""
+    """Vendor-side routes: vendor organisations only (others get 404), then permission.
+    The first use also marks an account added by a company as claimed."""
     if ctx.principal.org_kind is not OrgKind.VENDOR:
         raise NotAvailable()
     if "vendors.profile.manage" not in ctx.principal.permissions:
         raise Forbidden()
+    service.mark_claimed(ctx.db, ctx.principal)
     return ctx
 
 
@@ -190,6 +203,7 @@ class Card(BaseModel):
     vendor_type: str | None
     product_categories: list[str]
     service_categories: list[str]
+    claimed: bool
 
 
 class Invite(BaseModel):
@@ -215,12 +229,14 @@ class Decision(BaseModel):
 
 RelStatus = Literal[
     "invited",
+    "pending_check",
     "pending_approval",
     "approved",
     "info_requested",
     "rejected",
     "suspended",
     "inactive",
+    "blacklisted",
 ]
 
 
@@ -234,9 +250,26 @@ def search_directory(
     return service.directory(ctx.db, search=q, gstin=gstin, limit=limit)
 
 
+@router.get("/vendors/categories")
+def categories(ctx: BuyerView) -> list[dict[str, str]]:
+    """The fixed product categories (JM p.14)."""
+    return [{"code": c, "name": n} for c, n in service.PRODUCT_CATEGORIES.items()]
+
+
 @router.get("/vendors/relationships")
-def relationships(ctx: BuyerView, status: RelStatus | None = None) -> list[dict[str, Any]]:
-    return service.list_relationships(ctx.db, status)
+def relationships(
+    ctx: BuyerView,
+    status: RelStatus | None = None,
+    kind: VendorKind | None = None,
+    category: Annotated[str | None, Query(max_length=60)] = None,
+    state: Annotated[str | None, Query(max_length=100)] = None,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+) -> list[dict[str, Any]]:
+    """Vendor Management table (JM p.13). performance_score, on_time_pct and orders stay
+    null until purchase orders and deliveries exist."""
+    return service.list_relationships(
+        ctx.db, status=status, kind=kind, category=category, state=state, search=q
+    )
 
 
 @router.get("/vendors/relationships/summary")
@@ -264,6 +297,59 @@ def invite(body: Invite, ctx: BuyerManage) -> dict[str, Any]:
     except service.InvalidVendorData as exc:
         raise _invalid(exc) from exc
     return service.get_relationship(ctx.db, rel_id)
+
+
+class AddVendor(BaseModel):
+    """The company's "Register vendor" form (JM p.13): the vendor form plus this company's
+    own vendor code and categories. The contact email receives the claim link."""
+
+    model_config = {"extra": "forbid"}
+    vendor: VendorIn
+    categories: Categories = []
+    vendor_code: str | None = Field(default=None, min_length=1, max_length=40)
+
+
+def _send_claim(request: Request, email: str, token: str, company: str) -> None:
+    link = f"{get_settings().public_base_url}/reset-password#token={token}"
+    request.app.state.messaging.email.send_email(
+        email,
+        "Claim your vendor account",
+        f"{company} has added your company as a vendor on Go Procurement Suite. "
+        f"Set your password to claim your account (the link works for 7 days): {link}",
+    )
+
+
+@router.post("/vendors/relationships/add-vendor", status_code=201)
+def add_vendor(body: AddVendor, request: Request, ctx: BuyerManage) -> dict[str, Any]:
+    try:
+        added = service.add_vendor_for_company(
+            ctx.db,
+            ctx.principal,
+            service.VendorDetails(**body.vendor.model_dump()),
+            categories=body.categories,
+            vendor_code=body.vendor_code,
+        )
+    except (InvalidIdentifier, InvalidInput, service.InvalidVendorData) as exc:
+        raise _invalid(exc) from exc
+    except service.Duplicate as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if added.claim_token and added.claim_email:
+        _send_claim(request, added.claim_email, added.claim_token, _company_name(ctx))
+    out = service.get_relationship(ctx.db, added.relationship_id)
+    out["already_registered"] = added.already_registered
+    out["claim_link_sent"] = added.claim_token is not None
+    return out
+
+
+@router.post("/vendors/relationships/{relationship_id}/resend-claim", status_code=202)
+def resend_claim(relationship_id: uuid.UUID, request: Request, ctx: BuyerManage) -> dict[str, str]:
+    email, token = service.resend_claim(ctx.db, ctx.principal, relationship_id)
+    _send_claim(request, email, token, _company_name(ctx))
+    return {"status": "Claim link sent to the vendor's contact email."}
+
+
+def _company_name(ctx: RequestContext) -> str:
+    return get_name(ctx.db, ctx.principal.org_id) or "A company"
 
 
 @router.patch("/vendors/relationships/{relationship_id}")
@@ -301,7 +387,9 @@ def check_step(
 @router.post("/vendors/relationships/{relationship_id}/{action}")
 def decide(
     relationship_id: uuid.UUID,
-    action: Literal["approve", "reject", "request_info", "suspend", "reinstate", "deactivate"],
+    action: Literal[
+        "approve", "reject", "request_info", "suspend", "reinstate", "deactivate", "blacklist"
+    ],
     body: Decision,
     ctx: BuyerApprove,
 ) -> dict[str, str]:
