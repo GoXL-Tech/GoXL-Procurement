@@ -99,23 +99,20 @@ private to their organisation, and downloads use short-lived links bound to one 
 Files go to `GOXL_STORAGE_LOCAL_DIR` in development; production needs an object store
 (adapter not built yet). Spec: `../docs/implementation/module-specifications/documents.md`.
 
-## Vendors (optional module `vendors`, ADR-0004)
+## Vendors (optional module `vendors`, ADR-0016)
 
-Two layers, both required before a buyer may use a vendor (`vendors.public.is_eligible`):
+Each company checks and approves its own vendors; GoXL does not.
 
-- **Layer A — GoXL verification.** `POST /api/v1/vendors/register` (signup ticket, vendor
-  form) creates one global vendor per GSTIN, pending verification. A Platform
-  Administrator approves, suspends, reinstates or blacklists it under
-  `/api/v1/platform/vendors`. Suspension or blacklisting applies to every buyer at once.
-- **Layer B — each buyer's approval.** The buyer finds vendors under
-  `/api/v1/vendors/directory` (minimal card only), invites them
-  (`POST /api/v1/vendors/relationships`), the vendor accepts under
-  `/api/v1/vendors/me/relationships`, and the buyer's Super Admin approves.
-
+- **Registration.** `POST /api/v1/vendors/register` (signup ticket, vendor form) creates one
+  vendor account per GSTIN. The vendor uploads its documents and bank accounts once.
+- **Two steps inside each company.** The company invites the vendor; the vendor accepts.
+  Step 1: a checker (`vendors.relationship.check`) reviews the documents and bank accounts
+  and marks the vendor checked. Step 2: the Super Admin gives the final approval. Only an
+  approved vendor is usable (`vendors.public.is_eligible`).
 - **Bank accounts.** Account numbers are encrypted (AES-256-GCM, key in
-  `GOXL_DATA_ENCRYPTION_KEYS`, never in the database). New or changed accounts are held
-  until GoXL verifies them; buyers' finance users see verified accounts of approved vendors
-  only, and every full view is audited.
+  `GOXL_DATA_ENCRYPTION_KEYS`, never in the database). Finance users see only accounts
+  their own company verified, and every full view is audited.
+- **Super Admin** holds every company-level permission by default.
 
 Details, status rules and open questions: `../docs/implementation/module-specifications/vendors.md`.
 
