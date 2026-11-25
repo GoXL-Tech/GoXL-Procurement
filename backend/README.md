@@ -91,6 +91,14 @@ The set-password link is single-use, expires after `GOXL_PASSWORD_RESET_TTL_MINU
 (default 30), is stored only as a hash, and carries the token in the URL fragment so it is
 never sent to servers or proxies in a request line.
 
+## Documents (file storage)
+
+Platform module `documents`: every module stores files through `documents.public.store`,
+declaring allowed types per purpose in its manifest. Types are checked by content, files are
+private to their organisation, and downloads use short-lived links bound to one user.
+Files go to `GOXL_STORAGE_LOCAL_DIR` in development; production needs an object store
+(adapter not built yet). Spec: `../docs/implementation/module-specifications/documents.md`.
+
 ## Vendors (optional module `vendors`, ADR-0004)
 
 Two layers, both required before a buyer may use a vendor (`vendors.public.is_eligible`):

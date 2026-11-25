@@ -35,7 +35,7 @@ conversation and must be reconciled with that plan when it is available.
 | org chart / team management | Ayush (coordinator) | PR 5b — foundation |
 | workflow (approval engine) | Ayush (coordinator) | PR #6 — foundation |
 | projects (projects, departments, members) | **Ayush** | Workstream A |
-| documents | **Ayush**, consumed by both | Workstream A — shared platform |
+| documents | Ayush + Aarya (shared), consumed by both | Built by Aarya 25 Nov 2026 (Ayush informed) |
 | ai_gateway | **Ayush**, consumed by both | Workstream A — shared platform |
 
 ## Optional (licensable) business modules
