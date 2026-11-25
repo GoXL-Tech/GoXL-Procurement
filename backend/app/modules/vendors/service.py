@@ -1,25 +1,24 @@
-"""Vendor registration, global verification (Layer A) and buyer relationships (Layer B).
+"""Vendor registration and each company's two-step vendor approval (ADR-0016).
 
-Every status change is written to an append-only history table and to the audit log.
-Status rules (ADR-0004; anything not listed is refused with 409):
+Each buyer company checks and approves its own vendors; GoXL does not (founder decision
+25 Nov 2026). Every status change is written to an append-only history table and to the
+audit log. Relationship status rules (anything not listed is refused with 409):
 
-Layer A — set only by a Platform Administrator
-    pending_verification -> approved            (approve)
-    approved             -> suspended           (suspend, reason required)
-    suspended            -> approved            (reinstate)
-    any except blacklisted -> blacklisted       (blacklist, reason required)
+    (none) | rejected | inactive -> invited        company invites            (vendors.manage)
+    invited -> pending_check | inactive            vendor accepts / declines
+    info_requested -> pending_check                vendor answers (checked again)
 
-Layer B — per buyer
-    (none) | rejected | inactive -> invited     buyer invites            (vendors.manage)
-    invited -> pending_approval | inactive      vendor accepts / declines
-    info_requested -> pending_approval          vendor answers
-    pending_approval -> approved | rejected | info_requested            (approver)
-    info_requested -> approved | rejected                               (approver)
-    approved -> suspended, suspended -> approved                        (approver)
-    any open status -> inactive                                         (approver)
+    Step 1 - check (vendors.relationship.check)
+    pending_check -> pending_approval              documents accepted: "mark checked"
+    pending_check -> info_requested | rejected
 
-Approving or reinstating a relationship needs the vendor to be platform-verified, so an
-unverified vendor can never become eligible (founder review 22 Nov).
+    Step 2 - final approval (vendors.relationship.approve, Super Admin by default)
+    pending_approval -> approved | info_requested | rejected
+    approved -> suspended, suspended -> approved
+    any open status -> inactive
+
+Marking a vendor checked needs this company's own acceptance of the vendor's current GST
+certificate and PAN card (D14). A vendor is usable for procurement only when approved.
 """
 
 from __future__ import annotations
@@ -44,11 +43,8 @@ from app.platform.audit.public import record
 from app.platform.identity.public import consume_signup_ticket, create_user
 from app.platform.organisations.public import (
     CompanyProfile,
-    OrgStatus,
-    activate,
     create_registered_organisation,
     get_name,
-    get_status,
 )
 
 VENDOR_KINDS = ("material_supplier", "service_provider", "both")
@@ -141,10 +137,9 @@ def _check_details(d: VendorDetails) -> tuple[list[str], list[str]]:
 def register_vendor(
     *, ticket: str, full_name: str, password: str, details: VendorDetails
 ) -> Registered:
-    """One transaction: consume the signup ticket, create the vendor organisation
-    (pending verification), its global profile, the registering user with the Vendor
-    role, and the first verification-history row. Any failure rolls everything back,
-    including the ticket, so the vendor can correct the form and retry."""
+    """One transaction: consume the signup ticket, create the vendor organisation, its
+    profile and the registering user with the Vendor role. Any failure rolls everything
+    back, including the ticket, so the vendor can correct the form and retry."""
     products, services = _check_details(details)
     try:
         with tenant_session(org_id=None, org_kind=None) as db:
@@ -198,13 +193,6 @@ def register_vendor(
                     "certs": [c.strip() for c in details.certificates if c.strip()],
                 },
             )
-            db.execute(
-                text(
-                    "INSERT INTO vendor_verification_history (org_id, to_status, actor_user_id)"
-                    " VALUES (:o, 'pending_verification', :u)"
-                ),
-                {"o": org_id, "u": user_id},
-            )
             record(
                 db,
                 org_id=org_id,
@@ -230,8 +218,7 @@ def register_vendor(
 PROFILE_COLUMNS = (
     "org_id, display_name, gstin, pan, contact_name, contact_email, contact_phone, address,"
     " city, state, vendor_kind, vendor_type, product_categories, service_categories,"
-    " payment_terms, certificates, verification_status, verification_reason, verified_at,"
-    " created_at, updated_at"
+    " payment_terms, certificates, created_at, updated_at"
 )
 EDITABLE = (
     "contact_name",
@@ -271,8 +258,8 @@ def update_own_profile(
     db: Session, principal: Principal, changes: dict[str, Any]
 ) -> dict[str, Any]:
     """Contact, address, kind, type, categories, terms and certificates. Legal name,
-    GSTIN and PAN are not editable here: changing them must return the vendor to
-    verification (D15), which needs the documents flow."""
+    GSTIN and PAN are not editable here (D15: a change must be checked again by every
+    company, which needs its own flow)."""
     unknown = set(changes) - set(EDITABLE)
     if unknown:
         raise Conflict(f"fields not editable: {sorted(unknown)}")
@@ -309,17 +296,6 @@ def update_own_profile(
         data={"fields": sorted(changes)},
     )
     return own_profile(db, principal)
-
-
-def own_verification_history(db: Session, principal: Principal) -> list[dict[str, Any]]:
-    rows = db.execute(
-        text(
-            "SELECT from_status, to_status, reason, created_at FROM vendor_verification_history"
-            " WHERE org_id = :o ORDER BY id"
-        ),
-        {"o": principal.org_id},
-    ).mappings()
-    return [dict(r) for r in rows]
 
 
 def own_relationships(db: Session, principal: Principal) -> list[dict[str, Any]]:
@@ -368,99 +344,7 @@ def respond(
     return str(row.to_status)
 
 
-# -- platform: Layer A verification ---------------------------------------------------------
-
-LAYER_A = {
-    "approve": ({"pending_verification"}, "approved"),
-    "suspend": ({"approved"}, "suspended"),
-    "reinstate": ({"suspended"}, "approved"),
-    "blacklist": ({"pending_verification", "approved", "suspended"}, "blacklisted"),
-}
-REASON_REQUIRED = {"suspend", "blacklist", "reject", "request_info", "deactivate"}
-
-
-def platform_list(db: Session, status: str | None) -> list[dict[str, Any]]:
-    rows = db.execute(
-        text(
-            "SELECT org_id, display_name, gstin, pan, city, state, vendor_kind, vendor_type,"
-            " product_categories, service_categories, verification_status, created_at"
-            " FROM vendor_profiles WHERE CAST(:s AS text) IS NULL OR verification_status = :s"
-            " ORDER BY created_at"
-        ),
-        {"s": status},
-    ).mappings()
-    return [dict(r) for r in rows]
-
-
-def platform_get(db: Session, vendor_org_id: uuid.UUID) -> dict[str, Any]:
-    profile = _profile(db, vendor_org_id)
-    history = db.execute(
-        text(
-            "SELECT from_status, to_status, reason, actor_user_id, created_at"
-            " FROM vendor_verification_history WHERE org_id = :o ORDER BY id"
-        ),
-        {"o": vendor_org_id},
-    ).mappings()
-    return {**profile, "history": [dict(r) for r in history]}
-
-
-def change_verification(
-    db: Session, actor: Principal, *, vendor_org_id: uuid.UUID, action: str, reason: str | None
-) -> str:
-    allowed_from, to = LAYER_A[action]
-    if action in REASON_REQUIRED and not (reason and reason.strip()):
-        raise Conflict("a reason is required")
-    current = db.scalar(
-        text("SELECT verification_status FROM vendor_profiles WHERE org_id = :o FOR UPDATE"),
-        {"o": vendor_org_id},
-    )
-    if current is None:
-        raise NotAvailable()
-    if current not in allowed_from:
-        raise Conflict(f"cannot {action} a vendor that is {current}")
-    if action == "approve":
-        missing = compliance.missing_for_approval(db, vendor_org_id)
-        if missing:
-            raise Conflict(
-                "accept these documents first: " + ", ".join(m.replace("_", " ") for m in missing)
-            )
-    db.execute(
-        text(
-            "UPDATE vendor_profiles SET verification_status = :s, verification_reason = :r,"
-            " verified_at = CASE WHEN :ap THEN now() ELSE verified_at END,"
-            " verified_by = CASE WHEN :ap THEN CAST(:a AS uuid) ELSE verified_by END,"
-            " updated_at = now() WHERE org_id = :o"
-        ),
-        {"s": to, "ap": to == "approved", "r": reason, "a": actor.user_id, "o": vendor_org_id},
-    )
-    db.execute(
-        text(
-            "INSERT INTO vendor_verification_history"
-            " (org_id, from_status, to_status, reason, actor_user_id)"
-            " VALUES (:o, :f, :t, :r, :a)"
-        ),
-        {"o": vendor_org_id, "f": current, "t": to, "r": reason, "a": actor.user_id},
-    )
-    # The vendor organisation becomes active the first time it is verified.
-    if to == "approved" and get_status(db, vendor_org_id) is OrgStatus.PENDING_ACTIVATION:
-        activate(
-            db,
-            org_id=vendor_org_id,
-            actor=actor.user_id,
-            actor_org=actor.org_id,
-            reason="vendor verified",
-        )
-    record(
-        db,
-        org_id=vendor_org_id,
-        action=f"vendors.verification_{to}",
-        actor_user_id=actor.user_id,
-        actor_org_id=actor.org_id,
-        subject_type="vendor",
-        subject_id=str(vendor_org_id),
-        data={"from": current, "to": to, "reason": reason},
-    )
-    return to
+REASON_REQUIRED = {"reject", "request_info", "suspend", "deactivate"}
 
 
 # -- buyer: directory and relationships ---------------------------------------------------
@@ -469,8 +353,8 @@ REL_COLUMNS = (
     "r.id, r.vendor_org_id, r.status, r.initiated_by, r.vendor_code, r.categories,"
     " r.payment_terms, r.status_reason, r.approved_at, r.created_at, r.updated_at,"
     " p.display_name AS vendor_name, p.gstin, p.city, p.state, p.vendor_kind, p.vendor_type,"
-    " p.product_categories, p.service_categories, p.verification_status,"
-    " (r.status = 'approved' AND p.verification_status = 'approved') AS eligible"
+    " p.product_categories, p.service_categories, r.checked_at, r.check_note,"
+    " (r.status = 'approved') AS eligible"
 )
 REL_FROM = " FROM buyer_vendor_relationships r JOIN vendor_profiles p ON p.org_id = r.vendor_org_id"
 
@@ -506,22 +390,18 @@ def list_relationships(db: Session, status: str | None) -> list[dict[str, Any]]:
 
 
 def summary(db: Session) -> dict[str, int]:
-    """Counts for the Vendor Management screen (screen 06), over this buyer's relationships."""
+    """Counts for the Vendor Management screen (screen 06), over this company's vendors."""
     row = (
         db.execute(
             text(
                 "SELECT count(*) AS registered,"
-                " count(*) FILTER (WHERE r.status = 'approved'"
-                "   AND p.verification_status = 'approved') AS approved_eligible,"
-                " count(*) FILTER (WHERE p.verification_status = 'pending_verification')"
-                "   AS pending_verification,"
-                " count(*) FILTER (WHERE r.status IN ('pending_approval', 'info_requested'))"
-                "   AS pending_approval,"
-                " count(*) FILTER (WHERE r.status = 'invited') AS invited,"
-                " count(*) FILTER (WHERE r.status = 'suspended'"
-                "   OR p.verification_status IN ('suspended', 'blacklisted'))"
-                "   AS suspended_or_blacklisted"
-                f"{REL_FROM}"
+                " count(*) FILTER (WHERE status = 'approved') AS approved_eligible,"
+                " count(*) FILTER (WHERE status = 'pending_check') AS pending_check,"
+                " count(*) FILTER (WHERE status = 'pending_approval') AS pending_approval,"
+                " count(*) FILTER (WHERE status = 'info_requested') AS info_requested,"
+                " count(*) FILTER (WHERE status = 'invited') AS invited,"
+                " count(*) FILTER (WHERE status = 'suspended') AS suspended"
+                " FROM buyer_vendor_relationships"
             )
         )
         .mappings()
@@ -607,8 +487,8 @@ def _history(
 
 
 def _find_vendor(db: Session, vendor_org_id: uuid.UUID | None, gstin: str | None) -> uuid.UUID:
-    """A vendor the buyer may invite: already related to this buyer, or findable in the
-    directory by GSTIN or id (pending or verified; never suspended or blacklisted)."""
+    """A vendor the company may invite: already related to it, or found in the directory
+    by GSTIN or id."""
     if vendor_org_id is None and not gstin:
         raise Conflict("give a vendor id or a GSTIN")
     if vendor_org_id is not None and not gstin:
@@ -676,6 +556,7 @@ def invite(
                         " initiated_by = 'buyer', vendor_code = coalesce(:code, vendor_code),"
                         " categories = :cats, payment_terms = coalesce(:terms, payment_terms),"
                         " status_reason = NULL, approved_by = NULL, approved_at = NULL,"
+                        " checked_by = NULL, checked_at = NULL, check_note = NULL,"
                         " updated_at = now() WHERE id = :id"
                     ),
                     {"id": rel_id, "code": vendor_code, "cats": cats, "terms": payment_terms},
@@ -738,49 +619,71 @@ def update_relationship(
     return get_relationship(db, relationship_id)
 
 
-LAYER_B = {
-    "approve": ({"pending_approval", "info_requested"}, "approved"),
-    "reject": ({"pending_approval", "info_requested"}, "rejected"),
+CHECK_ACTIONS = {
+    "mark_checked": ({"pending_check"}, "pending_approval"),
+    "request_info": ({"pending_check"}, "info_requested"),
+    "reject": ({"pending_check"}, "rejected"),
+}
+APPROVE_ACTIONS = {
+    "approve": ({"pending_approval"}, "approved"),
     "request_info": ({"pending_approval"}, "info_requested"),
+    "reject": ({"pending_check", "pending_approval", "info_requested"}, "rejected"),
     "suspend": ({"approved"}, "suspended"),
     "reinstate": ({"suspended"}, "approved"),
     "deactivate": (
-        {"invited", "pending_approval", "info_requested", "approved", "suspended"},
+        {"invited", "pending_check", "pending_approval", "info_requested", "approved", "suspended"},
         "inactive",
     ),
 }
 
 
 def decide(
-    db: Session, actor: Principal, *, relationship_id: uuid.UUID, action: str, reason: str | None
+    db: Session,
+    actor: Principal,
+    *,
+    relationship_id: uuid.UUID,
+    action: str,
+    reason: str | None,
+    step: str,
 ) -> str:
-    allowed_from, to = LAYER_B[action]
+    """step "check" (step 1) or "approve" (step 2); the route has checked the permission."""
+    allowed_from, to = (CHECK_ACTIONS if step == "check" else APPROVE_ACTIONS)[action]
     if action in REASON_REQUIRED and not (reason and reason.strip()):
         raise Conflict("a reason is required")
     row = db.execute(
         text(
-            "SELECT r.status, r.vendor_org_id, p.verification_status"
-            f"{REL_FROM} WHERE r.id = :id FOR UPDATE OF r"
+            "SELECT status, vendor_org_id FROM buyer_vendor_relationships WHERE id = :id FOR UPDATE"
         ),
         {"id": relationship_id},
     ).first()
     if row is None:
         raise NotAvailable()
     if row.status not in allowed_from:
-        raise Conflict(f"cannot {action.replace('_', ' ')} a relationship that is {row.status}")
-    if to == "approved" and row.verification_status != "approved":
-        raise Conflict(
-            "this vendor is not verified by GoXL yet "
-            f"(platform status: {row.verification_status}); it cannot be approved"
-        )
+        raise Conflict(f"cannot {action.replace('_', ' ')} a vendor that is {row.status}")
+    if action == "mark_checked":
+        missing = compliance.missing_for_check(db, row.vendor_org_id)
+        if missing:
+            raise Conflict(
+                "accept these documents first: " + ", ".join(m.replace("_", " ") for m in missing)
+            )
     db.execute(
         text(
             "UPDATE buyer_vendor_relationships SET status = :s, status_reason = :r,"
+            " checked_by = CASE WHEN :ck THEN CAST(:u AS uuid) ELSE checked_by END,"
+            " checked_at = CASE WHEN :ck THEN now() ELSE checked_at END,"
+            " check_note = CASE WHEN :ck THEN :r ELSE check_note END,"
             " approved_by = CASE WHEN :ap THEN CAST(:u AS uuid) ELSE approved_by END,"
             " approved_at = CASE WHEN :ap THEN now() ELSE approved_at END,"
             " updated_at = now() WHERE id = :id"
         ),
-        {"s": to, "ap": to == "approved", "r": reason, "u": actor.user_id, "id": relationship_id},
+        {
+            "s": to,
+            "ck": action == "mark_checked",
+            "ap": action == "approve",
+            "r": reason,
+            "u": actor.user_id,
+            "id": relationship_id,
+        },
     )
     _history(
         db,

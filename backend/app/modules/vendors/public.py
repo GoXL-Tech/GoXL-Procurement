@@ -1,10 +1,10 @@
 """Public interface of the vendors module — contract X1 (workstream-contracts.md).
 
-Procurement eligibility = platform-verified (Layer A approved) AND approved by this buyer
-(Layer B approved). Callers (rfq, quotations, purchase_orders) must re-check it at every
-step — RFQ invitation, quotation, award, PO issue — because either layer can change at any
-time (ADR-0004). Both functions run in the buyer's own tenant context; row-level security
-means another buyer's relationships are never seen.
+Procurement eligibility = the company has approved the vendor (both steps done: checked
+and finally approved, ADR-0016). Callers (rfq, quotations, purchase_orders) must re-check it
+at every step — RFQ invitation, quotation, award, PO issue — because the company can
+suspend a vendor at any time. Both functions run in the buyer's own
+tenant context; row-level security means another buyer's relationships are never seen.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ CAPABILITY = "vendors.management"
 
 _ELIGIBLE = (
     " FROM buyer_vendor_relationships r JOIN vendor_profiles p ON p.org_id = r.vendor_org_id"
-    " WHERE r.org_id = :buyer AND r.status = 'approved' AND p.verification_status = 'approved'"
+    " WHERE r.org_id = :buyer AND r.status = 'approved'"
 )
 
 
@@ -60,8 +60,7 @@ def eligible_vendors(
     db: Session, buyer_org_id: uuid.UUID, category_codes: Iterable[str] = ()
 ) -> list[VendorRef]:
     """Eligible vendors of this buyer, optionally only those offering any of the given
-    categories (matched case-insensitively). Suspended and blacklisted vendors are never
-    returned (BR-103)."""
+    categories (matched case-insensitively). Suspended vendors are never returned (BR-103)."""
     ensure_available(db, buyer_org_id, CAPABILITY)
     wanted = sorted({" ".join(c.split()).lower() for c in category_codes if c.strip()})
     rows = db.execute(
@@ -96,8 +95,8 @@ def payment_account(
     actor_user_id: uuid.UUID,
     purpose: str,
 ) -> PaymentAccount | None:
-    """For payables: the vendor's verified primary bank account, or None when payment must
-    be held (no verified primary account, or the buyer has not approved the vendor).
+    """For payables: the vendor's primary bank account as verified by THIS company, or
+    None when payment must be held (no such account, or the vendor is not approved).
     Each call is audited in the buyer's log. The caller checks its own permission."""
     ensure_available(db, buyer_org_id, CAPABILITY)
     return bank.payment_account(

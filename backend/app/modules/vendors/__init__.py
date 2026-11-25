@@ -1,2 +1,2 @@
-"""Vendors: global vendor profile, platform verification (Layer A) and buyer relationships
-(Layer B). See ADR-0004."""
+"""Vendors: vendor profiles and each company's two-step vendor approval (ADR-0016), with
+documents and bank accounts reviewed by each company for itself."""
