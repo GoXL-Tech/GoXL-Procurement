@@ -14,6 +14,20 @@ from app.platform.identity.public import VerifiedContact, create_user
 from tests.conftest import World
 
 PW = "an adequately long password"
+
+
+def super_admin_permissions() -> set[str]:
+    """Founder decision 25 Nov 2026: a Super Admin holds every company-level permission of
+    the installed modules (not platform-only or vendor-only ones)."""
+    from app.core.registry_state import get_registry
+
+    return {
+        p
+        for p, spec in get_registry().permissions().items()
+        if not (spec.platform_only or spec.vendor_only)
+    }
+
+
 BOOTSTRAP = ("organisations.manage", "access.assign_initial_admin")
 
 

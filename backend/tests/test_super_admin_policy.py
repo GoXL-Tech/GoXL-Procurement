@@ -21,7 +21,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.db import app_engine, owner_engine, set_tenant_context, tenant_session
 from app.core.principal import OrgKind
-from tests.access_harness import Acx, Buyer, put
+from tests.access_harness import Acx, Buyer, put, super_admin_permissions
 
 
 def actions(acx: Acx, org_id: uuid.UUID) -> list[str]:
@@ -57,13 +57,7 @@ def test_super_admin_appoints_another_super_admin(acx: Acx) -> None:
     b = acx.buyer()
     member, mh = acx.member(b)
     assert put(acx, b.admin, f"users/{member}/roles", {"roles": ["super_admin"]}) == 204
-    assert set(acx.perms(b, member)) == {
-        "access.manage",
-        "organisations.configure",
-        "vendors.view",
-        "vendors.manage",
-        "vendors.relationship.approve",
-    }
+    assert set(acx.perms(b, member)) == super_admin_permissions()
     assert acx.client.get("/api/v1/access/roles", headers=mh).status_code == 200
     events = acx.audit(b.org_id)
     assert ("access.super_admin_appointed", {"via": "access_control"}) in events
