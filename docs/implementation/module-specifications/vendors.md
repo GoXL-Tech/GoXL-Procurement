@@ -10,7 +10,9 @@ vendors), with the vendor profile and per-company relationships of ADR-0004.
 |---|---|
 | Vendor self-registration | `POST /vendors/register` with an OTP signup ticket. Name, GSTIN and at least one category required (BR-101); GSTIN/PAN format and PAN-in-GSTIN checked; one vendor account per GSTIN (BR-105). Creates the vendor organisation, its profile and the registrant with the Vendor role, all or nothing. |
 | Company adds a vendor | `POST /vendors/relationships/add-vendor` (`vendors.manage`, JM p.13 "Register vendor"): the company fills in the vendor form. A vendor already registered (same GSTIN) is just invited. Otherwise an unclaimed vendor account is created and a seven-day claim link (set password) is emailed to the contact email — never shown to the company. The vendor is *claimed* once it signs in and opens its portal; until then the adding company may resend the link (`…/resend-claim`). |
-| Product categories | The 15 fixed categories of JM p.14, stored as codes (`GET /vendors/categories`); names or codes accepted in any case. Service / work categories stay free labels for now (founder, 25 Nov 2026). |
+| Categories | The fixed categories of JM p.14 — 15 product and 12 service / work categories — stored as codes (`GET /vendors/categories`); names or codes accepted in any case. A company's own categories for a vendor are any of the 27. |
+| Vendor team | The registrant (or claimant) is the **Vendor Admin** (`vendors.team.manage`). It adds colleagues (`POST /vendors/me/team`: they get a seven-day set-password email), lists them, and disables / re-enables them (disabling signs them out at once; nobody can disable themselves). Every vendor user works in the Vendor Portal; only Vendor Admins manage the team, and an admin may add another admin. |
+| Vendor applies to a company | `POST /vendors/me/applications` with the company's GSTIN (no browsing of companies; only active buyer companies are found). Status `applied`; the company (`vendors.manage`) accepts it into the two steps (`…/application/accept_application` → `pending_check`) or declines with a reason (→ `rejected`). The vendor may withdraw while `applied`, and may not re-apply after a decline or blacklist (the company can still invite). At most 20 open applications per vendor. |
 | Vendor's own profile | `GET/PATCH /vendors/me/profile` — contact, address, kind, type, categories, payment terms, certificate names. Legal name, GSTIN and PAN cannot be edited (D15). |
 | Directory | `/vendors/directory`: a minimal card (name, GSTIN, city, state, kind, type, categories — D12) for any registered vendor, by name, category or GSTIN. |
 | Relationships | The company invites by GSTIN or id; the vendor accepts or declines; per-company vendor code (unique per company), categories and payment terms. |
@@ -64,12 +66,12 @@ five-minute, per-person links; company-side status changes publish
 | # | Question | Current behaviour |
 |---|---|---|
 | V3 | Should a company see the vendor's contact details while the invitation is unanswered? | Yes — the company already knows the GSTIN |
-| V4 | Can a vendor apply to a company by itself (D11 "both")? | Company invites only |
-| V5 | Shared category list with Material / Service Masters (BRG-O2); fixed service categories | Product categories fixed (15, JM p.14); service categories free labels |
+| V5 | Shared category list with Material / Service Masters (BRG-O2) | 15 product + 12 service categories fixed (JM p.14) |
 | V13 | Can a company remove a vendor from its blacklist (e.g. blacklisted by mistake)? | No — final |
 | V14 | A company adds a vendor with a wrong contact email: the GSTIN is then taken by an account nobody can claim. Who fixes it? | The adding company can resend the link to the same email only |
 | V6 | Which roles check vendors by default (step 1) | Super Admin only; delegable |
-| V7 | Several users per vendor company | One registrant per vendor |
+| V15 | Should vendor users have finer rights (e.g. only some may change bank accounts or submit quotes)? | All vendor users have the same Vendor rights; only Vendor Admins manage the team |
+| V16 | Should a company be able to switch off vendor applications? | Always accepted; the company can decline or blacklist |
 | V8 | Should a bank-account change send the vendor back to step 1? | No — only the new account waits for each company's check |
 | V9 | Can a company pay a vendor it has suspended, for goods already delivered? | No bank details unless approved |
 | V10 | Should an expired certificate (e.g. ISO) affect approval? | Shown as expired; only GST/PAN are required |
