@@ -22,4 +22,4 @@
   substance.
 - `capex` hard-depends on materials and services; each can be licensed alone.
 - An outbox relay becomes a foundation prerequisite for event-driven integrations.
-- Several modules have no owner yet (BRG-O1).
+- Modules without an owner were assigned on 25 Nov 2026: everything not Ayush's is Aarya's (BRG-O1, ownership register).
