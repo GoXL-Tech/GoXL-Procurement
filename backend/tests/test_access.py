@@ -249,15 +249,17 @@ def test_deny_by_default(acx: Acx) -> None:
         ("super_admin", "vendors.relationship.approve"),
         ("platform_administrator", "vendors.verify"),
         ("vendor", "vendors.profile.manage"),
+        ("accounts_finance", "vendors.bank.view"),  # ADR-0004: finance sees bank details
     }
     nobody, h = acx.member(b)
     assert acx.perms(b, nobody) == []
     roles = acx.client.get("/api/v1/access/roles", headers=b.admin).json()
+    documented = {"accounts_finance": ["vendors.bank.view"]}
     for role in roles:
         if role["code"] != "super_admin":
-            assert role["default_permissions"] == [], role["code"]
+            assert role["default_permissions"] == documented.get(role["code"], []), role["code"]
     everyone, _ = acx.member(b, *(r["code"] for r in roles if r["code"] != "super_admin"))
-    assert acx.perms(b, everyone) == []
+    assert acx.perms(b, everyone) == ["vendors.bank.view"]
     assert acx.client.get("/api/v1/access/roles", headers=h).status_code == 403
 
 
