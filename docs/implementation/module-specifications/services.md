@@ -37,7 +37,7 @@ Derived: awarded and balance quantity; approved scope value = Σ approved qty ×
 ## Behaviour
 Same pattern as `materials`: manage items and project lines, import through `documents`,
 consume `capex.boq_confirmed.v1` for lines classified as service, consume award events
-(service orders module, unassigned — BRG-O1) for awarded quantities, publish item and
+(service orders module, Aarya — BRG-O1) for awarded quantities, publish item and
 project-line events. Separate module so a customer can license services without materials
 and vice versa.
 

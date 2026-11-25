@@ -13,7 +13,7 @@ Related registers: `permission-gap-register.md` (permissions), `docs/discovery/o
 
 | ID | Question | Behaviour until decided |
 |---|---|---|
-| BRG-O1 | Who owns Inventory & Assets, Bulk Orders & Call-offs, Service Orders & RA bills, Site Purchases, Market Rate Intelligence, AI Procurement Planner, Tender & Project Plan, Analytics/dashboards, Notifications, AI Assistant? | Not started by either workstream |
+| BRG-O1 | Who owns Inventory & Assets, Bulk Orders & Call-offs, Service Orders & RA bills, Site Purchases, Market Rate Intelligence, AI Procurement Planner, Tender & Project Plan, Analytics/dashboards, Notifications, AI Assistant? | **Decided 25 Nov 2026 (Aarya):** everything not Ayush's is Aarya's; see ownership register. |
 | BRG-O2 | Shared category taxonomy for materials, services and vendor categories (needed for RFQ vendor matching): owned by materials/services and read by vendors, or a separate platform reference module? | Specs assume materials/services publish category codes; confirm with Aarya |
 | BRG-O3 | Development Division Plan: share with engineering so the ownership register can be reconciled | Register reflects conversation decisions only |
 

@@ -4,14 +4,19 @@ Status: 25 Nov 2026. Compares the front-end prototype
 (`frontend/prototype/meridian-procurement-suite.html`) with the back end as built on
 `main` plus branch `claude/aarya-vendor-team-and-applications`.
 
-## How they will connect
+## Not connected yet (decision, Aarya, 25 Nov 2026)
+
+The front end and the back end are built **separately**. The prototype is used only as the
+reference for which features and screens the back end must support. Nothing is connected
+until every back-end component and service it needs has been built and the team is sure
+of it.
 
 The prototype keeps all data in the browser (`DB.data`, `localStorage`) and has no server
-calls; its own comment says "Replace DB.load/save with REST calls … later" (L438). It is
-connected by replacing `DB` reads and writes, screen by screen, with calls to the back end
-(`/api/v1/...`).
+calls; its own comment says "Replace DB.load/save with REST calls … later" (L438). When the
+time comes, it is connected by replacing `DB` reads and writes, screen by screen, with
+calls to the back end (`/api/v1/...`).
 
-Technical points for that work:
+Technical points for that later work:
 - **Same site.** Serve the front end from the same domain as the API. Sign-in uses an
   HttpOnly cookie, and every change request must send the header `X-Goxl-Csrf: 1`.
   A different domain would need CORS settings, which are not configured.
@@ -31,16 +36,17 @@ Legend:
 - **Partly**: some of it exists.
 - **Not built**: no back end yet.
 
-Owner: A = Ayush, B = Aarya, F = shared foundation, – = not assigned (BRG-O1).
+Owner (decision, Aarya, 25 Nov 2026): A = Ayush; **B = Aarya, who builds everything that
+is not Ayush's**, including the shared foundation and the previously unassigned screens.
 
 | # | Screen (menu group) | Owner | Back end | Notes |
 |---|---|---|---|---|
-| 1 | Sign in | F | Partly | Login, logout, session and password reset exist. The prototype signs in with a **user ID**; ours uses email or phone. The list of demo accounts and passwords must be removed. |
-| 2 | Dashboard (Overview) | – | Not built | Needs requisitions, RFQs, POs, invoices. |
-| 3 | CEO Summary (Overview) | – | Not built | Read-only roll-up of other modules. |
+| 1 | Sign in | B | Partly | Login, logout, session and password reset exist. The prototype signs in with a **user ID**; ours uses email or phone. The list of demo accounts and passwords must be removed. |
+| 2 | Dashboard (Overview) | B | Not built | Needs requisitions, RFQs, POs, invoices. |
+| 3 | CEO Summary (Overview) | B | Not built | Read-only roll-up of other modules. |
 | 4 | Department Views (Overview) | A | Not built | Needs projects and departments. |
 | 5 | Tender & Project Plan (Plan & Request) | A | Not built | `documents` storage exists for the tender files. |
-| 6 | AI Procurement Planner (Plan & Request) | – | Not built | |
+| 6 | AI Procurement Planner (Plan & Request) | B | Not built | |
 | 7 | Projects & Budget (Plan & Request) | A | Not built | |
 | 8 | Material Master (Plan & Request) | A | Not built | The 15 categories already match the vendor categories. |
 | 9 | Service Master (Plan & Request) | A | Not built | The 12 service categories match. |
@@ -48,32 +54,32 @@ Owner: A = Ayush, B = Aarya, F = shared foundation, – = not assigned (BRG-O1).
 | 11 | **Vendor Management** (Source) | B | **Ready** | Table, filters, four count boxes, register vendor, documents, bank and status actions all exist. See the differences below. |
 | 12 | RFQ Management (Source) | A | Not built | Will use `vendors.public.eligible_vendors` / `is_eligible`, which are ready. |
 | 13 | AI Quotation Comparison (Source) | A | Not built | |
-| 14 | Market Rate Intelligence (Source) | – | Not built | No data source chosen. |
+| 14 | Market Rate Intelligence (Source) | B | Not built | No data source chosen. |
 | 15 | Negotiation & Auction (Source) | A | Not built | |
-| 16 | Approval Workflow (Approve & Buy) | F | Not built | Approval engine (#6). |
-| 17 | Bulk Orders & Call-offs (Approve & Buy) | – | Not built | |
+| 16 | Approval Workflow (Approve & Buy) | B | Not built | Approval engine (#6). |
+| 17 | Bulk Orders & Call-offs (Approve & Buy) | B | Not built | |
 | 18 | Bills & Payables (Approve & Buy) | B | Not built | |
-| 19 | Service Orders (Approve & Buy) | – | Not built | |
+| 19 | Service Orders (Approve & Buy) | B | Not built | |
 | 20 | Party Ledger & Payments (Approve & Buy) | B | Not built | |
 | 21 | GST Verification (Approve & Buy) | B | Not built | This is GSTR-1, 3B and 2B reconciliation for invoices. It is a different thing from our sign-up GSTIN / PAN check. |
-| 22 | Inventory & Assets (Approve & Buy) | – | Not built | |
-| 23 | POs, Delivery & Invoices (Approve & Buy) | A + B | Not built | Purchase orders (A); delivery, GRN and invoices (B). |
+| 22 | Inventory & Assets (Approve & Buy) | B | Not built | |
+| 23 | POs, Delivery & Invoices (Approve & Buy) | A (POs) + B | Not built | Purchase orders (A); delivery, GRN and invoices (B). |
 | 24 | Receive Material (Approve & Buy) | B | Not built | |
-| 25 | Analytics & Reports (Insights) | – | Partly | The audit log is recorded, but there is no endpoint yet to read it. Reports are not built. |
-| 26 | Past Data & Forecast (Insights) | – | Not built | |
-| 27 | Notification Center (Insights) | – | Not built | The email / SMS port exists (simulated). |
+| 25 | Analytics & Reports (Insights) | B | Partly | The audit log is recorded, but there is no endpoint yet to read it. Reports are not built. |
+| 26 | Past Data & Forecast (Insights) | B | Not built | |
+| 27 | Notification Center (Insights) | B | Not built | The email / SMS port exists (simulated). |
 | 28 | AI Procurement Assistant (Insights) | A (`ai_gateway`) | Not built | |
-| 29 | Company Registration & Org Chart (Super Admin) | F | Partly | Wizard steps 1–2 exist (`/register/buyer`, size suggestion). Step 3, the org chart, is not built (PR 5b). The prototype's list of several companies with "Activate" is a demo device. In the real system each company is its own workspace. |
+| 29 | Company Registration & Org Chart (Super Admin) | B | Partly | Wizard steps 1–2 exist (`/register/buyer`, size suggestion). Step 3, the org chart, is not built (PR 5b). The prototype's list of several companies with "Activate" is a demo device. In the real system each company is its own workspace. |
 | 30 | Project & CAPEX Setup (Super Admin) | A | Not built | |
 | 31 | Project Teams (Super Admin) | A | Not built | Per-user project / site / store scopes exist in `access`. |
-| 32 | Approval Workflow Setup (Super Admin) | F | Not built | Approval engine (#6). |
-| 33 | Organisation Setup & Rules (Super Admin) | F | Mostly | Presets, minimum quotes, stock guard, match tolerance, GST hold and the non-L1 reason all exist. Missing: stock guard "off", the CAPEX-justification rule, the company switching modules on or off, and renaming designations. |
-| 34 | Users & Access Control (Super Admin) | F | Partly | Roles, per-person grants and denies, scopes, enable / disable and designation defaults exist. Missing: **list users** and **create a user**. The prototype creates a user ID and shows a password; ours should send a set-password link and never show passwords. |
+| 32 | Approval Workflow Setup (Super Admin) | B | Not built | Approval engine (#6). |
+| 33 | Organisation Setup & Rules (Super Admin) | B | Mostly | Presets, minimum quotes, stock guard, match tolerance, GST hold and the non-L1 reason all exist. Missing: stock guard "off", the CAPEX-justification rule, the company switching modules on or off, and renaming designations. |
+| 34 | Users & Access Control (Super Admin) | B | Partly | Roles, per-person grants and denies, scopes, enable / disable and designation defaults exist. Missing: **list users** and **create a user**. The prototype creates a user ID and shows a password; ours should send a set-password link and never show passwords. |
 | 35 | **Vendor Portal** (Vendor side) | B | Partly | Dashboard, profile, documents, bank, team, invitations and applications are ready. RFQs & quotations, negotiation, POs, invoices, service orders, statement and GST filing tabs wait for those modules. |
 
 **In numbers:** 35 screens. 1 ready, 6 partly (counting Organisation Setup, which is
-mostly done), 28 not built yet. Of the 28, 12 are Ayush's, 4 are Aarya's, 2 are shared
-foundation, 9 are unassigned, and 1 is joint (POs / delivery / invoices).
+mostly done), 28 not built yet. Of the 28, 12 are Ayush's and 15 are Aarya's; 1 is joint
+(Ayush builds purchase orders, Aarya builds delivery, GRN and invoices).
 
 ## Where the prototype and the back end disagree (decisions needed)
 
@@ -105,15 +111,14 @@ foundation, 9 are unassigned, and 1 is joint (POs / delivery / invoices).
 - The organisation presets and rules (simple / small / mid / large; min quotes, stock
   guard, tolerance, GST hold, non-L1 reason) match `/organisation/...`.
 
-## Suggested order
+## Suggested order (back end only)
 
 1. **Decide** items 1, 2, 5 and 7 above.
-2. **Vendor side (B):**
-   - Add the missing vendor fields (item 4) and the contractor kind (item 1).
-   - Connect the Vendor Management screen and the vendor-portal dashboard, profile,
-     documents, bank and team to the API. This is the first end-to-end proof.
-3. **Foundation (F):** list and create users, the org chart (5b), the approval engine (#6),
-   module on / off per company, and reading the audit log.
-4. **Workstream A:** projects, masters, requisitions, RFQ / quotations, negotiation, POs.
-5. **Then B:** RFQ inbox and quotes in the portal, GRN, invoices, GST verification,
-   payables and the ledger.
+2. **Aarya:** the missing vendor fields (item 4) and the contractor kind (item 1); then the
+   foundation everyone needs (list / create users, org chart 5b, approval engine #6,
+   modules on / off per company, reading the audit log, notifications); then delivery /
+   GRN, invoices, GST verification, payables and ledger, service orders, bulk orders,
+   inventory, and the dashboards, reports and planner screens that read from them.
+3. **Ayush:** projects, masters, requisitions, RFQ / quotations, negotiation, POs, the
+   tender plan and the AI assistant.
+4. **Only when all of that is built and checked:** connect the front end, screen by screen.

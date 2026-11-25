@@ -19,6 +19,9 @@ cdnjs.
 
 ### Plan
 
-The prototype is the starting point for the real front end: it will be enhanced, and its
-in-browser data layer (`DB`) replaced screen by screen with calls to the back end API
-(`backend/`, `/api/v1/...`). Until then it stays as supplied.
+For now the front end and the back end are built **separately** (decision, Aarya,
+25 Nov 2026). The prototype is only the reference for which features the back end must
+support; it is **not** connected to the back end. Only once every back-end component and
+service has been built and checked will its in-browser data layer (`DB`) be replaced,
+screen by screen, with calls to the back end API (`backend/`, `/api/v1/...`). Until then it
+stays as supplied.
