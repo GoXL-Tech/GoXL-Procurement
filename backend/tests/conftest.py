@@ -7,6 +7,7 @@ truncation (audit_events is append-only by design).
 from __future__ import annotations
 
 import os
+import tempfile
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -17,6 +18,8 @@ import pytest
 TEST_DB = os.environ.get("GOXL_TEST_DB", "goxl_test")
 HOST = os.environ.get("GOXL_TEST_DB_HOST", "localhost:5433")
 os.environ["GOXL_ENVIRONMENT"] = "test"
+# Uploaded files go to a throwaway folder, never into the source tree.
+os.environ.setdefault("GOXL_STORAGE_LOCAL_DIR", tempfile.mkdtemp(prefix="goxl-storage-"))
 os.environ["GOXL_DATABASE_URL"] = f"postgresql+psycopg://goxl_app:goxl_app_dev@{HOST}/{TEST_DB}"
 os.environ["GOXL_DATABASE_OWNER_URL"] = (
     f"postgresql+psycopg://goxl_owner:goxl_owner_dev@{HOST}/{TEST_DB}"
