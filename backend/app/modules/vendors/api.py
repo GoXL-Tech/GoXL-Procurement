@@ -4,17 +4,18 @@ the buyer's Vendor Management screen (screen 06) and platform verification (Laye
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, EmailStr, Field
 
 from app.core.errors import Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext, requires_platform
 from app.core.principal import OrgKind
-from app.modules.vendors import bank, service
+from app.modules.vendors import bank, compliance, service
 from app.modules.vendors.public import CAPABILITY
+from app.platform.documents.public import InvalidDocument
 from app.platform.entitlements.public import requires
 from app.platform.identity.public import InvalidInput
 from app.platform.organisations.public import InvalidIdentifier
@@ -435,5 +436,94 @@ def platform_bank_decision(
 ) -> dict[str, str]:
     status = bank.platform_decide(
         ctx.db, ctx.principal, vendor_org_id, account_id, action=action, reason=body.reason
+    )
+    return {"status": status}
+
+
+# -- compliance documents -------------------------------------------------------------------
+# Files are never returned inline: each view is a short-lived link for the caller only.
+
+MAX_UPLOAD = 10 * 1024 * 1024
+DocType = Literal["gst_certificate", "pan_card", "cancelled_cheque", "certificate", "other"]
+
+
+@router.get("/vendors/me/documents")
+def my_documents(ctx: VendorCtx, include_old: bool = False) -> list[dict[str, Any]]:
+    return compliance.own_documents(ctx.db, ctx.principal, include_old=include_old)
+
+
+@router.post("/vendors/me/documents", status_code=201)
+def upload_document(
+    ctx: VendorCtx,
+    doc_type: Annotated[DocType, Form()],
+    file: Annotated[UploadFile, File()],
+    title: Annotated[str | None, Form(max_length=200)] = None,
+    valid_until: Annotated[date | None, Form()] = None,
+    bank_account_id: Annotated[uuid.UUID | None, Form()] = None,
+) -> dict[str, Any]:
+    data = file.file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "the file is larger than 10 MB")
+    try:
+        return compliance.upload(
+            ctx.db,
+            ctx.principal,
+            compliance.Upload(
+                doc_type=doc_type,
+                filename=file.filename or "file",
+                data=data,
+                title=title,
+                valid_until=valid_until,
+                bank_account_id=bank_account_id,
+            ),
+        )
+    except (InvalidDocument, compliance.InvalidDocumentRequest) as exc:
+        raise _invalid(exc) from exc
+
+
+@router.post("/vendors/me/documents/{document_id}/link")
+def my_document_link(document_id: uuid.UUID, ctx: VendorCtx) -> dict[str, str]:
+    return compliance.own_link(ctx.db, ctx.principal, document_id)
+
+
+@router.post("/vendors/me/documents/{document_id}/withdraw", status_code=204)
+def withdraw_document(document_id: uuid.UUID, ctx: VendorCtx) -> None:
+    compliance.withdraw(ctx.db, ctx.principal, document_id)
+
+
+@router.get("/vendors/relationships/{relationship_id}/documents")
+def buyer_documents(relationship_id: uuid.UUID, ctx: BuyerView) -> list[dict[str, Any]]:
+    return compliance.buyer_documents(ctx.db, relationship_id)
+
+
+@router.post("/vendors/relationships/{relationship_id}/documents/{document_id}/link")
+def buyer_document_link(
+    relationship_id: uuid.UUID, document_id: uuid.UUID, ctx: BuyerView
+) -> dict[str, str]:
+    return compliance.buyer_link(ctx.db, ctx.principal, relationship_id, document_id)
+
+
+@router.get("/platform/vendors/{vendor_org_id}/documents")
+def platform_documents(vendor_org_id: uuid.UUID, ctx: PlatformVerify) -> list[dict[str, Any]]:
+    return compliance.platform_documents(ctx.db, vendor_org_id)
+
+
+@router.post("/platform/vendors/{vendor_org_id}/documents/{document_id}/link")
+def platform_document_link(
+    vendor_org_id: uuid.UUID, document_id: uuid.UUID, ctx: PlatformVerify
+) -> dict[str, str]:
+    return compliance.platform_link(ctx.db, ctx.principal, vendor_org_id, document_id)
+
+
+@router.post("/platform/vendors/{vendor_org_id}/documents/{document_id}/{action}")
+def review_document(
+    vendor_org_id: uuid.UUID,
+    document_id: uuid.UUID,
+    action: Literal["accept", "reject"],
+    body: Decision,
+    ctx: PlatformVerify,
+) -> dict[str, str]:
+    status = compliance.review(
+        ctx.db, ctx.principal, vendor_org_id, document_id, action=action, reason=body.reason
     )
     return {"status": status}

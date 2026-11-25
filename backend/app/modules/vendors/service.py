@@ -38,6 +38,7 @@ from app.core.db import tenant_session
 from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
+from app.modules.vendors import compliance
 from app.platform.access.public import assign_vendor_registrant
 from app.platform.audit.public import record
 from app.platform.identity.public import consume_signup_ticket, create_user
@@ -417,6 +418,12 @@ def change_verification(
         raise NotAvailable()
     if current not in allowed_from:
         raise Conflict(f"cannot {action} a vendor that is {current}")
+    if action == "approve":
+        missing = compliance.missing_for_approval(db, vendor_org_id)
+        if missing:
+            raise Conflict(
+                "accept these documents first: " + ", ".join(m.replace("_", " ") for m in missing)
+            )
     db.execute(
         text(
             "UPDATE vendor_profiles SET verification_status = :s, verification_reason = :r,"

@@ -17,7 +17,17 @@ from app.core.principal import OrgKind
 from app.main import create_app
 from app.modules.vendors.public import payment_account
 from tests.access_harness import Acx, Buyer
-from tests.test_vendors import API, Vendor, act, approved_relationship, buyer, invite, register
+from tests.test_vendors import (
+    API,
+    Vendor,
+    accept_doc,
+    act,
+    approved_relationship,
+    buyer,
+    invite,
+    register,
+    upload_doc,
+)
 
 NUMBER = "001234567890"
 
@@ -41,7 +51,20 @@ def add(acx: Acx, v: Vendor, **over: Any) -> tuple[int, Any]:
     return r.status_code, r.json() if r.content else None
 
 
-def decide(acx: Acx, plat: dict[str, str], v: Vendor, acc: str, action: str, **body: Any) -> int:
+def decide(
+    acx: Acx,
+    plat: dict[str, str],
+    v: Vendor,
+    acc: str,
+    action: str,
+    *,
+    cheque: bool = True,
+    **body: Any,
+) -> int:
+    if action == "verify" and cheque:  # D14: an accepted cancelled cheque for the account
+        r = upload_doc(acx, v, "cancelled_cheque", bank_account_id=acc)
+        if r.status_code == 201:
+            assert accept_doc(acx, plat, v, r.json()["id"]) == 200
     return acx.client.post(
         f"{API}/platform/vendors/{v.org_id}/bank-accounts/{acc}/{action}", json=body, headers=plat
     ).status_code

@@ -26,7 +26,24 @@ owns_tables:
   - buyer_vendor_relationships
   - vendor_relationship_history
   - vendor_bank_accounts
+  - vendor_documents
 api_prefix: /vendors
 events_published:
   - vendors.relationship_status_changed
+document_purposes:
+  - id: gst_certificate
+    types: [pdf, png, jpeg]
+    max_mb: 5
+  - id: pan_card
+    types: [pdf, png, jpeg]
+    max_mb: 5
+  - id: cancelled_cheque
+    types: [pdf, png, jpeg]
+    max_mb: 5
+  - id: certificate
+    types: [pdf, png, jpeg]
+    max_mb: 10
+  - id: other
+    types: [pdf, png, jpeg, docx, xlsx]
+    max_mb: 10
 docs: docs/architecture/decisions/0004-global-vendor-identity.md
