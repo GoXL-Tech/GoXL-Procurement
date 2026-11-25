@@ -61,6 +61,11 @@ five-minute, per-person links; company-side status changes publish
 2. A real GST data provider (GSP / API) adapter for the GSTIN / PAN check — the port and the
    offline checks are built; the provider is not chosen yet (D22).
 
+## Decided (Aarya, 25 Nov 2026)
+- Every vendor user has the same Vendor rights; only Vendor Admins manage the team.
+- Vendor applications are always allowed; the company declines (or blacklists) the ones it
+  does not want.
+
 ## Open questions (current behaviour in brackets)
 
 | # | Question | Current behaviour |
@@ -70,8 +75,6 @@ five-minute, per-person links; company-side status changes publish
 | V13 | Can a company remove a vendor from its blacklist (e.g. blacklisted by mistake)? | No — final |
 | V14 | A company adds a vendor with a wrong contact email: the GSTIN is then taken by an account nobody can claim. Who fixes it? | The adding company can resend the link to the same email only |
 | V6 | Which roles check vendors by default (step 1) | Super Admin only; delegable |
-| V15 | Should vendor users have finer rights (e.g. only some may change bank accounts or submit quotes)? | All vendor users have the same Vendor rights; only Vendor Admins manage the team |
-| V16 | Should a company be able to switch off vendor applications? | Always accepted; the company can decline or blacklist |
 | V8 | Should a bank-account change send the vendor back to step 1? | No — only the new account waits for each company's check |
 | V9 | Can a company pay a vendor it has suspended, for goods already delivered? | No bank details unless approved |
 | V10 | Should an expired certificate (e.g. ISO) affect approval? | Shown as expired; only GST/PAN are required |
