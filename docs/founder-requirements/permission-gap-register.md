@@ -21,8 +21,9 @@ confirmation is required.
 | Super Admin | scope: whole organisation | JM p.5 role table |
 | Super Admin | `vendors.relationship.approve` (buyer-specific vendor approval) | Founder review 22 Nov — added with the vendors module (PR 7), migration `acc_0003` |
 | Super Admin | `vendors.view`, `vendors.manage` (see / invite vendors) | JM p.5: "verifies vendors"; held so the Super Admin can delegate them |
-| Platform Administrator | `vendors.verify` (global verification, Layer A) | ADR-0003 / ADR-0004 |
+| Super Admin | **every company-level permission** of the installed modules, incl. `vendors.relationship.check` (step 1) | Founder 25 Nov 2026 (ADR-0016) |
 | Vendor | `vendors.profile.manage` (own vendor profile, bank accounts, answer buyer invitations) | JM p.5: "Vendor Portal only" |
+| Vendor Admin | `vendors.team.manage` (add, disable, re-enable colleagues) — the vendor's registrant or claimant | Aarya 25 Nov 2026 — migration `acc_0006` |
 | Accounts / Finance | `vendors.bank.view` (verified bank details of approved vendors; full views audited) | ADR-0004: "only to finance permission holders" — migration `acc_0004` |
 
 ## 2. Designation defaults (13 designations)
@@ -44,7 +45,7 @@ The reference has a "Designation defaults" tab (screen 5) whose contents are not
 | D-11 | Default modules and rights | Store In-charge | Receive material; challan and GRN | Deny | Yes |
 | D-12 | Default modules and rights | Vendor | Vendor Portal only | PR 7 grants only `vendors.profile.manage`; further portal rights (quotes, POs, invoices) arrive with those modules | Yes |
 | D-15 | Who in procurement sees / invites vendors by default (Procurement Manager / Officer) | Procurement roles | Screen 06 "Procurement browses" | Deny; the Super Admin delegates `vendors.view` / `vendors.manage` per person | Yes |
-| D-13 | Super Admin defaults beyond configuration, access and vendor approval | Super Admin | 17a: "all modules" | Deny anything not listed in §1 | Yes |
+| D-13 | Super Admin defaults beyond configuration, access and vendor approval | Super Admin | 17a: "all modules" | **Resolved 25 Nov 2026 (founder, ADR-0016): Super Admin holds every company permission** | Done |
 | D-14 | Default scope per designation (e.g. Project Manager → own projects, department user → own department) | all except Super Admin | Every scoped screen | Deny; scopes assigned per person | Yes |
 
 ## 3. The 26 modules a person can see (screen 5)

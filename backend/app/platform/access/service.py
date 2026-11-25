@@ -3,6 +3,8 @@
 Effective permissions of a user =
     UNION over the user's roles R, plus roles R explicitly inherits in this organisation:
         (global default of R + org grants for R) - org removals for R
+        where the global default of Super Admin is every tenant permission of the installed
+        modules (founder decision 25 Nov 2026: "Super Admin gets all rights by default")
     + user grant overrides
     - user deny overrides                      (deny always wins)
     restricted to permissions declared by installed modules, and to platform-only
@@ -46,6 +48,8 @@ def _allowed_for_kind(org_kind: OrgKind) -> set[str]:
     perms = get_registry().permissions()
     if org_kind is OrgKind.PLATFORM:
         return {p for p, spec in perms.items() if spec.platform_only}
+    if org_kind is OrgKind.BUYER:
+        return {p for p, spec in perms.items() if not (spec.platform_only or spec.vendor_only)}
     return {p for p, spec in perms.items() if not spec.platform_only}
 
 
@@ -72,11 +76,19 @@ def _expand(roles: Iterable[str], edges: dict[str, set[str]]) -> set[str]:
 
 
 def role_permissions(db: Session, org_id: uuid.UUID, roles: Iterable[str]) -> dict[str, set[str]]:
-    """Per role: global default adjusted by this organisation's designation defaults."""
+    """Per role: global default adjusted by this organisation's designation defaults.
+
+    Super Admin's global default is every tenant permission the installed modules declare
+    (founder decision 25 Nov 2026), so it also covers modules added later. An organisation
+    can still remove individual permissions from it; protected ones stay (see
+    PROTECTED_SUPER_ADMIN_PERMISSIONS).
+    """
     roles = list(roles)
     out: dict[str, set[str]] = {r: set() for r in roles}
     if not roles:
         return out
+    if SUPER_ADMIN in out:
+        out[SUPER_ADMIN] = set(_allowed_for_kind(OrgKind.BUYER))
     for row in db.execute(
         text(
             "SELECT role_code, permission_id FROM role_default_permissions"
@@ -156,22 +168,55 @@ def in_scope(db: Session, principal: Principal, scope_type: str, scope_id: uuid.
 # -- vendor registrant ---------------------------------------------------------------------
 
 VENDOR = "vendor"
+VENDOR_ADMIN = "vendor_admin"
+
+
+def _require_vendor_context(db: Session) -> None:
+    if db.scalar(text("SELECT current_setting('app.org_kind', true)")) != "vendor":
+        raise Forbidden("vendor roles can only be assigned inside a vendor organisation")
 
 
 def assign_vendor_registrant(db: Session, *, org_id: uuid.UUID, user_id: uuid.UUID) -> None:
-    """Give the person who self-registers a vendor organisation the Vendor role.
+    """Give the person who registers a vendor organisation (or will claim it) the Vendor and
+    Vendor Admin roles.
 
-    Called only by vendor registration, in the new vendor organisation's own tenant
-    context and in the same transaction that created it, so the user can only ever be
-    the registrant. Refused for any organisation that already has users with roles.
+    Called only when the vendor organisation is created, in its own tenant context and in
+    the same transaction, so the user can only ever be that first user. Refused for any
+    organisation that already has users with roles.
     """
-    if db.scalar(text("SELECT current_setting('app.org_kind', true)")) != "vendor":
-        raise Forbidden("vendor role can only be assigned inside a vendor organisation")
+    _require_vendor_context(db)
     if db.scalar(text("SELECT EXISTS (SELECT 1 FROM user_roles WHERE org_id = :o)"), {"o": org_id}):
         raise Conflict("vendor organisation already has a registered user")
-    db.execute(
-        text("INSERT INTO user_roles (org_id, user_id, role_code) VALUES (:o, :u, :r)"),
-        {"o": org_id, "u": user_id, "r": VENDOR},
+    for role in (VENDOR, VENDOR_ADMIN):
+        db.execute(
+            text("INSERT INTO user_roles (org_id, user_id, role_code) VALUES (:o, :u, :r)"),
+            {"o": org_id, "u": user_id, "r": role},
+        )
+
+
+def add_vendor_member(db: Session, actor: Principal, *, user_id: uuid.UUID, admin: bool) -> None:
+    """A Vendor Admin adds a colleague (a user just created in the same vendor
+    organisation): Vendor role, plus Vendor Admin when asked. Audited."""
+    _require_vendor_context(db)
+    if VENDOR_ADMIN not in user_roles(db, actor.user_id):
+        raise Forbidden("only a Vendor Admin can add colleagues")
+    roles = [VENDOR, VENDOR_ADMIN] if admin else [VENDOR]
+    for role in roles:
+        db.execute(
+            text(
+                "INSERT INTO user_roles (org_id, user_id, role_code, granted_by)"
+                " VALUES (:o, :u, :r, :a)"
+            ),
+            {"o": actor.org_id, "u": user_id, "r": role, "a": actor.user_id},
+        )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="access.roles_changed",
+        actor_user_id=actor.user_id,
+        subject_type="user",
+        subject_id=str(user_id),
+        data={"before": [], "after": roles, "added": roles, "removed": []},
     )
 
 

@@ -23,9 +23,9 @@ approval before they become binding.
 | ID | Rule | Source |
 |---|---|---|
 | BR-101 | Vendor name, GSTIN and at least one category are required. | JM p.13 |
-| BR-102 | A vendor is not procurement-eligible until platform-verified (Layer A) **and** approved by the buyer (Layer B). | F §8 |
+| BR-102 | A vendor is not procurement-eligible until the company has checked it (step 1) **and** given final approval (step 2). | Founder 25 Nov 2026 (ADR-0016); was F §8 |
 | BR-103 | Suspended or blacklisted vendors are excluded automatically from matching and RFQs. | SC 06 |
-| BR-104 | Platform verification does not expose a vendor's relationship data to any buyer. | F §8 |
+| BR-104 | One company's checks and decisions about a vendor are never visible to another company or to GoXL. | ADR-0016 |
 | BR-105 | One global vendor account per GSTIN *(proposed)*. | ADR-0004 |
 
 ## Projects and requisitions

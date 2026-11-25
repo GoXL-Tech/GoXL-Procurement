@@ -1,80 +1,81 @@
 # Module specification — `vendors` (optional)
 
 Owner: Aarya (Workstream B) · Consumers: rfq, quotations, purchase_orders (contract X1),
-payables, vendor_portal · Status: **steps 1–2 built** (PR 7) — registration, global
-verification, buyer relationships, eligibility, bank accounts. ADR-0004 is the design.
+payables, vendor_portal · Design: ADR-0016 (each company checks and approves its own
+vendors), with the vendor profile and per-company relationships of ADR-0004.
 
-## Built in step 1
+## Built
 
 | Area | What it does |
 |---|---|
-| Vendor self-registration | `POST /vendors/register` with an OTP signup ticket. Name, GSTIN and at least one category required (BR-101); GSTIN/PAN format and PAN-in-GSTIN checked; one vendor per GSTIN (BR-105). Creates the vendor organisation, its global profile, the registrant with the Vendor role. All or nothing. |
-| Vendor's own profile | `GET/PATCH /vendors/me/profile` — contact, address, kind, type, categories, payment terms, certificate names. Legal name, GSTIN and PAN are not editable (D15 needs the documents flow). `GET /vendors/me/verification` shows status and history. |
-| Layer A (GoXL) | `/platform/vendors` list and detail; `approve`, `suspend`, `reinstate`, `blacklist` (reason required for suspend/blacklist). First approval activates the vendor organisation. |
-| Layer B (each buyer) | Directory search (`/vendors/directory`), invite by GSTIN or id, vendor accepts/declines, buyer `approve`, `reject`, `request_info`, `suspend`, `reinstate`, `deactivate`; vendor answers info requests. Buyer-side vendor code (unique per buyer), categories and payment terms. Counts for screen 06 at `/vendors/relationships/summary`. |
-| Eligibility (X1) | `vendors.public.is_eligible(db, buyer, vendor)` and `eligible_vendors(db, buyer, categories)` — Layer A approved **and** Layer B approved, read live every time. |
+| Vendor self-registration | `POST /vendors/register` with an OTP signup ticket. Name, GSTIN and at least one category required (BR-101); GSTIN/PAN format and PAN-in-GSTIN checked; one vendor account per GSTIN (BR-105). Creates the vendor organisation, its profile and the registrant with the Vendor role, all or nothing. |
+| Company adds a vendor | `POST /vendors/relationships/add-vendor` (`vendors.manage`, JM p.13 "Register vendor"): the company fills in the vendor form. A vendor already registered (same GSTIN) is just invited. Otherwise an unclaimed vendor account is created and a seven-day claim link (set password) is emailed to the contact email — never shown to the company. The vendor is *claimed* once it signs in and opens its portal; until then the adding company may resend the link (`…/resend-claim`). |
+| Categories | The fixed categories of JM p.14 — 15 product and 12 service / work categories — stored as codes (`GET /vendors/categories`); names or codes accepted in any case. A company's own categories for a vendor are any of the 27. |
+| Vendor team | The registrant (or claimant) is the **Vendor Admin** (`vendors.team.manage`). It adds colleagues (`POST /vendors/me/team`: they get a seven-day set-password email), lists them, and disables / re-enables them (disabling signs them out at once; nobody can disable themselves). Every vendor user works in the Vendor Portal; only Vendor Admins manage the team, and an admin may add another admin. |
+| Vendor applies to a company | `POST /vendors/me/applications` with the company's GSTIN (no browsing of companies; only active buyer companies are found). Status `applied`; the company (`vendors.manage`) accepts it into the two steps (`…/application/accept_application` → `pending_check`) or declines with a reason (→ `rejected`). The vendor may withdraw while `applied`, and may not re-apply after a decline or blacklist (the company can still invite). At most 20 open applications per vendor. |
+| Vendor's own profile | `GET/PATCH /vendors/me/profile` — contact, address, kind, type, categories, payment terms, certificate names. Legal name, GSTIN and PAN cannot be edited (D15). |
+| Directory | `/vendors/directory`: a minimal card (name, GSTIN, city, state, kind, type, categories — D12) for any registered vendor, by name, category or GSTIN. |
+| Relationships | The company invites by GSTIN or id; the vendor accepts or declines; per-company vendor code (unique per company), categories and payment terms. |
+| Vendor Management table | `GET /vendors/relationships` filtered by status, kind, category, state and a search over name, city, GSTIN and vendor code (JM p.13). Columns performance score, on-time % and orders are null until POs and deliveries exist. `…/summary` gives the four reference boxes (registered, approved, pending verification, suspended or blacklisted) and the detail behind them. |
+| Blacklist | `…/{id}/blacklist` (approver, reason required): final for that company — no reinstatement, no new invitation. Other companies are not affected. |
+| Two-step approval | Step 1 check and step 2 final approval, both by the company (below). |
+| Documents | The vendor uploads GST certificate, PAN, cancelled cheques (one per bank account), certificates and other files once; each company accepts or rejects each for itself. |
+| Bank accounts | Encrypted account numbers; each company verifies each account for itself after accepting its cheque; finance sees only accounts its company verified. |
+| GSTIN / PAN check | At registration (self-service or added by a company) a GSTIN with a wrong check digit, an unknown state code or an unknown PAN holder type is refused as a typing mistake. A check then runs automatically and can be re-run by the vendor (`/vendors/me/tax-check`) or by a company's checker (`/vendors/relationships/{id}/tax-check`). Every result is kept with its provider and a "simulated" flag; the latest is on the relationship detail. Outcome `verified` only from a real provider (registration active, name matches); a real `problem` (cancelled, suspended, not found, name differs, or a wrong number) blocks step 1. Simulated results never verify and never block. Provider setting `GOXL_TAX_IDENTITY_PROVIDER`: `simulated` (development only, refused in production) or `none` (manual review, D22 default). |
+| Vendor dashboard | `GET /vendors/me/dashboard`: status with each company and an action-required list. |
+| Eligibility (X1) | `vendors.public.is_eligible` / `eligible_vendors` — the company has approved the vendor; read live every time. `payment_account` — the primary account this company verified, or `None` (hold). |
 
-## Bank accounts (step 2)
+## Two-step approval (ADR-0016)
 
-| Who | Can |
-|---|---|
-| Vendor | add accounts (holder, bank, branch, IFSC, type, number); mark primary; deactivate. Sees only the last four digits. Details can never be edited — a changed account is a new one. |
-| GoXL (`vendors.verify`) | list accounts with a fraud signal ("same account used by N other vendors"); see the full number with a reason (audited); verify or reject (reason) a pending account. |
-| Buyer finance (`vendors.bank.view`, default Accounts / Finance only) | list the *verified* accounts of a vendor this buyer has **approved**, masked; see the full number with a reason (audited, `Cache-Control: no-store`). |
-| payables (later) | `vendors.public.payment_account(...)` — the verified primary account or `None` (hold the payment); audited. |
+```
+invited --vendor accepts--> pending_check --step 1: mark checked--> pending_approval --step 2: approve--> approved
+                               |   ^                                    |
+                               |   +----- vendor answers ------- info_requested <--+
+                               +--> rejected                          rejected / suspended <-> approved
+```
 
-Storage: the number is encrypted with AES-256-GCM (`app/core/crypto.py`), key from
-`GOXL_DATA_ENCRYPTION_KEYS` (outside the database, rotation supported, development key
-refused in production); the ciphertext is bound to its row. Only the last four digits and a
-keyed fingerprint (for duplicate and fraud checks) are stored besides it.
+| Step | Permission (default holder) | Actions |
+|---|---|---|
+| 1 — check | `vendors.relationship.check` (Super Admin; delegable) | accept / reject each document; verify / reject each bank account; mark checked (needs this company's acceptance of a current GST certificate and PAN card — D14); ask for information; reject |
+| 2 — final approval | `vendors.relationship.approve` (Super Admin) | approve; ask for information; reject; suspend; reinstate; deactivate |
 
-D15 as implemented: a new or changed bank account starts pending and is never used for
-payment until GoXL verifies it. The vendor's overall verification is **not** reset by a
-bank change (see V8).
+A vendor's answer to any question returns it to step 1. Each company's decisions are its
+own: one company's acceptance, rejection or suspension has no effect on another company.
 
-## Status rules
+## Who sees what (database-enforced, forced RLS)
 
-Layer A: `pending_verification → approved → suspended ⇄ approved`; any of these →
-`blacklisted` (final). Layer B: `invited → pending_approval → approved`, with
-`info_requested`, `rejected`, `suspended`, `inactive`; a rejected or inactive relationship
-can be re-invited. A buyer cannot approve a vendor GoXL has not verified.
+| | Vendor (own) | Company | GoXL platform |
+|---|---|---|---|
+| Profile | all | full profile once related; directory card otherwise | nothing |
+| Relationships, history | its own (not the company's vendor code) | its own only | nothing |
+| Documents | all, with each company's review | current documents once the vendor has accepted; cheques only for checkers and finance | nothing |
+| Bank accounts | masked, with each company's check | checker: masked active accounts + fraud signal (same account used by another of *this company's* vendors); finance (`vendors.bank.view`): accounts this company verified, of an approved vendor; full number only on request with a reason, audited | nothing |
 
-## Privacy and security (database-enforced, forced RLS)
+Every change is in an append-only history or the audit log; files open only through
+five-minute, per-person links; company-side status changes publish
+`vendors.relationship_status_changed.v1`.
 
-- A buyer sees only its own relationships and history; never another buyer's.
-- A buyer sees a vendor's full profile only once a relationship exists; before that, only
-  the directory card (name, GSTIN, city, state, kind, type, categories, Layer A status —
-  D12). Name/category search lists only verified vendors; exact GSTIN lookup also finds
-  pending ones; suspended and blacklisted vendors never appear (BR-103).
-- A vendor sees only its own relationships (buyer name, status, buyer's categories and
-  payment terms, last reason) — not the buyer's vendor code.
-- The vendor can change a relationship only through `vendors_respond()` (accept, decline,
-  respond). Verification status and identity fields can be changed only by the platform
-  (trigger), whatever the calling code does.
-- The platform never sees buyer relationships (BR-104).
-- Histories are append-only; every change is also in the audit log. Buyer-side changes
-  publish `vendors.relationship_status_changed.v1` to the outbox.
+## Not yet built
+1. RFQ inbox / quotation submission and the dashboard's procurement counts — need `rfq`
+   and `quotations` (Ayush) and contract X2.
+2. A real GST data provider (GSP / API) adapter for the GSTIN / PAN check — the port and the
+   offline checks are built; the provider is not chosen yet (D22).
 
-## Not yet built (next steps, in order)
+## Decided (Aarya, 25 Nov 2026)
+- Every vendor user has the same Vendor rights; only Vendor Admins manage the team.
+- Vendor applications are always allowed; the company declines (or blacklists) the ones it
+  does not want.
 
-1. Documents (GST certificate, PAN, cancelled cheque, certificates) — needs the
-   `documents` platform module (Ayush, A1). The cancelled cheque will then be attached to
-   the bank account being verified.
-2. Vendor dashboard and RFQ inbox / quotation submission — needs `rfq` and `quotations`
-   (Ayush) and contract X2.
-3. Real GSTIN/PAN verification integration (BR-002, D22) — today the Platform
-   Administrator verifies manually; nothing is marked "verified" automatically.
-
-## Open questions (not decided; current behaviour in brackets)
+## Open questions (current behaviour in brackets)
 
 | # | Question | Current behaviour |
 |---|---|---|
-| V1 | Can a blacklisted vendor ever be reinstated? | No |
-| V2 | Should GoXL be able to send a pending vendor back for corrections (instead of only approve or blacklist)? | Not available |
-| V3 | Should a buyer see the vendor's contact details while the invitation is still unanswered? | Yes — the buyer already knows the GSTIN |
-| V4 | Can a vendor apply to a buyer by itself (D11 "both")? Needs a way to find buyers. | Buyer invites only |
-| V5 | Shared category list with Material / Service Masters (BRG-O2) | Free lower-case labels |
-| V6 | Which procurement roles see and invite vendors by default (permission-gap D-15) | Deny; Super Admin delegates |
-| V7 | Several users per vendor company (vendor admin vs staff) | One registrant per vendor |
-| V8 | Should a bank-account change also send the whole vendor back to "pending verification" (D15 wording), making it unusable for RFQs until re-checked? | No — only the new account is held; RFQs continue |
-| V9 | Can a buyer pay a vendor whose relationship or GoXL status is suspended (for goods already delivered)? | No bank details are shown unless the relationship is approved |
+| V3 | Should a company see the vendor's contact details while the invitation is unanswered? | Yes — the company already knows the GSTIN |
+| V5 | Shared category list with Material / Service Masters (BRG-O2) | 15 product + 12 service categories fixed (JM p.14) |
+| V13 | Can a company remove a vendor from its blacklist (e.g. blacklisted by mistake)? | No — final |
+| V14 | A company adds a vendor with a wrong contact email: the GSTIN is then taken by an account nobody can claim. Who fixes it? | The adding company can resend the link to the same email only |
+| V6 | Which roles check vendors by default (step 1) | Super Admin only; delegable |
+| V8 | Should a bank-account change send the vendor back to step 1? | No — only the new account waits for each company's check |
+| V9 | Can a company pay a vendor it has suspended, for goods already delivered? | No bank details unless approved |
+| V10 | Should an expired certificate (e.g. ISO) affect approval? | Shown as expired; only GST/PAN are required |
+| V12 | Must the step-1 checker and the step-2 approver be different people (four-eyes)? | Not enforced, so a one-person company is not blocked |

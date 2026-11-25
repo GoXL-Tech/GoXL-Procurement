@@ -241,6 +241,19 @@ def verified_contact(db: Session, user_id: uuid.UUID) -> tuple[str | None, str |
     return (row.email, row.phone) if row else (None, None)
 
 
+def tenant_users(db: Session) -> list[dict[str, object]]:
+    """Users of the organisation in the current tenant context (RLS): name, contact,
+    status and whether the contact is verified. Never credentials."""
+    rows = db.execute(
+        text(
+            "SELECT id AS user_id, full_name, email, phone, status,"
+            " (email_verified_at IS NOT NULL OR phone_verified_at IS NOT NULL) AS verified,"
+            " created_at FROM users WHERE org_id = app_current_org() ORDER BY created_at"
+        )
+    ).mappings()
+    return [dict(r) for r in rows]
+
+
 def org_users_brief(db: Session, org_id: uuid.UUID) -> list[dict[str, object]]:
     """Platform context only (enforced by the database function)."""
     rows = (

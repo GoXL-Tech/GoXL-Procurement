@@ -16,3 +16,9 @@ permissions:
     description: Create and change reference items
 owns_tables: [ref_items]
 api_prefix: /refmod
+document_purposes:
+  - id: ref_attachment
+    types: [pdf, png, jpeg]
+    max_mb: 1
+  - id: ref_sheet
+    types: [xlsx, csv]

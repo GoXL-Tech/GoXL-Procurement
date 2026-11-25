@@ -1,0 +1,8 @@
+id: documents
+name: Documents (file storage)
+version: 0.1.0
+kind: platform
+depends_on: [organisations, audit]
+owns_tables: [documents]
+api_prefix: /documents
+docs: docs/implementation/module-specifications/documents.md

@@ -1,14 +1,14 @@
-"""Vendor bank accounts: add, verify, and controlled viewing (ADR-0004, D15).
+"""Vendor bank accounts: add, check per company, and controlled viewing (ADR-0016, D15).
 
 Rules
-- A vendor adds accounts; each starts pending verification. Details never change: a
-  changed account is a new account (so a switch of bank account always needs GoXL to
-  verify it again, and payments go only to verified accounts — D15).
-- GoXL (Platform Administrator, `vendors.verify`) verifies or rejects pending accounts
-  after checking the cancelled cheque. Seeing the full number is a separate, audited step.
-- A buyer sees verified accounts only with an APPROVED relationship and only with the
-  finance permission `vendors.bank.view`; the full number is shown only on an explicit,
-  audited request, never in lists.
+- A vendor adds accounts. Details never change: a changed account is a new account, so a
+  switch of bank account always needs each company to check it again (D15).
+- Each company checks the account for itself: a step-1 checker
+  (`vendors.relationship.check`) verifies or rejects it, and can verify only after that
+  company has accepted a cancelled cheque for the account.
+- A company's finance users (`vendors.bank.view`) see only accounts THEIR company has
+  verified, of a vendor it has APPROVED; the full number is shown only on an explicit,
+  audited request, never in lists. Payments go only to such an account.
 - Every full-number view and every use for payment is in the audit log.
 """
 
@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.core.crypto import field_cipher
 from app.core.errors import Conflict, NotAvailable
 from app.core.principal import Principal
+from app.modules.vendors import compliance
 from app.platform.audit.public import record
 
 IFSC = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
@@ -35,7 +36,7 @@ FINGERPRINT = "bank_account"
 
 MASKED = (
     "id, account_holder, bank_name, branch, ifsc, account_type, account_last4, status,"
-    " status_reason, is_primary, verified_at, created_at"
+    " is_primary, created_at"
 )
 
 
@@ -96,6 +97,7 @@ def normalise(new: NewBankAccount) -> NewBankAccount:
 
 
 def own_accounts(db: Session, principal: Principal) -> list[dict[str, Any]]:
+    """The vendor's accounts, masked, each with every company's check of it."""
     rows = db.execute(
         text(
             f"SELECT {MASKED} FROM vendor_bank_accounts WHERE org_id = :o"  # noqa: S608
@@ -103,7 +105,23 @@ def own_accounts(db: Session, principal: Principal) -> list[dict[str, Any]]:
         ),
         {"o": principal.org_id},
     ).mappings()
-    return [_masked(r) for r in rows]
+    accounts = [_masked(r) for r in rows]
+    checks: dict[Any, list[dict[str, Any]]] = {}
+    for c in db.execute(
+        text(
+            "SELECT c.bank_account_id, r.buyer_name, c.decision, c.reason, c.checked_at"
+            " FROM vendor_bank_account_checks c JOIN buyer_vendor_relationships r"
+            "   ON r.org_id = c.org_id AND r.vendor_org_id = c.vendor_org_id"
+            " WHERE c.vendor_org_id = :o ORDER BY c.checked_at"
+        ),
+        {"o": principal.org_id},
+    ).mappings():
+        checks.setdefault(c["bank_account_id"], []).append(
+            {k: c[k] for k in ("buyer_name", "decision", "reason", "checked_at")}
+        )
+    for a in accounts:
+        a["checks"] = checks.get(a["id"], [])
+    return accounts
 
 
 def _own_account(db: Session, principal: Principal, account_id: uuid.UUID) -> Any:
@@ -185,8 +203,8 @@ def add_account(db: Session, principal: Principal, new: NewBankAccount) -> dict[
 
 def make_primary(db: Session, principal: Principal, account_id: uuid.UUID) -> None:
     row = _own_account(db, principal, account_id)
-    if row.status in ("inactive", "rejected"):
-        raise Conflict(f"a {row.status} account cannot be the primary account")
+    if row.status == "inactive":
+        raise Conflict("an inactive account cannot be the primary account")
     if row.is_primary:
         return
     _clear_primary(db, principal.org_id)
@@ -230,102 +248,6 @@ def deactivate(db: Session, principal: Principal, account_id: uuid.UUID) -> None
     )
 
 
-# -- platform -------------------------------------------------------------------------------
-
-
-def platform_accounts(db: Session, vendor_org_id: uuid.UUID) -> list[dict[str, Any]]:
-    """Masked accounts, each with how many *other* vendors use the same account number —
-    a fraud signal for the verifier (same account, different GSTIN)."""
-    if not db.scalar(
-        text("SELECT EXISTS (SELECT 1 FROM vendor_profiles WHERE org_id = :o)"),
-        {"o": vendor_org_id},
-    ):
-        raise NotAvailable()
-    rows = db.execute(
-        text(
-            f"SELECT {', '.join('b.' + c.strip() for c in MASKED.split(','))},"  # noqa: S608
-            " (SELECT count(DISTINCT o.org_id) FROM vendor_bank_accounts o"
-            "   WHERE o.account_fingerprint = b.account_fingerprint AND o.org_id <> b.org_id"
-            "   AND o.status <> 'inactive') AS used_by_other_vendors"
-            " FROM vendor_bank_accounts b WHERE b.org_id = :o"
-            " ORDER BY b.is_primary DESC, b.created_at"
-        ),
-        {"o": vendor_org_id},
-    ).mappings()
-    return [_masked(r) for r in rows]
-
-
-def platform_reveal(
-    db: Session, actor: Principal, vendor_org_id: uuid.UUID, account_id: uuid.UUID, reason: str
-) -> dict[str, Any]:
-    row = db.execute(
-        text(
-            "SELECT id, ifsc, account_number_enc FROM vendor_bank_accounts"
-            " WHERE id = :id AND org_id = :o"
-        ),
-        {"id": account_id, "o": vendor_org_id},
-    ).first()
-    if row is None:
-        raise NotAvailable()
-    number = _decrypt(vendor_org_id, account_id, row.account_number_enc)
-    record(
-        db,
-        org_id=vendor_org_id,
-        action="vendors.bank_details_viewed",
-        actor_user_id=actor.user_id,
-        actor_org_id=actor.org_id,
-        subject_type="vendor_bank_account",
-        subject_id=str(account_id),
-        data={"by": "platform", "reason": reason},
-    )
-    return {"id": account_id, "ifsc": row.ifsc, "account_number": number}
-
-
-def platform_decide(
-    db: Session,
-    actor: Principal,
-    vendor_org_id: uuid.UUID,
-    account_id: uuid.UUID,
-    *,
-    action: str,
-    reason: str | None,
-) -> str:
-    to = {"verify": "verified", "reject": "rejected"}[action]
-    if to == "rejected" and not (reason and reason.strip()):
-        raise Conflict("a reason is required")
-    row = db.execute(
-        text(
-            "SELECT status, is_primary FROM vendor_bank_accounts"
-            " WHERE id = :id AND org_id = :o FOR UPDATE"
-        ),
-        {"id": account_id, "o": vendor_org_id},
-    ).first()
-    if row is None:
-        raise NotAvailable()
-    if row.status != "pending_verification":
-        raise Conflict(f"cannot {action} a bank account that is {row.status}")
-    db.execute(
-        text(
-            "UPDATE vendor_bank_accounts SET status = :s, status_reason = :r,"
-            " verified_at = CASE WHEN :ok THEN now() END,"
-            " verified_by = CASE WHEN :ok THEN CAST(:u AS uuid) END, updated_at = now()"
-            " WHERE id = :id"
-        ),
-        {"s": to, "r": reason, "ok": to == "verified", "u": actor.user_id, "id": account_id},
-    )
-    record(
-        db,
-        org_id=vendor_org_id,
-        action=f"vendors.bank_account_{to}",
-        actor_user_id=actor.user_id,
-        actor_org_id=actor.org_id,
-        subject_type="vendor_bank_account",
-        subject_id=str(account_id),
-        data={"reason": reason},
-    )
-    return to
-
-
 # -- buyer ------------------------------------------------------------------------------------
 
 
@@ -347,8 +269,73 @@ def _buyer_rows(db: Session, vendor_org_id: uuid.UUID) -> list[Any]:
     )
 
 
+def accounts_to_check(db: Session, relationship_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Step-1 checker's list: the vendor's active accounts, masked, with this company's
+    decision, whether this company accepted a cheque for each, and how many other vendors
+    of this company use the same account (fraud signal)."""
+    vendor = _relationship_vendor(db, relationship_id)
+    out = []
+    for r in db.execute(
+        text("SELECT * FROM vendors_bank_accounts_to_check(:v)"), {"v": vendor}
+    ).mappings():
+        item = _masked(r)
+        item["cheque_accepted"] = compliance.has_accepted_cheque(db, vendor, r["id"])
+        out.append(item)
+    return out
+
+
+def check_account(
+    db: Session,
+    actor: Principal,
+    relationship_id: uuid.UUID,
+    account_id: uuid.UUID,
+    *,
+    action: str,
+    reason: str | None,
+) -> str:
+    decision = {"verify": "verified", "reject": "rejected"}[action]
+    if decision == "rejected" and not (reason and reason.strip()):
+        raise Conflict("a reason is required")
+    vendor = _relationship_vendor(db, relationship_id)
+    listed = db.execute(
+        text("SELECT id FROM vendors_bank_accounts_to_check(:v) WHERE id = :a"),
+        {"v": vendor, "a": account_id},
+    ).first()
+    if listed is None:
+        raise NotAvailable()
+    if decision == "verified" and not compliance.has_accepted_cheque(db, vendor, account_id):
+        raise Conflict("accept a cancelled cheque for this account first")
+    db.execute(
+        text(
+            "INSERT INTO vendor_bank_account_checks (org_id, bank_account_id, vendor_org_id,"
+            " decision, reason, checked_by) VALUES (:o, :a, :v, :d, :r, :u)"
+            " ON CONFLICT (org_id, bank_account_id) DO UPDATE SET decision = :d, reason = :r,"
+            " checked_by = :u, checked_at = now()"
+        ),
+        {
+            "o": actor.org_id,
+            "a": account_id,
+            "v": vendor,
+            "d": decision,
+            "r": reason,
+            "u": actor.user_id,
+        },
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action=f"vendors.bank_account_{decision}",
+        actor_user_id=actor.user_id,
+        actor_org_id=actor.org_id,
+        subject_type="vendor_bank_account",
+        subject_id=str(account_id),
+        data={"vendor_org_id": str(vendor), "reason": reason},
+    )
+    return decision
+
+
 def buyer_accounts(db: Session, relationship_id: uuid.UUID) -> list[dict[str, Any]]:
-    """Masked verified accounts; empty unless this buyer has approved the vendor."""
+    """Finance view: accounts this company verified, masked; empty unless approved."""
     vendor = _relationship_vendor(db, relationship_id)
     out = []
     for r in _buyer_rows(db, vendor):

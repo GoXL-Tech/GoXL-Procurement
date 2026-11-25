@@ -1,6 +1,8 @@
 # ADR-0003: Administrative roles, Super Admin appointment and approval authority
 
-**Status:** Accepted. Revised 22 Nov 2026 after founder review of PR #5.
+**Status:** Accepted. Revised 22 Nov 2026 after founder review of PR #5. **Vendor
+verification by the Platform Administrator superseded by ADR-0016 (25 Nov 2026):** each
+company checks and approves its own vendors, and its Super Admin holds all rights.
 
 ## Roles
 - **Super Admin** is a buyer-organisation designation, as in the reference. It administers

@@ -1,30 +1,28 @@
-"""Vendor registration, global verification (Layer A) and buyer relationships (Layer B).
+"""Vendor registration and each company's two-step vendor approval (ADR-0016).
 
-Every status change is written to an append-only history table and to the audit log.
-Status rules (ADR-0004; anything not listed is refused with 409):
+Each buyer company checks and approves its own vendors; GoXL does not (founder decision
+25 Nov 2026). Every status change is written to an append-only history table and to the
+audit log. Relationship status rules (anything not listed is refused with 409):
 
-Layer A — set only by a Platform Administrator
-    pending_verification -> approved            (approve)
-    approved             -> suspended           (suspend, reason required)
-    suspended            -> approved            (reinstate)
-    any except blacklisted -> blacklisted       (blacklist, reason required)
+    (none) | rejected | inactive -> invited        company invites            (vendors.manage)
+    invited -> pending_check | inactive            vendor accepts / declines
+    info_requested -> pending_check                vendor answers (checked again)
 
-Layer B — per buyer
-    (none) | rejected | inactive -> invited     buyer invites            (vendors.manage)
-    invited -> pending_approval | inactive      vendor accepts / declines
-    info_requested -> pending_approval          vendor answers
-    pending_approval -> approved | rejected | info_requested            (approver)
-    info_requested -> approved | rejected                               (approver)
-    approved -> suspended, suspended -> approved                        (approver)
-    any open status -> inactive                                         (approver)
+    Step 1 - check (vendors.relationship.check)
+    pending_check -> pending_approval              documents accepted: "mark checked"
+    pending_check -> info_requested | rejected
 
-Approving or reinstating a relationship needs the vendor to be platform-verified, so an
-unverified vendor can never become eligible (founder review 22 Nov).
+    Step 2 - final approval (vendors.relationship.approve, Super Admin by default)
+    pending_approval -> approved | info_requested | rejected
+    approved -> suspended, suspended -> approved
+    any open status -> inactive
+
+Marking a vendor checked needs this company's own acceptance of the vendor's current GST
+certificate and PAN card (D14). A vendor is usable for procurement only when approved.
 """
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -34,26 +32,28 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.db import tenant_session
+from app.core.db import set_tenant_context, tenant_session
 from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
-from app.core.principal import Principal
+from app.core.principal import OrgKind, Principal
+from app.modules.vendors import compliance, tax_check
 from app.platform.access.public import assign_vendor_registrant
 from app.platform.audit.public import record
-from app.platform.identity.public import consume_signup_ticket, create_user
+from app.platform.identity.public import (
+    consume_signup_ticket,
+    create_invited_user,
+    create_user,
+    issue_password_setup,
+)
 from app.platform.organisations.public import (
     CompanyProfile,
-    OrgStatus,
-    activate,
     create_registered_organisation,
+    find_buyer_by_gstin,
     get_name,
-    get_status,
 )
 
 VENDOR_KINDS = ("material_supplier", "service_provider", "both")
 VENDOR_TYPES = ("manufacturer", "trader", "stockist", "fabricator", "distributor")
-MAX_CATEGORIES = 30
-_CATEGORY = re.compile(r"^[a-z0-9][a-z0-9 &/().,+_-]{0,59}$")
 
 
 class TicketInvalid(Exception):
@@ -70,22 +70,96 @@ class InvalidVendorData(ValueError):
 
 # -- shared helpers -----------------------------------------------------------------------
 
+# The fixed categories of the reference "Register new vendor" form (JM p.14), as
+# code -> name: 15 product categories and 12 service / work categories.
+PRODUCT_CATEGORIES: dict[str, str] = {
+    "structural_steel": "Structural Steel",
+    "reinforcement_steel": "Reinforcement Steel",
+    "cement": "Cement",
+    "cables_conductors": "Cables & Conductors",
+    "aluminium_copper": "Aluminium & Copper",
+    "piping_fittings": "Piping & Fittings",
+    "valves": "Valves",
+    "pumps": "Pumps",
+    "transformers_switchgear": "Transformers & Switchgear",
+    "motors_drives": "Motors & Drives",
+    "bearings_power_transmission": "Bearings & Power Transmission",
+    "hydraulics_pneumatics": "Hydraulics & Pneumatics",
+    "automation_controls": "Automation & Controls",
+    "tools_consumables": "Tools & Consumables",
+    "fuel_lubricants": "Fuel & Lubricants",
+}
+SERVICE_CATEGORIES: dict[str, str] = {
+    "civil_structural_works": "Civil & Structural Works",
+    "erection_fabrication": "Erection & Fabrication",
+    "electrical_works": "Electrical Works",
+    "piping_mechanical_works": "Piping & Mechanical Works",
+    "painting_insulation": "Painting & Insulation",
+    "scaffolding_shuttering": "Scaffolding & Shuttering",
+    "equipment_hire": "Equipment Hire",
+    "transport_logistics": "Transport & Logistics",
+    "inspection_testing": "Inspection & Testing",
+    "maintenance_amc": "Maintenance / AMC",
+    "manpower_supply": "Manpower Supply",
+    "consultancy": "Consultancy",
+}
 
-def normalise_categories(values: Iterable[str]) -> list[str]:
-    """Lower-case, single-spaced, de-duplicated labels. Category codes will be shared with
-    the Material and Service Masters once BRG-O2 is decided; until then they are labels."""
+
+def _lookup(table: dict[str, str]) -> dict[str, str]:
+    return {
+        **{code: code for code in table},
+        **{" ".join(name.lower().split()): code for code, name in table.items()},
+    }
+
+
+_PRODUCT_LOOKUP = _lookup(PRODUCT_CATEGORIES)
+_SERVICE_LOOKUP = _lookup(SERVICE_CATEGORIES)
+_ANY_LOOKUP = {**_PRODUCT_LOOKUP, **_SERVICE_LOOKUP}
+
+
+def _key(value: str) -> str:
+    return " ".join(value.lower().split())
+
+
+def product_category(value: str) -> str | None:
+    """The product category code for a code or a name (any case), else None."""
+    return _PRODUCT_LOOKUP.get(_key(value))
+
+
+def any_category(value: str) -> str | None:
+    """The product or service category code for a code or a name, else None."""
+    return _ANY_LOOKUP.get(_key(value))
+
+
+def _normalise(
+    values: Iterable[str], lookup: dict[str, str], names: Iterable[str], kind: str
+) -> list[str]:
     out: list[str] = []
     for raw in values:
-        value = " ".join(raw.split()).lower()
-        if not value:
+        if not raw.strip():
             continue
-        if not _CATEGORY.match(value):
-            raise InvalidVendorData(f"invalid category {raw!r}")
-        if value not in out:
-            out.append(value)
-    if len(out) > MAX_CATEGORIES:
-        raise InvalidVendorData(f"at most {MAX_CATEGORIES} categories")
+        code = lookup.get(_key(raw))
+        if code is None:
+            raise InvalidVendorData(
+                f"unknown {kind} category {raw!r}; choose from: " + ", ".join(names)
+            )
+        if code not in out:
+            out.append(code)
     return out
+
+
+def normalise_product_categories(values: Iterable[str]) -> list[str]:
+    return _normalise(values, _PRODUCT_LOOKUP, PRODUCT_CATEGORIES.values(), "product")
+
+
+def normalise_service_categories(values: Iterable[str]) -> list[str]:
+    return _normalise(values, _SERVICE_LOOKUP, SERVICE_CATEGORIES.values(), "service")
+
+
+def normalise_any_categories(values: Iterable[str]) -> list[str]:
+    """A company's own categories for a vendor: any product or service category."""
+    names = [*PRODUCT_CATEGORIES.values(), *SERVICE_CATEGORIES.values()]
+    return _normalise(values, _ANY_LOOKUP, names, "product or service")
 
 
 def _db_message(exc: DBAPIError, default: str) -> str:
@@ -126,24 +200,72 @@ class Registered:
 
 
 def _check_details(d: VendorDetails) -> tuple[list[str], list[str]]:
+    try:
+        tax_check.check_at_entry(d.gstin, d.pan)  # GSTIN check digit, state, PAN type
+    except tax_check.InvalidTaxIdentity as exc:
+        raise InvalidVendorData(str(exc)) from exc
     if d.vendor_kind not in VENDOR_KINDS:
         raise InvalidVendorData(f"vendor kind must be one of {', '.join(VENDOR_KINDS)}")
     if d.vendor_type is not None and d.vendor_type not in VENDOR_TYPES:
         raise InvalidVendorData(f"vendor type must be one of {', '.join(VENDOR_TYPES)}")
-    products = normalise_categories(d.product_categories)
-    services = normalise_categories(d.service_categories)
+    products = normalise_product_categories(d.product_categories)
+    services = normalise_service_categories(d.service_categories)
     if not products and not services:
         raise InvalidVendorData("choose at least one product or service category")  # BR-101
     return products, services
 
 
+def _insert_profile(
+    db: Session,
+    org_id: uuid.UUID,
+    details: VendorDetails,
+    products: list[str],
+    services: list[str],
+    *,
+    claimed: bool,
+    registered_by_org: uuid.UUID | None = None,
+    claim_user_id: uuid.UUID | None = None,
+) -> None:
+    """Insert the vendor profile. Must run in the vendor organisation's own context."""
+    db.execute(
+        text(
+            "INSERT INTO vendor_profiles (org_id, display_name, gstin, pan, contact_name,"
+            " contact_email, contact_phone, address, city, state, vendor_kind, vendor_type,"
+            " product_categories, service_categories, payment_terms, certificates,"
+            " claimed_at, registered_by_org, claim_user_id) VALUES (:o, :n, :g, :p, :cn, :ce,"
+            " :cp, :addr, :city, :state, :kind, :type, :prod, :serv, :terms, :certs,"
+            " CASE WHEN :claimed THEN now() END, :rb, :cu)"
+        ),
+        {
+            "o": org_id,
+            "n": details.legal_name.strip(),
+            "g": details.gstin.strip().upper(),
+            "p": details.pan.strip().upper() if details.pan else None,
+            "cn": details.contact_name,
+            "ce": details.contact_email,
+            "cp": details.contact_phone,
+            "addr": details.address,
+            "city": details.city,
+            "state": details.state,
+            "kind": details.vendor_kind,
+            "type": details.vendor_type,
+            "prod": products,
+            "serv": services,
+            "terms": details.payment_terms,
+            "certs": [c.strip() for c in details.certificates if c.strip()],
+            "claimed": claimed,
+            "rb": registered_by_org,
+            "cu": claim_user_id,
+        },
+    )
+
+
 def register_vendor(
     *, ticket: str, full_name: str, password: str, details: VendorDetails
 ) -> Registered:
-    """One transaction: consume the signup ticket, create the vendor organisation
-    (pending verification), its global profile, the registering user with the Vendor
-    role, and the first verification-history row. Any failure rolls everything back,
-    including the ticket, so the vendor can correct the form and retry."""
+    """One transaction: consume the signup ticket, create the vendor organisation, its
+    profile and the registering user with the Vendor role. Any failure rolls everything
+    back, including the ticket, so the vendor can correct the form and retry."""
     products, services = _check_details(details)
     try:
         with tenant_session(org_id=None, org_kind=None) as db:
@@ -170,39 +292,9 @@ def register_vendor(
                 db, org_id=org_id, full_name=full_name, password=password, verified=contact
             )
             assign_vendor_registrant(db, org_id=org_id, user_id=user_id)
-            db.execute(
-                text(
-                    "INSERT INTO vendor_profiles (org_id, display_name, gstin, pan,"
-                    " contact_name, contact_email, contact_phone, address, city, state,"
-                    " vendor_kind, vendor_type, product_categories, service_categories,"
-                    " payment_terms, certificates) VALUES (:o, :n, :g, :p, :cn, :ce, :cp,"
-                    " :addr, :city, :state, :kind, :type, :prod, :serv, :terms, :certs)"
-                ),
-                {
-                    "o": org_id,
-                    "n": details.legal_name.strip(),
-                    "g": details.gstin.strip().upper(),
-                    "p": details.pan.strip().upper() if details.pan else None,
-                    "cn": details.contact_name,
-                    "ce": details.contact_email,
-                    "cp": details.contact_phone,
-                    "addr": details.address,
-                    "city": details.city,
-                    "state": details.state,
-                    "kind": details.vendor_kind,
-                    "type": details.vendor_type,
-                    "prod": products,
-                    "serv": services,
-                    "terms": details.payment_terms,
-                    "certs": [c.strip() for c in details.certificates if c.strip()],
-                },
-            )
-            db.execute(
-                text(
-                    "INSERT INTO vendor_verification_history (org_id, to_status, actor_user_id)"
-                    " VALUES (:o, 'pending_verification', :u)"
-                ),
-                {"o": org_id, "u": user_id},
+            _insert_profile(db, org_id, details, products, services, claimed=True)
+            tax_check.run_check(
+                db, vendor_org_id=org_id, requested_by_org=org_id, requested_by_user=user_id
             )
             record(
                 db,
@@ -229,8 +321,7 @@ def register_vendor(
 PROFILE_COLUMNS = (
     "org_id, display_name, gstin, pan, contact_name, contact_email, contact_phone, address,"
     " city, state, vendor_kind, vendor_type, product_categories, service_categories,"
-    " payment_terms, certificates, verification_status, verification_reason, verified_at,"
-    " created_at, updated_at"
+    " payment_terms, certificates, claimed_at, created_at, updated_at"
 )
 EDITABLE = (
     "contact_name",
@@ -266,12 +357,23 @@ def own_profile(db: Session, principal: Principal) -> dict[str, Any]:
     return _profile(db, principal.org_id)
 
 
+def mark_claimed(db: Session, principal: Principal) -> None:
+    """A vendor added by a company is claimed the first time its user signs in and uses
+    the vendor side. No-op for every later request."""
+    db.execute(
+        text(
+            "UPDATE vendor_profiles SET claimed_at = now() WHERE org_id = :o AND claimed_at IS NULL"
+        ),
+        {"o": principal.org_id},
+    )
+
+
 def update_own_profile(
     db: Session, principal: Principal, changes: dict[str, Any]
 ) -> dict[str, Any]:
     """Contact, address, kind, type, categories, terms and certificates. Legal name,
-    GSTIN and PAN are not editable here: changing them must return the vendor to
-    verification (D15), which needs the documents flow."""
+    GSTIN and PAN are not editable here (D15: a change must be checked again by every
+    company, which needs its own flow)."""
     unknown = set(changes) - set(EDITABLE)
     if unknown:
         raise Conflict(f"fields not editable: {sorted(unknown)}")
@@ -283,9 +385,14 @@ def update_own_profile(
         raise InvalidVendorData(f"vendor kind must be one of {', '.join(VENDOR_KINDS)}")
     if merged["vendor_type"] is not None and merged["vendor_type"] not in VENDOR_TYPES:
         raise InvalidVendorData(f"vendor type must be one of {', '.join(VENDOR_TYPES)}")
-    for key in ("product_categories", "service_categories"):
-        if key in changes:
-            changes[key] = normalise_categories(changes[key] or [])
+    if "product_categories" in changes:
+        changes["product_categories"] = normalise_product_categories(
+            changes["product_categories"] or []
+        )
+    if "service_categories" in changes:
+        changes["service_categories"] = normalise_service_categories(
+            changes["service_categories"] or []
+        )
     if "certificates" in changes:
         changes["certificates"] = [c.strip() for c in changes["certificates"] or [] if c.strip()]
     products = changes.get("product_categories", current["product_categories"])
@@ -308,17 +415,6 @@ def update_own_profile(
         data={"fields": sorted(changes)},
     )
     return own_profile(db, principal)
-
-
-def own_verification_history(db: Session, principal: Principal) -> list[dict[str, Any]]:
-    rows = db.execute(
-        text(
-            "SELECT from_status, to_status, reason, created_at FROM vendor_verification_history"
-            " WHERE org_id = :o ORDER BY id"
-        ),
-        {"o": principal.org_id},
-    ).mappings()
-    return [dict(r) for r in rows]
 
 
 def own_relationships(db: Session, principal: Principal) -> list[dict[str, Any]]:
@@ -367,93 +463,52 @@ def respond(
     return str(row.to_status)
 
 
-# -- platform: Layer A verification ---------------------------------------------------------
-
-LAYER_A = {
-    "approve": ({"pending_verification"}, "approved"),
-    "suspend": ({"approved"}, "suspended"),
-    "reinstate": ({"suspended"}, "approved"),
-    "blacklist": ({"pending_verification", "approved", "suspended"}, "blacklisted"),
+# Relationship states in which the company is checking or working with the vendor.
+ENGAGED = ("pending_check", "pending_approval", "info_requested", "approved", "suspended")
+REASON_REQUIRED = {
+    "reject",
+    "request_info",
+    "suspend",
+    "deactivate",
+    "blacklist",
+    "decline_application",
 }
-REASON_REQUIRED = {"suspend", "blacklist", "reject", "request_info", "deactivate"}
 
 
-def platform_list(db: Session, status: str | None) -> list[dict[str, Any]]:
-    rows = db.execute(
-        text(
-            "SELECT org_id, display_name, gstin, pan, city, state, vendor_kind, vendor_type,"
-            " product_categories, service_categories, verification_status, created_at"
-            " FROM vendor_profiles WHERE CAST(:s AS text) IS NULL OR verification_status = :s"
-            " ORDER BY created_at"
-        ),
-        {"s": status},
-    ).mappings()
-    return [dict(r) for r in rows]
+# -- vendor: apply to a company ---------------------------------------------------------
 
 
-def platform_get(db: Session, vendor_org_id: uuid.UUID) -> dict[str, Any]:
-    profile = _profile(db, vendor_org_id)
-    history = db.execute(
-        text(
-            "SELECT from_status, to_status, reason, actor_user_id, created_at"
-            " FROM vendor_verification_history WHERE org_id = :o ORDER BY id"
-        ),
-        {"o": vendor_org_id},
-    ).mappings()
-    return {**profile, "history": [dict(r) for r in history]}
-
-
-def change_verification(
-    db: Session, actor: Principal, *, vendor_org_id: uuid.UUID, action: str, reason: str | None
-) -> str:
-    allowed_from, to = LAYER_A[action]
-    if action in REASON_REQUIRED and not (reason and reason.strip()):
-        raise Conflict("a reason is required")
-    current = db.scalar(
-        text("SELECT verification_status FROM vendor_profiles WHERE org_id = :o FOR UPDATE"),
-        {"o": vendor_org_id},
-    )
-    if current is None:
+def apply_to_company(
+    db: Session, principal: Principal, *, gstin: str, note: str | None
+) -> dict[str, Any]:
+    """The vendor asks to work with a company it knows, found by the company's GSTIN (no
+    browsing of companies). The company accepts or declines; if accepted, it checks and
+    approves the vendor in the usual two steps."""
+    found = find_buyer_by_gstin(db, gstin.strip().upper())
+    if found is None:
         raise NotAvailable()
-    if current not in allowed_from:
-        raise Conflict(f"cannot {action} a vendor that is {current}")
-    db.execute(
-        text(
-            "UPDATE vendor_profiles SET verification_status = :s, verification_reason = :r,"
-            " verified_at = CASE WHEN :ap THEN now() ELSE verified_at END,"
-            " verified_by = CASE WHEN :ap THEN CAST(:a AS uuid) ELSE verified_by END,"
-            " updated_at = now() WHERE org_id = :o"
-        ),
-        {"s": to, "ap": to == "approved", "r": reason, "a": actor.user_id, "o": vendor_org_id},
-    )
-    db.execute(
-        text(
-            "INSERT INTO vendor_verification_history"
-            " (org_id, from_status, to_status, reason, actor_user_id)"
-            " VALUES (:o, :f, :t, :r, :a)"
-        ),
-        {"o": vendor_org_id, "f": current, "t": to, "r": reason, "a": actor.user_id},
-    )
-    # The vendor organisation becomes active the first time it is verified.
-    if to == "approved" and get_status(db, vendor_org_id) is OrgStatus.PENDING_ACTIVATION:
-        activate(
-            db,
-            org_id=vendor_org_id,
-            actor=actor.user_id,
-            actor_org=actor.org_id,
-            reason="vendor verified",
-        )
+    buyer_org, buyer_name = found
+    try:
+        with db.begin_nested():
+            row = db.execute(
+                text("SELECT relationship_id, from_status FROM vendors_apply(:b, :n, :note, :u)"),
+                {"b": buyer_org, "n": buyer_name, "note": note, "u": principal.user_id},
+            ).one()
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "P0002":
+            raise NotAvailable() from exc
+        raise Conflict(_db_message(exc, "application refused")) from exc
     record(
         db,
-        org_id=vendor_org_id,
-        action=f"vendors.verification_{to}",
-        actor_user_id=actor.user_id,
-        actor_org_id=actor.org_id,
-        subject_type="vendor",
-        subject_id=str(vendor_org_id),
-        data={"from": current, "to": to, "reason": reason},
+        org_id=principal.org_id,
+        action="vendors.applied_to_company",
+        actor_user_id=principal.user_id,
+        actor_org_id=principal.org_id,
+        subject_type="vendor_relationship",
+        subject_id=str(row.relationship_id),
+        data={"buyer_org_id": str(buyer_org), "from": row.from_status},
     )
-    return to
+    return next(r for r in own_relationships(db, principal) if r["id"] == row.relationship_id)
 
 
 # -- buyer: directory and relationships ---------------------------------------------------
@@ -462,9 +517,12 @@ REL_COLUMNS = (
     "r.id, r.vendor_org_id, r.status, r.initiated_by, r.vendor_code, r.categories,"
     " r.payment_terms, r.status_reason, r.approved_at, r.created_at, r.updated_at,"
     " p.display_name AS vendor_name, p.gstin, p.city, p.state, p.vendor_kind, p.vendor_type,"
-    " p.product_categories, p.service_categories, p.verification_status,"
-    " (r.status = 'approved' AND p.verification_status = 'approved') AS eligible"
+    " p.product_categories, p.service_categories, r.checked_at, r.check_note,"
+    " p.claimed_at IS NOT NULL AS claimed, (r.status = 'approved') AS eligible"
 )
+# Reference columns (JM p.13) that need purchase orders and deliveries, which are not
+# built yet: returned as null, never as zero.
+PERFORMANCE_COLUMNS = ("performance_score", "on_time_pct", "orders")
 REL_FROM = " FROM buyer_vendor_relationships r JOIN vendor_profiles p ON p.org_id = r.vendor_org_id"
 
 
@@ -477,7 +535,8 @@ def directory(
     limit: int = 20,
 ) -> list[dict[str, Any]]:
     if search is not None:
-        search = search.strip().lower() or None
+        search = search.strip()
+        search = any_category(search) or search.lower() or None
     if gstin is not None:
         gstin = gstin.strip().upper() or None
     rows = db.execute(
@@ -487,34 +546,58 @@ def directory(
     return [dict(r) for r in rows]
 
 
-def list_relationships(db: Session, status: str | None) -> list[dict[str, Any]]:
+def list_relationships(
+    db: Session,
+    *,
+    status: str | None = None,
+    kind: str | None = None,
+    category: str | None = None,
+    state: str | None = None,
+    search: str | None = None,
+) -> list[dict[str, Any]]:
+    """The Vendor Management table (JM p.13): this company's vendors, filtered by status,
+    kind, category, state and a search over name, city, GSTIN and vendor code."""
+    if category is not None:
+        category = any_category(category) or _key(category)
+    q = f"%{search.strip()}%" if search and search.strip() else None
     rows = db.execute(
         text(
             f"SELECT {REL_COLUMNS}{REL_FROM}"
-            " WHERE CAST(:s AS text) IS NULL OR r.status = :s ORDER BY p.display_name"
+            " WHERE (CAST(:s AS text) IS NULL OR r.status = :s)"
+            " AND (CAST(:k AS text) IS NULL OR p.vendor_kind = :k"
+            "      OR (p.vendor_kind = 'both' AND :k <> 'both'))"
+            " AND (CAST(:c AS text) IS NULL OR :c = ANY (p.product_categories)"
+            "      OR :c = ANY (p.service_categories) OR :c = ANY (r.categories))"
+            " AND (CAST(:st AS text) IS NULL OR lower(p.state) = lower(:st))"
+            " AND (CAST(:q AS text) IS NULL OR p.display_name ILIKE :q OR p.city ILIKE :q"
+            "      OR p.gstin ILIKE :q OR r.vendor_code ILIKE :q)"
+            " ORDER BY p.display_name"
         ),
-        {"s": status},
+        {"s": status, "k": kind, "c": category, "st": state, "q": q},
     ).mappings()
-    return [dict(r) for r in rows]
+    return [{**dict(r), **dict.fromkeys(PERFORMANCE_COLUMNS)} for r in rows]
 
 
 def summary(db: Session) -> dict[str, int]:
-    """Counts for the Vendor Management screen (screen 06), over this buyer's relationships."""
+    """Counts for the Vendor Management screen (JM p.13), over this company's vendors:
+    the four reference boxes first, then the detail behind them."""
     row = (
         db.execute(
             text(
                 "SELECT count(*) AS registered,"
-                " count(*) FILTER (WHERE r.status = 'approved'"
-                "   AND p.verification_status = 'approved') AS approved_eligible,"
-                " count(*) FILTER (WHERE p.verification_status = 'pending_verification')"
-                "   AS pending_verification,"
-                " count(*) FILTER (WHERE r.status IN ('pending_approval', 'info_requested'))"
-                "   AS pending_approval,"
-                " count(*) FILTER (WHERE r.status = 'invited') AS invited,"
-                " count(*) FILTER (WHERE r.status = 'suspended'"
-                "   OR p.verification_status IN ('suspended', 'blacklisted'))"
-                "   AS suspended_or_blacklisted"
-                f"{REL_FROM}"
+                " count(*) FILTER (WHERE status = 'approved') AS approved_eligible,"
+                " count(*) FILTER (WHERE status IN ('pending_check', 'pending_approval',"
+                "   'info_requested')) AS pending_verification,"
+                " count(*) FILTER (WHERE status IN ('suspended', 'blacklisted'))"
+                "   AS suspended_or_blacklisted,"
+                " count(*) FILTER (WHERE status = 'pending_check') AS pending_check,"
+                " count(*) FILTER (WHERE status = 'pending_approval') AS pending_approval,"
+                " count(*) FILTER (WHERE status = 'info_requested') AS info_requested,"
+                " count(*) FILTER (WHERE status = 'invited') AS invited,"
+                " count(*) FILTER (WHERE status = 'applied') AS applications,"
+                " count(*) FILTER (WHERE status = 'suspended') AS suspended,"
+                " count(*) FILTER (WHERE status = 'blacklisted') AS blacklisted"
+                " FROM buyer_vendor_relationships"
             )
         )
         .mappings()
@@ -545,7 +628,11 @@ def get_relationship(db: Session, relationship_id: uuid.UUID) -> dict[str, Any]:
         ),
         {"id": relationship_id},
     ).mappings()
-    return {**dict(row), "history": [dict(h) for h in history]}
+    return {
+        **dict(row),
+        "history": [dict(h) for h in history],
+        "tax_check": tax_check.latest(db, row["vendor_org_id"]),
+    }
 
 
 def _history(
@@ -600,8 +687,8 @@ def _history(
 
 
 def _find_vendor(db: Session, vendor_org_id: uuid.UUID | None, gstin: str | None) -> uuid.UUID:
-    """A vendor the buyer may invite: already related to this buyer, or findable in the
-    directory by GSTIN or id (pending or verified; never suspended or blacklisted)."""
+    """A vendor the company may invite: already related to it, or found in the directory
+    by GSTIN or id."""
     if vendor_org_id is None and not gstin:
         raise Conflict("give a vendor id or a GSTIN")
     if vendor_org_id is not None and not gstin:
@@ -630,7 +717,7 @@ def invite(
     """Invite a vendor (found by GSTIN or from the directory). Re-inviting a rejected or
     inactive relationship reopens it; anything else already open is a conflict."""
     vendor = _find_vendor(db, vendor_org_id, gstin)
-    cats = normalise_categories(categories)
+    cats = normalise_any_categories(categories)
     existing = db.execute(
         text(
             "SELECT id, status FROM buyer_vendor_relationships WHERE vendor_org_id = :v FOR UPDATE"
@@ -660,6 +747,8 @@ def invite(
                     },
                 )
                 before = None
+            elif existing.status == "blacklisted":
+                raise Conflict("your company has blacklisted this vendor; it cannot be invited")
             elif existing.status in ("rejected", "inactive"):
                 rel_id = existing.id
                 before = existing.status
@@ -669,6 +758,7 @@ def invite(
                         " initiated_by = 'buyer', vendor_code = coalesce(:code, vendor_code),"
                         " categories = :cats, payment_terms = coalesce(:terms, payment_terms),"
                         " status_reason = NULL, approved_by = NULL, approved_at = NULL,"
+                        " checked_by = NULL, checked_at = NULL, check_note = NULL,"
                         " updated_at = now() WHERE id = :id"
                     ),
                     {"id": rel_id, "code": vendor_code, "cats": cats, "terms": payment_terms},
@@ -693,6 +783,182 @@ def invite(
     return rel_id
 
 
+# -- a company adds a vendor that has not signed up yet ----------------------------------
+
+CLAIM_LINK_TTL_MINUTES = 7 * 24 * 60  # the emailed claim link works for seven days
+
+
+@dataclass(frozen=True)
+class AddedVendor:
+    relationship_id: uuid.UUID
+    vendor_org_id: uuid.UUID
+    already_registered: bool
+    claim_email: str | None = None
+    claim_token: str | None = None  # delivered by email only; never returned to the company
+
+
+def _as_vendor(db: Session, vendor_org_id: uuid.UUID) -> None:
+    set_tenant_context(db, org_id=vendor_org_id, org_kind=OrgKind.VENDOR, user_id=None)
+
+
+def _back_to_company(db: Session, actor: Principal) -> None:
+    set_tenant_context(db, org_id=actor.org_id, org_kind=OrgKind.BUYER, user_id=actor.user_id)
+
+
+def add_vendor_for_company(
+    db: Session,
+    actor: Principal,
+    details: VendorDetails,
+    *,
+    categories: list[str],
+    vendor_code: str | None,
+) -> AddedVendor:
+    """The company fills in the vendor form (JM p.13 "Register vendor"). A vendor already on
+    the system (same GSTIN) is simply invited. Otherwise an unclaimed vendor account is
+    created with the contact email as its user, the company's invitation is attached, and a
+    claim link is issued for the vendor to set its password. The vendor still accepts the
+    invitation itself, and the company still checks and approves it in two steps."""
+    products, services = _check_details(details)
+    if not details.contact_email:
+        raise InvalidVendorData("give the vendor's contact email; the claim link is sent there")
+    existing = directory(db, search=None, gstin=details.gstin, limit=1)
+    if existing:
+        rel_id = invite(
+            db,
+            actor,
+            vendor_org_id=existing[0]["vendor_org_id"],
+            gstin=None,
+            categories=categories,
+            vendor_code=vendor_code,
+            payment_terms=details.payment_terms,
+        )
+        return AddedVendor(rel_id, existing[0]["vendor_org_id"], already_registered=True)
+    try:
+        with db.begin_nested():
+            vendor_org = create_registered_organisation(
+                db,
+                kind="vendor",
+                profile=CompanyProfile(
+                    legal_name=details.legal_name,
+                    gstin=details.gstin,
+                    pan=details.pan,
+                    address=details.address,
+                    city=details.city,
+                    state=details.state,
+                    contact_name=details.contact_name,
+                    contact_email=details.contact_email,
+                    contact_phone=details.contact_phone,
+                ),
+            )  # now in the new vendor's context
+            user_id = create_invited_user(
+                db,
+                org_id=vendor_org,
+                full_name=details.contact_name or details.legal_name,
+                email=details.contact_email,
+            )
+            assign_vendor_registrant(db, org_id=vendor_org, user_id=user_id)
+            _insert_profile(
+                db,
+                vendor_org,
+                details,
+                products,
+                services,
+                claimed=False,
+                registered_by_org=actor.org_id,
+                claim_user_id=user_id,
+            )
+            tax_check.run_check(
+                db, vendor_org_id=vendor_org, requested_by_org=vendor_org, requested_by_user=None
+            )
+            token = issue_password_setup(
+                db, user_id=user_id, org_id=vendor_org, ttl_minutes=CLAIM_LINK_TTL_MINUTES
+            )
+            record(
+                db,
+                org_id=vendor_org,
+                action="vendors.added_by_company",
+                actor_user_id=actor.user_id,
+                actor_org_id=actor.org_id,
+                subject_type="vendor",
+                subject_id=str(vendor_org),
+                data={"company_org_id": str(actor.org_id)},
+            )
+            _back_to_company(db, actor)
+    except IntegrityError as exc:
+        _back_to_company(db, actor)
+        constraint = _constraint(exc)
+        if "gstin" in constraint:
+            raise Duplicate("a vendor with this GSTIN is already registered") from exc
+        if "email" in constraint or "phone" in constraint:
+            raise Duplicate("an account with this email or phone already exists") from exc
+        raise
+    rel_id = invite(
+        db,
+        actor,
+        vendor_org_id=vendor_org,
+        gstin=None,
+        categories=categories,
+        vendor_code=vendor_code,
+        payment_terms=details.payment_terms,
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="vendors.vendor_added",
+        actor_user_id=actor.user_id,
+        actor_org_id=actor.org_id,
+        subject_type="vendor_relationship",
+        subject_id=str(rel_id),
+        data={"vendor_org_id": str(vendor_org)},
+    )
+    return AddedVendor(
+        rel_id,
+        vendor_org,
+        already_registered=False,
+        claim_email=details.contact_email,
+        claim_token=token,
+    )
+
+
+def resend_claim(db: Session, actor: Principal, relationship_id: uuid.UUID) -> tuple[str, str]:
+    """A new claim link for a vendor this company added that has not claimed its account
+    yet. Earlier links stay valid until they expire. Returns (email, token)."""
+    row = db.execute(
+        text(
+            "SELECT r.vendor_org_id, p.claimed_at, p.registered_by_org, p.claim_user_id,"
+            " p.contact_email FROM buyer_vendor_relationships r"
+            " JOIN vendor_profiles p ON p.org_id = r.vendor_org_id WHERE r.id = :id"
+        ),
+        {"id": relationship_id},
+    ).first()
+    if row is None:
+        raise NotAvailable()
+    if row.registered_by_org != actor.org_id or row.claim_user_id is None:
+        raise Conflict("only the company that added this vendor can resend its claim link")
+    if row.claimed_at is not None:
+        raise Conflict("the vendor has already claimed its account")
+    _as_vendor(db, row.vendor_org_id)
+    try:
+        token = issue_password_setup(
+            db,
+            user_id=row.claim_user_id,
+            org_id=row.vendor_org_id,
+            ttl_minutes=CLAIM_LINK_TTL_MINUTES,
+        )
+    finally:
+        _back_to_company(db, actor)
+    record(
+        db,
+        org_id=actor.org_id,
+        action="vendors.claim_link_resent",
+        actor_user_id=actor.user_id,
+        actor_org_id=actor.org_id,
+        subject_type="vendor_relationship",
+        subject_id=str(relationship_id),
+    )
+    return str(row.contact_email), token
+
+
 def update_relationship(
     db: Session, actor: Principal, relationship_id: uuid.UUID, changes: dict[str, Any]
 ) -> dict[str, Any]:
@@ -701,7 +967,7 @@ def update_relationship(
     if unknown:
         raise Conflict(f"fields not editable: {sorted(unknown)}")
     if "categories" in changes:
-        changes["categories"] = normalise_categories(changes["categories"] or [])
+        changes["categories"] = normalise_any_categories(changes["categories"] or [])
     get_relationship(db, relationship_id)  # 404 if not this buyer's
     if changes:
         sets = ", ".join(f"{k} = :{k}" for k in changes)
@@ -731,49 +997,96 @@ def update_relationship(
     return get_relationship(db, relationship_id)
 
 
-LAYER_B = {
-    "approve": ({"pending_approval", "info_requested"}, "approved"),
-    "reject": ({"pending_approval", "info_requested"}, "rejected"),
+CHECK_ACTIONS = {
+    "mark_checked": ({"pending_check"}, "pending_approval"),
+    "request_info": ({"pending_check"}, "info_requested"),
+    "reject": ({"pending_check"}, "rejected"),
+}
+# A vendor's application (it applied by itself): the company accepts it into the usual
+# two steps, or declines it (vendors.manage, like inviting).
+APPLICATION_ACTIONS = {
+    "accept_application": ({"applied"}, "pending_check"),
+    "decline_application": ({"applied"}, "rejected"),
+}
+APPROVE_ACTIONS = {
+    "approve": ({"pending_approval"}, "approved"),
     "request_info": ({"pending_approval"}, "info_requested"),
+    "reject": ({"pending_check", "pending_approval", "info_requested"}, "rejected"),
     "suspend": ({"approved"}, "suspended"),
     "reinstate": ({"suspended"}, "approved"),
     "deactivate": (
-        {"invited", "pending_approval", "info_requested", "approved", "suspended"},
+        {"invited", "pending_check", "pending_approval", "info_requested", "approved", "suspended"},
         "inactive",
+    ),
+    # Final for this company: a blacklisted vendor cannot be reinstated or invited again.
+    "blacklist": (
+        {
+            "invited",
+            "applied",
+            "pending_check",
+            "pending_approval",
+            "info_requested",
+            "approved",
+            "suspended",
+            "rejected",
+            "inactive",
+        },
+        "blacklisted",
     ),
 }
 
 
 def decide(
-    db: Session, actor: Principal, *, relationship_id: uuid.UUID, action: str, reason: str | None
+    db: Session,
+    actor: Principal,
+    *,
+    relationship_id: uuid.UUID,
+    action: str,
+    reason: str | None,
+    step: str,
 ) -> str:
-    allowed_from, to = LAYER_B[action]
+    """step "check" (step 1) or "approve" (step 2); the route has checked the permission."""
+    table = {"check": CHECK_ACTIONS, "application": APPLICATION_ACTIONS}.get(step, APPROVE_ACTIONS)
+    allowed_from, to = table[action]
     if action in REASON_REQUIRED and not (reason and reason.strip()):
         raise Conflict("a reason is required")
     row = db.execute(
         text(
-            "SELECT r.status, r.vendor_org_id, p.verification_status"
-            f"{REL_FROM} WHERE r.id = :id FOR UPDATE OF r"
+            "SELECT status, vendor_org_id FROM buyer_vendor_relationships WHERE id = :id FOR UPDATE"
         ),
         {"id": relationship_id},
     ).first()
     if row is None:
         raise NotAvailable()
     if row.status not in allowed_from:
-        raise Conflict(f"cannot {action.replace('_', ' ')} a relationship that is {row.status}")
-    if to == "approved" and row.verification_status != "approved":
-        raise Conflict(
-            "this vendor is not verified by GoXL yet "
-            f"(platform status: {row.verification_status}); it cannot be approved"
-        )
+        raise Conflict(f"cannot {action.replace('_', ' ')} a vendor that is {row.status}")
+    if action == "mark_checked":
+        problem = tax_check.blocking_problem(db, row.vendor_org_id)
+        if problem:
+            raise Conflict(f"GST / PAN check: {problem}")
+        missing = compliance.missing_for_check(db, row.vendor_org_id)
+        if missing:
+            raise Conflict(
+                "accept these documents first: " + ", ".join(m.replace("_", " ") for m in missing)
+            )
     db.execute(
         text(
             "UPDATE buyer_vendor_relationships SET status = :s, status_reason = :r,"
+            " checked_by = CASE WHEN :ck THEN CAST(:u AS uuid) ELSE checked_by END,"
+            " checked_at = CASE WHEN :ck THEN now() ELSE checked_at END,"
+            " check_note = CASE WHEN :ck THEN :r ELSE check_note END,"
             " approved_by = CASE WHEN :ap THEN CAST(:u AS uuid) ELSE approved_by END,"
             " approved_at = CASE WHEN :ap THEN now() ELSE approved_at END,"
             " updated_at = now() WHERE id = :id"
         ),
-        {"s": to, "ap": to == "approved", "r": reason, "u": actor.user_id, "id": relationship_id},
+        {
+            "s": to,
+            "ck": action == "mark_checked",
+            "ap": action == "approve",
+            "r": reason,
+            "u": actor.user_id,
+            "id": relationship_id,
+        },
     )
     _history(
         db,

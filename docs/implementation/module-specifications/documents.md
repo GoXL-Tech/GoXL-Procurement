@@ -1,6 +1,6 @@
 # Module specification — `documents` (platform)
 
-Owner: Ayush · Consumers: every module that stores files (capex, materials, services,
+Owner: Ayush + Aarya (shared platform) · Built by Aarya on 25 Nov 2026 (Ayush informed) · Consumers: every module that stores files (capex, materials, services,
 quotations, vendors, vendor portal, grn, invoices, …) · Status: specification for review.
 Founder approval 22 Nov 2026: private storage, tenant isolation, file validation,
 metadata, permission-checked access.
@@ -61,3 +61,16 @@ None of its own for business access (owning modules decide). Platform permission
 Cross-tenant read refused (RLS and API); another module cannot read a module's file;
 spoofed content type refused; oversize refused; expired / tampered / other-user token
 refused; download audited; no file reachable without a link.
+
+## Implementation status (25 Nov 2026)
+
+Built: `app/platform/documents` — table with forced RLS and write-once trigger; content
+sniffing (pdf, png, jpeg, docx, xlsx, csv/txt); per-module purposes in manifests
+(`document_purposes`: id, types, max_mb); safe filenames; SHA-256 and duplicate detection
+per subject; `local` storage adapter; HMAC-signed, user-bound download links (≤ 5 min,
+audited issue and download, `Content-Disposition: attachment`, `nosniff`, `no-store`);
+`documents_shared_meta()` for files an owning module shares across organisations;
+soft delete. Production refuses `GOXL_STORAGE_BACKEND=local`.
+
+Not built yet: S3-compatible adapter (needed before production), malware-scanner port
+(BRG-P2 — status stays `not_scanned`), `documents.purge` and retention (BRG-P3).
