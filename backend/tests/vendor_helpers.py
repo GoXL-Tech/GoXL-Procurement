@@ -53,7 +53,7 @@ def vendor_form(**over: Any) -> dict[str, Any]:
         "pan": pan,
         "vendor_kind": "material_supplier",
         "vendor_type": "stockist",
-        "product_categories": ["Structural Steel", "  TMT   bars "],
+        "product_categories": ["Structural Steel", "  reinforcement_STEEL "],
         "city": "Pune",
         "state": "Maharashtra",
         "contact_name": "Mehul Shah",

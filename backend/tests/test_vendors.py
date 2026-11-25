@@ -71,7 +71,7 @@ def test_vendor_registration_creates_vendor_with_vendor_role(acx: Acx) -> None:
     assert "each company you work with checks them" in r.json()["message"]
     v = Vendor(*(r.json()[k] for k in ("org_id", "user_id")), form["gstin"], acx.login(email))
     profile = acx.client.get(f"{API}/vendors/me/profile", headers=v.h).json()
-    assert profile["product_categories"] == ["structural steel", "tmt bars"]
+    assert profile["product_categories"] == ["structural_steel", "reinforcement_steel"]
     assert profile["gstin"] == v.gstin
     assert "verification_status" not in profile  # no GoXL verification any more
     with owner_engine().connect() as conn:
@@ -218,7 +218,8 @@ def test_full_two_step_flow_and_eligibility(acx: Acx, buyer_db: Any) -> None:
     db = buyer_db(b)
     assert is_eligible(db, b.org_id, v.org_id)
     assert [x.vendor_org_id for x in eligible_vendors(db, b.org_id, ["STEEL"])] == [v.org_id]
-    assert [x.vendor_org_id for x in eligible_vendors(db, b.org_id, ["tmt bars"])] == [v.org_id]
+    found = eligible_vendors(db, b.org_id, ["reinforcement_steel"])
+    assert [x.vendor_org_id for x in found] == [v.org_id]
     assert eligible_vendors(db, b.org_id, ["cement"]) == []
 
     counts = acx.client.get(f"{API}/vendors/relationships/summary", headers=b.admin).json()
@@ -405,6 +406,7 @@ def test_directory_minimal_card(acx: Acx) -> None:
         "vendor_type",
         "product_categories",
         "service_categories",
+        "claimed",
     }  # no contact details, PAN or bank data before a relationship (D12)
     by_gstin = acx.client.get(
         f"{API}/vendors/directory", params={"gstin": v.gstin}, headers=b.admin
