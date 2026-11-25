@@ -17,6 +17,7 @@ from app.platform.identity.service import (
     issue_password_setup,
     org_users_brief,
     resolve_session,
+    tenant_users,
     user_status,
     verified_contact,
 )
@@ -33,6 +34,7 @@ __all__ = [
     "create_user",
     "issue_password_setup",
     "org_users_brief",
+    "tenant_users",
     "user_status",
     "verified_contact",
 ]

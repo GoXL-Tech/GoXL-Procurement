@@ -244,6 +244,7 @@ def test_deny_by_default(acx: Acx) -> None:
         ("super_admin", "vendors.relationship.approve"),
         ("vendor", "vendors.profile.manage"),
         ("accounts_finance", "vendors.bank.view"),  # ADR-0004: finance sees bank details
+        ("vendor_admin", "vendors.team.manage"),  # several users per vendor company
     }
     nobody, h = acx.member(b)
     assert acx.perms(b, nobody) == []
