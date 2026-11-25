@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import text
 
 from app.core.db import owner_engine
+from app.integrations.tax_identity import gstin_check_digit
 from tests.access_harness import PW, Acx, Buyer
 
 API = "/api/v1"
@@ -26,11 +27,15 @@ class Vendor:
     h: dict[str, str]
 
 
-def random_gstin() -> tuple[str, str]:
+def random_gstin(entity: str = "1") -> tuple[str, str]:
+    """A GSTIN with a correct check digit for a company PAN (4th character C). The 13th
+    character is the entity number; the simulated provider treats 9 as cancelled and 8 as
+    not found."""
     n = uuid.uuid4().int
     letters = "".join(chr(65 + (n >> (5 * i)) % 26) for i in range(5))
-    pan = f"{letters}{n % 10000:04d}F"
-    return f"27{pan}1Z5", pan
+    pan = f"{letters[:3]}C{letters[4]}{n % 10000:04d}F"
+    first14 = f"27{pan}{entity}Z"
+    return first14 + gstin_check_digit(first14), pan
 
 
 def ticket(acx: Acx) -> tuple[str, str]:

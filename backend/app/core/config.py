@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # Only "simulated" exists until providers are chosen (decision D07).
     email_provider: str = "simulated"
     sms_provider: str = "simulated"
+    # GSTIN / PAN lookup (app/integrations/tax_identity.py): "simulated" (development only)
+    # or "none" (no provider: offline checks plus manual review, D22 default).
+    tax_identity_provider: str = "simulated"
 
     # File storage (app.platform.documents). "local" keeps files on this server's disk, for
     # development and test only; production needs an object store (S3-compatible adapter,
@@ -93,6 +96,10 @@ def validate_for_environment(settings: Settings) -> None:
     for name in ("email_provider", "sms_provider"):
         if getattr(settings, name) == "simulated":
             problems.append(f"GOXL_{name.upper()} is 'simulated'; choose a real provider")
+    if settings.tax_identity_provider == "simulated":
+        problems.append(
+            "GOXL_TAX_IDENTITY_PROVIDER is 'simulated'; use 'none' (manual review) or a provider"
+        )
     if settings.storage_backend == "local":
         problems.append("GOXL_STORAGE_BACKEND is 'local'; production needs an object store")
     if problems:
