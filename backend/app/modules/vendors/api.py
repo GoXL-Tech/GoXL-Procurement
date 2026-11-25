@@ -7,13 +7,13 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, Field
 
 from app.core.errors import Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext, requires_platform
 from app.core.principal import OrgKind
-from app.modules.vendors import service
+from app.modules.vendors import bank, service
 from app.modules.vendors.public import CAPABILITY
 from app.platform.entitlements.public import requires
 from app.platform.identity.public import InvalidInput
@@ -26,6 +26,7 @@ BuyerManage = Annotated[RequestContext, Depends(requires(CAPABILITY, "vendors.ma
 BuyerApprove = Annotated[
     RequestContext, Depends(requires(CAPABILITY, "vendors.relationship.approve"))
 ]
+BuyerBank = Annotated[RequestContext, Depends(requires(CAPABILITY, "vendors.bank.view"))]
 PlatformVerify = Annotated[RequestContext, Depends(requires_platform("vendors.verify"))]
 
 
@@ -340,3 +341,99 @@ def verify(
         ctx.db, ctx.principal, vendor_org_id=vendor_org_id, action=action, reason=body.reason
     )
     return {"verification_status": status}
+
+
+# -- bank accounts ------------------------------------------------------------------------
+# Full account numbers never appear in lists; they are returned only by the explicit
+# "reveal" calls below, which need a reason, are audited and are never cached.
+
+
+class BankAccountIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    account_holder: str = Field(min_length=2, max_length=200)
+    bank_name: str = Field(min_length=2, max_length=120)
+    branch: str | None = Field(default=None, max_length=120)
+    ifsc: str = Field(min_length=11, max_length=11)
+    account_type: Literal["savings", "current", "cash_credit", "overdraft"]
+    account_number: str = Field(min_length=9, max_length=24)
+    make_primary: bool = False
+
+
+class RevealIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    reason: str = Field(min_length=3, max_length=300)
+
+
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+@router.get("/vendors/me/bank-accounts")
+def my_bank_accounts(ctx: VendorCtx) -> list[dict[str, Any]]:
+    return bank.own_accounts(ctx.db, ctx.principal)
+
+
+@router.post("/vendors/me/bank-accounts", status_code=201)
+def add_bank_account(body: BankAccountIn, ctx: VendorCtx) -> dict[str, Any]:
+    try:
+        return bank.add_account(ctx.db, ctx.principal, bank.NewBankAccount(**body.model_dump()))
+    except bank.InvalidBankDetails as exc:
+        raise _invalid(exc) from exc
+
+
+@router.post("/vendors/me/bank-accounts/{account_id}/make-primary", status_code=204)
+def make_primary(account_id: uuid.UUID, ctx: VendorCtx) -> None:
+    bank.make_primary(ctx.db, ctx.principal, account_id)
+
+
+@router.post("/vendors/me/bank-accounts/{account_id}/deactivate", status_code=204)
+def deactivate_bank_account(account_id: uuid.UUID, ctx: VendorCtx) -> None:
+    bank.deactivate(ctx.db, ctx.principal, account_id)
+
+
+@router.get("/vendors/relationships/{relationship_id}/bank-accounts")
+def buyer_bank_accounts(relationship_id: uuid.UUID, ctx: BuyerBank) -> list[dict[str, Any]]:
+    return bank.buyer_accounts(ctx.db, relationship_id)
+
+
+@router.post("/vendors/relationships/{relationship_id}/bank-accounts/{account_id}/reveal")
+def buyer_reveal(
+    relationship_id: uuid.UUID,
+    account_id: uuid.UUID,
+    body: RevealIn,
+    response: Response,
+    ctx: BuyerBank,
+) -> dict[str, Any]:
+    _no_store(response)
+    return bank.buyer_reveal(ctx.db, ctx.principal, relationship_id, account_id, body.reason)
+
+
+@router.get("/platform/vendors/{vendor_org_id}/bank-accounts")
+def platform_bank_accounts(vendor_org_id: uuid.UUID, ctx: PlatformVerify) -> list[dict[str, Any]]:
+    return bank.platform_accounts(ctx.db, vendor_org_id)
+
+
+@router.post("/platform/vendors/{vendor_org_id}/bank-accounts/{account_id}/reveal")
+def platform_reveal(
+    vendor_org_id: uuid.UUID,
+    account_id: uuid.UUID,
+    body: RevealIn,
+    response: Response,
+    ctx: PlatformVerify,
+) -> dict[str, Any]:
+    _no_store(response)
+    return bank.platform_reveal(ctx.db, ctx.principal, vendor_org_id, account_id, body.reason)
+
+
+@router.post("/platform/vendors/{vendor_org_id}/bank-accounts/{account_id}/{action}")
+def platform_bank_decision(
+    vendor_org_id: uuid.UUID,
+    account_id: uuid.UUID,
+    action: Literal["verify", "reject"],
+    body: Decision,
+    ctx: PlatformVerify,
+) -> dict[str, str]:
+    status = bank.platform_decide(
+        ctx.db, ctx.principal, vendor_org_id, account_id, action=action, reason=body.reason
+    )
+    return {"status": status}

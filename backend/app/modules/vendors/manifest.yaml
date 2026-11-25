@@ -13,6 +13,8 @@ permissions:
     description: Invite vendors and edit this buyer's vendor code, categories and terms
   - id: vendors.relationship.approve
     description: Approve, reject, suspend or reinstate this buyer's vendor relationships (Super Admin)
+  - id: vendors.bank.view
+    description: See verified bank details of vendors this buyer has approved; every full view is audited (Accounts / Finance)
   - id: vendors.profile.manage
     description: Edit own vendor profile and answer buyer invitations (vendor users)
   - id: vendors.verify
@@ -23,6 +25,7 @@ owns_tables:
   - vendor_verification_history
   - buyer_vendor_relationships
   - vendor_relationship_history
+  - vendor_bank_accounts
 api_prefix: /vendors
 events_published:
   - vendors.relationship_status_changed

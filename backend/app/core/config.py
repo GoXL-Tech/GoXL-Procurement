@@ -16,6 +16,9 @@ class Environment(StrEnum):
 
 
 DEV_SECRET_KEY = "development-only-secret-key-do-not-deploy"  # noqa: S105
+# Development/test only: a fixed, publicly known AES-256 key. Refused in production.
+DEV_DATA_KEY_ID = "dev"
+DEV_DATA_ENCRYPTION_KEYS = "dev:ZGV2ZWxvcG1lbnQtb25seS1kYXRhLWtleS0zMmJ5dGU="
 
 
 class Settings(BaseSettings):
@@ -31,6 +34,10 @@ class Settings(BaseSettings):
 
     # HMAC key for OTP codes. Must be overridden outside development and test.
     secret_key: str = DEV_SECRET_KEY
+
+    # Field encryption keys (app.core.crypto): "id:base64-32-bytes", current key first,
+    # older keys after it for decryption during rotation. Must be overridden in production.
+    data_encryption_keys: str = DEV_DATA_ENCRYPTION_KEYS
 
     # Messaging providers (provider-independent ports, app/integrations/messaging).
     # Only "simulated" exists until providers are chosen (decision D07).
@@ -69,6 +76,13 @@ def validate_for_environment(settings: Settings) -> None:
     problems = []
     if settings.secret_key == DEV_SECRET_KEY or len(settings.secret_key) < 32:
         problems.append("GOXL_SECRET_KEY must be set to a random value of 32+ characters")
+    from app.core.crypto import CryptoError, parse_keys
+
+    try:
+        if any(kid == DEV_DATA_KEY_ID for kid, _ in parse_keys(settings.data_encryption_keys)):
+            problems.append("GOXL_DATA_ENCRYPTION_KEYS must not use the development key")
+    except CryptoError as exc:
+        problems.append(f"GOXL_DATA_ENCRYPTION_KEYS is invalid: {exc}")
     for name in ("email_provider", "sms_provider"):
         if getattr(settings, name) == "simulated":
             problems.append(f"GOXL_{name.upper()} is 'simulated'; choose a real provider")

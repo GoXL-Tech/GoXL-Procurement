@@ -22,7 +22,8 @@ confirmation is required.
 | Super Admin | `vendors.relationship.approve` (buyer-specific vendor approval) | Founder review 22 Nov — added with the vendors module (PR 7), migration `acc_0003` |
 | Super Admin | `vendors.view`, `vendors.manage` (see / invite vendors) | JM p.5: "verifies vendors"; held so the Super Admin can delegate them |
 | Platform Administrator | `vendors.verify` (global verification, Layer A) | ADR-0003 / ADR-0004 |
-| Vendor | `vendors.profile.manage` (own vendor profile, answer buyer invitations) | JM p.5: "Vendor Portal only" |
+| Vendor | `vendors.profile.manage` (own vendor profile, bank accounts, answer buyer invitations) | JM p.5: "Vendor Portal only" |
+| Accounts / Finance | `vendors.bank.view` (verified bank details of approved vendors; full views audited) | ADR-0004: "only to finance permission holders" — migration `acc_0004` |
 
 ## 2. Designation defaults (13 designations)
 

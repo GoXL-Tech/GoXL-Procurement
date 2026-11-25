@@ -16,9 +16,18 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.modules.vendors import bank
+from app.modules.vendors.bank import PaymentAccount
 from app.platform.entitlements.public import ensure_available
 
-__all__ = ["CAPABILITY", "VendorRef", "eligible_vendors", "is_eligible"]
+__all__ = [
+    "CAPABILITY",
+    "PaymentAccount",
+    "VendorRef",
+    "eligible_vendors",
+    "is_eligible",
+    "payment_account",
+]
 
 CAPABILITY = "vendors.management"
 
@@ -77,3 +86,24 @@ def eligible_vendors(
         )
         for r in rows
     ]
+
+
+def payment_account(
+    db: Session,
+    buyer_org_id: uuid.UUID,
+    vendor_org_id: uuid.UUID,
+    *,
+    actor_user_id: uuid.UUID,
+    purpose: str,
+) -> PaymentAccount | None:
+    """For payables: the vendor's verified primary bank account, or None when payment must
+    be held (no verified primary account, or the buyer has not approved the vendor).
+    Each call is audited in the buyer's log. The caller checks its own permission."""
+    ensure_available(db, buyer_org_id, CAPABILITY)
+    return bank.payment_account(
+        db,
+        buyer_org_id=buyer_org_id,
+        vendor_org_id=vendor_org_id,
+        actor_user_id=actor_user_id,
+        purpose=purpose,
+    )
