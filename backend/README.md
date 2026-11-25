@@ -112,9 +112,14 @@ Two layers, both required before a buyer may use a vendor (`vendors.public.is_el
   (`POST /api/v1/vendors/relationships`), the vendor accepts under
   `/api/v1/vendors/me/relationships`, and the buyer's Super Admin approves.
 
+- **Bank accounts.** Account numbers are encrypted (AES-256-GCM, key in
+  `GOXL_DATA_ENCRYPTION_KEYS`, never in the database). New or changed accounts are held
+  until GoXL verifies them; buyers' finance users see verified accounts of approved vendors
+  only, and every full view is audited.
+
 Details, status rules and open questions: `../docs/implementation/module-specifications/vendors.md`.
 
 ## Not yet present
 
-Org chart and user invitations (PR 5b), vendor documents and bank details, the outbox relay,
+Org chart and user invitations (PR 5b), vendor documents, the outbox relay,
 Redis/Celery transport for jobs, real messaging providers, a production container image.
