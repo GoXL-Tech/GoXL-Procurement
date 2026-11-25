@@ -19,6 +19,7 @@ vendors), with the vendor profile and per-company relationships of ADR-0004.
 | Two-step approval | Step 1 check and step 2 final approval, both by the company (below). |
 | Documents | The vendor uploads GST certificate, PAN, cancelled cheques (one per bank account), certificates and other files once; each company accepts or rejects each for itself. |
 | Bank accounts | Encrypted account numbers; each company verifies each account for itself after accepting its cheque; finance sees only accounts its company verified. |
+| GSTIN / PAN check | At registration (self-service or added by a company) a GSTIN with a wrong check digit, an unknown state code or an unknown PAN holder type is refused as a typing mistake. A check then runs automatically and can be re-run by the vendor (`/vendors/me/tax-check`) or by a company's checker (`/vendors/relationships/{id}/tax-check`). Every result is kept with its provider and a "simulated" flag; the latest is on the relationship detail. Outcome `verified` only from a real provider (registration active, name matches); a real `problem` (cancelled, suspended, not found, name differs, or a wrong number) blocks step 1. Simulated results never verify and never block. Provider setting `GOXL_TAX_IDENTITY_PROVIDER`: `simulated` (development only, refused in production) or `none` (manual review, D22 default). |
 | Vendor dashboard | `GET /vendors/me/dashboard`: status with each company and an action-required list. |
 | Eligibility (X1) | `vendors.public.is_eligible` / `eligible_vendors` — the company has approved the vendor; read live every time. `payment_account` — the primary account this company verified, or `None` (hold). |
 
@@ -55,7 +56,8 @@ five-minute, per-person links; company-side status changes publish
 ## Not yet built
 1. RFQ inbox / quotation submission and the dashboard's procurement counts — need `rfq`
    and `quotations` (Ayush) and contract X2.
-2. Automatic GSTIN/PAN verification integration (BR-002, D22).
+2. A real GST data provider (GSP / API) adapter for the GSTIN / PAN check — the port and the
+   offline checks are built; the provider is not chosen yet (D22).
 
 ## Open questions (current behaviour in brackets)
 

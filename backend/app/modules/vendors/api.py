@@ -21,10 +21,10 @@ from fastapi import (
 from pydantic import BaseModel, EmailStr, Field
 
 from app.core.config import get_settings
-from app.core.errors import Forbidden, NotAvailable
+from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.vendors import bank, compliance, dashboard, service
+from app.modules.vendors import bank, compliance, dashboard, service, tax_check
 from app.modules.vendors.public import CAPABILITY
 from app.platform.documents.public import InvalidDocument
 from app.platform.entitlements.public import requires
@@ -170,6 +170,22 @@ def patch_my_profile(body: ProfilePatch, ctx: VendorCtx) -> dict[str, Any]:
         return service.update_own_profile(ctx.db, ctx.principal, changes)
     except service.InvalidVendorData as exc:
         raise _invalid(exc) from exc
+
+
+@router.get("/vendors/me/tax-checks")
+def my_tax_checks(ctx: VendorCtx) -> list[dict[str, Any]]:
+    """Every GSTIN / PAN check run on this vendor, newest first."""
+    return tax_check.history(ctx.db, ctx.principal.org_id)
+
+
+@router.post("/vendors/me/tax-check", status_code=201)
+def run_my_tax_check(ctx: VendorCtx) -> dict[str, Any]:
+    return tax_check.run_check(
+        ctx.db,
+        vendor_org_id=ctx.principal.org_id,
+        requested_by_org=ctx.principal.org_id,
+        requested_by_user=ctx.principal.user_id,
+    )
 
 
 @router.get("/vendors/me/relationships")
@@ -362,6 +378,20 @@ def patch_relationship(
         )
     except service.InvalidVendorData as exc:
         raise _invalid(exc) from exc
+
+
+@router.post("/vendors/relationships/{relationship_id}/tax-check", status_code=201)
+def run_tax_check(relationship_id: uuid.UUID, ctx: BuyerCheck) -> dict[str, Any]:
+    """Step 1: run a fresh GSTIN / PAN check for a vendor this company is checking."""
+    rel = service.get_relationship(ctx.db, relationship_id)
+    if rel["status"] not in service.ENGAGED:
+        raise Conflict("the vendor has not accepted your invitation yet")
+    return tax_check.run_check(
+        ctx.db,
+        vendor_org_id=rel["vendor_org_id"],
+        requested_by_org=ctx.principal.org_id,
+        requested_by_user=ctx.principal.user_id,
+    )
 
 
 @router.post("/vendors/relationships/{relationship_id}/check/{action}")

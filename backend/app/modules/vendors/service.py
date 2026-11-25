@@ -37,7 +37,7 @@ from app.core.db import set_tenant_context, tenant_session
 from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
 from app.core.principal import OrgKind, Principal
-from app.modules.vendors import compliance
+from app.modules.vendors import compliance, tax_check
 from app.platform.access.public import assign_vendor_registrant
 from app.platform.audit.public import record
 from app.platform.identity.public import (
@@ -173,6 +173,10 @@ class Registered:
 
 
 def _check_details(d: VendorDetails) -> tuple[list[str], list[str]]:
+    try:
+        tax_check.check_at_entry(d.gstin, d.pan)  # GSTIN check digit, state, PAN type
+    except tax_check.InvalidTaxIdentity as exc:
+        raise InvalidVendorData(str(exc)) from exc
     if d.vendor_kind not in VENDOR_KINDS:
         raise InvalidVendorData(f"vendor kind must be one of {', '.join(VENDOR_KINDS)}")
     if d.vendor_type is not None and d.vendor_type not in VENDOR_TYPES:
@@ -262,6 +266,9 @@ def register_vendor(
             )
             assign_vendor_registrant(db, org_id=org_id, user_id=user_id)
             _insert_profile(db, org_id, details, products, services, claimed=True)
+            tax_check.run_check(
+                db, vendor_org_id=org_id, requested_by_org=org_id, requested_by_user=user_id
+            )
             record(
                 db,
                 org_id=org_id,
@@ -427,6 +434,8 @@ def respond(
     return str(row.to_status)
 
 
+# Relationship states in which the company is checking or working with the vendor.
+ENGAGED = ("pending_check", "pending_approval", "info_requested", "approved", "suspended")
 REASON_REQUIRED = {"reject", "request_info", "suspend", "deactivate", "blacklist"}
 
 
@@ -546,7 +555,11 @@ def get_relationship(db: Session, relationship_id: uuid.UUID) -> dict[str, Any]:
         ),
         {"id": relationship_id},
     ).mappings()
-    return {**dict(row), "history": [dict(h) for h in history]}
+    return {
+        **dict(row),
+        "history": [dict(h) for h in history],
+        "tax_check": tax_check.latest(db, row["vendor_org_id"]),
+    }
 
 
 def _history(
@@ -781,6 +794,9 @@ def add_vendor_for_company(
                 registered_by_org=actor.org_id,
                 claim_user_id=user_id,
             )
+            tax_check.run_check(
+                db, vendor_org_id=vendor_org, requested_by_org=vendor_org, requested_by_user=None
+            )
             token = issue_password_setup(
                 db, user_id=user_id, org_id=vendor_org, ttl_minutes=CLAIM_LINK_TTL_MINUTES
             )
@@ -964,6 +980,9 @@ def decide(
     if row.status not in allowed_from:
         raise Conflict(f"cannot {action.replace('_', ' ')} a vendor that is {row.status}")
     if action == "mark_checked":
+        problem = tax_check.blocking_problem(db, row.vendor_org_id)
+        if problem:
+            raise Conflict(f"GST / PAN check: {problem}")
         missing = compliance.missing_for_check(db, row.vendor_org_id)
         if missing:
             raise Conflict(
