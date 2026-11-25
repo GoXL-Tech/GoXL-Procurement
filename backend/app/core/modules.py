@@ -43,6 +43,29 @@ class PermissionSpec(BaseModel):
     platform_only: bool = False
 
 
+# File types the documents module can recognise by content (app.platform.documents.sniff).
+DOCUMENT_TYPES = ("pdf", "png", "jpeg", "docx", "xlsx", "csv", "txt")
+
+
+class DocumentPurposeSpec(BaseModel):
+    """A kind of file a module stores through the documents module (e.g. a vendor's GST
+    certificate). Types are decided by content sniffing, never by the client."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    types: tuple[str, ...] = Field(min_length=1)
+    max_mb: int = Field(default=10, ge=1, le=100)
+
+    @field_validator("types")
+    @classmethod
+    def _known_types(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        unknown = sorted(set(v) - set(DOCUMENT_TYPES))
+        if unknown:
+            raise ValueError(f"unknown document types {unknown}; known: {list(DOCUMENT_TYPES)}")
+        return v
+
+
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -57,6 +80,7 @@ class Manifest(BaseModel):
     api_prefix: str | None = None
     events_published: tuple[str, ...] = ()
     events_consumed: tuple[str, ...] = ()
+    document_purposes: tuple[DocumentPurposeSpec, ...] = ()
     docs: str | None = None
 
     @field_validator("capabilities")
@@ -195,6 +219,12 @@ class ModuleRegistry:
 
     def permissions(self) -> Mapping[str, PermissionSpec]:
         return {p.id: p for m in self.modules.values() for p in m.manifest.permissions}
+
+    def document_purpose(self, module_id: str, purpose: str) -> DocumentPurposeSpec | None:
+        module = self.modules.get(module_id)
+        if module is None:
+            return None
+        return next((p for p in module.manifest.document_purposes if p.id == purpose), None)
 
     # -- dependency resolution (pure) ---------------------------------------------------
     def _missing(self, caps: set[str]) -> set[str]:

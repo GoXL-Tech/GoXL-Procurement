@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     email_provider: str = "simulated"
     sms_provider: str = "simulated"
 
+    # File storage (app.platform.documents). "local" keeps files on this server's disk, for
+    # development and test only; production needs an object store (S3-compatible adapter,
+    # not built yet) and refuses "local".
+    storage_backend: str = "local"
+    storage_local_dir: str = ".storage"
+    document_link_ttl_seconds: int = 300
+
     session_ttl_hours: int = 12
     otp_ttl_minutes: int = 10
     signup_ticket_ttl_minutes: int = 30
@@ -72,6 +79,8 @@ def validate_for_environment(settings: Settings) -> None:
     for name in ("email_provider", "sms_provider"):
         if getattr(settings, name) == "simulated":
             problems.append(f"GOXL_{name.upper()} is 'simulated'; choose a real provider")
+    if settings.storage_backend == "local":
+        problems.append("GOXL_STORAGE_BACKEND is 'local'; production needs an object store")
     if problems:
         raise ConfigurationError("unsafe production configuration: " + "; ".join(problems))
 
