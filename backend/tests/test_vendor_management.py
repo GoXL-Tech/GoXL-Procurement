@@ -56,12 +56,13 @@ def claim(acx: Acx, email: str) -> dict[str, str]:
 # -- categories ------------------------------------------------------------------------
 
 
-def test_fifteen_fixed_product_categories(acx: Acx) -> None:
+def test_fixed_product_and_service_categories(acx: Acx) -> None:
     b = buyer(acx)
     cats = acx.client.get(f"{API}/vendors/categories", headers=b.admin).json()
-    assert len(cats) == 15
-    assert cats[0] == {"code": "structural_steel", "name": "Structural Steel"}
-    assert {"code": "fuel_lubricants", "name": "Fuel & Lubricants"} in cats
+    assert [c["group"] for c in cats].count("product") == 15
+    assert [c["group"] for c in cats].count("service") == 12
+    assert cats[0] == {"group": "product", "code": "structural_steel", "name": "Structural Steel"}
+    assert {"group": "service", "code": "maintenance_amc", "name": "Maintenance / AMC"} in cats
     v = register(acx, product_categories=["cables & CONDUCTORS", "valves", "Valves"])
     profile = acx.client.get(f"{API}/vendors/me/profile", headers=v.h).json()
     assert profile["product_categories"] == ["cables_conductors", "valves"]
@@ -69,11 +70,23 @@ def test_fifteen_fixed_product_categories(acx: Acx) -> None:
         f"{API}/vendors/me/profile", json={"product_categories": ["Timber"]}, headers=v.h
     )
     assert r.status_code == 422 and "Structural Steel" in r.json()["detail"]
-    # Service categories stay free labels for now.
     r = acx.client.patch(
-        f"{API}/vendors/me/profile", json={"service_categories": ["Civil Works"]}, headers=v.h
+        f"{API}/vendors/me/profile",
+        json={"service_categories": ["civil & structural works", "Consultancy"]},
+        headers=v.h,
     )
-    assert r.status_code == 200 and r.json()["service_categories"] == ["civil works"]
+    assert r.json()["service_categories"] == ["civil_structural_works", "consultancy"]
+    r = acx.client.patch(
+        f"{API}/vendors/me/profile", json={"service_categories": ["Gardening"]}, headers=v.h
+    )
+    assert r.status_code == 422 and "Manpower Supply" in r.json()["detail"]
+    # A company's own categories for a vendor: any of the 27.
+    rel = invite(acx, b, v, categories=["Valves", "Inspection & Testing"])
+    assert rel["categories"] == ["valves", "inspection_testing"]
+    r = acx.client.patch(
+        f"{API}/vendors/relationships/{rel['id']}", json={"categories": ["Steel"]}, headers=b.admin
+    )
+    assert r.status_code == 422
 
 
 def test_unknown_product_category_refused_at_registration(acx: Acx) -> None:

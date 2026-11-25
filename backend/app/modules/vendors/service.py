@@ -23,7 +23,6 @@ certificate and PAN card (D14). A vendor is usable for procurement only when app
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -49,13 +48,12 @@ from app.platform.identity.public import (
 from app.platform.organisations.public import (
     CompanyProfile,
     create_registered_organisation,
+    find_buyer_by_gstin,
     get_name,
 )
 
 VENDOR_KINDS = ("material_supplier", "service_provider", "both")
 VENDOR_TYPES = ("manufacturer", "trader", "stockist", "fabricator", "distributor")
-MAX_CATEGORIES = 30
-_CATEGORY = re.compile(r"^[a-z0-9][a-z0-9 &/().,+_-]{0,59}$")
 
 
 class TicketInvalid(Exception):
@@ -72,8 +70,8 @@ class InvalidVendorData(ValueError):
 
 # -- shared helpers -----------------------------------------------------------------------
 
-# The 15 product categories of the reference "Register new vendor" form (JM p.14), as
-# code -> name. Service / work categories stay free labels for now (founder, 25 Nov 2026).
+# The fixed categories of the reference "Register new vendor" form (JM p.14), as
+# code -> name: 15 product categories and 12 service / work categories.
 PRODUCT_CATEGORIES: dict[str, str] = {
     "structural_steel": "Structural Steel",
     "reinforcement_steel": "Reinforcement Steel",
@@ -91,48 +89,77 @@ PRODUCT_CATEGORIES: dict[str, str] = {
     "tools_consumables": "Tools & Consumables",
     "fuel_lubricants": "Fuel & Lubricants",
 }
-_PRODUCT_LOOKUP = {
-    **{code: code for code in PRODUCT_CATEGORIES},
-    **{" ".join(name.lower().split()): code for code, name in PRODUCT_CATEGORIES.items()},
+SERVICE_CATEGORIES: dict[str, str] = {
+    "civil_structural_works": "Civil & Structural Works",
+    "erection_fabrication": "Erection & Fabrication",
+    "electrical_works": "Electrical Works",
+    "piping_mechanical_works": "Piping & Mechanical Works",
+    "painting_insulation": "Painting & Insulation",
+    "scaffolding_shuttering": "Scaffolding & Shuttering",
+    "equipment_hire": "Equipment Hire",
+    "transport_logistics": "Transport & Logistics",
+    "inspection_testing": "Inspection & Testing",
+    "maintenance_amc": "Maintenance / AMC",
+    "manpower_supply": "Manpower Supply",
+    "consultancy": "Consultancy",
 }
 
 
+def _lookup(table: dict[str, str]) -> dict[str, str]:
+    return {
+        **{code: code for code in table},
+        **{" ".join(name.lower().split()): code for code, name in table.items()},
+    }
+
+
+_PRODUCT_LOOKUP = _lookup(PRODUCT_CATEGORIES)
+_SERVICE_LOOKUP = _lookup(SERVICE_CATEGORIES)
+_ANY_LOOKUP = {**_PRODUCT_LOOKUP, **_SERVICE_LOOKUP}
+
+
+def _key(value: str) -> str:
+    return " ".join(value.lower().split())
+
+
 def product_category(value: str) -> str | None:
-    """The category code for a code or a name (any case), else None."""
-    return _PRODUCT_LOOKUP.get(" ".join(value.lower().split()))
+    """The product category code for a code or a name (any case), else None."""
+    return _PRODUCT_LOOKUP.get(_key(value))
 
 
-def normalise_product_categories(values: Iterable[str]) -> list[str]:
+def any_category(value: str) -> str | None:
+    """The product or service category code for a code or a name, else None."""
+    return _ANY_LOOKUP.get(_key(value))
+
+
+def _normalise(
+    values: Iterable[str], lookup: dict[str, str], names: Iterable[str], kind: str
+) -> list[str]:
     out: list[str] = []
     for raw in values:
         if not raw.strip():
             continue
-        code = product_category(raw)
+        code = lookup.get(_key(raw))
         if code is None:
             raise InvalidVendorData(
-                f"unknown product category {raw!r}; choose from: "
-                + ", ".join(PRODUCT_CATEGORIES.values())
+                f"unknown {kind} category {raw!r}; choose from: " + ", ".join(names)
             )
         if code not in out:
             out.append(code)
     return out
 
 
-def normalise_categories(values: Iterable[str]) -> list[str]:
-    """Lower-case, single-spaced, de-duplicated labels. Category codes will be shared with
-    the Material and Service Masters once BRG-O2 is decided; until then they are labels."""
-    out: list[str] = []
-    for raw in values:
-        value = " ".join(raw.split()).lower()
-        if not value:
-            continue
-        if not _CATEGORY.match(value):
-            raise InvalidVendorData(f"invalid category {raw!r}")
-        if value not in out:
-            out.append(value)
-    if len(out) > MAX_CATEGORIES:
-        raise InvalidVendorData(f"at most {MAX_CATEGORIES} categories")
-    return out
+def normalise_product_categories(values: Iterable[str]) -> list[str]:
+    return _normalise(values, _PRODUCT_LOOKUP, PRODUCT_CATEGORIES.values(), "product")
+
+
+def normalise_service_categories(values: Iterable[str]) -> list[str]:
+    return _normalise(values, _SERVICE_LOOKUP, SERVICE_CATEGORIES.values(), "service")
+
+
+def normalise_any_categories(values: Iterable[str]) -> list[str]:
+    """A company's own categories for a vendor: any product or service category."""
+    names = [*PRODUCT_CATEGORIES.values(), *SERVICE_CATEGORIES.values()]
+    return _normalise(values, _ANY_LOOKUP, names, "product or service")
 
 
 def _db_message(exc: DBAPIError, default: str) -> str:
@@ -182,7 +209,7 @@ def _check_details(d: VendorDetails) -> tuple[list[str], list[str]]:
     if d.vendor_type is not None and d.vendor_type not in VENDOR_TYPES:
         raise InvalidVendorData(f"vendor type must be one of {', '.join(VENDOR_TYPES)}")
     products = normalise_product_categories(d.product_categories)
-    services = normalise_categories(d.service_categories)
+    services = normalise_service_categories(d.service_categories)
     if not products and not services:
         raise InvalidVendorData("choose at least one product or service category")  # BR-101
     return products, services
@@ -363,7 +390,9 @@ def update_own_profile(
             changes["product_categories"] or []
         )
     if "service_categories" in changes:
-        changes["service_categories"] = normalise_categories(changes["service_categories"] or [])
+        changes["service_categories"] = normalise_service_categories(
+            changes["service_categories"] or []
+        )
     if "certificates" in changes:
         changes["certificates"] = [c.strip() for c in changes["certificates"] or [] if c.strip()]
     products = changes.get("product_categories", current["product_categories"])
@@ -436,7 +465,50 @@ def respond(
 
 # Relationship states in which the company is checking or working with the vendor.
 ENGAGED = ("pending_check", "pending_approval", "info_requested", "approved", "suspended")
-REASON_REQUIRED = {"reject", "request_info", "suspend", "deactivate", "blacklist"}
+REASON_REQUIRED = {
+    "reject",
+    "request_info",
+    "suspend",
+    "deactivate",
+    "blacklist",
+    "decline_application",
+}
+
+
+# -- vendor: apply to a company ---------------------------------------------------------
+
+
+def apply_to_company(
+    db: Session, principal: Principal, *, gstin: str, note: str | None
+) -> dict[str, Any]:
+    """The vendor asks to work with a company it knows, found by the company's GSTIN (no
+    browsing of companies). The company accepts or declines; if accepted, it checks and
+    approves the vendor in the usual two steps."""
+    found = find_buyer_by_gstin(db, gstin.strip().upper())
+    if found is None:
+        raise NotAvailable()
+    buyer_org, buyer_name = found
+    try:
+        with db.begin_nested():
+            row = db.execute(
+                text("SELECT relationship_id, from_status FROM vendors_apply(:b, :n, :note, :u)"),
+                {"b": buyer_org, "n": buyer_name, "note": note, "u": principal.user_id},
+            ).one()
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "P0002":
+            raise NotAvailable() from exc
+        raise Conflict(_db_message(exc, "application refused")) from exc
+    record(
+        db,
+        org_id=principal.org_id,
+        action="vendors.applied_to_company",
+        actor_user_id=principal.user_id,
+        actor_org_id=principal.org_id,
+        subject_type="vendor_relationship",
+        subject_id=str(row.relationship_id),
+        data={"buyer_org_id": str(buyer_org), "from": row.from_status},
+    )
+    return next(r for r in own_relationships(db, principal) if r["id"] == row.relationship_id)
 
 
 # -- buyer: directory and relationships ---------------------------------------------------
@@ -464,7 +536,7 @@ def directory(
 ) -> list[dict[str, Any]]:
     if search is not None:
         search = search.strip()
-        search = product_category(search) or search.lower() or None
+        search = any_category(search) or search.lower() or None
     if gstin is not None:
         gstin = gstin.strip().upper() or None
     rows = db.execute(
@@ -486,7 +558,7 @@ def list_relationships(
     """The Vendor Management table (JM p.13): this company's vendors, filtered by status,
     kind, category, state and a search over name, city, GSTIN and vendor code."""
     if category is not None:
-        category = product_category(category) or " ".join(category.lower().split())
+        category = any_category(category) or _key(category)
     q = f"%{search.strip()}%" if search and search.strip() else None
     rows = db.execute(
         text(
@@ -522,6 +594,7 @@ def summary(db: Session) -> dict[str, int]:
                 " count(*) FILTER (WHERE status = 'pending_approval') AS pending_approval,"
                 " count(*) FILTER (WHERE status = 'info_requested') AS info_requested,"
                 " count(*) FILTER (WHERE status = 'invited') AS invited,"
+                " count(*) FILTER (WHERE status = 'applied') AS applications,"
                 " count(*) FILTER (WHERE status = 'suspended') AS suspended,"
                 " count(*) FILTER (WHERE status = 'blacklisted') AS blacklisted"
                 " FROM buyer_vendor_relationships"
@@ -644,7 +717,7 @@ def invite(
     """Invite a vendor (found by GSTIN or from the directory). Re-inviting a rejected or
     inactive relationship reopens it; anything else already open is a conflict."""
     vendor = _find_vendor(db, vendor_org_id, gstin)
-    cats = normalise_categories(categories)
+    cats = normalise_any_categories(categories)
     existing = db.execute(
         text(
             "SELECT id, status FROM buyer_vendor_relationships WHERE vendor_org_id = :v FOR UPDATE"
@@ -894,7 +967,7 @@ def update_relationship(
     if unknown:
         raise Conflict(f"fields not editable: {sorted(unknown)}")
     if "categories" in changes:
-        changes["categories"] = normalise_categories(changes["categories"] or [])
+        changes["categories"] = normalise_any_categories(changes["categories"] or [])
     get_relationship(db, relationship_id)  # 404 if not this buyer's
     if changes:
         sets = ", ".join(f"{k} = :{k}" for k in changes)
@@ -929,6 +1002,12 @@ CHECK_ACTIONS = {
     "request_info": ({"pending_check"}, "info_requested"),
     "reject": ({"pending_check"}, "rejected"),
 }
+# A vendor's application (it applied by itself): the company accepts it into the usual
+# two steps, or declines it (vendors.manage, like inviting).
+APPLICATION_ACTIONS = {
+    "accept_application": ({"applied"}, "pending_check"),
+    "decline_application": ({"applied"}, "rejected"),
+}
 APPROVE_ACTIONS = {
     "approve": ({"pending_approval"}, "approved"),
     "request_info": ({"pending_approval"}, "info_requested"),
@@ -943,6 +1022,7 @@ APPROVE_ACTIONS = {
     "blacklist": (
         {
             "invited",
+            "applied",
             "pending_check",
             "pending_approval",
             "info_requested",
@@ -966,7 +1046,8 @@ def decide(
     step: str,
 ) -> str:
     """step "check" (step 1) or "approve" (step 2); the route has checked the permission."""
-    allowed_from, to = (CHECK_ACTIONS if step == "check" else APPROVE_ACTIONS)[action]
+    table = {"check": CHECK_ACTIONS, "application": APPLICATION_ACTIONS}.get(step, APPROVE_ACTIONS)
+    allowed_from, to = table[action]
     if action in REASON_REQUIRED and not (reason and reason.strip()):
         raise Conflict("a reason is required")
     row = db.execute(
