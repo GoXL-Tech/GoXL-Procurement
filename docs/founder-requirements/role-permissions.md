@@ -55,7 +55,7 @@ for confirmation (not implemented as a fixed mapping):
 
 | Role | Belongs to | May | May not |
 |---|---|---|---|
-| Platform Administrator | GoXL (the provider) | Activate buyer workspaces, assign packages and entitlements, perform **global vendor verification** (Layer A, ADR-0004), platform operations | Read a buyer's procurement data by default; appear in any buyer approval chain; act as a buyer's Super Admin |
+| Platform Administrator | GoXL (the provider) | Activate buyer workspaces, assign packages and entitlements, platform operations (vendor checking moved to each company: ADR-0016) | Read a buyer's procurement data by default; appear in any buyer approval chain; act as a buyer's Super Admin |
 
 On a customer-hosted or managed installation (one buyer) the platform functions are held
 by a nominated user of that customer, normally its Super Admin (ADR-0003).

@@ -1,17 +1,17 @@
 """Vendor endpoints: self-registration, the vendor's own profile and buyer relationships,
-the buyer's Vendor Management screen (screen 06) and platform verification (Layer A)."""
+the company's Vendor Management screen (screen 06) and its two-step approval (ADR-0016)."""
 
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, EmailStr, Field
 
 from app.core.errors import Forbidden, NotAvailable
-from app.core.http import ContextDep, RequestContext, requires_platform
+from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
 from app.modules.vendors import bank, compliance, dashboard, service
 from app.modules.vendors.public import CAPABILITY
@@ -28,7 +28,7 @@ BuyerApprove = Annotated[
     RequestContext, Depends(requires(CAPABILITY, "vendors.relationship.approve"))
 ]
 BuyerBank = Annotated[RequestContext, Depends(requires(CAPABILITY, "vendors.bank.view"))]
-PlatformVerify = Annotated[RequestContext, Depends(requires_platform("vendors.verify"))]
+BuyerCheck = Annotated[RequestContext, Depends(requires(CAPABILITY, "vendors.relationship.check"))]
 
 
 def _vendor(ctx: ContextDep) -> RequestContext:
@@ -89,10 +89,9 @@ class VendorRegistration(BaseModel):
 class Registered(BaseModel):
     org_id: uuid.UUID
     user_id: uuid.UUID
-    verification_status: Literal["pending_verification"] = "pending_verification"
     message: str = (
-        "Registration received. GoXL will verify your GSTIN, PAN and documents; buyers can "
-        "work with you once you are verified and they approve you."
+        "Registration received. Upload your GST certificate and PAN card; each company you "
+        "work with checks them and approves you before sending you RFQs."
     )
 
 
@@ -160,17 +159,6 @@ def patch_my_profile(body: ProfilePatch, ctx: VendorCtx) -> dict[str, Any]:
         raise _invalid(exc) from exc
 
 
-@router.get("/vendors/me/verification")
-def my_verification(ctx: VendorCtx) -> dict[str, Any]:
-    profile = service.own_profile(ctx.db, ctx.principal)
-    return {
-        "verification_status": profile["verification_status"],
-        "reason": profile["verification_reason"],
-        "verified_at": profile["verified_at"],
-        "history": service.own_verification_history(ctx.db, ctx.principal),
-    }
-
-
 @router.get("/vendors/me/relationships")
 def my_relationships(ctx: VendorCtx) -> list[dict[str, Any]]:
     return service.own_relationships(ctx.db, ctx.principal)
@@ -202,7 +190,6 @@ class Card(BaseModel):
     vendor_type: str | None
     product_categories: list[str]
     service_categories: list[str]
-    verification_status: str
 
 
 class Invite(BaseModel):
@@ -291,6 +278,26 @@ def patch_relationship(
         raise _invalid(exc) from exc
 
 
+@router.post("/vendors/relationships/{relationship_id}/check/{action}")
+def check_step(
+    relationship_id: uuid.UUID,
+    action: Literal["mark_checked", "request_info", "reject"],
+    body: Decision,
+    ctx: BuyerCheck,
+) -> dict[str, str]:
+    """Step 1: the company's checker passes the vendor for final approval, asks the vendor
+    for more information, or rejects it."""
+    status = service.decide(
+        ctx.db,
+        ctx.principal,
+        relationship_id=relationship_id,
+        action=action,
+        reason=body.reason,
+        step="check",
+    )
+    return {"status": status}
+
+
 @router.post("/vendors/relationships/{relationship_id}/{action}")
 def decide(
     relationship_id: uuid.UUID,
@@ -298,56 +305,16 @@ def decide(
     body: Decision,
     ctx: BuyerApprove,
 ) -> dict[str, str]:
+    """Step 2 and later changes: final approval, rejection, suspension, reinstatement."""
     status = service.decide(
-        ctx.db, ctx.principal, relationship_id=relationship_id, action=action, reason=body.reason
+        ctx.db,
+        ctx.principal,
+        relationship_id=relationship_id,
+        action=action,
+        reason=body.reason,
+        step="approve",
     )
     return {"status": status}
-
-
-# -- platform: global verification (Layer A) ------------------------------------------------
-
-
-class PlatformVendor(BaseModel):
-    org_id: uuid.UUID
-    display_name: str
-    gstin: str
-    pan: str | None
-    city: str | None
-    state: str | None
-    vendor_kind: str
-    vendor_type: str | None
-    product_categories: list[str]
-    service_categories: list[str]
-    verification_status: str
-    created_at: datetime
-
-
-LayerAStatus = Literal["pending_verification", "approved", "suspended", "blacklisted"]
-
-
-@router.get("/platform/vendors", response_model=list[PlatformVendor])
-def platform_vendors(
-    ctx: PlatformVerify, status: LayerAStatus | None = None
-) -> list[dict[str, Any]]:
-    return service.platform_list(ctx.db, status)
-
-
-@router.get("/platform/vendors/{vendor_org_id}")
-def platform_vendor(vendor_org_id: uuid.UUID, ctx: PlatformVerify) -> dict[str, Any]:
-    return service.platform_get(ctx.db, vendor_org_id)
-
-
-@router.post("/platform/vendors/{vendor_org_id}/{action}")
-def verify(
-    vendor_org_id: uuid.UUID,
-    action: Literal["approve", "suspend", "reinstate", "blacklist"],
-    body: Decision,
-    ctx: PlatformVerify,
-) -> dict[str, str]:
-    status = service.change_verification(
-        ctx.db, ctx.principal, vendor_org_id=vendor_org_id, action=action, reason=body.reason
-    )
-    return {"verification_status": status}
 
 
 # -- bank accounts ------------------------------------------------------------------------
@@ -398,6 +365,11 @@ def deactivate_bank_account(account_id: uuid.UUID, ctx: VendorCtx) -> None:
     bank.deactivate(ctx.db, ctx.principal, account_id)
 
 
+@router.get("/vendors/relationships/{relationship_id}/bank-accounts/check")
+def bank_accounts_to_check(relationship_id: uuid.UUID, ctx: BuyerCheck) -> list[dict[str, Any]]:
+    return bank.accounts_to_check(ctx.db, relationship_id)
+
+
 @router.get("/vendors/relationships/{relationship_id}/bank-accounts")
 def buyer_bank_accounts(relationship_id: uuid.UUID, ctx: BuyerBank) -> list[dict[str, Any]]:
     return bank.buyer_accounts(ctx.db, relationship_id)
@@ -415,33 +387,16 @@ def buyer_reveal(
     return bank.buyer_reveal(ctx.db, ctx.principal, relationship_id, account_id, body.reason)
 
 
-@router.get("/platform/vendors/{vendor_org_id}/bank-accounts")
-def platform_bank_accounts(vendor_org_id: uuid.UUID, ctx: PlatformVerify) -> list[dict[str, Any]]:
-    return bank.platform_accounts(ctx.db, vendor_org_id)
-
-
-@router.post("/platform/vendors/{vendor_org_id}/bank-accounts/{account_id}/reveal")
-def platform_reveal(
-    vendor_org_id: uuid.UUID,
-    account_id: uuid.UUID,
-    body: RevealIn,
-    response: Response,
-    ctx: PlatformVerify,
-) -> dict[str, Any]:
-    _no_store(response)
-    return bank.platform_reveal(ctx.db, ctx.principal, vendor_org_id, account_id, body.reason)
-
-
-@router.post("/platform/vendors/{vendor_org_id}/bank-accounts/{account_id}/{action}")
-def platform_bank_decision(
-    vendor_org_id: uuid.UUID,
+@router.post("/vendors/relationships/{relationship_id}/bank-accounts/{account_id}/{action}")
+def check_bank_account(
+    relationship_id: uuid.UUID,
     account_id: uuid.UUID,
     action: Literal["verify", "reject"],
     body: Decision,
-    ctx: PlatformVerify,
+    ctx: BuyerCheck,
 ) -> dict[str, str]:
-    status = bank.platform_decide(
-        ctx.db, ctx.principal, vendor_org_id, account_id, action=action, reason=body.reason
+    status = bank.check_account(
+        ctx.db, ctx.principal, relationship_id, account_id, action=action, reason=body.reason
     )
     return {"status": status}
 
@@ -499,7 +454,7 @@ def withdraw_document(document_id: uuid.UUID, ctx: VendorCtx) -> None:
 
 @router.get("/vendors/relationships/{relationship_id}/documents")
 def buyer_documents(relationship_id: uuid.UUID, ctx: BuyerView) -> list[dict[str, Any]]:
-    return compliance.buyer_documents(ctx.db, relationship_id)
+    return compliance.buyer_documents(ctx.db, ctx.principal, relationship_id)
 
 
 @router.post("/vendors/relationships/{relationship_id}/documents/{document_id}/link")
@@ -509,27 +464,16 @@ def buyer_document_link(
     return compliance.buyer_link(ctx.db, ctx.principal, relationship_id, document_id)
 
 
-@router.get("/platform/vendors/{vendor_org_id}/documents")
-def platform_documents(vendor_org_id: uuid.UUID, ctx: PlatformVerify) -> list[dict[str, Any]]:
-    return compliance.platform_documents(ctx.db, vendor_org_id)
-
-
-@router.post("/platform/vendors/{vendor_org_id}/documents/{document_id}/link")
-def platform_document_link(
-    vendor_org_id: uuid.UUID, document_id: uuid.UUID, ctx: PlatformVerify
-) -> dict[str, str]:
-    return compliance.platform_link(ctx.db, ctx.principal, vendor_org_id, document_id)
-
-
-@router.post("/platform/vendors/{vendor_org_id}/documents/{document_id}/{action}")
+@router.post("/vendors/relationships/{relationship_id}/documents/{document_id}/{action}")
 def review_document(
-    vendor_org_id: uuid.UUID,
+    relationship_id: uuid.UUID,
     document_id: uuid.UUID,
     action: Literal["accept", "reject"],
     body: Decision,
-    ctx: PlatformVerify,
+    ctx: BuyerCheck,
 ) -> dict[str, str]:
-    status = compliance.review(
-        ctx.db, ctx.principal, vendor_org_id, document_id, action=action, reason=body.reason
+    """Step 1: accept or reject one of the vendor's documents for this company."""
+    decision = compliance.review(
+        ctx.db, ctx.principal, relationship_id, document_id, action=action, reason=body.reason
     )
-    return {"status": status}
+    return {"status": decision}

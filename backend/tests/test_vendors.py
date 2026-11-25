@@ -1,12 +1,10 @@
-"""Vendors acceptance tests (Phase 1, PR 7): registration, platform verification (Layer A),
-buyer relationships (Layer B) and procurement eligibility (contract X1). ADR-0004."""
+"""Vendors: registration, each company's two-step approval and procurement eligibility
+(contract X1). ADR-0016: companies check and approve their own vendors; GoXL does not."""
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -18,171 +16,25 @@ from app.core.errors import NotAvailable
 from app.core.principal import OrgKind
 from app.modules.vendors.public import eligible_vendors, is_eligible
 from tests.access_harness import PW, Acx, Buyer
-
-API = "/api/v1"
-
-
-def random_gstin() -> tuple[str, str]:
-    n = uuid.uuid4().int
-    letters = "".join(chr(65 + (n >> (5 * i)) % 26) for i in range(5))
-    pan = f"{letters}{n % 10000:04d}F"
-    return f"27{pan}1Z5", pan
-
-
-def ticket(acx: Acx) -> tuple[str, str]:
-    email = f"vendor{uuid.uuid4().hex[:10]}@example.com"
-    r = acx.client.post(f"{API}/auth/otp/request", json={"channel": "email", "destination": email})
-    assert r.status_code == 202, r.text
-    sent = acx.client.app.state.messaging.email.sent[-1].body  # type: ignore[attr-defined]
-    code = re.search(r"\b(\d{6})\b", sent).group(1)  # type: ignore[union-attr]
-    r = acx.client.post(
-        f"{API}/auth/otp/verify", json={"challenge_id": r.json()["challenge_id"], "code": code}
-    )
-    return r.json()["signup_ticket"], email
-
-
-def vendor_form(**over: Any) -> dict[str, Any]:
-    gstin, pan = random_gstin()
-    return {
-        "legal_name": "Shree Steel Traders",
-        "gstin": gstin,
-        "pan": pan,
-        "vendor_kind": "material_supplier",
-        "vendor_type": "stockist",
-        "product_categories": ["Structural Steel", "  TMT   bars "],
-        "city": "Pune",
-        "state": "Maharashtra",
-        "contact_name": "Mehul Shah",
-        **over,
-    }
-
-
-@dataclass
-class Vendor:
-    org_id: uuid.UUID
-    user_id: uuid.UUID
-    gstin: str
-    h: dict[str, str]
-
-
-def register(acx: Acx, **over: Any) -> Vendor:
-    t, email = ticket(acx)
-    form = vendor_form(**over)
-    r = acx.client.post(
-        f"{API}/vendors/register",
-        json={"signup_ticket": t, "full_name": "Mehul Shah", "password": PW, "vendor": form},
-    )
-    assert r.status_code == 201, r.text
-    body = r.json()
-    return Vendor(
-        uuid.UUID(body["org_id"]), uuid.UUID(body["user_id"]), form["gstin"], acx.login(email)
-    )
-
-
-def entitle(org_id: uuid.UUID) -> None:
-    with owner_engine().begin() as conn:
-        conn.execute(
-            text(
-                "INSERT INTO organisation_entitlements (org_id, capability_id, source)"
-                " VALUES (:o, 'vendors.management', 'test')"
-            ),
-            {"o": org_id},
-        )
-
-
-@pytest.fixture(scope="module")
-def plat(acx: Acx) -> dict[str, str]:
-    return acx.platform_admin()
-
-
-def buyer(acx: Acx) -> Buyer:
-    b = acx.buyer()
-    entitle(b.org_id)
-    return b
-
-
-PDF = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
-
-
-def upload_doc(acx: Acx, v: Vendor, doc_type: str, data: bytes = PDF, **form: Any) -> Any:
-    files = {"file": (f"{doc_type}.pdf", data + uuid.uuid4().bytes, "application/pdf")}
-    fields = {"doc_type": doc_type, **{k: str(val) for k, val in form.items()}}
-    return acx.client.post(f"{API}/vendors/me/documents", data=fields, files=files, headers=v.h)
-
-
-def accept_doc(
-    acx: Acx,
-    plat: dict[str, str],
-    v: Vendor,
-    doc_id: str,
-    action: str = "accept",
-    reason: str | None = None,
-) -> int:
-    return acx.client.post(
-        f"{API}/platform/vendors/{v.org_id}/documents/{doc_id}/{action}",
-        json={"reason": reason},
-        headers=plat,
-    ).status_code
-
-
-def kyc(acx: Acx, plat: dict[str, str], v: Vendor) -> None:
-    """Upload and accept the documents GoXL needs before approving a vendor (D14)."""
-    have = {
-        d["doc_type"]
-        for d in acx.client.get(f"{API}/vendors/me/documents", headers=v.h).json()
-        if d["status"] == "accepted" and not d["expired"]
-    }
-    for doc_type in ("gst_certificate", "pan_card"):
-        if doc_type not in have:
-            r = upload_doc(acx, v, doc_type)
-            assert r.status_code == 201, r.text
-            assert accept_doc(acx, plat, v, r.json()["id"]) == 200
-
-
-def verify(
-    acx: Acx,
-    plat: dict[str, str],
-    v: Vendor,
-    action: str = "approve",
-    reason: str | None = None,
-    *,
-    docs: bool = True,
-) -> int:
-    if action == "approve" and docs:
-        kyc(acx, plat, v)
-    r = acx.client.post(
-        f"{API}/platform/vendors/{v.org_id}/{action}", json={"reason": reason}, headers=plat
-    )
-    return r.status_code
-
-
-def invite(acx: Acx, b: Buyer, v: Vendor, **over: Any) -> dict[str, Any]:
-    r = acx.client.post(
-        f"{API}/vendors/relationships", json={"gstin": v.gstin, **over}, headers=b.admin
-    )
-    assert r.status_code == 201, r.text
-    return dict(r.json())
-
-
-def act(acx: Acx, h: dict[str, str], path: str, **body: Any) -> tuple[int, Any]:
-    r = acx.client.post(f"{API}/{path}", json=body, headers=h)
-    return r.status_code, r.json()
-
-
-def approved_relationship(
-    acx: Acx, plat: dict[str, str], b: Buyer | None = None
-) -> tuple[Buyer, Vendor, str]:
-    b = b or buyer(acx)
-    v = register(acx)
-    assert verify(acx, plat, v) == 200
-    rel = invite(acx, b, v)["id"]
-    assert act(acx, v.h, f"vendors/me/relationships/{rel}/accept")[0] == 200
-    assert act(acx, b.admin, f"vendors/relationships/{rel}/approve")[0] == 200
-    return b, v, rel
+from tests.vendor_helpers import (
+    API,
+    Vendor,
+    act,
+    approved_relationship,
+    buyer,
+    check,
+    ensure_docs,
+    invite,
+    register,
+    review_doc,
+    staff,
+    ticket,
+    vendor_form,
+)
 
 
 @pytest.fixture
-def buyer_db(acx: Acx) -> Iterator[Any]:
+def buyer_db() -> Iterator[Any]:
     """Factory: a session in a buyer's tenant context (as rfq / purchase_orders would use)."""
     sessions: list[Any] = []
 
@@ -196,16 +48,32 @@ def buyer_db(acx: Acx) -> Iterator[Any]:
         cm.__exit__(None, None, None)
 
 
+def accept_invitation(acx: Acx, b: Buyer, v: Vendor, **over: Any) -> str:
+    rel = str(invite(acx, b, v, **over)["id"])
+    assert act(acx, v.h, f"vendors/me/relationships/{rel}/accept") == (
+        200,
+        {"status": "pending_check"},
+    )
+    return rel
+
+
 # -- registration ---------------------------------------------------------------------------
 
 
-def test_vendor_registration_creates_pending_vendor_with_vendor_role(acx: Acx) -> None:
-    v = register(acx)
-    assert acx.status(v.org_id) == "pending_activation"
+def test_vendor_registration_creates_vendor_with_vendor_role(acx: Acx) -> None:
+    r_ticket, email = ticket(acx)
+    form = vendor_form()
+    r = acx.client.post(
+        f"{API}/vendors/register",
+        json={"signup_ticket": r_ticket, "full_name": "Mehul Shah", "password": PW, "vendor": form},
+    )
+    assert r.status_code == 201, r.text
+    assert "each company you work with checks them" in r.json()["message"]
+    v = Vendor(*(r.json()[k] for k in ("org_id", "user_id")), form["gstin"], acx.login(email))
     profile = acx.client.get(f"{API}/vendors/me/profile", headers=v.h).json()
-    assert profile["verification_status"] == "pending_verification"
     assert profile["product_categories"] == ["structural steel", "tmt bars"]
     assert profile["gstin"] == v.gstin
+    assert "verification_status" not in profile  # no GoXL verification any more
     with owner_engine().connect() as conn:
         roles = (
             conn.execute(
@@ -220,8 +88,6 @@ def test_vendor_registration_creates_pending_vendor_with_vendor_role(acx: Acx) -
     assert roles == ["vendor"]
     assert settings == 0  # vendors have no buyer business model or rule settings
     assert ("vendors.registered", {"vendor_kind": "material_supplier"}) in acx.audit(v.org_id)
-    history = acx.client.get(f"{API}/vendors/me/verification", headers=v.h).json()["history"]
-    assert [h["to_status"] for h in history] == ["pending_verification"]
 
 
 @pytest.mark.parametrize(
@@ -232,7 +98,7 @@ def test_vendor_registration_creates_pending_vendor_with_vendor_role(acx: Acx) -
         ({"gstin": "27ABCDE1234F1ZX"}, 422),  # bad format
         ({"pan": "ZZZZZ9999Z"}, 422),  # PAN not inside GSTIN
         ({"vendor_kind": "wholesaler"}, 422),
-        ({"verification_status": "approved"}, 422),  # cannot self-approve
+        ({"verification_status": "approved"}, 422),  # unknown field
     ],
 )
 def test_registration_validation(acx: Acx, over: dict[str, Any], status: int) -> None:
@@ -264,7 +130,7 @@ def test_registration_ticket_single_use_and_gstin_unique(acx: Acx) -> None:
 # -- vendor's own profile ----------------------------------------------------------------
 
 
-def test_vendor_edits_profile_but_not_identity_or_status(acx: Acx) -> None:
+def test_vendor_edits_profile_but_not_identity(acx: Acx) -> None:
     v = register(acx)
     r = acx.client.patch(
         f"{API}/vendors/me/profile",
@@ -273,121 +139,78 @@ def test_vendor_edits_profile_but_not_identity_or_status(acx: Acx) -> None:
     )
     assert r.status_code == 200, r.text
     assert r.json()["service_categories"] == ["fabrication"]
-    for field in ({"gstin": "27AAAAA1111A1Z5"}, {"verification_status": "approved"}):
-        assert (
-            acx.client.patch(f"{API}/vendors/me/profile", json=field, headers=v.h).status_code
-            == 422
-        )
+    r = acx.client.patch(
+        f"{API}/vendors/me/profile", json={"gstin": "27AAAAA1111A1Z5"}, headers=v.h
+    )
+    assert r.status_code == 422
     r = acx.client.patch(
         f"{API}/vendors/me/profile",
         json={"product_categories": [], "service_categories": []},
         headers=v.h,
     )
     assert r.status_code == 422
-    # Even direct SQL as the application role cannot self-verify (database trigger).
-    with pytest.raises(DBAPIError, match="set by the platform"):
+    with pytest.raises(DBAPIError, match="cannot be changed here"):
         with tenant_session(org_id=v.org_id, org_kind=OrgKind.VENDOR) as db:
             db.execute(
-                text(
-                    "UPDATE vendor_profiles SET verification_status = 'approved' WHERE org_id = :o"
-                ),
+                text("UPDATE vendor_profiles SET gstin = '27AAAAA1111A1Z5' WHERE org_id = :o"),
                 {"o": v.org_id},
             )
 
 
-def test_vendor_routes_are_vendor_only(acx: Acx) -> None:
+def test_vendor_routes_are_vendor_only_and_goxl_has_no_vendor_routes(acx: Acx) -> None:
     b = buyer(acx)
     assert acx.client.get(f"{API}/vendors/me/profile", headers=b.admin).status_code == 404
     v = register(acx)
-    # Vendor sessions reach no buyer route and no platform route.
     assert acx.client.get(f"{API}/vendors/relationships", headers=v.h).status_code == 404
     assert acx.client.get(f"{API}/vendors/directory", headers=v.h).status_code == 404
-    assert acx.client.get(f"{API}/platform/vendors", headers=v.h).status_code == 404
+    plat = acx.platform_admin()
+    for path in ("platform/vendors", f"platform/vendors/{v.org_id}", "vendors/relationships"):
+        assert acx.client.get(f"{API}/{path}", headers=plat).status_code == 404
+    r = acx.client.post(f"{API}/platform/vendors/{v.org_id}/approve", json={}, headers=plat)
+    assert r.status_code == 404
 
 
-# -- Layer A: platform verification --------------------------------------------------------
+# -- the company's two-step approval -----------------------------------------------------
 
 
-def test_platform_verification_lifecycle(acx: Acx, plat: dict[str, str]) -> None:
-    v = register(acx)
-    listed = acx.client.get(f"{API}/platform/vendors?status=pending_verification", headers=plat)
-    assert str(v.org_id) in {x["org_id"] for x in listed.json()}
-    assert verify(acx, plat, v, "suspend", "x") == 409  # not approved yet
-    assert verify(acx, plat, v) == 200
-    assert acx.status(v.org_id) == "active"  # first verification activates the vendor
-    assert verify(acx, plat, v) == 409
-    assert verify(acx, plat, v, "suspend") == 409  # reason required
-    assert verify(acx, plat, v, "suspend", "GST registration cancelled") == 200
-    assert verify(acx, plat, v, "reinstate") == 200
-    assert verify(acx, plat, v, "blacklist", "fraudulent documents") == 200
-    assert verify(acx, plat, v, "reinstate") == 409
-    detail = acx.client.get(f"{API}/platform/vendors/{v.org_id}", headers=plat).json()
-    assert [h["to_status"] for h in detail["history"]] == [
-        "pending_verification",
-        "approved",
-        "suspended",
-        "approved",
-        "blacklisted",
-    ]
-    own = acx.client.get(f"{API}/vendors/me/verification", headers=v.h).json()
-    assert own["verification_status"] == "blacklisted"
-    assert own["reason"] == "fraudulent documents"
-    actions = [a for a, _ in acx.audit(v.org_id)]
-    assert "vendors.verification_blacklisted" in actions
-
-
-def test_platform_routes_need_platform_and_permission(acx: Acx) -> None:
-    b = buyer(acx)
-    v = register(acx)
-    assert acx.client.get(f"{API}/platform/vendors", headers=b.admin).status_code == 404
-    org = acx.world.org(OrgKind.PLATFORM)
-    _uid, email = acx.user(org.id, kind=OrgKind.PLATFORM)
-    no_perm = acx.login(email)
-    assert acx.client.get(f"{API}/platform/vendors", headers=no_perm).status_code == 403
-    assert verify(acx, no_perm, v, docs=False) == 403
-
-
-def test_verification_history_is_append_only(acx: Acx, plat: dict[str, str]) -> None:
-    v = register(acx)
-    with pytest.raises(DBAPIError, match="append-only"):
-        with owner_engine().begin() as conn:
-            conn.execute(
-                text(
-                    "UPDATE vendor_verification_history SET to_status = 'approved'"
-                    " WHERE org_id = :o"
-                ),
-                {"o": v.org_id},
-            )
-
-
-# -- Layer B: buyer relationships ---------------------------------------------------------
-
-
-def test_full_two_layer_flow_and_eligibility(acx: Acx, plat: dict[str, str], buyer_db: Any) -> None:
+def test_full_two_step_flow_and_eligibility(acx: Acx, buyer_db: Any) -> None:
     b = buyer(acx)
     v = register(acx)
     rel = invite(acx, b, v, categories=["Steel"], vendor_code="V-001", payment_terms="30 days")
-    assert rel["status"] == "invited"
-    assert rel["eligible"] is False
+    assert (rel["status"], rel["eligible"]) == ("invited", False)
     mine = acx.client.get(f"{API}/vendors/me/relationships", headers=v.h).json()
     assert [(m["id"], m["status"], m["payment_terms"]) for m in mine] == [
         (rel["id"], "invited", "30 days")
     ]
-    assert "vendor_code" not in mine[0]  # buyer-internal fields are not shown to the vendor
-    assert act(acx, v.h, f"vendors/me/relationships/{rel['id']}/accept")[0] == 200
-    # Buyer approval refused while GoXL has not verified the vendor.
-    code, body = act(acx, b.admin, f"vendors/relationships/{rel['id']}/approve")
-    assert code == 409 and "not verified" in body["detail"]
-    assert verify(acx, plat, v) == 200
-    assert act(acx, b.admin, f"vendors/relationships/{rel['id']}/approve") == (
+    assert "vendor_code" not in mine[0]  # company-internal fields are not shown to the vendor
+    rid = rel["id"]
+    assert act(acx, v.h, f"vendors/me/relationships/{rid}/accept")[1] == {"status": "pending_check"}
+
+    # Step 2 cannot happen before step 1.
+    code, body = act(acx, b.admin, f"vendors/relationships/{rid}/approve")
+    assert code == 409 and "pending_check" in body["detail"]
+    # Step 1 needs this company's acceptance of GST certificate and PAN.
+    code, body = act(acx, b.admin, f"vendors/relationships/{rid}/check/mark_checked")
+    assert code == 409 and "gst certificate, pan card" in body["detail"]
+    docs = ensure_docs(acx, v)
+    assert review_doc(acx, b.admin, rid, docs["gst_certificate"]) == 200
+    code, body = act(acx, b.admin, f"vendors/relationships/{rid}/check/mark_checked")
+    assert code == 409 and body["detail"].endswith("pan card")
+    assert review_doc(acx, b.admin, rid, docs["pan_card"]) == 200
+    assert act(acx, b.admin, f"vendors/relationships/{rid}/check/mark_checked", reason="ok") == (
+        200,
+        {"status": "pending_approval"},
+    )
+    assert act(acx, b.admin, f"vendors/relationships/{rid}/approve") == (
         200,
         {"status": "approved"},
     )
-    detail = acx.client.get(f"{API}/vendors/relationships/{rel['id']}", headers=b.admin).json()
-    assert detail["eligible"] is True
+    detail = acx.client.get(f"{API}/vendors/relationships/{rid}", headers=b.admin).json()
+    assert detail["eligible"] is True and detail["check_note"] == "ok"
     assert detail["contact_name"] == "Mehul Shah"
     assert [h["to_status"] for h in detail["history"]] == [
         "invited",
+        "pending_check",
         "pending_approval",
         "approved",
     ]
@@ -409,27 +232,47 @@ def test_full_two_layer_flow_and_eligibility(acx: Acx, plat: dict[str, str], buy
             .scalars()
             .all()
         )
-    assert events == ["invited", "approved"]
+    assert events == ["invited", "pending_approval", "approved"]
 
 
-def test_request_info_reject_and_reinvite(acx: Acx, plat: dict[str, str]) -> None:
+def test_checker_and_approver_are_separate_rights(acx: Acx) -> None:
     b = buyer(acx)
     v = register(acx)
-    assert verify(acx, plat, v) == 200
-    rel = invite(acx, b, v)["id"]
-    assert act(acx, v.h, f"vendors/me/relationships/{rel}/accept")[0] == 200
-    assert act(acx, b.admin, f"vendors/relationships/{rel}/request_info")[0] == 409  # reason
-    assert (
-        act(acx, b.admin, f"vendors/relationships/{rel}/request_info", reason="send ISO cert")[0]
-        == 200
-    )
+    rel = accept_invitation(acx, b, v)
+    checker = staff(acx, b, "vendors.view", "vendors.relationship.check")
+    approver = staff(acx, b, "vendors.view", "vendors.relationship.approve")
+    viewer = staff(acx, b, "vendors.view")
+    assert act(acx, approver, f"vendors/relationships/{rel}/check/mark_checked")[0] == 403
+    docs = ensure_docs(acx, v)
+    assert review_doc(acx, viewer, rel, docs["pan_card"]) == 403
+    assert check(acx, checker, b, v, rel) == 200
+    assert act(acx, checker, f"vendors/relationships/{rel}/approve")[0] == 403
+    assert act(acx, approver, f"vendors/relationships/{rel}/approve")[0] == 200
+    history = acx.client.get(f"{API}/vendors/relationships/{rel}", headers=b.admin).json()
+    assert history["approved_at"] is not None and history["checked_at"] is not None
+
+
+def test_info_requests_send_the_vendor_back_to_the_check(acx: Acx) -> None:
+    b = buyer(acx)
+    v = register(acx)
+    rel = accept_invitation(acx, b, v)
+    path = f"vendors/relationships/{rel}"
+    assert act(acx, b.admin, f"{path}/check/request_info")[0] == 409  # reason required
+    assert act(acx, b.admin, f"{path}/check/request_info", reason="send ISO cert")[0] == 200
     mine = acx.client.get(f"{API}/vendors/me/relationships", headers=v.h).json()[0]
     assert (mine["status"], mine["status_reason"]) == ("info_requested", "send ISO cert")
-    assert act(acx, v.h, f"vendors/me/relationships/{rel}/respond", note="uploaded")[0] == 200
-    assert act(acx, b.admin, f"vendors/relationships/{rel}/reject", reason="no capacity")[0] == 200
+    assert act(acx, v.h, f"vendors/me/relationships/{rel}/respond", note="uploaded")[1] == {
+        "status": "pending_check"
+    }
+    assert check(acx, b.admin, b, v, rel) == 200
+    # The approver can also ask; the answer goes back through the check.
+    assert act(acx, b.admin, f"{path}/request_info", reason="confirm capacity")[0] == 200
+    assert act(acx, v.h, f"vendors/me/relationships/{rel}/respond", note="500 t/month")[0] == 200
+    assert act(acx, b.admin, f"{path}/approve")[0] == 409  # must be checked again
+    assert act(acx, b.admin, f"{path}/check/mark_checked")[0] == 200
+    assert act(acx, b.admin, f"{path}/reject", reason="no capacity")[1] == {"status": "rejected"}
     assert act(acx, v.h, f"vendors/me/relationships/{rel}/accept")[0] == 409
-    # A rejected relationship can be reopened by inviting again.
-    assert invite(acx, b, v)["status"] == "invited"
+    assert invite(acx, b, v)["status"] == "invited"  # a rejected vendor can be invited again
     r = acx.client.post(f"{API}/vendors/relationships", json={"gstin": v.gstin}, headers=b.admin)
     assert r.status_code == 409  # already open
 
@@ -438,41 +281,36 @@ def test_vendor_declines_invitation(acx: Acx) -> None:
     b = buyer(acx)
     v = register(acx)
     rel = invite(acx, b, v)["id"]
-    assert act(acx, v.h, f"vendors/me/relationships/{rel}/decline") == (200, {"status": "inactive"})
-    assert act(acx, b.admin, f"vendors/relationships/{rel}/approve")[0] == 409
+    assert act(acx, v.h, f"vendors/me/relationships/{rel}/decline")[1] == {"status": "inactive"}
+    assert act(acx, b.admin, f"vendors/relationships/{rel}/check/mark_checked")[0] == 409
 
 
-def test_suspend_reinstate_and_layer_a_suspension_hits_every_buyer(
-    acx: Acx, plat: dict[str, str], buyer_db: Any
-) -> None:
-    b1, v, rel1 = approved_relationship(acx, plat)
+def test_each_company_decides_for_itself(acx: Acx, buyer_db: Any) -> None:
+    b1, v, rel1 = approved_relationship(acx)
     b2 = buyer(acx)
-    rel2 = invite(acx, b2, v)["id"]
-    assert act(acx, v.h, f"vendors/me/relationships/{rel2}/accept")[0] == 200
-    assert act(acx, b2.admin, f"vendors/relationships/{rel2}/approve")[0] == 200
+    rel2 = accept_invitation(acx, b2, v)
     db1, db2 = buyer_db(b1), buyer_db(b2)
-    assert is_eligible(db1, b1.org_id, v.org_id) and is_eligible(db2, b2.org_id, v.org_id)
-
-    # Buyer suspension affects only that buyer.
-    assert (
-        act(acx, b1.admin, f"vendors/relationships/{rel1}/suspend", reason="late deliveries")[0]
-        == 200
-    )
+    assert is_eligible(db1, b1.org_id, v.org_id)
+    assert not is_eligible(db2, b2.org_id, v.org_id)  # b2 has not checked or approved yet
+    # b1's document acceptance does not count for b2.
+    code, body = act(acx, b2.admin, f"vendors/relationships/{rel2}/check/mark_checked")
+    assert code == 409 and "gst certificate" in body["detail"]
+    assert check(acx, b2.admin, b2, v, rel2) == 200
+    assert act(acx, b2.admin, f"vendors/relationships/{rel2}/approve")[0] == 200
+    assert is_eligible(db2, b2.org_id, v.org_id)
+    # Suspension by one company affects only that company.
+    path1 = f"vendors/relationships/{rel1}"
+    assert act(acx, b1.admin, f"{path1}/suspend", reason="late deliveries")[0] == 200
     assert not is_eligible(db1, b1.org_id, v.org_id)
     assert is_eligible(db2, b2.org_id, v.org_id)
-    assert act(acx, b1.admin, f"vendors/relationships/{rel1}/reinstate")[0] == 200
+    assert eligible_vendors(db1, b1.org_id) == []
+    assert act(acx, b1.admin, f"{path1}/reinstate")[0] == 200
     assert is_eligible(db1, b1.org_id, v.org_id)
-
-    # Platform suspension makes the vendor ineligible for every buyer at once.
-    assert verify(acx, plat, v, "suspend", "GST cancelled") == 200
-    assert not is_eligible(db1, b1.org_id, v.org_id)
-    assert not is_eligible(db2, b2.org_id, v.org_id)
-    assert eligible_vendors(db2, b2.org_id) == []
-    counts = acx.client.get(f"{API}/vendors/relationships/summary", headers=b2.admin).json()
-    assert counts["suspended_or_blacklisted"] == 1
+    counts = acx.client.get(f"{API}/vendors/relationships/summary", headers=b1.admin).json()
+    assert counts["approved_eligible"] == 1 and counts["suspended"] == 0
 
 
-def test_vendor_code_unique_per_buyer(acx: Acx) -> None:
+def test_vendor_code_unique_per_company(acx: Acx) -> None:
     b = buyer(acx)
     v1, v2 = register(acx), register(acx)
     invite(acx, b, v1, vendor_code="V-9")
@@ -482,25 +320,29 @@ def test_vendor_code_unique_per_buyer(acx: Acx) -> None:
         headers=b.admin,
     )
     assert r.status_code == 409
-    # Another buyer may use the same code.
-    invite(acx, buyer(acx), v2, vendor_code="V-9")
+    invite(acx, buyer(acx), v2, vendor_code="V-9")  # another company may use the same code
 
 
 # -- isolation -----------------------------------------------------------------------------
 
 
-def test_buyers_never_see_each_others_relationships(acx: Acx, plat: dict[str, str]) -> None:
-    b1, v, rel1 = approved_relationship(acx, plat)
+def test_companies_never_see_each_others_vendors(acx: Acx) -> None:
+    b1, v, rel1 = approved_relationship(acx)
     b2 = buyer(acx)
-    assert (
-        acx.client.get(f"{API}/vendors/relationships/{rel1}", headers=b2.admin).status_code == 404
-    )
+    path = f"{API}/vendors/relationships/{rel1}"
+    assert acx.client.get(path, headers=b2.admin).status_code == 404
     assert act(acx, b2.admin, f"vendors/relationships/{rel1}/suspend", reason="x")[0] == 404
     assert acx.client.get(f"{API}/vendors/relationships", headers=b2.admin).json() == []
     with tenant_session(org_id=b2.org_id, org_kind=OrgKind.BUYER) as db:
-        assert db.scalar(text("SELECT count(*) FROM buyer_vendor_relationships")) == 0
-        assert db.scalar(text("SELECT count(*) FROM vendor_relationship_history")) == 0
-        # No relationship -> the full vendor profile is invisible (directory card only).
+        for table in (
+            "buyer_vendor_relationships",
+            "vendor_relationship_history",
+            "vendor_document_reviews",
+            "vendor_bank_account_checks",
+            "vendor_documents",
+            "vendor_bank_accounts",
+        ):
+            assert db.scalar(text(f"SELECT count(*) FROM {table}")) == 0, table  # noqa: S608
         assert (
             db.scalar(
                 text("SELECT count(*) FROM vendor_profiles WHERE org_id = :o"), {"o": v.org_id}
@@ -508,33 +350,33 @@ def test_buyers_never_see_each_others_relationships(acx: Acx, plat: dict[str, st
             == 0
         )
         assert not is_eligible(db, b2.org_id, v.org_id)
-        # Asking about another buyer from this context is refused outright.
-        with pytest.raises(NotAvailable):
+        with pytest.raises(NotAvailable):  # asking about another company is refused
             is_eligible(db, b1.org_id, v.org_id)
 
 
-def test_vendor_cannot_answer_for_another_vendor(acx: Acx) -> None:
+def test_goxl_platform_sees_no_vendor_data(acx: Acx) -> None:
+    approved_relationship(acx)
+    org = acx.world.org(OrgKind.PLATFORM)
+    with tenant_session(org_id=org.id, org_kind=OrgKind.PLATFORM) as db:
+        for table in (
+            "vendor_profiles",
+            "buyer_vendor_relationships",
+            "vendor_relationship_history",
+            "vendor_documents",
+            "vendor_document_reviews",
+            "vendor_bank_accounts",
+            "vendor_bank_account_checks",
+        ):
+            assert db.scalar(text(f"SELECT count(*) FROM {table}")) == 0, table  # noqa: S608
+
+
+def test_vendor_cannot_answer_for_another_vendor_or_change_status(acx: Acx) -> None:
     b = buyer(acx)
     v1, v2 = register(acx), register(acx)
     rel = invite(acx, b, v1)["id"]
     assert act(acx, v2.h, f"vendors/me/relationships/{rel}/accept")[0] == 404
     assert acx.client.get(f"{API}/vendors/me/relationships", headers=v2.h).json() == []
-
-
-def test_platform_never_sees_buyer_relationships(acx: Acx, plat: dict[str, str]) -> None:
-    _b, _v, _rel = approved_relationship(acx, plat)
-    org = acx.world.org(OrgKind.PLATFORM)
-    with tenant_session(org_id=org.id, org_kind=OrgKind.PLATFORM) as db:
-        assert db.scalar(text("SELECT count(*) FROM buyer_vendor_relationships")) == 0
-        assert db.scalar(text("SELECT count(*) FROM vendor_relationship_history")) == 0
-    assert acx.client.get(f"{API}/vendors/relationships", headers=plat).status_code == 404
-
-
-def test_vendor_cannot_change_relationship_directly(acx: Acx) -> None:
-    b = buyer(acx)
-    v = register(acx)
-    rel = invite(acx, b, v)["id"]
-    with tenant_session(org_id=v.org_id, org_kind=OrgKind.VENDOR) as db:
+    with tenant_session(org_id=v1.org_id, org_kind=OrgKind.VENDOR) as db:
         n = db.execute(
             text("UPDATE buyer_vendor_relationships SET status = 'approved' WHERE id = :r"),
             {"r": rel},
@@ -542,19 +384,17 @@ def test_vendor_cannot_change_relationship_directly(acx: Acx) -> None:
     assert n == 0
 
 
-# -- directory, entitlement and permissions -------------------------------------------------
+# -- directory, licensing and permissions ------------------------------------------------
 
 
-def test_directory_minimal_card_and_visibility(acx: Acx, plat: dict[str, str]) -> None:
+def test_directory_minimal_card(acx: Acx) -> None:
     b = buyer(acx)
-    name = f"Unique Cement Works {uuid.uuid4().hex[:6]}"
-    pending = register(acx, legal_name=name, product_categories=["Cement"])
-    q = {"q": name.lower()}
-    assert acx.client.get(f"{API}/vendors/directory", params=q, headers=b.admin).json() == []
+    name = f"Unique Cement Works {uuid.uuid4().hex[:8]}"
+    v = register(acx, legal_name=name, product_categories=["Cement"])
     found = acx.client.get(
-        f"{API}/vendors/directory", params={"gstin": pending.gstin}, headers=b.admin
+        f"{API}/vendors/directory", params={"q": name.lower()}, headers=b.admin
     ).json()
-    assert len(found) == 1
+    assert [c["vendor_org_id"] for c in found] == [str(v.org_id)]
     assert set(found[0]) == {
         "vendor_org_id",
         "display_name",
@@ -565,35 +405,38 @@ def test_directory_minimal_card_and_visibility(acx: Acx, plat: dict[str, str]) -
         "vendor_type",
         "product_categories",
         "service_categories",
-        "verification_status",
     }  # no contact details, PAN or bank data before a relationship (D12)
-    assert verify(acx, plat, pending) == 200
-    assert len(acx.client.get(f"{API}/vendors/directory", params=q, headers=b.admin).json()) == 1
-    assert verify(acx, plat, pending, "blacklist", "fraud") == 200
-    assert acx.client.get(f"{API}/vendors/directory", params=q, headers=b.admin).json() == []
-    r = acx.client.post(
-        f"{API}/vendors/relationships", json={"gstin": pending.gstin}, headers=b.admin
-    )
-    assert r.status_code == 404  # blacklisted vendors cannot be invited (BR-103)
+    by_gstin = acx.client.get(
+        f"{API}/vendors/directory", params={"gstin": v.gstin}, headers=b.admin
+    ).json()
+    assert len(by_gstin) == 1
 
 
-def test_unentitled_buyer_gets_404_and_missing_permission_403(acx: Acx) -> None:
-    unentitled = acx.buyer()
-    assert (
-        acx.client.get(f"{API}/vendors/relationships", headers=unentitled.admin).status_code == 404
-    )
+def test_unlicensed_company_404_and_missing_permission_403(acx: Acx) -> None:
+    unlicensed = acx.buyer()
+    r = acx.client.get(f"{API}/vendors/relationships", headers=unlicensed.admin)
+    assert r.status_code == 404
     b = buyer(acx)
-    member_id, member = acx.member(b, "procurement_officer")  # no vendor rights by default
-    assert acx.client.get(f"{API}/vendors/relationships", headers=member).status_code == 403
+    officer = staff(acx, b)  # no vendor rights by default
+    assert acx.client.get(f"{API}/vendors/relationships", headers=officer).status_code == 403
     v = register(acx)
     rel = invite(acx, b, v)["id"]
-    assert act(acx, member, f"vendors/relationships/{rel}/approve")[0] == 403
-    # The Super Admin can delegate view and invite (it holds them) to procurement staff.
-    r = acx.client.put(
-        f"{API}/access/users/{member_id}/overrides",
-        json={"grant": ["vendors.view", "vendors.manage"]},
-        headers=b.admin,
-    )
-    assert r.status_code == 204, r.text
-    assert acx.client.get(f"{API}/vendors/relationships", headers=member).status_code == 200
-    assert act(acx, member, f"vendors/relationships/{rel}/approve")[0] == 403
+    assert act(acx, officer, f"vendors/relationships/{rel}/approve")[0] == 403
+    viewer = staff(acx, b, "vendors.view", "vendors.manage")
+    assert acx.client.get(f"{API}/vendors/relationships", headers=viewer).status_code == 200
+    assert act(acx, viewer, f"vendors/relationships/{rel}/approve")[0] == 403
+
+
+def test_super_admin_holds_every_company_permission(acx: Acx) -> None:
+    b = buyer(acx)
+    perms = set(acx.perms(b, b.admin_id))
+    assert {
+        "vendors.view",
+        "vendors.manage",
+        "vendors.relationship.check",
+        "vendors.relationship.approve",
+        "vendors.bank.view",
+        "access.manage",
+        "organisations.configure",
+    } <= perms
+    assert not any(p.endswith(("organisations.manage", "entitlements.manage")) for p in perms)

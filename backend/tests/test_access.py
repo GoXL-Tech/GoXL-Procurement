@@ -13,7 +13,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind
-from tests.access_harness import Acx, put
+from tests.access_harness import Acx, put, super_admin_permissions
 from tests.conftest import Org
 
 # -- initial Super Admin bootstrap --------------------------------------------------------
@@ -58,13 +58,7 @@ def test_initial_admin_must_be_eligible_and_activation_is_atomic(acx: Acx) -> No
 def test_activation_appoints_super_admin_and_audits(acx: Acx) -> None:
     b = acx.buyer()
     assert acx.status(b.org_id) == "active"
-    assert set(acx.perms(b, b.admin_id)) == {
-        "access.manage",
-        "organisations.configure",
-        "vendors.view",
-        "vendors.manage",
-        "vendors.relationship.approve",
-    }
+    assert set(acx.perms(b, b.admin_id)) == super_admin_permissions()
     actions = [a for a, _ in acx.audit(b.org_id)]
     assert actions.index("access.initial_super_admin_assigned") < actions.index(
         "organisation.activated"
@@ -243,11 +237,11 @@ def test_deny_by_default(acx: Acx) -> None:
         ("platform_administrator", "access.assign_initial_admin"),
         ("super_admin", "organisations.configure"),
         ("super_admin", "access.manage"),
-        # vendors module (PR 7): documented in permission-gap-register.md
+        # vendors module (PR 7). Super Admin now holds every company permission by rule
+        # (founder decision 25 Nov 2026); these rows from acc_0003 are kept and redundant.
         ("super_admin", "vendors.view"),
         ("super_admin", "vendors.manage"),
         ("super_admin", "vendors.relationship.approve"),
-        ("platform_administrator", "vendors.verify"),
         ("vendor", "vendors.profile.manage"),
         ("accounts_finance", "vendors.bank.view"),  # ADR-0004: finance sees bank details
     }

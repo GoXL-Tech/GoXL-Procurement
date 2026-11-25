@@ -41,6 +41,9 @@ class PermissionSpec(BaseModel):
     # Provider-level permission: only ever effective for Platform Administrators, never
     # grantable inside a buyer or vendor organisation.
     platform_only: bool = False
+    # Vendor-side permission (e.g. managing the vendor's own profile): never effective in a
+    # buyer organisation, so a buyer's Super Admin ("all rights") does not receive it.
+    vendor_only: bool = False
 
 
 # File types the documents module can recognise by content (app.platform.documents.sniff).

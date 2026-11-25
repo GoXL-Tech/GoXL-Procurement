@@ -3,6 +3,8 @@
 Effective permissions of a user =
     UNION over the user's roles R, plus roles R explicitly inherits in this organisation:
         (global default of R + org grants for R) - org removals for R
+        where the global default of Super Admin is every tenant permission of the installed
+        modules (founder decision 25 Nov 2026: "Super Admin gets all rights by default")
     + user grant overrides
     - user deny overrides                      (deny always wins)
     restricted to permissions declared by installed modules, and to platform-only
@@ -46,6 +48,8 @@ def _allowed_for_kind(org_kind: OrgKind) -> set[str]:
     perms = get_registry().permissions()
     if org_kind is OrgKind.PLATFORM:
         return {p for p, spec in perms.items() if spec.platform_only}
+    if org_kind is OrgKind.BUYER:
+        return {p for p, spec in perms.items() if not (spec.platform_only or spec.vendor_only)}
     return {p for p, spec in perms.items() if not spec.platform_only}
 
 
@@ -72,11 +76,19 @@ def _expand(roles: Iterable[str], edges: dict[str, set[str]]) -> set[str]:
 
 
 def role_permissions(db: Session, org_id: uuid.UUID, roles: Iterable[str]) -> dict[str, set[str]]:
-    """Per role: global default adjusted by this organisation's designation defaults."""
+    """Per role: global default adjusted by this organisation's designation defaults.
+
+    Super Admin's global default is every tenant permission the installed modules declare
+    (founder decision 25 Nov 2026), so it also covers modules added later. An organisation
+    can still remove individual permissions from it; protected ones stay (see
+    PROTECTED_SUPER_ADMIN_PERMISSIONS).
+    """
     roles = list(roles)
     out: dict[str, set[str]] = {r: set() for r in roles}
     if not roles:
         return out
+    if SUPER_ADMIN in out:
+        out[SUPER_ADMIN] = set(_allowed_for_kind(OrgKind.BUYER))
     for row in db.execute(
         text(
             "SELECT role_code, permission_id FROM role_default_permissions"

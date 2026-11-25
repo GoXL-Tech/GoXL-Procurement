@@ -11,22 +11,24 @@ permissions:
     description: See this buyer's vendor relationships and search the vendor directory
   - id: vendors.manage
     description: Invite vendors and edit this buyer's vendor code, categories and terms
+  - id: vendors.relationship.check
+    description: Step 1 - check a vendor's documents and bank accounts for this company and pass it for final approval
   - id: vendors.relationship.approve
-    description: Approve, reject, suspend or reinstate this buyer's vendor relationships (Super Admin)
+    description: Step 2 - give the final approval, or reject, suspend or reinstate this company's vendors (Super Admin)
   - id: vendors.bank.view
     description: See verified bank details of vendors this buyer has approved; every full view is audited (Accounts / Finance)
   - id: vendors.profile.manage
     description: Edit own vendor profile and answer buyer invitations (vendor users)
-  - id: vendors.verify
-    description: Global vendor verification - Layer A (Platform Administrator)
-    platform_only: true
+    vendor_only: true
 owns_tables:
   - vendor_profiles
-  - vendor_verification_history
+  - vendor_verification_history  # created in ven_0001, dropped in ven_0004 (ADR-0016)
   - buyer_vendor_relationships
   - vendor_relationship_history
   - vendor_bank_accounts
   - vendor_documents
+  - vendor_document_reviews
+  - vendor_bank_account_checks
 api_prefix: /vendors
 events_published:
   - vendors.relationship_status_changed

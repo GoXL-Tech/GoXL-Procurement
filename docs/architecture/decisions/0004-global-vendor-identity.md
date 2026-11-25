@@ -1,6 +1,8 @@
 # ADR-0004: Global vendor identity, platform verification and buyer relationships
 
-**Status:** Accepted (founder brief v2.0 §8). Supersedes revision 1, which had only the
+**Status:** Layer A (global platform verification) **superseded by ADR-0016** (founder
+decision 25 Nov 2026): each company checks and approves its vendors itself, in two steps.
+The global vendor profile and per-company relationships stay. Originally accepted (founder brief v2.0 §8). Supersedes revision 1, which had only the
 buyer layer.
 
 ## Decision — two layers

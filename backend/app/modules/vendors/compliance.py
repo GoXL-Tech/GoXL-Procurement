@@ -1,11 +1,13 @@
-"""Vendor compliance documents: upload, GoXL review, controlled viewing (ADR-0004, D14).
+"""Vendor compliance documents: the vendor uploads once; each company reviews them for
+itself (ADR-0016, D14).
 
 - The vendor uploads GST certificate, PAN card, cancelled cheques (one per bank account),
   certificates (with name and optional expiry) and other files. A new GST certificate,
   PAN or cheque for the same account supersedes the previous one.
-- GoXL (`vendors.verify`) accepts or rejects (reason) each pending document.
-- A buyer with a relationship past the invitation stage sees the vendor's *accepted*
-  documents, never cheques (bank details stay finance-only).
+- Each company that is checking or working with the vendor sees its current documents,
+  and a step-1 checker (`vendors.relationship.check`) accepts or rejects each one for
+  that company only. Cheques are shown only to people who check vendors or see bank
+  details.
 - Every file view goes through a short-lived, user-bound link (documents module), issued
   only after this module's own check, and is audited.
 """
@@ -28,11 +30,12 @@ from app.platform.documents.public import download_link, store
 MODULE = "vendors"
 DOC_TYPES = ("gst_certificate", "pan_card", "cancelled_cheque", "certificate", "other")
 SINGLE = ("gst_certificate", "pan_card")  # one current document of each
-REQUIRED_FOR_APPROVAL = ("gst_certificate", "pan_card")  # D14
+REQUIRED_FOR_CHECK = ("gst_certificate", "pan_card")  # D14
+CHECKER_PERMISSIONS = frozenset({"vendors.relationship.check", "vendors.bank.view"})
 
 COLUMNS = (
-    "id, doc_type, bank_account_id, title, valid_until, filename, file_type, size_bytes,"
-    " status, review_reason, reviewed_at, created_at"
+    "d.id, d.doc_type, d.bank_account_id, d.title, d.valid_until, d.filename, d.file_type,"
+    " d.size_bytes, d.status, d.created_at"
 )
 
 
@@ -63,14 +66,32 @@ def _row(r: Any) -> dict[str, Any]:
 def own_documents(
     db: Session, principal: Principal, *, include_old: bool = False
 ) -> list[dict[str, Any]]:
+    """The vendor's documents, each with every company's review of it (company name,
+    decision, reason) — the vendor's own data, so it may see them all."""
     rows = db.execute(
         text(
-            f"SELECT {COLUMNS} FROM vendor_documents WHERE org_id = :o"  # noqa: S608
-            " AND (:old OR status NOT IN ('superseded', 'withdrawn')) ORDER BY created_at"
+            f"SELECT {COLUMNS} FROM vendor_documents d WHERE d.org_id = :o"  # noqa: S608
+            " AND (:old OR d.status = 'current') ORDER BY d.created_at"
         ),
         {"o": principal.org_id, "old": include_old},
     ).mappings()
-    return [_row(r) for r in rows]
+    docs = [_row(r) for r in rows]
+    reviews: dict[Any, list[dict[str, Any]]] = {}
+    for r in db.execute(
+        text(
+            "SELECT v.vendor_document_id, r.buyer_name, v.decision, v.reason, v.reviewed_at"
+            " FROM vendor_document_reviews v JOIN buyer_vendor_relationships r"
+            "   ON r.org_id = v.org_id AND r.vendor_org_id = v.vendor_org_id"
+            " WHERE v.vendor_org_id = :o ORDER BY v.reviewed_at"
+        ),
+        {"o": principal.org_id},
+    ).mappings():
+        reviews.setdefault(r["vendor_document_id"], []).append(
+            {k: r[k] for k in ("buyer_name", "decision", "reason", "reviewed_at")}
+        )
+    for d in docs:
+        d["reviews"] = reviews.get(d["id"], [])
+    return docs
 
 
 def upload(db: Session, principal: Principal, up: Upload) -> dict[str, Any]:
@@ -105,8 +126,7 @@ def upload(db: Session, principal: Principal, up: Upload) -> dict[str, Any]:
             text(
                 "UPDATE vendor_documents SET status = 'superseded', updated_at = now()"
                 " WHERE org_id = :o AND doc_type = :t"
-                " AND bank_account_id IS NOT DISTINCT FROM :b"
-                " AND status IN ('pending_review', 'accepted', 'rejected')"
+                " AND bank_account_id IS NOT DISTINCT FROM :b AND status = 'current'"
             ),
             {"o": vendor, "t": up.doc_type, "b": up.bank_account_id},
         )
@@ -153,7 +173,7 @@ def withdraw(db: Session, principal: Principal, vendor_document_id: uuid.UUID) -
     )
     if status is None:
         raise NotAvailable()
-    if status not in ("pending_review", "rejected"):
+    if status != "current":
         raise Conflict(f"a {status} document cannot be withdrawn")
     db.execute(
         text("UPDATE vendor_documents SET status = 'withdrawn', updated_at = now() WHERE id = :id"),
@@ -194,108 +214,7 @@ def own_link(db: Session, principal: Principal, vendor_document_id: uuid.UUID) -
     return _link(db, principal, row)
 
 
-# -- platform ---------------------------------------------------------------------------------
-
-
-def platform_documents(db: Session, vendor_org_id: uuid.UUID) -> list[dict[str, Any]]:
-    if not db.scalar(
-        text("SELECT EXISTS (SELECT 1 FROM vendor_profiles WHERE org_id = :o)"),
-        {"o": vendor_org_id},
-    ):
-        raise NotAvailable()
-    rows = db.execute(
-        text(f"SELECT {COLUMNS} FROM vendor_documents WHERE org_id = :o ORDER BY created_at"),  # noqa: S608
-        {"o": vendor_org_id},
-    ).mappings()
-    return [_row(r) for r in rows]
-
-
-def platform_link(
-    db: Session, actor: Principal, vendor_org_id: uuid.UUID, vendor_document_id: uuid.UUID
-) -> dict[str, str]:
-    row = db.execute(
-        text(
-            "SELECT org_id, document_id, filename FROM vendor_documents"
-            " WHERE id = :id AND org_id = :o"
-        ),
-        {"id": vendor_document_id, "o": vendor_org_id},
-    ).first()
-    if row is None:
-        raise NotAvailable()
-    return _link(db, actor, row)
-
-
-def review(
-    db: Session,
-    actor: Principal,
-    vendor_org_id: uuid.UUID,
-    vendor_document_id: uuid.UUID,
-    *,
-    action: str,
-    reason: str | None,
-) -> str:
-    to = {"accept": "accepted", "reject": "rejected"}[action]
-    if to == "rejected" and not (reason and reason.strip()):
-        raise Conflict("a reason is required")
-    row = db.execute(
-        text(
-            "SELECT status, doc_type FROM vendor_documents WHERE id = :id AND org_id = :o"
-            " FOR UPDATE"
-        ),
-        {"id": vendor_document_id, "o": vendor_org_id},
-    ).first()
-    if row is None:
-        raise NotAvailable()
-    if row.status != "pending_review":
-        raise Conflict(f"cannot {action} a document that is {row.status}")
-    db.execute(
-        text(
-            "UPDATE vendor_documents SET status = :s, review_reason = :r, reviewed_by = :u,"
-            " reviewed_at = now(), updated_at = now() WHERE id = :id"
-        ),
-        {"s": to, "r": reason, "u": actor.user_id, "id": vendor_document_id},
-    )
-    record(
-        db,
-        org_id=vendor_org_id,
-        action=f"vendors.document_{to}",
-        actor_user_id=actor.user_id,
-        actor_org_id=actor.org_id,
-        subject_type="vendor_document",
-        subject_id=str(vendor_document_id),
-        data={"doc_type": row.doc_type, "reason": reason},
-    )
-    return to
-
-
-def missing_for_approval(db: Session, vendor_org_id: uuid.UUID) -> list[str]:
-    """Required documents (D14) without an accepted, current copy."""
-    have = set(
-        db.scalars(
-            text(
-                "SELECT doc_type FROM vendor_documents WHERE org_id = :o AND status = 'accepted'"
-                " AND (valid_until IS NULL OR valid_until >= current_date)"
-            ),
-            {"o": vendor_org_id},
-        )
-    )
-    return [t for t in REQUIRED_FOR_APPROVAL if t not in have]
-
-
-def has_accepted_cheque(db: Session, vendor_org_id: uuid.UUID, bank_account_id: uuid.UUID) -> bool:
-    return bool(
-        db.scalar(
-            text(
-                "SELECT EXISTS (SELECT 1 FROM vendor_documents WHERE org_id = :o"
-                " AND bank_account_id = :b AND doc_type = 'cancelled_cheque'"
-                " AND status = 'accepted')"
-            ),
-            {"o": vendor_org_id, "b": bank_account_id},
-        )
-    )
-
-
-# -- buyer ------------------------------------------------------------------------------------
+# -- buyer company --------------------------------------------------------------------------
 
 
 def _relationship_vendor(db: Session, relationship_id: uuid.UUID) -> uuid.UUID:
@@ -308,28 +227,124 @@ def _relationship_vendor(db: Session, relationship_id: uuid.UUID) -> uuid.UUID:
     return uuid.UUID(str(vendor))
 
 
-def buyer_documents(db: Session, relationship_id: uuid.UUID) -> list[dict[str, Any]]:
-    """Accepted, non-cheque documents; RLS returns nothing before the vendor has accepted
-    the invitation."""
+def _may_see_cheques(principal: Principal) -> bool:
+    return bool(CHECKER_PERMISSIONS & principal.permissions)
+
+
+def buyer_documents(
+    db: Session, principal: Principal, relationship_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    """The vendor's current documents with this company's review. RLS returns nothing
+    while the vendor has not accepted the invitation."""
     vendor = _relationship_vendor(db, relationship_id)
     rows = db.execute(
-        text(f"SELECT {COLUMNS} FROM vendor_documents WHERE org_id = :o ORDER BY created_at"),  # noqa: S608
-        {"o": vendor},
+        text(
+            f"SELECT {COLUMNS}, v.decision AS review, v.reason AS review_reason,"  # noqa: S608
+            " v.reviewed_at FROM vendor_documents d"
+            " LEFT JOIN vendor_document_reviews v"
+            "   ON v.vendor_document_id = d.id AND v.org_id = :buyer"
+            " WHERE d.org_id = :o ORDER BY d.created_at"
+        ),
+        {"o": vendor, "buyer": principal.org_id},
     ).mappings()
-    return [_row(r) for r in rows]
+    show_cheques = _may_see_cheques(principal)
+    return [_row(r) for r in rows if show_cheques or r["doc_type"] != "cancelled_cheque"]
 
 
-def buyer_link(
-    db: Session, actor: Principal, relationship_id: uuid.UUID, vendor_document_id: uuid.UUID
-) -> dict[str, str]:
+def _buyer_doc(
+    db: Session, principal: Principal, relationship_id: uuid.UUID, vendor_document_id: uuid.UUID
+) -> Any:
     vendor = _relationship_vendor(db, relationship_id)
     row = db.execute(
         text(
-            "SELECT org_id, document_id, filename FROM vendor_documents"
+            "SELECT id, org_id, document_id, filename, doc_type FROM vendor_documents"
             " WHERE id = :id AND org_id = :o"
         ),
         {"id": vendor_document_id, "o": vendor},
     ).first()
-    if row is None:
+    if row is None or (row.doc_type == "cancelled_cheque" and not _may_see_cheques(principal)):
         raise NotAvailable()
-    return _link(db, actor, row)
+    return row
+
+
+def buyer_link(
+    db: Session, principal: Principal, relationship_id: uuid.UUID, vendor_document_id: uuid.UUID
+) -> dict[str, str]:
+    return _link(db, principal, _buyer_doc(db, principal, relationship_id, vendor_document_id))
+
+
+def review(
+    db: Session,
+    actor: Principal,
+    relationship_id: uuid.UUID,
+    vendor_document_id: uuid.UUID,
+    *,
+    action: str,
+    reason: str | None,
+) -> str:
+    """Step-1 checker accepts or rejects a document for this company only. A later
+    decision replaces an earlier one (both are in the audit log)."""
+    decision = {"accept": "accepted", "reject": "rejected"}[action]
+    if decision == "rejected" and not (reason and reason.strip()):
+        raise Conflict("a reason is required")
+    row = _buyer_doc(db, actor, relationship_id, vendor_document_id)
+    db.execute(
+        text(
+            "INSERT INTO vendor_document_reviews (org_id, vendor_document_id, vendor_org_id,"
+            " decision, reason, reviewed_by) VALUES (:o, :d, :v, :dec, :r, :u)"
+            " ON CONFLICT (org_id, vendor_document_id) DO UPDATE SET decision = :dec,"
+            " reason = :r, reviewed_by = :u, reviewed_at = now()"
+        ),
+        {
+            "o": actor.org_id,
+            "d": row.id,
+            "v": row.org_id,
+            "dec": decision,
+            "r": reason,
+            "u": actor.user_id,
+        },
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action=f"vendors.document_{decision}",
+        actor_user_id=actor.user_id,
+        actor_org_id=actor.org_id,
+        subject_type="vendor_document",
+        subject_id=str(row.id),
+        data={"vendor_org_id": str(row.org_id), "doc_type": row.doc_type, "reason": reason},
+    )
+    return decision
+
+
+def missing_for_check(db: Session, vendor_org_id: uuid.UUID) -> list[str]:
+    """Required documents (D14) without a current, unexpired copy that THIS company (the
+    session's tenant) has accepted."""
+    have = set(
+        db.scalars(
+            text(
+                "SELECT d.doc_type FROM vendor_documents d JOIN vendor_document_reviews v"
+                "   ON v.vendor_document_id = d.id AND v.org_id = app_current_org()"
+                " WHERE d.org_id = :o AND d.status = 'current' AND v.decision = 'accepted'"
+                " AND (d.valid_until IS NULL OR d.valid_until >= current_date)"
+            ),
+            {"o": vendor_org_id},
+        )
+    )
+    return [t for t in REQUIRED_FOR_CHECK if t not in have]
+
+
+def has_accepted_cheque(db: Session, vendor_org_id: uuid.UUID, bank_account_id: uuid.UUID) -> bool:
+    """This company has accepted a current cancelled cheque for the account."""
+    return bool(
+        db.scalar(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM vendor_documents d JOIN vendor_document_reviews v"
+                "   ON v.vendor_document_id = d.id AND v.org_id = app_current_org()"
+                " WHERE d.org_id = :o AND d.bank_account_id = :b"
+                " AND d.doc_type = 'cancelled_cheque' AND d.status = 'current'"
+                " AND v.decision = 'accepted')"
+            ),
+            {"o": vendor_org_id, "b": bank_account_id},
+        )
+    )
