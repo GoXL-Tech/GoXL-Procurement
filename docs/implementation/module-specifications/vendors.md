@@ -1,8 +1,9 @@
 # Module specification — `vendors` (optional)
 
 Owner: Aarya (Workstream B) · Consumers: rfq, quotations, purchase_orders (contract X1),
-payables, vendor_portal · Status: **steps 1–3 built** — registration, global
-verification, buyer relationships, eligibility, bank accounts, compliance documents. ADR-0004 is the design.
+payables, vendor_portal · Status: **steps 1–4 built** — registration, global
+verification, buyer relationships, eligibility, bank accounts, compliance documents,
+vendor dashboard. ADR-0004 is the design.
 
 ## Built in step 1
 
@@ -48,6 +49,16 @@ unexpired GST certificate and PAN card, and can verify a bank account only with 
 cancelled cheque for that account. Every file is opened through a five-minute link bound
 to the person who asked for it; every link and download is audited.
 
+## Vendor dashboard (step 4)
+
+`GET /vendors/me/dashboard` (screen 14) returns the vendor's name, GSTIN and city; GoXL
+verification status; buyer counts (approved, awaiting approval, invitations, info
+requested, suspended); bank-account and document counts; and an **action-required** list
+(upload GST/PAN, rejected or expired documents, invitations, buyers' questions, missing
+bank account or cheque, rejected bank account, suspension). The screen's RFQ, quotation,
+negotiation, PO, delivery, invoice and rating counts come from modules not built yet:
+they are `null` and listed in `not_available_yet`, never shown as zero.
+
 ## Status rules
 
 Layer A: `pending_verification → approved → suspended ⇄ approved`; any of these →
@@ -73,8 +84,8 @@ can be re-invited. A buyer cannot approve a vendor GoXL has not verified.
 
 ## Not yet built (next steps, in order)
 
-1. Vendor dashboard and RFQ inbox / quotation submission — needs `rfq` and `quotations`
-   (Ayush) and contract X2.
+1. RFQ inbox / quotation submission and the dashboard's procurement counts — need `rfq`
+   and `quotations` (Ayush) and contract X2.
 2. Real GSTIN/PAN verification integration (BR-002, D22) — today the Platform
    Administrator verifies manually; nothing is marked "verified" automatically.
 

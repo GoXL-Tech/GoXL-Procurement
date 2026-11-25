@@ -13,7 +13,7 @@ from pydantic import BaseModel, EmailStr, Field
 from app.core.errors import Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext, requires_platform
 from app.core.principal import OrgKind
-from app.modules.vendors import bank, compliance, service
+from app.modules.vendors import bank, compliance, dashboard, service
 from app.modules.vendors.public import CAPABILITY
 from app.platform.documents.public import InvalidDocument
 from app.platform.entitlements.public import requires
@@ -136,6 +136,12 @@ class ProfilePatch(BaseModel):
 class Note(BaseModel):
     model_config = {"extra": "forbid"}
     note: Reason = None
+
+
+@router.get("/vendors/me/dashboard")
+def my_dashboard(ctx: VendorCtx) -> dict[str, Any]:
+    """Vendor Portal home (screen 14): status, counts and the action-required list."""
+    return dashboard.dashboard(ctx.db, ctx.principal)
 
 
 @router.get("/vendors/me/profile")
