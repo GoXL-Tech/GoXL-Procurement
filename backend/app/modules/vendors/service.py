@@ -26,6 +26,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import text
@@ -52,8 +53,26 @@ from app.platform.organisations.public import (
     get_name,
 )
 
-VENDOR_KINDS = ("material_supplier", "service_provider", "both")
+VENDOR_KINDS = ("material_supplier", "service_provider", "contractor", "both")
 VENDOR_TYPES = ("manufacturer", "trader", "stockist", "fabricator", "distributor")
+# How the vendor delivers (reference prototype vendor detail), code -> name.
+DELIVERY_MODES: dict[str, str] = {
+    "own_fleet": "Own fleet",
+    "logistics_partners": "Third-party logistics partners",
+    "ex_works": "Ex-works / buyer arranges transport",
+    "own_fleet_and_rail": "Own fleet + rail siding",
+}
+# Operating areas: India's 28 states and 8 union territories (same list as ven_0008).
+OPERATING_STATES = (
+    "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa",
+    "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala",
+    "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya", "Mizoram", "Nagaland",
+    "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu", "Telangana", "Tripura",
+    "Uttar Pradesh", "Uttarakhand", "West Bengal", "Andaman & Nicobar Islands",
+    "Chandigarh", "Dadra & Nagar Haveli and Daman & Diu", "Delhi", "Jammu & Kashmir",
+    "Ladakh", "Lakshadweep", "Puducherry",
+)  # fmt: skip
+MAX_EXPERIENCE_CHARS = 2000
 
 
 class TicketInvalid(Exception):
@@ -119,6 +138,53 @@ _ANY_LOOKUP = {**_PRODUCT_LOOKUP, **_SERVICE_LOOKUP}
 
 def _key(value: str) -> str:
     return " ".join(value.lower().split())
+
+
+def _state_key(value: str) -> str:
+    return _key(value.replace("&", " and "))
+
+
+_STATE_LOOKUP = {_state_key(s): s for s in OPERATING_STATES}
+
+
+def operating_state(value: str) -> str | None:
+    """The state's standard name for any spelling case ("tamil nadu", "Jammu and
+    Kashmir"), else None."""
+    return _STATE_LOOKUP.get(_state_key(value))
+
+
+def normalise_operating_states(values: Iterable[str]) -> list[str]:
+    out: list[str] = []
+    for raw in values:
+        if not raw.strip():
+            continue
+        name = operating_state(raw)
+        if name is None:
+            raise InvalidVendorData(f"unknown state or union territory: {raw.strip()!r}")
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def _check_extras(values: dict[str, Any]) -> dict[str, Any]:
+    """Validate and clean the profile extras present in `values` (operating states, past
+    experience, delivery mode); returns only those keys."""
+    out: dict[str, Any] = {}
+    if "operating_states" in values:
+        out["operating_states"] = normalise_operating_states(values["operating_states"] or [])
+    if "past_experience" in values:
+        text_ = (values["past_experience"] or "").strip() or None
+        if text_ is not None and len(text_) > MAX_EXPERIENCE_CHARS:
+            raise InvalidVendorData(
+                f"past experience is limited to {MAX_EXPERIENCE_CHARS} characters"
+            )
+        out["past_experience"] = text_
+    if "delivery_mode" in values:
+        mode = values["delivery_mode"]
+        if mode is not None and mode not in DELIVERY_MODES:
+            raise InvalidVendorData(f"delivery mode must be one of {', '.join(DELIVERY_MODES)}")
+        out["delivery_mode"] = mode
+    return out
 
 
 def product_category(value: str) -> str | None:
@@ -191,6 +257,9 @@ class VendorDetails:
     state: str | None = None
     payment_terms: str | None = None
     certificates: list[str] = field(default_factory=list)
+    operating_states: list[str] = field(default_factory=list)
+    past_experience: str | None = None
+    delivery_mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -199,7 +268,7 @@ class Registered:
     user_id: uuid.UUID
 
 
-def _check_details(d: VendorDetails) -> tuple[list[str], list[str]]:
+def _check_details(d: VendorDetails) -> tuple[list[str], list[str], dict[str, Any]]:
     try:
         tax_check.check_at_entry(d.gstin, d.pan)  # GSTIN check digit, state, PAN type
     except tax_check.InvalidTaxIdentity as exc:
@@ -212,7 +281,14 @@ def _check_details(d: VendorDetails) -> tuple[list[str], list[str]]:
     services = normalise_service_categories(d.service_categories)
     if not products and not services:
         raise InvalidVendorData("choose at least one product or service category")  # BR-101
-    return products, services
+    extras = _check_extras(
+        {
+            "operating_states": d.operating_states,
+            "past_experience": d.past_experience,
+            "delivery_mode": d.delivery_mode,
+        }
+    )
+    return products, services, extras
 
 
 def _insert_profile(
@@ -221,6 +297,7 @@ def _insert_profile(
     details: VendorDetails,
     products: list[str],
     services: list[str],
+    extras: dict[str, Any],
     *,
     claimed: bool,
     registered_by_org: uuid.UUID | None = None,
@@ -232,9 +309,10 @@ def _insert_profile(
             "INSERT INTO vendor_profiles (org_id, display_name, gstin, pan, contact_name,"
             " contact_email, contact_phone, address, city, state, vendor_kind, vendor_type,"
             " product_categories, service_categories, payment_terms, certificates,"
+            " operating_states, past_experience, delivery_mode,"
             " claimed_at, registered_by_org, claim_user_id) VALUES (:o, :n, :g, :p, :cn, :ce,"
             " :cp, :addr, :city, :state, :kind, :type, :prod, :serv, :terms, :certs,"
-            " CASE WHEN :claimed THEN now() END, :rb, :cu)"
+            " :areas, :exp, :dm, CASE WHEN :claimed THEN now() END, :rb, :cu)"
         ),
         {
             "o": org_id,
@@ -253,6 +331,9 @@ def _insert_profile(
             "serv": services,
             "terms": details.payment_terms,
             "certs": [c.strip() for c in details.certificates if c.strip()],
+            "areas": extras["operating_states"],
+            "exp": extras["past_experience"],
+            "dm": extras["delivery_mode"],
             "claimed": claimed,
             "rb": registered_by_org,
             "cu": claim_user_id,
@@ -266,7 +347,7 @@ def register_vendor(
     """One transaction: consume the signup ticket, create the vendor organisation, its
     profile and the registering user with the Vendor role. Any failure rolls everything
     back, including the ticket, so the vendor can correct the form and retry."""
-    products, services = _check_details(details)
+    products, services, extras = _check_details(details)
     try:
         with tenant_session(org_id=None, org_kind=None) as db:
             contact = consume_signup_ticket(db, ticket)
@@ -292,7 +373,7 @@ def register_vendor(
                 db, org_id=org_id, full_name=full_name, password=password, verified=contact
             )
             assign_vendor_registrant(db, org_id=org_id, user_id=user_id)
-            _insert_profile(db, org_id, details, products, services, claimed=True)
+            _insert_profile(db, org_id, details, products, services, extras, claimed=True)
             tax_check.run_check(
                 db, vendor_org_id=org_id, requested_by_org=org_id, requested_by_user=user_id
             )
@@ -321,7 +402,8 @@ def register_vendor(
 PROFILE_COLUMNS = (
     "org_id, display_name, gstin, pan, contact_name, contact_email, contact_phone, address,"
     " city, state, vendor_kind, vendor_type, product_categories, service_categories,"
-    " payment_terms, certificates, claimed_at, created_at, updated_at"
+    " payment_terms, certificates, operating_states, past_experience, delivery_mode,"
+    " claimed_at, created_at, updated_at"
 )
 EDITABLE = (
     "contact_name",
@@ -336,6 +418,9 @@ EDITABLE = (
     "service_categories",
     "payment_terms",
     "certificates",
+    "operating_states",
+    "past_experience",
+    "delivery_mode",
 )
 
 
@@ -371,7 +456,8 @@ def mark_claimed(db: Session, principal: Principal) -> None:
 def update_own_profile(
     db: Session, principal: Principal, changes: dict[str, Any]
 ) -> dict[str, Any]:
-    """Contact, address, kind, type, categories, terms and certificates. Legal name,
+    """Contact, address, kind, type, categories, terms, certificates, operating areas,
+    past experience and delivery mode. Legal name,
     GSTIN and PAN are not editable here (D15: a change must be checked again by every
     company, which needs its own flow)."""
     unknown = set(changes) - set(EDITABLE)
@@ -395,6 +481,7 @@ def update_own_profile(
         )
     if "certificates" in changes:
         changes["certificates"] = [c.strip() for c in changes["certificates"] or [] if c.strip()]
+    changes.update(_check_extras(changes))
     products = changes.get("product_categories", current["product_categories"])
     services = changes.get("service_categories", current["service_categories"])
     if not products and not services:
@@ -518,6 +605,9 @@ REL_COLUMNS = (
     " r.payment_terms, r.status_reason, r.approved_at, r.created_at, r.updated_at,"
     " p.display_name AS vendor_name, p.gstin, p.city, p.state, p.vendor_kind, p.vendor_type,"
     " p.product_categories, p.service_categories, r.checked_at, r.check_note,"
+    " p.operating_states, p.delivery_mode,"
+    " coalesce(r.vendor_since, CAST(extract(year FROM r.approved_at) AS smallint))"
+    " AS vendor_since,"
     " p.claimed_at IS NOT NULL AS claimed, (r.status = 'approved') AS eligible"
 )
 # Reference columns (JM p.13) that need purchase orders and deliveries, which are not
@@ -554,9 +644,13 @@ def list_relationships(
     category: str | None = None,
     state: str | None = None,
     search: str | None = None,
+    serves_state: str | None = None,
 ) -> list[dict[str, Any]]:
     """The Vendor Management table (JM p.13): this company's vendors, filtered by status,
-    kind, category, state and a search over name, city, GSTIN and vendor code."""
+    kind, category, state (where the vendor is based), serves_state (based there or lists
+    it as an operating area) and a search over name, city, GSTIN and vendor code."""
+    if serves_state is not None:
+        serves_state = operating_state(serves_state) or serves_state.strip()
     if category is not None:
         category = any_category(category) or _key(category)
     q = f"%{search.strip()}%" if search and search.strip() else None
@@ -565,15 +659,18 @@ def list_relationships(
             f"SELECT {REL_COLUMNS}{REL_FROM}"
             " WHERE (CAST(:s AS text) IS NULL OR r.status = :s)"
             " AND (CAST(:k AS text) IS NULL OR p.vendor_kind = :k"
-            "      OR (p.vendor_kind = 'both' AND :k <> 'both'))"
+            "      OR (p.vendor_kind = 'both'"
+            "          AND :k IN ('material_supplier', 'service_provider')))"
             " AND (CAST(:c AS text) IS NULL OR :c = ANY (p.product_categories)"
             "      OR :c = ANY (p.service_categories) OR :c = ANY (r.categories))"
             " AND (CAST(:st AS text) IS NULL OR lower(p.state) = lower(:st))"
+            " AND (CAST(:ss AS text) IS NULL OR lower(p.state) = lower(:ss)"
+            "      OR :ss = ANY (p.operating_states))"
             " AND (CAST(:q AS text) IS NULL OR p.display_name ILIKE :q OR p.city ILIKE :q"
             "      OR p.gstin ILIKE :q OR r.vendor_code ILIKE :q)"
             " ORDER BY p.display_name"
         ),
-        {"s": status, "k": kind, "c": category, "st": state, "q": q},
+        {"s": status, "k": kind, "c": category, "st": state, "q": q, "ss": serves_state},
     ).mappings()
     return [{**dict(r), **dict.fromkeys(PERFORMANCE_COLUMNS)} for r in rows]
 
@@ -612,7 +709,8 @@ def get_relationship(db: Session, relationship_id: uuid.UUID) -> dict[str, Any]:
             text(
                 f"SELECT {REL_COLUMNS}, p.pan, p.contact_name, p.contact_email,"
                 f" p.contact_phone, p.address, p.payment_terms AS vendor_payment_terms,"
-                f" p.certificates{REL_FROM} WHERE r.id = :id"
+                f" p.certificates, p.past_experience, r.vendor_since AS vendor_since_set"
+                f"{REL_FROM} WHERE r.id = :id"
             ),
             {"id": relationship_id},
         )
@@ -818,7 +916,7 @@ def add_vendor_for_company(
     created with the contact email as its user, the company's invitation is attached, and a
     claim link is issued for the vendor to set its password. The vendor still accepts the
     invitation itself, and the company still checks and approves it in two steps."""
-    products, services = _check_details(details)
+    products, services, extras = _check_details(details)
     if not details.contact_email:
         raise InvalidVendorData("give the vendor's contact email; the claim link is sent there")
     existing = directory(db, search=None, gstin=details.gstin, limit=1)
@@ -863,6 +961,7 @@ def add_vendor_for_company(
                 details,
                 products,
                 services,
+                extras,
                 claimed=False,
                 registered_by_org=actor.org_id,
                 claim_user_id=user_id,
@@ -962,10 +1061,13 @@ def resend_claim(db: Session, actor: Principal, relationship_id: uuid.UUID) -> t
 def update_relationship(
     db: Session, actor: Principal, relationship_id: uuid.UUID, changes: dict[str, Any]
 ) -> dict[str, Any]:
-    allowed = {"vendor_code", "categories", "payment_terms"}
+    allowed = {"vendor_code", "categories", "payment_terms", "vendor_since"}
     unknown = set(changes) - allowed
     if unknown:
         raise Conflict(f"fields not editable: {sorted(unknown)}")
+    since = changes.get("vendor_since")
+    if since is not None and not 1950 <= since <= datetime.now(UTC).year:
+        raise InvalidVendorData("vendor since must be a year from 1950 to this year")
     if "categories" in changes:
         changes["categories"] = normalise_any_categories(changes["categories"] or [])
     get_relationship(db, relationship_id)  # 404 if not this buyer's

@@ -65,7 +65,10 @@ def _vendor_admin(ctx: VendorCtx) -> RequestContext:
 
 VendorAdminCtx = Annotated[RequestContext, Depends(_vendor_admin)]
 
-VendorKind = Literal["material_supplier", "service_provider", "both"]
+VendorKind = Literal["material_supplier", "service_provider", "contractor", "both"]
+DeliveryMode = Literal["own_fleet", "logistics_partners", "ex_works", "own_fleet_and_rail"]
+States = Annotated[list[Annotated[str, Field(max_length=60)]], Field(max_length=36)]
+Experience = Annotated[str | None, Field(default=None, max_length=2000)]
 VendorType = Literal["manufacturer", "trader", "stockist", "fabricator", "distributor"]
 Category = Annotated[str, Field(min_length=1, max_length=60)]
 Categories = Annotated[list[Category], Field(max_length=30)]
@@ -99,6 +102,9 @@ class VendorIn(BaseModel):
     state: str | None = Field(default=None, max_length=100)
     payment_terms: str | None = Field(default=None, max_length=200)
     certificates: Certificates = []
+    operating_states: States = []
+    past_experience: Experience = None
+    delivery_mode: DeliveryMode | None = None
 
 
 class VendorRegistration(BaseModel):
@@ -153,6 +159,9 @@ class ProfilePatch(BaseModel):
     service_categories: Categories | None = None
     payment_terms: str | None = Field(default=None, max_length=200)
     certificates: Certificates | None = None
+    operating_states: States | None = None
+    past_experience: Experience = None
+    delivery_mode: DeliveryMode | None = None
 
 
 class Note(BaseModel):
@@ -305,6 +314,7 @@ class RelationshipPatch(BaseModel):
     vendor_code: str | None = Field(default=None, min_length=1, max_length=40)
     categories: Categories | None = None
     payment_terms: str | None = Field(default=None, max_length=200)
+    vendor_since: int | None = Field(default=None, ge=1950, le=2100)
 
 
 class Decision(BaseModel):
@@ -336,6 +346,24 @@ def search_directory(
     return service.directory(ctx.db, search=q, gstin=gstin, limit=limit)
 
 
+@router.get("/vendors/form-options")
+def form_options() -> dict[str, Any]:
+    """The fixed choices of the vendor form, for the sign-up page (no sign-in needed) and
+    the company's "Register vendor" form. Contains no customer data."""
+    return {
+        "vendor_kinds": list(service.VENDOR_KINDS),
+        "vendor_types": list(service.VENDOR_TYPES),
+        "delivery_modes": [{"code": c, "name": n} for c, n in service.DELIVERY_MODES.items()],
+        "operating_states": list(service.OPERATING_STATES),
+        "product_categories": [
+            {"code": c, "name": n} for c, n in service.PRODUCT_CATEGORIES.items()
+        ],
+        "service_categories": [
+            {"code": c, "name": n} for c, n in service.SERVICE_CATEGORIES.items()
+        ],
+    }
+
+
 @router.get("/vendors/categories")
 def categories(ctx: BuyerView) -> list[dict[str, str]]:
     """The fixed product and service categories (JM p.14)."""
@@ -359,11 +387,20 @@ def relationships(
     category: Annotated[str | None, Query(max_length=60)] = None,
     state: Annotated[str | None, Query(max_length=100)] = None,
     q: Annotated[str | None, Query(max_length=100)] = None,
+    serves_state: Annotated[str | None, Query(max_length=100)] = None,
 ) -> list[dict[str, Any]]:
-    """Vendor Management table (JM p.13). performance_score, on_time_pct and orders stay
-    null until purchase orders and deliveries exist."""
+    """Vendor Management table (JM p.13). `state` is where the vendor is based;
+    `serves_state` also matches vendors that list the state as an operating area.
+    performance_score, on_time_pct and orders stay null until purchase orders and
+    deliveries exist."""
     return service.list_relationships(
-        ctx.db, status=status, kind=kind, category=category, state=state, search=q
+        ctx.db,
+        status=status,
+        kind=kind,
+        category=category,
+        state=state,
+        search=q,
+        serves_state=serves_state,
     )
 
 
