@@ -1,7 +1,9 @@
 # Roadmap and Phase 1 implementation plan
 
-> **Updated 22 Nov 2026:** workstream split (ADR-0015). The authoritative PR order after
-> PR #5 is `pr-sequence-and-branches.md`; module owners are in `ownership-register.md`.
+> **Updated 30 Nov 2026:** the two-workstream split of 22 Nov (ADR-0015) has been replaced
+> by the three-person **screen** split of 26 Nov (ADR-0017, `team-task-split.pdf`). The
+> phase order below is unchanged — only who builds each piece has changed. The authoritative
+> work order is `pr-sequence-and-branches.md`; owners are in `ownership-register.md`.
 
 Phases follow founder brief v2.0 §14. Each phase ends at a gate; no phase starts with
 open P0/P1 defects in the previous one.
