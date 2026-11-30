@@ -31,7 +31,7 @@ depend on each other.
 
 | Step | Branch label | Contents | Blocked by |
 |---|---|---|---|
-| Y1 | `users-and-access` | List users of my company; invite / create a user (set-password link, never a shown password). Completes **Users & Access Control**. | nothing — `access` and `identity` are built |
+| ~~Y1~~ | ~~`users-and-access`~~ | ~~List users; invite a user.~~ **Done 30 Nov 2026**: `GET/POST /access/users`, resend link, roles and scopes at creation. | — |
 | Y2 | `org-chart` | Org chart / team management (wizard step 3). Completes **Company Registration & Org Chart**. | nothing |
 | Y3 | `org-setup-gaps` | Stock guard "off", the CAPEX-justification rule, modules on / off per company, renaming designations. Completes **Organisation Setup & Rules**. | nothing |
 | ~~Y4~~ | ~~`projects`~~ | ~~`projects` platform module.~~ **Done 30 Nov 2026**: projects, departments, teams, scoped visibility, events. Savitri's **Project Teams** is unblocked (she builds on `projects.public`). | — |

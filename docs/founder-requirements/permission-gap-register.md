@@ -25,6 +25,7 @@ confirmation is required.
 | Vendor | `vendors.profile.manage` (own vendor profile, bank accounts, answer buyer invitations) | JM p.5: "Vendor Portal only" |
 | Vendor Admin | `vendors.team.manage` (add, disable, re-enable colleagues) — the vendor's registrant or claimant | Aarya 25 Nov 2026 — migration `acc_0006` |
 | Accounts / Finance | `vendors.bank.view` (verified bank details of approved vendors; full views audited) | ADR-0004: "only to finance permission holders" — migration `acc_0004` |
+| Super Admin | `projects.view_all`, `projects.manage`, `projects.team.manage` — by the every-permission rule above, not by a seeded row (migration `prj_0001` adds the permissions; none is seeded as a designation default) |
 
 ## 2. Designation defaults (13 designations)
 
@@ -47,6 +48,7 @@ The reference has a "Designation defaults" tab (screen 5) whose contents are not
 | D-15 | Who in procurement sees / invites vendors by default (Procurement Manager / Officer) | Procurement roles | Screen 06 "Procurement browses" | Deny; the Super Admin delegates `vendors.view` / `vendors.manage` per person | Yes |
 | D-13 | Super Admin defaults beyond configuration, access and vendor approval | Super Admin | 17a: "all modules" | **Resolved 25 Nov 2026 (founder, ADR-0016): Super Admin holds every company permission** | Done |
 | D-14 | Default scope per designation (e.g. Project Manager → own projects, department user → own department) | all except Super Admin | Every scoped screen | Deny; scopes assigned per person | Yes |
+| D-16 | Which designations may see projects at all, and which see **every** project rather than their own (`projects.view` / `projects.view_all`) | all except Super Admin | Department Views (9), Projects & Budget (7), Project & CAPEX Setup (7), Project Teams (8) | Deny; today only the Super Admin can open them. The prototype's `PERM` gives everyone but the vendor the Departments page and gives Budget to Procurement Manager, Project Manager, Engineering Head, Engineer-in-charge, Accounts and CEO — proposed as the matrix once the founder confirms. The founder's own words settle only CEO (company-wide, read-only) and Project Manager (own projects). | Yes |
 
 ## 3. The 26 modules a person can see (screen 5)
 
