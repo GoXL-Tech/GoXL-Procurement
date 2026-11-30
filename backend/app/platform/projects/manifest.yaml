@@ -1,0 +1,25 @@
+id: projects
+name: Projects, departments and teams
+version: 0.1.0
+kind: platform
+depends_on: [organisations, identity, access, audit]
+permissions:
+  - id: projects.view
+    description: See the projects you are assigned to, their departments and their teams
+  - id: projects.view_all
+    description: See every project of the company, not only your own (CEO, procurement, finance)
+  - id: projects.manage
+    description: Create and edit projects and their departments (Super Admin)
+  - id: projects.team.manage
+    description: Assign and remove people on a project (Super Admin)
+owns_tables:
+  - projects
+  - project_departments
+  - project_members
+api_prefix: /projects
+events_published:
+  - projects.created
+  - projects.status_changed
+  - projects.member_assigned
+  - projects.member_removed
+docs: docs/implementation/module-specifications/projects.md

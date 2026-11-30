@@ -34,7 +34,7 @@ depend on each other.
 | Y1 | `users-and-access` | List users of my company; invite / create a user (set-password link, never a shown password). Completes **Users & Access Control**. | nothing — `access` and `identity` are built |
 | Y2 | `org-chart` | Org chart / team management (wizard step 3). Completes **Company Registration & Org Chart**. | nothing |
 | Y3 | `org-setup-gaps` | Stock guard "off", the CAPEX-justification rule, modules on / off per company, renaming designations. Completes **Organisation Setup & Rules**. | nothing |
-| Y4 | `projects` | `projects` platform module: projects, departments, members. Unblocks **Department Views** and **Projects & Budget**, and Savitri's **Project Teams**. | nothing |
+| ~~Y4~~ | ~~`projects`~~ | ~~`projects` platform module.~~ **Done 30 Nov 2026**: projects, departments, teams, scoped visibility, events. Savitri's **Project Teams** is unblocked (she builds on `projects.public`). | — |
 | Y5 | `ai-gateway` | `ai_gateway` platform module (simulated provider labelled, refused in production) and the deterministic parsing library. | nothing |
 | ~~Y0~~ | ~~`relay`~~ | ~~Outbox relay and idempotent consumer framework.~~ **Done 30 Nov 2026.** | — |
 | Y6 | `capex` | CAPEX drafts, step 1, BOQ import; **Project & CAPEX Setup**. | Y4; Savitri's `materials` / `services` (O-3) |

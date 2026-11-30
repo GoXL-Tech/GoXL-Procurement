@@ -38,7 +38,7 @@ plus `outbox_pending()` and `outbox_mark_published()` in `core` (core_0002), bec
 |---|---|---|---|
 | documents (platform) | `documents` | core | documents |
 | ai_gateway (platform) | `ai_gateway` | documents | ai_requests, ai_results |
-| projects (platform) | `projects` | org_0003, acc_0002 | projects, project_departments, project_members |
+| projects (platform) | `projects` | org_0001, idn_0001, acc_0001 | **built 30 Nov 2026** — projects, project_departments, project_members |
 | capex | `capex` | projects, documents, ai_gateway, materials, services | capex_setup_drafts, capex_boq_imports, capex_boq_lines, capex_plans, capex_allocations, capex_procurement_calendar, capex_tender_extractions |
 | requisitions | `requisitions` | materials, workflow | (later spec) |
 | rfq, quotations, purchase_orders | own branches | per dependency map | (later specs) |

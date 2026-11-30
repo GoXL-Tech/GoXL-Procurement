@@ -24,6 +24,7 @@ PLATFORM_PACKAGES: tuple[str, ...] = (
     "app.platform.documents",
     "app.platform.workflow",
     "app.platform.relay",
+    "app.platform.projects",
 )
 
 # Optional (licensable) modules are added here as they are built.

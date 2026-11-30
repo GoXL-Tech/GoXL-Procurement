@@ -579,6 +579,62 @@ def set_scopes(
         )
 
 
+def grant_scope(
+    db: Session, actor: Principal, *, user_id: uuid.UUID, scope_type: str, scope_id: uuid.UUID
+) -> bool:
+    """Add one scope without touching the others, for a module that assigns people to a
+    thing it owns (a project, a site). `set_scopes` replaces the whole set and would wipe
+    scopes the caller knows nothing about. Returns True if the scope was new."""
+    _check_target(db, actor, user_id)
+    if scope_type not in SCOPE_TYPES:
+        raise Conflict(f"scope type must be one of {SCOPE_TYPES}")
+    added = db.scalar(
+        text(
+            "INSERT INTO user_scopes (org_id, user_id, scope_type, scope_id)"
+            " VALUES (:o, :u, :t, :i) ON CONFLICT DO NOTHING RETURNING user_id"
+        ),
+        {"o": actor.org_id, "u": user_id, "t": scope_type, "i": scope_id},
+    )
+    if added is not None:
+        record(
+            db,
+            org_id=actor.org_id,
+            action="access.scope_granted",
+            actor_user_id=actor.user_id,
+            subject_type="user",
+            subject_id=str(user_id),
+            data={"scope_type": scope_type, "scope_id": str(scope_id)},
+        )
+    return added is not None
+
+
+def revoke_scope(
+    db: Session, actor: Principal, *, user_id: uuid.UUID, scope_type: str, scope_id: uuid.UUID
+) -> bool:
+    """Remove one scope, leaving the rest. Returns True if there was one."""
+    _check_target(db, actor, user_id)
+    if scope_type not in SCOPE_TYPES:
+        raise Conflict(f"scope type must be one of {SCOPE_TYPES}")
+    gone = db.scalar(
+        text(
+            "DELETE FROM user_scopes WHERE user_id = :u AND scope_type = :t"
+            " AND scope_id = :i RETURNING user_id"
+        ),
+        {"u": user_id, "t": scope_type, "i": scope_id},
+    )
+    if gone is not None:
+        record(
+            db,
+            org_id=actor.org_id,
+            action="access.scope_revoked",
+            actor_user_id=actor.user_id,
+            subject_type="user",
+            subject_id=str(user_id),
+            data={"scope_type": scope_type, "scope_id": str(scope_id)},
+        )
+    return gone is not None
+
+
 # -- bootstrap --------------------------------------------------------------------------------
 
 

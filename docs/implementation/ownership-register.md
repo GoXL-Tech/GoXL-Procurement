@@ -77,7 +77,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | relay (event delivery) | shared, consumed by all | **built 30 Nov 2026** by Ayush — `module-specifications/relay.md` |
 | org chart / team management | **Ayush** (26 Nov: "Company Registration & Org Chart") | not built — was PR 5b |
 | workflow (approval engine) | **Aarya** (Approval Workflow + its Setup screen) | built 30 Nov 2026 (PR #26, `module-specifications/workflow.md`) |
-| projects (projects, departments, members) | **Ayush** | not built |
+| projects (projects, departments, members) | **Ayush** | **built 30 Nov 2026** — `module-specifications/projects.md` |
 | notifications | **Savitri** (Notification Center) | not built |
 | ai_gateway | **Ayush**, consumed by all | not built |
 
@@ -147,7 +147,8 @@ manifests instead of the two hand-edited lists, removing the main merge-conflict
 | # | Question | Why it matters |
 |---|---|---|
 | O-1 | **Site Purchases** was Aarya's on 25 Nov but does not appear among the 35 screens of 26 Nov. Dropped, renamed, or folded into another screen? | Nobody is building it today. |
-| O-2 | Project Teams is Savitri's screen, but project members live in Ayush's `projects` module. Does Savitri own a `project_teams` area, or does she build the screen on `projects.public`? | Decides who writes the migration and who the boundary check allows. |
+| O-2 | ~~Project Teams is Savitri's screen, but project members live in Ayush's `projects` module.~~ **Answered 30 Nov 2026:** `projects` publishes `team`, `assign`, `remove` and `set_departments`; Savitri builds the screen on `projects.public` and writes no migration. | Settled. |
 | O-3 | `materials` and `services` moved to Savitri, but `capex` hard-depends on both (ADR-0015). Does Savitri build them to the `capex` contract, or does Ayush publish the contract first? | Blocks Project & CAPEX Setup. |
 | O-4 | The later pool has no owner and no date. Who picks a screen up, and on what signal? | Four screens have no plan. |
 | O-5 | Savitri's next 4 screens are "given when the first 4 are done". From which list? | Avoids a second re-split. |
+| O-6 | Who owns **sites** and **stores**? Project Teams adds both (JM p.17-18) and `access` already has `site` and `store` scopes, but stock belongs to Aarya's Inventory & Assets and a site is referenced by requisitions and deliveries. | Project Teams cannot be finished without them, and nobody is building them. |

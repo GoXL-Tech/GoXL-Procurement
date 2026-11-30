@@ -45,10 +45,10 @@ screens, kept for whoever is free. This replaces the A / B workstream letters us
 | 1 | Sign in | Ayush | Partly | Login, logout, session and password reset exist. The prototype signs in with a **user ID**; ours uses email or phone. The list of demo accounts and passwords must be removed. |
 | 2 | Dashboard (Overview) | Ayush | Not built | Needs requisitions, RFQs, POs, invoices. |
 | 3 | CEO Summary (Overview) | Ayush | Not built | Read-only roll-up of other modules. |
-| 4 | Department Views (Overview) | Ayush | Not built | Needs projects and departments. |
+| 4 | Department Views (Overview) | Ayush | **Partly** | Departments, heads and CAPEX shares exist (30 Nov). The numbers on the cards (open requisitions, committed against allocation) need requisitions and orders. |
 | 5 | Tender & Project Plan (Plan & Request) | Ayush | Not built | `documents` storage exists for the tender files. |
 | 6 | AI Procurement Planner (Plan & Request) | Later | Not built | |
-| 7 | Projects & Budget (Plan & Request) | Ayush | Not built | |
+| 7 | Projects & Budget (Plan & Request) | Ayush | **Partly** | The project, its contract value, status and departments exist (30 Nov). Tender value, CAPEX, committed and actual come from `capex` and the ordering modules. |
 | 8 | Material Master (Plan & Request) | Savitri | Not built | The 15 categories already match the vendor categories. |
 | 9 | Service Master (Plan & Request) | Savitri | Not built | The 12 service categories match. |
 | 10 | Material Requisitions (Plan & Request) | Ayush | Not built | The approval engine is built (30 Nov); call `workflow.public.start(...)` on the `requisition` ladder. |
@@ -72,7 +72,7 @@ screens, kept for whoever is free. This replaces the A / B workstream letters us
 | 28 | AI Procurement Assistant (Insights) | Later | Not built | Uses Ayush's `ai_gateway`. Must never show a person what they are not allowed to see. |
 | 29 | Company Registration & Org Chart (Super Admin) | Ayush | Partly | Wizard steps 1–2 exist (`/register/buyer`, size suggestion). Step 3, the org chart, is not built (was PR 5b; moved to Ayush on 26 Nov). The prototype's list of several companies with "Activate" is a demo device. In the real system each company is its own workspace. |
 | 30 | Project & CAPEX Setup (Super Admin) | Ayush | Not built | |
-| 31 | Project Teams (Super Admin) | Savitri + Ayush | Not built | Per-user project / site / store scopes exist in `access`. Teams belong to projects, which Ayush builds, so this waits on his `projects` module and its published interface. |
+| 31 | Project Teams (Super Admin) | Savitri + Ayush | **Partly** | The team half is ready (30 Nov): `projects.public` publishes `team`, `assign`, `remove`, `set_departments`, and assigning a person grants the project scope the approvals read. **Sites and stores are not built and have no owner — open question O-6.** |
 | 32 | Approval Workflow Setup (Super Admin) | Aarya | **Mostly** | Built 30 Nov: per-ladder amount bands and role chains, versioned rules with history, per-project override, and the four presets. |
 | 33 | Organisation Setup & Rules (Super Admin) | Ayush | Mostly | Presets, minimum quotes, stock guard, match tolerance, GST hold and the non-L1 reason all exist. Missing: stock guard "off", the CAPEX-justification rule, the company switching modules on or off, and renaming designations. |
 | 34 | Users & Access Control (Super Admin) | Ayush | Partly | Roles, per-person grants and denies, scopes, enable / disable and designation defaults exist. Missing: **list users** and **create a user**. The prototype creates a user ID and shows a password; ours should send a set-password link and never show passwords. |
