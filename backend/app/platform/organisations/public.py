@@ -28,6 +28,7 @@ __all__ = [
     "get_name",
     "get_status",
     "hidden_modules",
+    "rule_preset",
     "suggest_company_size",
 ]
 
@@ -97,6 +98,15 @@ def hidden_modules(db: Session, org_id: uuid.UUID) -> set[str]:
         {"o": org_id},
     ).scalar()
     return set(rows or [])
+
+
+def rule_preset(db: Session, org_id: uuid.UUID) -> str | None:
+    """The rule preset the company applied (simple, small_business, mid_size,
+    large_enterprise), or None."""
+    value = db.scalar(
+        text("SELECT rule_preset FROM organisation_settings WHERE org_id = :o"), {"o": org_id}
+    )
+    return str(value) if value is not None else None
 
 
 def create_registered_organisation(db: Session, *, kind: str, profile: CompanyProfile) -> uuid.UUID:

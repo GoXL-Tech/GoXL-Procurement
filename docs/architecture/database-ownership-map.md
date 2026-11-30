@@ -24,7 +24,7 @@ Also built since: `documents` (shared, built by Aarya) and Aarya's `vendors` mod
 | Module | Owner | Branch | Depends on (heads) | Tables |
 |---|---|---|---|---|
 | org chart | **Ayush** | inside `organisations` and `access` | org_0003, acc_0002 | org_chart_entries; (invitations reuse identity tokens) |
-| workflow (approval engine) | **Aarya** | `workflow` | acc_0002 | workflow_definitions, workflow_bands, workflow_band_steps, approval_requests, approval_steps |
+| workflow (approval engine) | **Aarya** | `workflow` | acc_0002 | **built 30 Nov 2026** — see `app/platform/workflow/migrations/0001_workflow.py` |
 | notifications | **Savitri** | `notifications` | core, identity | (spec to come — Notification Center) |
 
 ## Planned — Ayush

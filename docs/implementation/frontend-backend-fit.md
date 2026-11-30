@@ -51,13 +51,13 @@ screens, kept for whoever is free. This replaces the A / B workstream letters us
 | 7 | Projects & Budget (Plan & Request) | Ayush | Not built | |
 | 8 | Material Master (Plan & Request) | Savitri | Not built | The 15 categories already match the vendor categories. |
 | 9 | Service Master (Plan & Request) | Savitri | Not built | The 12 service categories match. |
-| 10 | Material Requisitions (Plan & Request) | Ayush | Not built | Needs the approval engine (foundation #6). |
+| 10 | Material Requisitions (Plan & Request) | Ayush | Not built | The approval engine is built (30 Nov); call `workflow.public.start(...)` on the `requisition` ladder. |
 | 11 | **Vendor Management** (Source) | Aarya | **Ready** | Table, filters, four count boxes, register vendor, documents, bank and status actions all exist. See the differences below. |
 | 12 | RFQ Management (Source) | Ayush | Not built | Will use `vendors.public.eligible_vendors` / `is_eligible`, which are ready. |
 | 13 | AI Quotation Comparison (Source) | Ayush | Not built | |
 | 14 | Market Rate Intelligence (Source) | Later | Not built | No data source chosen. |
 | 15 | Negotiation & Auction (Source) | Later | Not built | |
-| 16 | Approval Workflow (Approve & Buy) | Aarya | Not built | Approval engine (#6). |
+| 16 | Approval Workflow (Approve & Buy) | Aarya | **Mostly** | The engine is built (30 Nov): inbox, summary, list, detail with steps and history, approve / reject / clarify, resubmit, withdraw, holds. It has nothing to approve yet until requisitions, POs and bills exist. |
 | 17 | Bulk Orders & Call-offs (Approve & Buy) | Aarya | Not built | |
 | 18 | Bills & Payables (Approve & Buy) | Aarya | Not built | |
 | 19 | Service Orders (Approve & Buy) | Aarya | Not built | |
@@ -73,13 +73,13 @@ screens, kept for whoever is free. This replaces the A / B workstream letters us
 | 29 | Company Registration & Org Chart (Super Admin) | Ayush | Partly | Wizard steps 1–2 exist (`/register/buyer`, size suggestion). Step 3, the org chart, is not built (was PR 5b; moved to Ayush on 26 Nov). The prototype's list of several companies with "Activate" is a demo device. In the real system each company is its own workspace. |
 | 30 | Project & CAPEX Setup (Super Admin) | Ayush | Not built | |
 | 31 | Project Teams (Super Admin) | Savitri + Ayush | Not built | Per-user project / site / store scopes exist in `access`. Teams belong to projects, which Ayush builds, so this waits on his `projects` module and its published interface. |
-| 32 | Approval Workflow Setup (Super Admin) | Aarya | Not built | Approval engine (#6). |
+| 32 | Approval Workflow Setup (Super Admin) | Aarya | **Mostly** | Built 30 Nov: per-ladder amount bands and role chains, versioned rules with history, per-project override, and the four presets. |
 | 33 | Organisation Setup & Rules (Super Admin) | Ayush | Mostly | Presets, minimum quotes, stock guard, match tolerance, GST hold and the non-L1 reason all exist. Missing: stock guard "off", the CAPEX-justification rule, the company switching modules on or off, and renaming designations. |
 | 34 | Users & Access Control (Super Admin) | Ayush | Partly | Roles, per-person grants and denies, scopes, enable / disable and designation defaults exist. Missing: **list users** and **create a user**. The prototype creates a user ID and shows a password; ours should send a set-password link and never show passwords. |
 | 35 | **Vendor Portal** (Vendor side) | Aarya | Partly | Dashboard, profile, documents, bank, team, invitations and applications are ready. RFQs & quotations, negotiation, POs, invoices, service orders, statement and GST filing tabs wait for those modules. |
 
-**In numbers:** 35 screens. 1 ready, 6 partly (counting Organisation Setup, which is
-mostly done), 28 not built yet. Of the 28: 9 are Ayush's, 10 are Aarya's, 4 are Savitri's,
+**In numbers (30 Nov):** 35 screens. 1 ready, 8 partly or mostly (Organisation Setup, and
+Approval Workflow and its Setup since the engine landed), 26 not built yet. Of the 26: 9 are Ayush's, 8 are Aarya's, 4 are Savitri's,
 4 are in the later pool, and 1 is joint (Ayush builds purchase orders, Aarya builds
 delivery, GRN and invoices).
 
@@ -126,9 +126,8 @@ already built.
    then `projects` (which also unblocks Savitri's Project Teams), CAPEX and the tender
    plan, then requisitions (needs Aarya's approval engine), RFQ, quotation comparison and
    purchase orders; Dashboard and CEO Summary last, because they read everyone's numbers.
-3. **Aarya:** the missing vendor fields (item 4) and the contractor kind (item 1); then
-   the approval engine (#6), which Ayush's requisitions, POs, CAPEX and her own bills all
-   wait on; then delivery / GRN, invoices, GST verification, payables and ledger, service
+3. **Aarya:** the vendor fields (item 4), the contractor kind (item 1) and the approval
+   engine are done. Next: delivery / GRN, invoices, GST verification, payables and ledger, service
    orders, bulk orders, inventory, and the reports that read from them.
 4. **Savitri:** Material Master and Service Master (categories must match the 15 product
    and 12 service vendor categories), Notification Center (every screen sends alerts
