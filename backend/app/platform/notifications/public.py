@@ -4,6 +4,7 @@
            body="", kind="info", subject_type=None, subject_id=None,
            link_path=None, dedupe_key=None)            -> notification id or None
     notify_many(db, *, recipient_user_ids, ...)        -> list of ids that were created
+    reminder_rules(db, org_id)                         -> the company's reminder rules
 
 This is the **only** way an alert is created: there is no endpoint a browser can call. The
 write happens in the caller's own transaction, so an alert appears only if the business
@@ -28,11 +29,30 @@ from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
+from app.platform.notifications.rules import (
+    CHANNELS,
+    EVENTS,
+    InvalidRules,
+    effective,
+)
 from app.platform.notifications.service import KINDS, InvalidNotification, create
 
-__all__ = ["KINDS", "InvalidNotification", "notify", "notify_many"]
+__all__ = [
+    "CHANNELS",
+    "EVENTS",
+    "KINDS",
+    "InvalidNotification",
+    "InvalidRules",
+    "notify",
+    "notify_many",
+    "reminder_rules",
+]
 
 notify = create
+
+# What the company watches, on which channels and how many days ahead. A later phase's
+# scanner reads this; in Phase 2 nothing acts on it.
+reminder_rules = effective
 
 
 def notify_many(
