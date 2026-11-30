@@ -19,7 +19,7 @@ module has its own Alembic branch (label = module id). The platform modules belo
 Also built since: `documents` (shared, built by Aarya) and Aarya's `vendors` module
 (vnd_0001–0008).
 
-Also built: `notifications` (Savitri, branch `notifications`, not_0001–0003) —
+Also built: `notifications` (Savitri, branch `notifications`, not_0001–0004) —
 `notifications` (forced RLS on `org_id` **and** `recipient_user_id`; the application role
 may update only `read_at`), `notification_rules` and `notification_rule_events` for a
 company's reminder rules, and `notification_deliveries` for the delivery log (forced RLS on

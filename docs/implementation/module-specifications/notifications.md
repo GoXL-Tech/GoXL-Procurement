@@ -201,6 +201,81 @@ Forced RLS on `org_id`. Vendor organisations get 403 on all Phase 3 routes.
 | B-10 | A role reminder counts as delivered if it reached at least one holder of the role. | Needs confirming for roles held by several people. |
 | B-11 | Sending is a separate right (`notifications.send`), which only a Super Admin holds by default. | The prototype uses a `notify` right that other roles can have; who should get it must be decided in Users & Access Control. |
 
+## Phase 4 — built (30 Nov 2026): Sent Log and dashboard
+
+The Notification Center's **Sent Log** tab and the four counters at the top of the screen.
+Both only read what Phase 3 already writes: no new table, no second way of sending, and
+still nothing automatic.
+
+### Part A — Sent Log
+
+`GET /notifications/deliveries` (added in Phase 3) now answers everything the tab shows.
+
+| The screen shows | Where it comes from |
+|---|---|
+| date and time | `sent_at` (and `sent_on` for the day) |
+| event type and title | `event_kind`, `event_label` (the words the prototype shows), `title` |
+| recipient | `recipient` (kind, id, name) |
+| channel | `channel` |
+| the message | `message` — **new in Phase 4** (migration `not_0004` adds the column; Phase 3 kept only the title) |
+| what really happened | `status` and `delivered` |
+| why it did not | `failure_reason` (status `failed`) or `waiting_reason` (status `pending_provider`); `last_error` is the raw text of either |
+
+The three outcomes are always told apart:
+
+| `status` | `delivered` | Means |
+|---|---|---|
+| `sent` | `true` | it really went out (in Phase 3–4 that means the in-app inbox) |
+| `pending_provider` | `false` | the company wants that channel, but no e-mail / SMS / WhatsApp provider is connected, so **nothing was sent** |
+| `failed` | `false` | it was tried and did not work; `failure_reason` says why, and it may be retried |
+
+Pages and filters (all optional): `limit` (1–200), `status`, `kind` (repeatable),
+`channel`, `recipient_kind`, `reference`, `date_from`, `date_to`, and the cursor
+`before` / `before_id`. The reply is `{"items": [...], "next": ..., "counters": {...}}` —
+`next` is the cursor for the following page, `null` on the last one. An unknown filter value
+is refused with 422.
+
+**Change of shape:** in Phase 3 this endpoint returned a bare list. It now returns the page
+object above, because the tab needs paging. The front end is not connected yet, so nothing
+else had to change.
+
+### Part B — dashboard
+
+`GET /notifications/dashboard` answers the whole tile strip in one call.
+
+| Tile | Field | How it is worked out |
+|---|---|---|
+| Events needing a reminder | `events_needing_reminders` | the Phase 3 event pipeline, with the company's Phase 2 rules applied |
+| …of which high priority | `high_priority` (and `by_priority`) | the same list, counted by priority |
+| Sent today | `sent_today` | deliveries with `status = sent` and today's date |
+| Total sent | `total_sent` | deliveries with `status = sent` |
+| Automatic mode | `automatic_mode` | `configured` is the company's `auto_scan` rule; `running` is **always false** today, with a `note` saying there is no scheduler |
+
+`not_delivered` reports the waiting and failed counts separately, for today and in total.
+**A reminder that is waiting for a provider, or that failed, is never added to `sent_today`
+or `total_sent`.** `channels` repeats what each channel really does, and
+`event_types_without_a_source` names the event types whose module is not built.
+
+### Who may see it
+
+Everybody in the buyer company may read the Sent Log and the dashboard: they are the
+company's own history, and reading needs no `notifications.send`. Vendor organisations get
+403. Forced RLS on `org_id` keeps one company's history and counters out of another's
+answers, filters included.
+
+### Missing business-module integrations (unchanged from Phase 3)
+
+The counters are honest about an empty system: with no event source registered, "events
+needing a reminder" is 0 and `event_types_without_a_source` lists all ten. Bills, RFQs,
+purchase orders, deliveries, bulk orders, invoices, GST and stock still have no module, and
+the approval event still needs a public list of pending steps from Aarya's engine.
+
+### Business rule that needs approval (Phase 4)
+
+| # | Rule as built | Why it needs a decision |
+|---|---|---|
+| B-12 | "Today" is the database server's day (UTC), as `sent_on` is set by `current_date`. | For an Indian company the day should probably turn over at midnight IST, which is 18:30 UTC. Until this is decided, "sent today" can look wrong late in the evening. |
+
 ## Not built yet (next phases)
 
 | Gap | Note |
@@ -213,6 +288,14 @@ Forced RLS on `org_id`. Vendor organisations get 403 on all Phase 3 routes.
 | Recipient groups by role or scope | Today the caller passes user ids (`notify_many`). Resolving "every Purchase Manager of project X" belongs with `access` scopes. |
 
 ## Tests
+
+`backend/tests/test_notification_log.py` — 19 tests (Phase 4): the empty log, a sent
+reminder showing every field the screen needs, the three outcomes told apart, each filter,
+refused filter values, paging with no row seen twice, newest first, the counters following
+only what really went out, events and high-priority counts, an event type switched off,
+automatic mode configured but not running, which channels deliver, the log page carrying the
+same counters, reading allowed for any member, 401 without signing in, 403 for a vendor, and
+one company never seeing another's history or counters (filters included).
 
 `backend/tests/test_notification_events.py` — 29 tests (Phase 3): all ten event types
 listed with every detail, counts by type and priority, ordering, an event type switched off,

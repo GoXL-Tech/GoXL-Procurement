@@ -8,14 +8,15 @@ Two parts:
 * the company's reminder rules (the Rules tab) — everybody in the company may read them, so
   people can see which reminders they will get; only `notifications.setup` may change them;
 * the upcoming events that need a reminder, and sending them — reading is open to the
-  company, sending needs `notifications.send`. Only in-app reminders are really delivered.
+  company, sending needs `notifications.send`. Only in-app reminders are really delivered;
+* the Sent Log and the dashboard counters — read-only, open to the company.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -28,6 +29,9 @@ from app.platform.notifications import delivery, events, rules, service
 router = APIRouter(tags=["notifications"])
 
 Limit = Annotated[int, Query(ge=1, le=service.MAX_LIMIT)]
+DeliveryStatus = Literal["sent", "pending_provider", "failed"]
+ChannelName = Literal["inapp", "email", "sms", "whatsapp"]
+RecipientKind = Literal["user", "role", "vendor"]
 
 
 def _buyer(ctx: ContextDep) -> RequestContext:
@@ -197,8 +201,54 @@ def send_reminders(body: SendIn, ctx: SenderCtx) -> dict[str, Any]:
 
 @router.get("/notifications/deliveries")
 def delivery_log(
-    ctx: BuyerCtx, limit: Annotated[int, Query(ge=1, le=200)] = delivery.LOG_LIMIT
-) -> list[dict[str, Any]]:
-    """The company's delivery log, newest first: who was told what, on which channel, and
-    whether it really went out (`delivered`)."""
-    return delivery.log(ctx.db, ctx.principal, limit=limit)
+    ctx: BuyerCtx,
+    limit: Annotated[int, Query(ge=1, le=200)] = delivery.LOG_LIMIT,
+    status: DeliveryStatus | None = None,
+    kind: Annotated[list[str] | None, Query()] = None,
+    channel: ChannelName | None = None,
+    recipient_kind: RecipientKind | None = None,
+    reference: Annotated[str | None, Query(max_length=64)] = None,
+    date_from: Annotated[dt.date | None, Query()] = None,
+    date_to: Annotated[dt.date | None, Query()] = None,
+    before: Annotated[dt.datetime | None, Query()] = None,
+    before_id: Annotated[uuid.UUID | None, Query()] = None,
+) -> dict[str, Any]:
+    """The Sent Log: date and time, event type and title, recipient, channel, the message,
+    what really happened and why it failed, newest first.
+
+    `delivered` is true only for a reminder that really went out. `status` is `sent`,
+    `pending_provider` (the company wants that channel but no provider is connected, so
+    nothing was sent) or `failed` (with `failure_reason`). Pass back the `next` values for
+    the following page; `counters` carries the same totals as the dashboard.
+    """
+    unknown = sorted(set(kind or []) - set(rules.EVENTS))
+    if unknown:
+        raise HTTPException(422, f"unknown event type: {', '.join(unknown)}")
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, "date_from is after date_to")
+    return delivery.log(
+        ctx.db,
+        ctx.principal,
+        limit=limit,
+        status=status,
+        kinds=kind,
+        channel=channel,
+        recipient_kind=recipient_kind,
+        reference=reference,
+        date_from=date_from,
+        date_to=date_to,
+        before=before,
+        before_id=before_id,
+    )
+
+
+@router.get("/notifications/dashboard")
+def dashboard(ctx: BuyerCtx) -> dict[str, Any]:
+    """The tiles at the top of the Notification Center, in one call: how many events need a
+    reminder (and how many are high priority), how many reminders really went out today and
+    in total, and whether automatic reminders are switched on **and** actually running.
+
+    Reminders waiting for a provider or that failed are reported in `not_delivered` and are
+    never counted as sent.
+    """
+    return delivery.dashboard(ctx.db, ctx.principal)
