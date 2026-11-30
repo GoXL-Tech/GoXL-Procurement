@@ -105,17 +105,123 @@ even though vendors receive some of them.
 | B-5 | Rules are company-wide. | The prototype has no per-project or per-person rules. Per-person preferences are the separate Notification Configuration screen (68). |
 | B-6 | An event a company has never answered for counts as **on**. | Matches the prototype (`kinds[k] !== false`). |
 
+## Phase 3 — built (30 Nov 2026): upcoming events and delivery
+
+The Notification Center's **Upcoming Events** tab and the act of sending a reminder.
+
+### Part A — upcoming events
+
+The Notification Center knows nothing about bills, RFQs or stock. Each owning module
+registers an **event source** that looks at its own tables and returns the reminders it
+wants; this module applies the company's Phase 2 rules, shapes and sorts the events, sends
+them and keeps the log. Nothing here reads another module's tables.
+
+```
+register_source("payables", ("bill_due", "bill_overdue"), my_source)
+
+def my_source(db, ctx) -> Sequence[ReminderEvent]: ...
+    # ctx: org_id, today, lead_days (the company's), kinds (still switched on)
+```
+
+A `ReminderEvent` carries exactly what the screen shows: `kind`, a stable `key`, `title`,
+`message`, `recipients`, `priority` (`high` / `medium` / `low`), `due_date`, `project`,
+`reference` and the `channels` the module suggests. A `Recipient` is a `user` (one person
+of this company), a `role` (everybody holding it, resolved with
+`access.public.role_holders`) or a `vendor` organisation.
+
+All ten event types of the prototype are supported by the pipeline and covered by tests
+(`bill_overdue`, `bill_due`, `rfq_deadline`, `delivery`, `approval`, `po_ack`,
+`bulk_expiry`, `invoice_issue`, `gst_risk`, `low_stock`). **No real source is registered
+yet**, because the modules that own that data are not built — see the dependency table
+below. Until then those event types simply return nothing, and
+`GET …/events/summary` lists them in `event_types_without_a_source` so the gap is visible
+rather than hidden.
+
+What the Notification Center does to every event it collects:
+
+| Step | Rule |
+|---|---|
+| Event type switched off in the company's rules | left out, even if a module offers it |
+| Channels | what the module suggests, kept to what the company switched on; if that leaves nothing, the in-app inbox is used (as in the prototype) |
+| Order | highest priority first, then the earliest due date, then the key |
+
+### Part B — delivery
+
+| Area | What it does |
+|---|---|
+| Manual sending | `POST /notifications/events/send` by a person holding `notifications.send`. **Nothing is sent automatically**: there is still no scheduler. |
+| In-app | Really delivered: the reminder becomes a Phase 1 inbox row for each person, so `status = sent` is true and the log keeps the `notification_id`. |
+| E-mail / SMS / WhatsApp | **No provider is connected** (decision D07 is open). The attempt is recorded as `pending_provider` with the reason, and the system never says the message was delivered. `GET /notifications/channels` says per channel whether it `delivers`. |
+| Duplicate prevention | One row per company, event, recipient, channel and **day** (a unique index). Asking twice on the same day sends nothing again and is reported as `skipped`. |
+| Failures | Recorded as `failed` with `last_error` and the attempt count. |
+| Safe retry | Sending again retries a failed row **in place** (no second row). After three attempts it stops and is reported as `attempts_exhausted`, so a person looks at it. |
+| Vendor recipients | A vendor has no inbox inside the buyer's company, so a vendor reminder cannot be delivered yet; it is recorded as `failed` with the reason, never as sent. |
+| Future channels | A new provider is one class with a `deliver(...)` method added to `CHANNEL_PORTS` in `delivery.py`. Nothing else changes. |
+| History log | Every send writes `notifications.reminders_sent` with the counts. |
+
+### Endpoints
+
+| Endpoint | Who | What it does |
+|---|---|---|
+| `GET /notifications/events` | any buyer user | everything that needs a reminder now (filter with `kind`) |
+| `GET /notifications/events/summary` | any buyer user | totals per event type and priority, plus event types with no source |
+| `GET /notifications/channels` | any buyer user | what each channel really does today |
+| `POST /notifications/events/send` | `notifications.send` | send now: all of them, or `keys` / `kinds` |
+| `GET /notifications/deliveries` | any buyer user | the delivery log, newest first, with `delivered` per row |
+
+### Data
+
+| Table | Holds | Database checks |
+|---|---|---|
+| `notification_deliveries` | one row per company, event, recipient, channel and day: status, attempts, `last_error`, the inbox row for in-app, who asked and when | status is `sent` / `pending_provider` / `failed`; only an in-app row that was sent may carry a `notification_id`; attempts 1–10; unique key stops a second send the same day |
+
+Forced RLS on `org_id`. Vendor organisations get 403 on all Phase 3 routes.
+
+### Dependencies on modules that do not exist yet
+
+| Event type | Needs | Owner | Status |
+|---|---|---|---|
+| `bill_overdue`, `bill_due`, `invoice_issue` | bills / payables and invoices | Aarya | not built |
+| `rfq_deadline` | RFQs and quotations | Ayush | not built |
+| `delivery`, `po_ack` | purchase orders, delivery / GRN | Ayush + Aarya | not built |
+| `approval` | a **public list of pending approval steps**; `workflow.public` today offers only `start`, `resubmit`, `withdraw`, holds and `for_subject` | Aarya | **change request needed** — the engine's inbox is private, and this module must not read its tables |
+| `bulk_expiry` | bulk orders / call-offs | Aarya | not built |
+| `gst_risk` | GST verification | Aarya | not built |
+| `low_stock` | inventory | Aarya | not built |
+| project names on an event | `projects.public` | Ayush | not built (a source passes the project as text for now) |
+| vendor-facing delivery | a vendor-side inbox or a real e-mail / SMS provider, and a decision on cross-company delivery | Savitri + founder | open |
+
+### Business rules that need approval (Phase 3)
+
+| # | Rule as built | Why it needs a decision |
+|---|---|---|
+| B-7 | If the company switched off every channel a module suggested, the reminder still goes to the in-app inbox. | Matches the prototype's fallback, but it overrides the company's choice. |
+| B-8 | A reminder is sent at most once per recipient, channel and **day**. | Matches the prototype. Confirm the window is a day and not, say, 12 hours for overdue bills. |
+| B-9 | Three attempts, then it stops. | New rule; the prototype never retries. |
+| B-10 | A role reminder counts as delivered if it reached at least one holder of the role. | Needs confirming for roles held by several people. |
+| B-11 | Sending is a separate right (`notifications.send`), which only a Super Admin holds by default. | The prototype uses a `notify` right that other roles can have; who should get it must be decided in Users & Access Control. |
+
 ## Not built yet (next phases)
 
 | Gap | Note |
 |---|---|
-| Scanning procurement data | No job looks at bills, RFQs, deliveries, approvals, POs, bulk orders, invoices, GST or stock, so no reminder is created from the rules yet. This is the next phase. |
-| Email, SMS and WhatsApp delivery | Phase 1 and 2 are in-app only; the channel choice is stored but nothing is sent. Sending out goes through `app.integrations.messaging` and the `jobs` module, with a `notification_deliveries` table (`docs/architecture/database-architecture.md`). |
+| Real event sources | The pipeline is ready and tested, but no module registers a source yet, so no real bill, RFQ, delivery, approval, PO, bulk order, invoice, GST or stock reminder can be found. See the dependency table in Phase 3. |
+| Automatic scanning | Still nothing runs on a timer: a person presses send. `auto_scan` is only remembered. |
+| Email, SMS and WhatsApp delivery | In-app only. The channel choice is stored and every attempt is logged as `pending_provider`; nothing is sent. Sending out goes through `app.integrations.messaging` and the `jobs` module, with a `notification_deliveries` table (`docs/architecture/database-architecture.md`). |
 | Per-person preferences | `notification_preferences` (screen 68, Notification Configuration): which alerts a person wants, and by which channel. Phase 2 settings are company-wide. |
 | Listening to events instead of direct calls | Modules publish events (e.g. `workflow.approval_step_pending.v1`, `projects.members_changed.v1`); a subscriber would turn those into alerts so senders need no notification code at all. Phase 1 uses the direct call, which is simpler and already repeat-safe. |
 | Recipient groups by role or scope | Today the caller passes user ids (`notify_many`). Resolving "every Purchase Manager of project X" belongs with `access` scopes. |
 
 ## Tests
+
+`backend/tests/test_notification_events.py` — 29 tests (Phase 3): all ten event types
+listed with every detail, counts by type and priority, ordering, an event type switched off,
+channels following the rules, the lead times reaching a source, a source that misbehaves,
+invalid events refused, in-app delivery really arriving, e-mail / SMS / WhatsApp never
+claimed as delivered, role reminders reaching every holder, vendor reminders not claimed,
+no second send the same day, sending only chosen reminders, failure recorded and retried
+three times then stopped, the history-log entry, who may send, and isolation between
+companies (log, inbox and raw SQL).
 
 `backend/tests/test_notification_rules.py` — 28 tests (Phase 2): defaults, the ten event
 types, only in-app delivering, reading by any member, saving part of the rules, the history
