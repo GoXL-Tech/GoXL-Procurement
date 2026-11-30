@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.core.principal import Principal
 from app.platform.notifications import rules
+from app.platform.notifications.clock import business_day
 
 PRIORITIES = ("high", "medium", "low")
 PRIORITY_ORDER = {p: i for i, p in enumerate(PRIORITIES)}
@@ -83,7 +84,10 @@ class ReminderEvent:
 
 @dataclass(frozen=True, slots=True)
 class ScanContext:
-    """What a source needs to decide what is due: today, and the company's lead times."""
+    """What a source needs to decide what is due: today, and the company's lead times.
+
+    `today` is the day in the business timezone (Asia/Kolkata), never the server's day.
+    """
 
     org_id: uuid.UUID
     today: dt.date
@@ -163,7 +167,7 @@ def collect(
         wanted &= set(kinds)
     context = ScanContext(
         org_id=principal.org_id,
-        today=dt.date.today(),
+        today=business_day(),
         lead_days=dict(live["lead_days"]),
         kinds=frozenset(wanted),
     )

@@ -34,6 +34,7 @@ from app.platform.access.public import role_holders
 from app.platform.audit.public import record
 from app.platform.notifications import events as ev
 from app.platform.notifications import rules, service
+from app.platform.notifications.clock import BUSINESS_TIMEZONE, business_day
 from app.platform.notifications.rules import CHANNELS
 from app.platform.notifications.rules import EVENTS as EVENT_LABELS
 
@@ -103,7 +104,7 @@ class InAppChannel:
                 kind="action" if event.priority == "high" else "info",
                 subject_type=event.kind,
                 subject_id=(event.reference or event.key)[:64],
-                dedupe_key=f"{event.key}:{dt.date.today().isoformat()}"[:200],
+                dedupe_key=f"{event.key}:{business_day().isoformat()}"[:200],
             )
         except service.InvalidNotification as exc:
             return ChannelResult(FAILED, error=str(exc)[:300])
@@ -299,7 +300,7 @@ def send(
     reminder again on the same day does nothing; a reminder that failed is tried again, up
     to three attempts in all.
     """
-    today = dt.date.today()
+    today = business_day()
     counts = {SENT: 0, PENDING_PROVIDER: 0, FAILED: 0, "skipped": 0, "exhausted": 0}
     asked = set(keys or [])
     chosen = [
@@ -339,17 +340,20 @@ def send(
 
 
 def counters(db: Session, principal: Principal) -> dict[str, int]:
-    """How many reminders really went out, in total and today.
+    """How many reminders really went out, in total and on today's business day.
 
     Only `sent` counts. A reminder waiting for a provider, or one that failed, is never
     counted as sent — the front end shows those separately.
     """
+    # The day comes from the application, not from the database server's own clock, so the
+    # count always matches the day each row was stamped with.
     rows = db.execute(
         text(
             "SELECT status, count(*) AS total,"
-            " count(*) FILTER (WHERE sent_on = current_date) AS today"
+            " count(*) FILTER (WHERE sent_on = CAST(:today AS date)) AS today"
             " FROM notification_deliveries WHERE org_id = app_current_org() GROUP BY status"
-        )
+        ),
+        {"today": business_day()},
     ).all()
     by_status = {r.status: (int(r.total), int(r.today)) for r in rows}
     total, today = by_status.get(SENT, (0, 0))
@@ -393,6 +397,8 @@ def dashboard(db: Session, principal: Principal) -> dict[str, Any]:
                 " person has to press send. The setting is only remembered."
             ),
         },
+        # What "today" means in the two counts above.
+        "day": {"date": business_day(), "timezone": BUSINESS_TIMEZONE},
         "channels": channel_status(),
         # Event types no module supplies yet: nothing can be found for them.
         "event_types_without_a_source": waiting["event_types_without_a_source"],

@@ -272,9 +272,32 @@ the approval event still needs a public list of pending steps from Aarya's engin
 
 ### Business rule that needs approval (Phase 4)
 
-| # | Rule as built | Why it needs a decision |
+| # | Rule as built | State |
 |---|---|---|
-| B-12 | "Today" is the database server's day (UTC), as `sent_on` is set by `current_date`. | For an Indian company the day should probably turn over at midnight IST, which is 18:30 UTC. Until this is decided, "sent today" can look wrong late in the evening. |
+| B-12 | "Today" is the **Indian day** (Asia/Kolkata), the same business timezone the history log uses. | **Decided and fixed in Phase 5.** It was the server's day (UTC) in Phase 4, which both mis-counted "sent today" and let the same reminder go out twice inside one Indian day. See the verification report. |
+
+## Phase 5 — verification and day-boundary fix (30 Nov 2026)
+
+A full check of Phases 1–4 against the prototype, written up in
+`docs/implementation/notification-center-verification.md`: what is fully built, what is
+partial, what is missing, what waits for another module, and what waits for a business
+decision. Three real bugs came out of it, all about **which day it is**.
+
+| Fix | What was wrong |
+|---|---|
+| One business day, in `notifications/clock.py` | The delivery row was stamped with the application container's day (UTC) but the counters compared it with the database server's own `current_date` — two clocks for one question, so "sent today" could be wrong on any server not set to UTC. |
+| That day is **Asia/Kolkata** | With a UTC day, reminders between midnight and 05:30 IST counted towards the previous day, and a reminder at 23:00 IST and again at 01:00 IST fell on two UTC dates, so the once-a-day rule let it go out **twice** in one Indian day. |
+| Migration `not_0005` | The `sent_on` default was `current_date`; it is now the Indian day, so a row inserted without an explicit day cannot disagree with the counters. Existing rows are untouched. |
+
+The business day is used in exactly four places — the delivery stamp, the once-a-day rule,
+the in-app duplicate key and the scan day given to event sources — and the dashboard now
+returns `day: {date, timezone}` so a reader can see which day the counts mean. Per-company
+timezones were considered and not built: there is no company setting for one, and its right
+home would be `organisation_settings` (a change request to the organisations module), not a
+second timezone of ours.
+
+`backend/tests/test_notification_day.py` — 10 tests, including the day boundaries by hand
+and one that fails if the counters ever go back to the database's own clock.
 
 ## Not built yet (next phases)
 
