@@ -19,13 +19,18 @@ module has its own Alembic branch (label = module id). The platform modules belo
 Also built since: `documents` (shared, built by Aarya) and Aarya's `vendors` module
 (vnd_0001–0008).
 
+Also built: `notifications` (Savitri, branch `notifications`, not_0001–0003) —
+`notifications` (forced RLS on `org_id` **and** `recipient_user_id`; the application role
+may update only `read_at`), `notification_rules` and `notification_rule_events` for a
+company's reminder rules, and `notification_deliveries` for the delivery log (forced RLS on
+`org_id`).
+
 ## Planned — shared platform
 
 | Module | Owner | Branch | Depends on (heads) | Tables |
 |---|---|---|---|---|
 | org chart | **Ayush** | inside `organisations` and `access` | org_0003, acc_0002 | org_chart_entries; (invitations reuse identity tokens) |
 | workflow (approval engine) | **Aarya** | `workflow` | acc_0002 | workflow_definitions, workflow_bands, workflow_band_steps, approval_requests, approval_steps |
-| notifications | **Savitri** | `notifications` | core, identity | (spec to come — Notification Center) |
 
 ## Planned — Ayush
 
@@ -45,7 +50,6 @@ Also built since: `documents` (shared, built by Aarya) and Aarya's `vendors` mod
 |---|---|---|---|
 | materials | `materials` | projects, documents | material_categories, material_items, material_project_lines, material_quantity_ledger, material_price_history, material_imports |
 | services | `services` | projects, documents | service_categories, service_items, service_project_lines, service_quantity_ledger, service_imports |
-| notifications | `notifications` | core, identity | (spec to come) |
 
 `materials` and `services` moved from Ayush to Savitri on 26 Nov 2026. `capex` hard-depends
 on both, so their contract has to be published before Project & CAPEX Setup can be built
