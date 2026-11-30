@@ -2,7 +2,7 @@ id: notifications
 name: Notification Center
 version: 0.1.0
 kind: platform
-depends_on: [organisations, audit]
+depends_on: [organisations, identity]
 owns_tables:
   - notifications
 api_prefix: /notifications
