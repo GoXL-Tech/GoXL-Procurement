@@ -11,28 +11,38 @@ installed, so optional modules may use their `public` interfaces freely.
 flowchart LR
   subgraph Platform["Platform (always installed)"]
     core --- organisations & audit & identity & access & entitlements & jobs
-    orgchart["org chart (5b)"]
-    workflow["workflow / approvals (#6)"]
+    orgchart["org chart — Ayush"]
+    workflow["workflow / approvals — Aarya"]
+    notifications["notifications — Savitri"]
     projects
     documents
     ai_gateway
   end
-  subgraph A["Workstream A — Ayush"]
+  subgraph AY["Ayush"]
     capex
-    materials
-    services
     requisitions
     rfq
     quotations
-    negotiation
     purchase_orders
+    analytics["analytics — dashboard, CEO summary"]
   end
-  subgraph B["Workstream B — Aarya"]
+  subgraph AA["Aarya"]
     vendors
     vendor_portal
     grn["delivery / grn"]
     invoices["invoices / gst"]
     payables["payables / ledger"]
+    reporting["reports, past data, forecast"]
+  end
+  subgraph SA["Savitri"]
+    materials
+    services
+  end
+  subgraph LP["Later pool — no owner yet"]
+    negotiation
+    planner["AI procurement planner"]
+    market_rates["market rate intelligence"]
+    assistant["AI procurement assistant"]
   end
 
   capex -->|hard| materials
@@ -78,8 +88,8 @@ Changes from ADR-0010's original grouping (founder decision 22 Nov):
 - `capex` depends on both because the setup wizard classifies BOQ lines into them.
   Each can still be licensed without `capex` (items added manually or by import).
 - `projects` is a platform module (it was `core.projects` in the catalogue).
-- `documents` and `ai_gateway` are platform modules built in Workstream A and consumed
-  by Workstream B.
+- `documents` (shared base, built by Aarya) and `ai_gateway` (Ayush) are platform modules
+  consumed by everyone.
 
 ## Cross-workstream integration points (contracts in `API-contracts/workstream-contracts.md`)
 1. RFQ → vendors: eligible vendors for categories (Layer A ∧ Layer B approved).
@@ -87,4 +97,7 @@ Changes from ADR-0010's original grouping (founder decision 22 Nov):
 3. Purchase orders → vendor portal: PO issued / revised; portal → PO: acknowledgement.
 4. Purchase orders → delivery/GRN, invoices: PO lines and quantities.
 5. GRN → materials: received quantities (read model).
-6. Category taxonomy shared by materials/services (Ayush) and vendors (Aarya) — BRG-O2.
+6. Category taxonomy shared by materials/services (**Savitri** since 26 Nov 2026) and
+   vendors (Aarya) — BRG-O2. The 15 product and 12 service categories must match.
+7. Project members live in `projects` (Ayush) while the Project Teams screen is Savitri's,
+   so `projects` must publish an interface for it — open question O-2.

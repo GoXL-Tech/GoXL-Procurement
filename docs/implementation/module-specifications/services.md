@@ -1,6 +1,6 @@
 # Module specification — `services` (Service Master)
 
-Owner: Ayush · Kind: optional · Status: specification for review (no code).
+Owner: **Savitri** (moved from Ayush on 26 Nov 2026, ADR-0017) · Kind: optional · Status: specification for review (no code).
 Source: founder journey PDF screen 10 (p. 20), screenshot `10b-service-master.jpg`.
 
 ## Purpose

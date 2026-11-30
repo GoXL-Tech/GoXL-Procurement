@@ -1,44 +1,65 @@
 # Database ownership and migration map
 
-Status: existing rows reflect the code on PR #5's head (`7871622`); planned rows are
-proposals for review. One owner per table; only the owner's code writes it (enforced by
-`tests/test_boundaries.py`). Each module has its own Alembic branch (label = module id).
+Status: owners updated 30 Nov 2026 for the three-person screen split (ADR-0017). One owner
+per table; only the owner's code writes it (enforced by `tests/test_boundaries.py`). Each
+module has its own Alembic branch (label = module id). The platform modules below are a
+**shared base**: anyone may change them, in small separate commits, telling the others.
 
-## Existing (PRs #1–#5)
+## Existing (built)
 
 | Module (owner) | Branch | Revisions | Tables / SQL functions |
 |---|---|---|---|
-| core (Ayush) | `core` | core_0001 | outbox_events; app_current_org(), app_is_platform(), app_forbid_change() |
-| organisations (Ayush) | `organisations` | org_0001–0003 | organisations, organisation_profiles, organisation_settings, rule_presets, business_model_profiles; organisation_public_info(), organisations_register() |
-| audit (Ayush) | `audit` | audit_0001 | audit_events |
-| entitlements (Ayush) | `entitlements` | ent_0001 | registry_modules, registry_capabilities, packages, package_capabilities, organisation_entitlements, organisation_capability_settings |
-| identity (Ayush) | `identity` | idn_0001–0003 | users, user_credentials, sessions, password_reset_tokens, otp_challenges; identity_* functions |
-| access (Ayush) | `access` | acc_0001–0002 | system_roles, role_default_permissions, user_roles, org_role_permissions, org_role_inheritance, user_permission_overrides, user_scopes, super_admin_recovery_cases; access_* functions |
+| core (shared) | `core` | core_0001 | outbox_events; app_current_org(), app_is_platform(), app_forbid_change() |
+| organisations (shared) | `organisations` | org_0001–0003 | organisations, organisation_profiles, organisation_settings, rule_presets, business_model_profiles; organisation_public_info(), organisations_register() |
+| audit (shared) | `audit` | audit_0001 | audit_events |
+| entitlements (shared) | `entitlements` | ent_0001 | registry_modules, registry_capabilities, packages, package_capabilities, organisation_entitlements, organisation_capability_settings |
+| identity (shared) | `identity` | idn_0001–0003 | users, user_credentials, sessions, password_reset_tokens, otp_challenges; identity_* functions |
+| access (shared) | `access` | acc_0001–0002 | system_roles, role_default_permissions, user_roles, org_role_permissions, org_role_inheritance, user_permission_overrides, user_scopes, super_admin_recovery_cases; access_* functions |
 
-## Planned — foundation (Ayush, coordinator)
+Also built since: `documents` (shared, built by Aarya) and Aarya's `vendors` module
+(vnd_0001–0008).
 
-| Module | Branch | Depends on (heads) | Tables |
-|---|---|---|---|
-| org chart (5b) | inside `organisations` and `access` | org_0003, acc_0002 | org_chart_entries; (invitations reuse identity tokens) |
-| workflow (#6) | `workflow` | acc_0002 | workflow_definitions, workflow_bands, workflow_band_steps, approval_requests, approval_steps |
+## Planned — shared platform
 
-## Planned — Workstream A (Ayush)
+| Module | Owner | Branch | Depends on (heads) | Tables |
+|---|---|---|---|---|
+| org chart | **Ayush** | inside `organisations` and `access` | org_0003, acc_0002 | org_chart_entries; (invitations reuse identity tokens) |
+| workflow (approval engine) | **Aarya** | `workflow` | acc_0002 | workflow_definitions, workflow_bands, workflow_band_steps, approval_requests, approval_steps |
+| notifications | **Savitri** | `notifications` | core, identity | (spec to come — Notification Center) |
+
+## Planned — Ayush
 
 | Module | Branch | Depends on | Tables |
 |---|---|---|---|
 | documents (platform) | `documents` | core | documents |
 | ai_gateway (platform) | `ai_gateway` | documents | ai_requests, ai_results |
 | projects (platform) | `projects` | org_0003, acc_0002 | projects, project_departments, project_members |
-| materials | `materials` | projects, documents | material_categories, material_items, material_project_lines, material_quantity_ledger, material_price_history, material_imports |
-| services | `services` | projects, documents | service_categories, service_items, service_project_lines, service_quantity_ledger, service_imports |
 | capex | `capex` | projects, documents, ai_gateway, materials, services | capex_setup_drafts, capex_boq_imports, capex_boq_lines, capex_plans, capex_allocations, capex_procurement_calendar, capex_tender_extractions |
 | requisitions | `requisitions` | materials, workflow | (later spec) |
-| rfq, quotations, negotiation, purchase_orders | own branches | per dependency map | (later specs) |
+| rfq, quotations, purchase_orders | own branches | per dependency map | (later specs) |
+| analytics (Dashboard, CEO Summary) | `analytics` | reads other modules' public interfaces | (read-only; no tables of its own expected) |
 
-## Planned — Workstream B (Aarya)
+## Planned — Savitri
+
+| Module | Branch | Depends on | Tables |
+|---|---|---|---|
+| materials | `materials` | projects, documents | material_categories, material_items, material_project_lines, material_quantity_ledger, material_price_history, material_imports |
+| services | `services` | projects, documents | service_categories, service_items, service_project_lines, service_quantity_ledger, service_imports |
+| notifications | `notifications` | core, identity | (spec to come) |
+
+`materials` and `services` moved from Ayush to Savitri on 26 Nov 2026. `capex` hard-depends
+on both, so their contract has to be published before Project & CAPEX Setup can be built
+(open question O-3 in the ownership register). Project members stay in Ayush's `projects`
+module even though the Project Teams screen is Savitri's (O-2).
+
+## Planned — Aarya
 vendors (`vendors`: vendor_profiles, vendor_documents, vendor_bank_accounts,
 vendor_verification_history, buyer_vendor_relationships, vendor_relationship_history,
-vendor_ratings), vendor_portal, grn, invoices, gst, payables — specified by Aarya.
+vendor_ratings), vendor_portal, grn, invoices, gst, payables, service_orders,
+bulk_orders, inventory, reporting, and the `workflow` approval engine — specified by Aarya.
+
+## Planned — later pool (no owner yet)
+negotiation, procurement_planner, market_rates, procurement_assistant.
 
 ## Rules
 1. Tenant table → `org_id NOT NULL` (or `vendor_org_id` / both), `enable_rls()`, grants

@@ -1,4 +1,8 @@
-# API and event contracts — Workstream A and cross-workstream
+# API and event contracts — Ayush's modules and cross-owner
+
+> The "Workstream A / B" wording below predates the three-person screen split of
+> 26 Nov 2026 (ADR-0017). Read "Workstream A" as Ayush's modules and "Workstream B" as
+> Aarya's, with the exception that `materials` and `services` are now Savitri's.
 
 Status: proposed for review (22 Nov 2026). Conventions from `outline.md` apply: `/api/v1`,
 tenant from the session only, unlicensed capability → 404, missing permission → 403,
