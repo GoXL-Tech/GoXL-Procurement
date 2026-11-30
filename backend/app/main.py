@@ -23,6 +23,7 @@ PLATFORM_PACKAGES: tuple[str, ...] = (
     "app.platform.onboarding",
     "app.platform.documents",
     "app.platform.workflow",
+    "app.platform.history",
     "app.platform.notifications",
 )
 
