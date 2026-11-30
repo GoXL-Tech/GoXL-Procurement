@@ -27,6 +27,7 @@ from app.core.principal import OrgKind, Principal
 from app.core.registry_state import get_registry
 from app.platform.audit.public import record
 from app.platform.identity.public import (
+    contact_for_link,
     create_invited_user,
     issue_password_setup,
     tenant_users,
@@ -691,12 +692,8 @@ def reissue_password_setup(db: Session, actor: Principal, *, user_id: uuid.UUID)
     """ "Generate a new password" of the reference screen, as production does it: a fresh
     single-use link, never a password anyone can read."""
     _check_target(db, actor, user_id)
-    row = db.execute(
-        text("SELECT email, phone FROM users WHERE id = :u"), {"u": user_id}
-    ).one_or_none()
-    if row is None:
-        raise NotAvailable()
-    if not (row.email or row.phone):
+    email, phone = contact_for_link(db, user_id)
+    if not (email or phone):
         raise Conflict("this account has no email address or phone number to send a link to")
     token = issue_password_setup(
         db, user_id=user_id, org_id=actor.org_id, ttl_minutes=INVITE_LINK_TTL_MINUTES
@@ -709,7 +706,7 @@ def reissue_password_setup(db: Session, actor: Principal, *, user_id: uuid.UUID)
         subject_type="user",
         subject_id=str(user_id),
     )
-    return InvitedUser(user_id, row.email, row.phone, token)
+    return InvitedUser(user_id, email, phone, token)
 
 
 def grant_scope(
