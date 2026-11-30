@@ -23,10 +23,12 @@ __all__ = [
     "OrgStatus",
     "activate",
     "create_registered_organisation",
+    "find_buyer_by_gstin",
     "get_kind",
     "get_name",
     "get_status",
     "hidden_modules",
+    "rule_preset",
     "suggest_company_size",
 ]
 
@@ -77,6 +79,14 @@ def get_name(db: Session, org_id: uuid.UUID) -> str | None:
     return db.scalar(select(Organisation.name).where(Organisation.id == org_id))
 
 
+def find_buyer_by_gstin(db: Session, gstin: str) -> tuple[uuid.UUID, str] | None:
+    """(id, name) of the active buyer company with this GSTIN. Vendor context only."""
+    row = db.execute(
+        text("SELECT org_id, name FROM organisations_find_buyer(:g)"), {"g": gstin}
+    ).first()
+    return (row.org_id, row.name) if row else None
+
+
 def hidden_modules(db: Session, org_id: uuid.UUID) -> set[str]:
     """Modules the organisation's business-model profile hides (configuration layer)."""
     rows = db.execute(
@@ -88,6 +98,15 @@ def hidden_modules(db: Session, org_id: uuid.UUID) -> set[str]:
         {"o": org_id},
     ).scalar()
     return set(rows or [])
+
+
+def rule_preset(db: Session, org_id: uuid.UUID) -> str | None:
+    """The rule preset the company applied (simple, small_business, mid_size,
+    large_enterprise), or None."""
+    value = db.scalar(
+        text("SELECT rule_preset FROM organisation_settings WHERE org_id = :o"), {"o": org_id}
+    )
+    return str(value) if value is not None else None
 
 
 def create_registered_organisation(db: Session, *, kind: str, profile: CompanyProfile) -> uuid.UUID:

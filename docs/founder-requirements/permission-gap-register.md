@@ -23,6 +23,7 @@ confirmation is required.
 | Super Admin | `vendors.view`, `vendors.manage` (see / invite vendors) | JM p.5: "verifies vendors"; held so the Super Admin can delegate them |
 | Super Admin | **every company-level permission** of the installed modules, incl. `vendors.relationship.check` (step 1) | Founder 25 Nov 2026 (ADR-0016) |
 | Vendor | `vendors.profile.manage` (own vendor profile, bank accounts, answer buyer invitations) | JM p.5: "Vendor Portal only" |
+| Vendor Admin | `vendors.team.manage` (add, disable, re-enable colleagues) — the vendor's registrant or claimant | Aarya 25 Nov 2026 — migration `acc_0006` |
 | Accounts / Finance | `vendors.bank.view` (verified bank details of approved vendors; full views audited) | ADR-0004: "only to finance permission holders" — migration `acc_0004` |
 
 ## 2. Designation defaults (13 designations)

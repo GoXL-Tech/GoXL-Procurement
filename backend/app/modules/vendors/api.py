@@ -19,12 +19,13 @@ from fastapi import (
     UploadFile,
 )
 from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import get_settings
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.vendors import bank, compliance, dashboard, service, tax_check
+from app.modules.vendors import bank, compliance, dashboard, service, tax_check, team
 from app.modules.vendors.public import CAPABILITY
 from app.platform.documents.public import InvalidDocument
 from app.platform.entitlements.public import requires
@@ -55,7 +56,19 @@ def _vendor(ctx: ContextDep) -> RequestContext:
 
 VendorCtx = Annotated[RequestContext, Depends(_vendor)]
 
-VendorKind = Literal["material_supplier", "service_provider", "both"]
+
+def _vendor_admin(ctx: VendorCtx) -> RequestContext:
+    if "vendors.team.manage" not in ctx.principal.permissions:
+        raise Forbidden()
+    return ctx
+
+
+VendorAdminCtx = Annotated[RequestContext, Depends(_vendor_admin)]
+
+VendorKind = Literal["material_supplier", "service_provider", "contractor", "both"]
+DeliveryMode = Literal["own_fleet", "logistics_partners", "ex_works", "own_fleet_and_rail"]
+States = Annotated[list[Annotated[str, Field(max_length=60)]], Field(max_length=36)]
+Experience = Annotated[str | None, Field(default=None, max_length=2000)]
 VendorType = Literal["manufacturer", "trader", "stockist", "fabricator", "distributor"]
 Category = Annotated[str, Field(min_length=1, max_length=60)]
 Categories = Annotated[list[Category], Field(max_length=30)]
@@ -89,6 +102,9 @@ class VendorIn(BaseModel):
     state: str | None = Field(default=None, max_length=100)
     payment_terms: str | None = Field(default=None, max_length=200)
     certificates: Certificates = []
+    operating_states: States = []
+    past_experience: Experience = None
+    delivery_mode: DeliveryMode | None = None
 
 
 class VendorRegistration(BaseModel):
@@ -143,6 +159,9 @@ class ProfilePatch(BaseModel):
     service_categories: Categories | None = None
     payment_terms: str | None = Field(default=None, max_length=200)
     certificates: Certificates | None = None
+    operating_states: States | None = None
+    past_experience: Experience = None
+    delivery_mode: DeliveryMode | None = None
 
 
 class Note(BaseModel):
@@ -188,6 +207,65 @@ def run_my_tax_check(ctx: VendorCtx) -> dict[str, Any]:
     )
 
 
+class Member(BaseModel):
+    model_config = {"extra": "forbid"}
+    full_name: str = Field(min_length=1, max_length=200)
+    email: EmailStr
+    admin: bool = False
+
+
+class MemberStatus(BaseModel):
+    model_config = {"extra": "forbid"}
+    status: Literal["active", "disabled"]
+    reason: Reason = None
+
+
+class Application(BaseModel):
+    model_config = {"extra": "forbid"}
+    company_gstin: str = Field(min_length=15, max_length=15)
+    note: Reason = None
+
+
+@router.get("/vendors/me/team")
+def my_team(ctx: VendorAdminCtx) -> list[dict[str, Any]]:
+    return team.team(ctx.db)
+
+
+@router.post("/vendors/me/team", status_code=201)
+def add_team_member(body: Member, request: Request, ctx: VendorAdminCtx) -> dict[str, Any]:
+    try:
+        with ctx.db.begin_nested():
+            added = team.add_member(
+                ctx.db,
+                ctx.principal,
+                full_name=body.full_name,
+                email=str(body.email),
+                admin=body.admin,
+            )
+    except IntegrityError as exc:
+        raise HTTPException(409, "an account with this email already exists") from exc
+    vendor = get_name(ctx.db, ctx.principal.org_id) or "Your company"
+    link = f"{get_settings().public_base_url}/reset-password#token={added.token}"
+    request.app.state.messaging.email.send_email(
+        added.email,
+        "You have been added to your company's vendor account",
+        f"{vendor} has added you to its vendor account on Go Procurement Suite. "
+        f"Set your password to sign in (the link works for 7 days): {link}",
+    )
+    return next(m for m in team.team(ctx.db) if m["user_id"] == added.user_id)
+
+
+@router.put("/vendors/me/team/{user_id}/status", status_code=204)
+def set_team_member_status(user_id: uuid.UUID, body: MemberStatus, ctx: VendorAdminCtx) -> None:
+    team.set_status(ctx.db, ctx.principal, user_id=user_id, status=body.status, reason=body.reason)
+
+
+@router.post("/vendors/me/applications", status_code=201)
+def apply(body: Application, ctx: VendorCtx) -> dict[str, Any]:
+    """Ask to work with a company, found by its GSTIN."""
+    return service.apply_to_company(ctx.db, ctx.principal, gstin=body.company_gstin, note=body.note)
+
+
 @router.get("/vendors/me/relationships")
 def my_relationships(ctx: VendorCtx) -> list[dict[str, Any]]:
     return service.own_relationships(ctx.db, ctx.principal)
@@ -196,7 +274,7 @@ def my_relationships(ctx: VendorCtx) -> list[dict[str, Any]]:
 @router.post("/vendors/me/relationships/{relationship_id}/{action}")
 def answer(
     relationship_id: uuid.UUID,
-    action: Literal["accept", "decline", "respond"],
+    action: Literal["accept", "decline", "respond", "withdraw"],
     body: Note,
     ctx: VendorCtx,
 ) -> dict[str, str]:
@@ -236,6 +314,7 @@ class RelationshipPatch(BaseModel):
     vendor_code: str | None = Field(default=None, min_length=1, max_length=40)
     categories: Categories | None = None
     payment_terms: str | None = Field(default=None, max_length=200)
+    vendor_since: int | None = Field(default=None, ge=1950, le=2100)
 
 
 class Decision(BaseModel):
@@ -245,6 +324,7 @@ class Decision(BaseModel):
 
 RelStatus = Literal[
     "invited",
+    "applied",
     "pending_check",
     "pending_approval",
     "approved",
@@ -266,10 +346,37 @@ def search_directory(
     return service.directory(ctx.db, search=q, gstin=gstin, limit=limit)
 
 
+@router.get("/vendors/form-options")
+def form_options() -> dict[str, Any]:
+    """The fixed choices of the vendor form, for the sign-up page (no sign-in needed) and
+    the company's "Register vendor" form. Contains no customer data."""
+    return {
+        "vendor_kinds": list(service.VENDOR_KINDS),
+        "vendor_types": list(service.VENDOR_TYPES),
+        "delivery_modes": [{"code": c, "name": n} for c, n in service.DELIVERY_MODES.items()],
+        "operating_states": list(service.OPERATING_STATES),
+        "product_categories": [
+            {"code": c, "name": n} for c, n in service.PRODUCT_CATEGORIES.items()
+        ],
+        "service_categories": [
+            {"code": c, "name": n} for c, n in service.SERVICE_CATEGORIES.items()
+        ],
+    }
+
+
 @router.get("/vendors/categories")
 def categories(ctx: BuyerView) -> list[dict[str, str]]:
-    """The fixed product categories (JM p.14)."""
-    return [{"code": c, "name": n} for c, n in service.PRODUCT_CATEGORIES.items()]
+    """The fixed product and service categories (JM p.14)."""
+    return [
+        *(
+            {"group": "product", "code": c, "name": n}
+            for c, n in service.PRODUCT_CATEGORIES.items()
+        ),
+        *(
+            {"group": "service", "code": c, "name": n}
+            for c, n in service.SERVICE_CATEGORIES.items()
+        ),
+    ]
 
 
 @router.get("/vendors/relationships")
@@ -280,11 +387,20 @@ def relationships(
     category: Annotated[str | None, Query(max_length=60)] = None,
     state: Annotated[str | None, Query(max_length=100)] = None,
     q: Annotated[str | None, Query(max_length=100)] = None,
+    serves_state: Annotated[str | None, Query(max_length=100)] = None,
 ) -> list[dict[str, Any]]:
-    """Vendor Management table (JM p.13). performance_score, on_time_pct and orders stay
-    null until purchase orders and deliveries exist."""
+    """Vendor Management table (JM p.13). `state` is where the vendor is based;
+    `serves_state` also matches vendors that list the state as an operating area.
+    performance_score, on_time_pct and orders stay null until purchase orders and
+    deliveries exist."""
     return service.list_relationships(
-        ctx.db, status=status, kind=kind, category=category, state=state, search=q
+        ctx.db,
+        status=status,
+        kind=kind,
+        category=category,
+        state=state,
+        search=q,
+        serves_state=serves_state,
     )
 
 
@@ -392,6 +508,25 @@ def run_tax_check(relationship_id: uuid.UUID, ctx: BuyerCheck) -> dict[str, Any]
         requested_by_org=ctx.principal.org_id,
         requested_by_user=ctx.principal.user_id,
     )
+
+
+@router.post("/vendors/relationships/{relationship_id}/application/{action}")
+def answer_application(
+    relationship_id: uuid.UUID,
+    action: Literal["accept_application", "decline_application"],
+    body: Decision,
+    ctx: BuyerManage,
+) -> dict[str, str]:
+    """A vendor applied by itself: accept it into the two-step check, or decline."""
+    status = service.decide(
+        ctx.db,
+        ctx.principal,
+        relationship_id=relationship_id,
+        action=action,
+        reason=body.reason,
+        step="application",
+    )
+    return {"status": status}
 
 
 @router.post("/vendors/relationships/{relationship_id}/check/{action}")

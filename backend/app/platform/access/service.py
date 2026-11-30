@@ -165,25 +165,82 @@ def in_scope(db: Session, principal: Principal, scope_type: str, scope_id: uuid.
     )
 
 
+def role_holders(
+    db: Session, role: str, *, scope_type: str | None = None, scope_id: uuid.UUID | None = None
+) -> list[uuid.UUID]:
+    """Active users of the current organisation who hold `role`; with a scope, only those
+    whose scopes cover it (used by the approval engine to find who can act on a step)."""
+    if scope_type is not None and scope_type not in SCOPE_TYPES:
+        raise ValueError(f"unknown scope type {scope_type!r}")
+    sql = (
+        "SELECT ur.user_id FROM user_roles ur WHERE ur.role_code = :r"
+        " AND identity_user_active(ur.user_id)"
+    )
+    if scope_type is not None:
+        sql += (
+            " AND EXISTS (SELECT 1 FROM user_scopes s WHERE s.user_id = ur.user_id"
+            " AND s.scope_type = :t AND (s.scope_id IS NULL OR s.scope_id = :i))"
+        )
+    return list(db.scalars(text(sql), {"r": role, "t": scope_type, "i": scope_id}))
+
+
+def buyer_role_codes(db: Session) -> set[str]:
+    """Codes of the roles a buyer company can give its people."""
+    return set(db.scalars(text("SELECT code FROM system_roles WHERE org_kind = 'buyer'")))
+
+
 # -- vendor registrant ---------------------------------------------------------------------
 
 VENDOR = "vendor"
+VENDOR_ADMIN = "vendor_admin"
+
+
+def _require_vendor_context(db: Session) -> None:
+    if db.scalar(text("SELECT current_setting('app.org_kind', true)")) != "vendor":
+        raise Forbidden("vendor roles can only be assigned inside a vendor organisation")
 
 
 def assign_vendor_registrant(db: Session, *, org_id: uuid.UUID, user_id: uuid.UUID) -> None:
-    """Give the person who self-registers a vendor organisation the Vendor role.
+    """Give the person who registers a vendor organisation (or will claim it) the Vendor and
+    Vendor Admin roles.
 
-    Called only by vendor registration, in the new vendor organisation's own tenant
-    context and in the same transaction that created it, so the user can only ever be
-    the registrant. Refused for any organisation that already has users with roles.
+    Called only when the vendor organisation is created, in its own tenant context and in
+    the same transaction, so the user can only ever be that first user. Refused for any
+    organisation that already has users with roles.
     """
-    if db.scalar(text("SELECT current_setting('app.org_kind', true)")) != "vendor":
-        raise Forbidden("vendor role can only be assigned inside a vendor organisation")
+    _require_vendor_context(db)
     if db.scalar(text("SELECT EXISTS (SELECT 1 FROM user_roles WHERE org_id = :o)"), {"o": org_id}):
         raise Conflict("vendor organisation already has a registered user")
-    db.execute(
-        text("INSERT INTO user_roles (org_id, user_id, role_code) VALUES (:o, :u, :r)"),
-        {"o": org_id, "u": user_id, "r": VENDOR},
+    for role in (VENDOR, VENDOR_ADMIN):
+        db.execute(
+            text("INSERT INTO user_roles (org_id, user_id, role_code) VALUES (:o, :u, :r)"),
+            {"o": org_id, "u": user_id, "r": role},
+        )
+
+
+def add_vendor_member(db: Session, actor: Principal, *, user_id: uuid.UUID, admin: bool) -> None:
+    """A Vendor Admin adds a colleague (a user just created in the same vendor
+    organisation): Vendor role, plus Vendor Admin when asked. Audited."""
+    _require_vendor_context(db)
+    if VENDOR_ADMIN not in user_roles(db, actor.user_id):
+        raise Forbidden("only a Vendor Admin can add colleagues")
+    roles = [VENDOR, VENDOR_ADMIN] if admin else [VENDOR]
+    for role in roles:
+        db.execute(
+            text(
+                "INSERT INTO user_roles (org_id, user_id, role_code, granted_by)"
+                " VALUES (:o, :u, :r, :a)"
+            ),
+            {"o": actor.org_id, "u": user_id, "r": role, "a": actor.user_id},
+        )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="access.roles_changed",
+        actor_user_id=actor.user_id,
+        subject_type="user",
+        subject_id=str(user_id),
+        data={"before": [], "after": roles, "added": roles, "removed": []},
     )
 
 

@@ -1,0 +1,124 @@
+# Prototype ↔ back end: fit check
+
+Status: 25 Nov 2026. Compares the front-end prototype
+(`frontend/prototype/meridian-procurement-suite.html`) with the back end as built on
+`main` plus branch `claude/aarya-vendor-team-and-applications`.
+
+## Not connected yet (decision, Aarya, 25 Nov 2026)
+
+The front end and the back end are built **separately**. The prototype is used only as the
+reference for which features and screens the back end must support. Nothing is connected
+until every back-end component and service it needs has been built and the team is sure
+of it.
+
+The prototype keeps all data in the browser (`DB.data`, `localStorage`) and has no server
+calls; its own comment says "Replace DB.load/save with REST calls … later" (L438). When the
+time comes, it is connected by replacing `DB` reads and writes, screen by screen, with
+calls to the back end (`/api/v1/...`).
+
+Technical points for that later work:
+- **Same site.** Serve the front end from the same domain as the API. Sign-in uses an
+  HttpOnly cookie, and every change request must send the header `X-Goxl-Csrf: 1`.
+  A different domain would need CORS settings, which are not configured.
+- **Identifiers.** The back end uses UUIDs. The prototype's readable codes (V001,
+  RFQ-2026-0001, PO numbers) become display fields.
+- **Money** is whole paise in the API, not rupees with decimals.
+- **The vendor list is paged and filtered by the server.** The prototype loads all
+  250 vendors in the browser.
+- **What to show.** The prototype decides menus from `PERM` and `ACT`. The real front
+  end should use `GET /api/v1/auth/session`, the user's permissions, and
+  `GET /api/v1/me/capabilities` (licensed modules).
+
+## Screen by screen
+
+Legend:
+- **Ready**: the back end covers the screen.
+- **Partly**: some of it exists.
+- **Not built**: no back end yet.
+
+Owner (decision, Aarya, 25 Nov 2026): A = Ayush; **B = Aarya, who builds everything that
+is not Ayush's**, including the shared foundation and the previously unassigned screens.
+
+| # | Screen (menu group) | Owner | Back end | Notes |
+|---|---|---|---|---|
+| 1 | Sign in | B | Partly | Login, logout, session and password reset exist. The prototype signs in with a **user ID**; ours uses email or phone. The list of demo accounts and passwords must be removed. |
+| 2 | Dashboard (Overview) | B | Not built | Needs requisitions, RFQs, POs, invoices. |
+| 3 | CEO Summary (Overview) | B | Not built | Read-only roll-up of other modules. |
+| 4 | Department Views (Overview) | A | Not built | Needs projects and departments. |
+| 5 | Tender & Project Plan (Plan & Request) | A | Not built | `documents` storage exists for the tender files. |
+| 6 | AI Procurement Planner (Plan & Request) | B | Not built | |
+| 7 | Projects & Budget (Plan & Request) | A | Not built | |
+| 8 | Material Master (Plan & Request) | A | Not built | The 15 categories already match the vendor categories. |
+| 9 | Service Master (Plan & Request) | A | Not built | The 12 service categories match. |
+| 10 | Material Requisitions (Plan & Request) | A | Not built | Needs the approval engine (foundation #6). |
+| 11 | **Vendor Management** (Source) | B | **Ready** | Table, filters, four count boxes, register vendor, documents, bank and status actions all exist. See the differences below. |
+| 12 | RFQ Management (Source) | A | Not built | Will use `vendors.public.eligible_vendors` / `is_eligible`, which are ready. |
+| 13 | AI Quotation Comparison (Source) | A | Not built | |
+| 14 | Market Rate Intelligence (Source) | B | Not built | No data source chosen. |
+| 15 | Negotiation & Auction (Source) | A | Not built | |
+| 16 | Approval Workflow (Approve & Buy) | B | Not built | Approval engine (#6). |
+| 17 | Bulk Orders & Call-offs (Approve & Buy) | B | Not built | |
+| 18 | Bills & Payables (Approve & Buy) | B | Not built | |
+| 19 | Service Orders (Approve & Buy) | B | Not built | |
+| 20 | Party Ledger & Payments (Approve & Buy) | B | Not built | |
+| 21 | GST Verification (Approve & Buy) | B | Not built | This is GSTR-1, 3B and 2B reconciliation for invoices. It is a different thing from our sign-up GSTIN / PAN check. |
+| 22 | Inventory & Assets (Approve & Buy) | B | Not built | |
+| 23 | POs, Delivery & Invoices (Approve & Buy) | A (POs) + B | Not built | Purchase orders (A); delivery, GRN and invoices (B). |
+| 24 | Receive Material (Approve & Buy) | B | Not built | |
+| 25 | Analytics & Reports (Insights) | B | Partly | The audit log is recorded, but there is no endpoint yet to read it. Reports are not built. |
+| 26 | Past Data & Forecast (Insights) | B | Not built | |
+| 27 | Notification Center (Insights) | B | Not built | The email / SMS port exists (simulated). |
+| 28 | AI Procurement Assistant (Insights) | A (`ai_gateway`) | Not built | |
+| 29 | Company Registration & Org Chart (Super Admin) | B | Partly | Wizard steps 1–2 exist (`/register/buyer`, size suggestion). Step 3, the org chart, is not built (PR 5b). The prototype's list of several companies with "Activate" is a demo device. In the real system each company is its own workspace. |
+| 30 | Project & CAPEX Setup (Super Admin) | A | Not built | |
+| 31 | Project Teams (Super Admin) | A | Not built | Per-user project / site / store scopes exist in `access`. |
+| 32 | Approval Workflow Setup (Super Admin) | B | Not built | Approval engine (#6). |
+| 33 | Organisation Setup & Rules (Super Admin) | B | Mostly | Presets, minimum quotes, stock guard, match tolerance, GST hold and the non-L1 reason all exist. Missing: stock guard "off", the CAPEX-justification rule, the company switching modules on or off, and renaming designations. |
+| 34 | Users & Access Control (Super Admin) | B | Partly | Roles, per-person grants and denies, scopes, enable / disable and designation defaults exist. Missing: **list users** and **create a user**. The prototype creates a user ID and shows a password; ours should send a set-password link and never show passwords. |
+| 35 | **Vendor Portal** (Vendor side) | B | Partly | Dashboard, profile, documents, bank, team, invitations and applications are ready. RFQs & quotations, negotiation, POs, invoices, service orders, statement and GST filing tabs wait for those modules. |
+
+**In numbers:** 35 screens. 1 ready, 6 partly (counting Organisation Setup, which is
+mostly done), 28 not built yet. Of the 28, 12 are Ayush's and 15 are Aarya's; 1 is joint
+(Ayush builds purchase orders, Aarya builds delivery, GRN and invoices).
+
+## Where the prototype and the back end disagree (decisions needed)
+
+| # | Topic | Prototype | Back end today | Suggestion |
+|---|---|---|---|---|
+| 1 | Vendor kinds | Material supplier, Service provider, **Contractor (works)** (L283) | material_supplier, service_provider, **both** | Add `contractor` (works). Keep `both` only if wanted. |
+| 2 | Vendor status | One status per company: Pending Verification → Approved, Suspended, Blacklisted. **Blacklisted can be reinstated** (L1859). | Invited / applied → pending_check → pending_approval → approved. Blacklist is final (V13). | The front end shows our steps. Decide whether a blacklist may be undone. |
+| 3 | Who adds vendors | The Super Admin types vendors into the company's list; the vendor is not asked. | The company invites or adds; the vendor claims its account and accepts. Vendors can also apply. | Keep ours. The front end needs "Invited", "Applied" and "Claimed" states. |
+| 4 | Vendor details | Operating areas, experience, delivery mode, vendor since, scores (price, delivery, quality, terms → overall, ★ rating), on-time %, orders, vendor ID V001 | Not stored. On-time % and orders are placeholders (null). The company's vendor code exists. | Add areas, experience, delivery mode and "since" now. Scores and on-time come from POs and GRNs later. Vendor ID = vendor code, which could be generated automatically. |
+| 5 | Payment rights | `pay` is held by **Accounts only**: "only the accountant releases payment" (L541). | Founder: the Super Admin holds every right. | Ask the founder whether the Super Admin may also release payments. |
+| 6 | Bank details | Shown in the vendor detail to anyone who can open the page. | Finance and Super Admin only; full number only with a reason, audited. | Keep ours (stricter). |
+| 7 | Sign-in | User ID + password, created by the Super Admin; demo account switcher; passwords stored and shown in plain text. | Email or phone + password; OTP sign-up; set-password links; hashed passwords. | Decide whether to add a "user ID" login name (identity, F). Remove the switcher and plain passwords from the front end. |
+| 8 | Vendor portal identity | Every vendor login acts as vendor V001 and can switch to any vendor (L1013, L3573); one buyer only. | Each vendor sees only its own data, with several companies. | The front end adds a company selector (planned after the RFQ inbox) and drops "act as vendor". |
+| 9 | Screen access | Page lists per role (`PERM`) and action rights per role (`ACT`, L525–555), with per-person page and right grants. | Permissions per action; per-person grants and denies. Defaults are mostly "deny" (permission-gap register). | Use `PERM` / `ACT` as the source for role defaults; this fills most of the permission-gap register. Map each screen to a permission. |
+| 10 | Role names | super_admin, proc_manager, proc_officer, eng_head, eng_officer, project_manager, project_engineer, accounts, ceo, store_keeper, store_incharge, dept_user, vendor | super_admin, procurement_manager, procurement_officer, engineering_head, engineering_officer, project_manager, engineer_in_charge, accounts_finance, ceo, store_manager, store_in_charge, department_head, vendor (+ vendor_admin) | Same 13 roles, different spellings. Map them in the front end. |
+
+## Already matching
+
+- The 15 product and 12 service categories are identical (CATS L469, SVC_CATS L282).
+- The vendor types Manufacturer / Trader / Stockist / Fabricator are present; ours also has
+  Distributor.
+- The register-vendor form fields match `POST /vendors/relationships/add-vendor`.
+  Name, GSTIN and one category are required in both.
+- Vendor Management filters (kind, category, state, status, search) and the four count
+  boxes match `GET /vendors/relationships` and `…/summary`.
+- Vendor documents (GST certificate, PAN, cancelled cheque) match the document types.
+- The company wizard (size suggestion, details fields) matches `/register/size-suggestion`
+  and `/register/buyer`.
+- The organisation presets and rules (simple / small / mid / large; min quotes, stock
+  guard, tolerance, GST hold, non-L1 reason) match `/organisation/...`.
+
+## Suggested order (back end only)
+
+1. **Decide** items 1, 2, 5 and 7 above.
+2. **Aarya:** the missing vendor fields (item 4) and the contractor kind (item 1); then the
+   foundation everyone needs (list / create users, org chart 5b, approval engine #6,
+   modules on / off per company, reading the audit log, notifications); then delivery /
+   GRN, invoices, GST verification, payables and ledger, service orders, bulk orders,
+   inventory, and the dashboards, reports and planner screens that read from them.
+3. **Ayush:** projects, masters, requisitions, RFQ / quotations, negotiation, POs, the
+   tender plan and the AI assistant.
+4. **Only when all of that is built and checked:** connect the front end, screen by screen.

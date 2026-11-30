@@ -20,6 +20,9 @@ permissions:
   - id: vendors.profile.manage
     description: Edit own vendor profile and answer buyer invitations (vendor users)
     vendor_only: true
+  - id: vendors.team.manage
+    description: Add, disable and re-enable colleagues in the vendor company (Vendor Admin)
+    vendor_only: true
 owns_tables:
   - vendor_profiles
   - vendor_verification_history  # created in ven_0001, dropped in ven_0004 (ADR-0016)

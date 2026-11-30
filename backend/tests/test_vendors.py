@@ -85,7 +85,7 @@ def test_vendor_registration_creates_vendor_with_vendor_role(acx: Acx) -> None:
         settings = conn.scalar(
             text("SELECT count(*) FROM organisation_settings WHERE org_id = :o"), {"o": v.org_id}
         )
-    assert roles == ["vendor"]
+    assert sorted(roles) == ["vendor", "vendor_admin"]  # the registrant runs the vendor account
     assert settings == 0  # vendors have no buyer business model or rule settings
     assert ("vendors.registered", {"vendor_kind": "material_supplier"}) in acx.audit(v.org_id)
 
@@ -134,11 +134,15 @@ def test_vendor_edits_profile_but_not_identity(acx: Acx) -> None:
     v = register(acx)
     r = acx.client.patch(
         f"{API}/vendors/me/profile",
-        json={"service_categories": ["Fabrication"], "vendor_kind": "both", "city": "Nashik"},
+        json={
+            "service_categories": ["Erection & Fabrication"],
+            "vendor_kind": "both",
+            "city": "Nashik",
+        },
         headers=v.h,
     )
     assert r.status_code == 200, r.text
-    assert r.json()["service_categories"] == ["fabrication"]
+    assert r.json()["service_categories"] == ["erection_fabrication"]
     r = acx.client.patch(
         f"{API}/vendors/me/profile", json={"gstin": "27AAAAA1111A1Z5"}, headers=v.h
     )
@@ -176,7 +180,9 @@ def test_vendor_routes_are_vendor_only_and_goxl_has_no_vendor_routes(acx: Acx) -
 def test_full_two_step_flow_and_eligibility(acx: Acx, buyer_db: Any) -> None:
     b = buyer(acx)
     v = register(acx)
-    rel = invite(acx, b, v, categories=["Steel"], vendor_code="V-001", payment_terms="30 days")
+    rel = invite(
+        acx, b, v, categories=["Structural Steel"], vendor_code="V-001", payment_terms="30 days"
+    )
     assert (rel["status"], rel["eligible"]) == ("invited", False)
     mine = acx.client.get(f"{API}/vendors/me/relationships", headers=v.h).json()
     assert [(m["id"], m["status"], m["payment_terms"]) for m in mine] == [
@@ -217,7 +223,9 @@ def test_full_two_step_flow_and_eligibility(acx: Acx, buyer_db: Any) -> None:
 
     db = buyer_db(b)
     assert is_eligible(db, b.org_id, v.org_id)
-    assert [x.vendor_org_id for x in eligible_vendors(db, b.org_id, ["STEEL"])] == [v.org_id]
+    assert [x.vendor_org_id for x in eligible_vendors(db, b.org_id, ["STRUCTURAL_STEEL"])] == [
+        v.org_id
+    ]
     found = eligible_vendors(db, b.org_id, ["reinforcement_steel"])
     assert [x.vendor_org_id for x in found] == [v.org_id]
     assert eligible_vendors(db, b.org_id, ["cement"]) == []

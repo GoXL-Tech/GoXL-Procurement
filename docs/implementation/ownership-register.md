@@ -32,8 +32,8 @@ conversation and must be reconciled with that plan when it is available.
 | identity | Ayush + Aarya (shared) | PR #3 |
 | onboarding | Ayush + Aarya (shared) | PR #4 |
 | access (roles, permissions, scopes, Super Admin policy, recovery) | Ayush + Aarya (shared) | PR #5 |
-| org chart / team management | Ayush (coordinator) | PR 5b — foundation |
-| workflow (approval engine) | Ayush (coordinator) | PR #6 — foundation |
+| org chart / team management | **Aarya** (decision 25 Nov 2026) | PR 5b — foundation |
+| workflow (approval engine) | **Aarya** (decision 25 Nov 2026) | Built 30 Nov 2026 — engine, rules, setup (`module-specifications/workflow.md`) |
 | projects (projects, departments, members) | **Ayush** | Workstream A |
 | documents | Ayush + Aarya (shared), consumed by both | Built by Aarya 25 Nov 2026 (Ayush informed) |
 | ai_gateway | **Ayush**, consumed by both | Workstream A — shared platform |
@@ -56,10 +56,12 @@ conversation and must be reconciled with that plan when it is available.
 | invoices / gst | **Aarya** | B |
 | payables (bills, party ledger, payments, TDS, retention) and bank_reconciliation | **Aarya** | B ("Finance/Ledger") |
 
-## Not yet assigned (decision needed — see business-rule register BRG-O1)
-Inventory & Assets, Bulk Orders & Call-offs, Service Orders & RA bills, Site Purchases,
-Market Rate Intelligence, AI Procurement Planner, Tender & Project Plan screen,
-Analytics / CEO Summary / Dashboards, Notifications, AI Procurement Assistant.
+## Previously unassigned (decided 25 Nov 2026, Aarya)
+Everything that is not Ayush's is built by Aarya. Aarya: Inventory & Assets, Bulk Orders &
+Call-offs, Service Orders & RA bills, Site Purchases, Market Rate Intelligence, AI
+Procurement Planner, Analytics / CEO Summary / Dashboards, Notifications. Ayush (part of
+his 12 screens): Tender & Project Plan screen (capex), AI Procurement Assistant
+(ai_gateway). This closes BRG-O1.
 
 ## Shared files (coordinated by Ayush; change by small, separate commits)
 
