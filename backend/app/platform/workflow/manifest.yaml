@@ -1,0 +1,21 @@
+id: workflow
+name: Approval engine
+version: 0.1.0
+kind: platform
+depends_on: [organisations, audit, access]
+permissions:
+  - id: workflow.setup
+    description: Set the approval rules (amount bands and approver chains) for the company and for single projects (Super Admin)
+  - id: workflow.view_all
+    description: See every approval request of the company, not only the ones that involve you
+owns_tables:
+  - approval_policies
+  - approval_policy_bands
+  - approval_requests
+  - approval_steps
+  - approval_actions
+api_prefix: /approvals
+events_published:
+  - workflow.approval_step_pending
+  - workflow.approval_decided
+docs: docs/implementation/module-specifications/workflow.md

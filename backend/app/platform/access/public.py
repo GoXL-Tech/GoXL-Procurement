@@ -9,9 +9,12 @@ from app.platform.access.service import (
     add_vendor_member,
     assign_initial_super_admin,
     assign_vendor_registrant,
+    buyer_role_codes,
     effective_permissions,
     in_scope,
+    role_holders,
     set_user_status,
+    user_active,
     user_roles,
 )
 from app.platform.identity.public import SessionInfo
@@ -22,10 +25,13 @@ __all__ = [
     "add_vendor_member",
     "assign_initial_super_admin",
     "assign_vendor_registrant",
+    "buyer_role_codes",
     "effective_permissions",
     "in_scope",
     "resolve_for_session",
+    "role_holders",
     "set_user_status",
+    "user_active",
     "user_roles",
 ]
 

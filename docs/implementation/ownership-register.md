@@ -33,7 +33,7 @@ conversation and must be reconciled with that plan when it is available.
 | onboarding | Ayush + Aarya (shared) | PR #4 |
 | access (roles, permissions, scopes, Super Admin policy, recovery) | Ayush + Aarya (shared) | PR #5 |
 | org chart / team management | **Aarya** (decision 25 Nov 2026) | PR 5b — foundation |
-| workflow (approval engine) | **Aarya** (decision 25 Nov 2026) | PR #6 — foundation |
+| workflow (approval engine) | **Aarya** (decision 25 Nov 2026) | Built 30 Nov 2026 — engine, rules, setup (`module-specifications/workflow.md`) |
 | projects (projects, departments, members) | **Ayush** | Workstream A |
 | documents | Ayush + Aarya (shared), consumed by both | Built by Aarya 25 Nov 2026 (Ayush informed) |
 | ai_gateway | **Ayush**, consumed by both | Workstream A — shared platform |

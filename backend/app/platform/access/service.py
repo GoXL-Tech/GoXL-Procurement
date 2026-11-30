@@ -165,6 +165,30 @@ def in_scope(db: Session, principal: Principal, scope_type: str, scope_id: uuid.
     )
 
 
+def role_holders(
+    db: Session, role: str, *, scope_type: str | None = None, scope_id: uuid.UUID | None = None
+) -> list[uuid.UUID]:
+    """Active users of the current organisation who hold `role`; with a scope, only those
+    whose scopes cover it (used by the approval engine to find who can act on a step)."""
+    if scope_type is not None and scope_type not in SCOPE_TYPES:
+        raise ValueError(f"unknown scope type {scope_type!r}")
+    sql = (
+        "SELECT ur.user_id FROM user_roles ur WHERE ur.role_code = :r"
+        " AND identity_user_active(ur.user_id)"
+    )
+    if scope_type is not None:
+        sql += (
+            " AND EXISTS (SELECT 1 FROM user_scopes s WHERE s.user_id = ur.user_id"
+            " AND s.scope_type = :t AND (s.scope_id IS NULL OR s.scope_id = :i))"
+        )
+    return list(db.scalars(text(sql), {"r": role, "t": scope_type, "i": scope_id}))
+
+
+def buyer_role_codes(db: Session) -> set[str]:
+    """Codes of the roles a buyer company can give its people."""
+    return set(db.scalars(text("SELECT code FROM system_roles WHERE org_kind = 'buyer'")))
+
+
 # -- vendor registrant ---------------------------------------------------------------------
 
 VENDOR = "vendor"
