@@ -1,0 +1,11 @@
+id: history
+name: History log
+version: 0.1.0
+kind: platform
+depends_on: [audit, identity]
+permissions:
+  - id: history.view
+    description: See the company's history log - who did what and when - and export it (Super Admin)
+owns_tables: []
+api_prefix: /history
+docs: docs/implementation/module-specifications/history.md
