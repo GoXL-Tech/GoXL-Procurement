@@ -76,7 +76,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | documents | shared, consumed by all | built by Aarya, 25 Nov 2026 |
 | relay (event delivery) | shared, consumed by all | **built 30 Nov 2026** by Ayush — `module-specifications/relay.md` |
 | org chart / team management | **Ayush** (26 Nov: "Company Registration & Org Chart") | not built — was PR 5b |
-| workflow (approval engine) | **Aarya** (Approval Workflow + its Setup screen) | **built 30 Nov 2026** by Aarya — engine, rules, setup (`module-specifications/workflow.md`) |
+| workflow (approval engine) | **Aarya** (Approval Workflow + its Setup screen) | built 30 Nov 2026 (PR #26, `module-specifications/workflow.md`) |
 | projects (projects, departments, members) | **Ayush** | not built |
 | notifications | **Savitri** (Notification Center) | not built |
 | ai_gateway | **Ayush**, consumed by all | not built |
