@@ -1,59 +1,81 @@
 # PR sequence and branch strategy
 
-Status: proposed for founder review (22 Nov 2026).
+Status: updated 30 Nov 2026 for the three-person screen split (ADR-0017,
+`docs/implementation/team-task-split.pdf`). Owners are in `ownership-register.md`.
 
-## Current state (honest)
-- PRs #1–#5 are open, stacked, unmerged. `main` = Phase 0 revision 3.
-- PR #5's branch has **two local commits not yet on GitHub** (`03e81de`, `7871622`);
-  GitHub access from this session has been failing ("repository not found").
-- This planning set lives on a **local docs-only branch** `claude/ayush-architecture-plan`
-  stacked on PR #5's head. It is not pushed and has no PR, so it does not compete with
-  PR #5; it will be offered for review after PR #5 is resolved.
+## Current state (honest, checked 30 Nov 2026)
 
-## Order
+- **PRs #1–#18 are merged into `main`.** `main` has the platform foundation (core,
+  organisations, audit, entitlements, jobs, identity, onboarding, access, documents) and
+  Aarya's `vendors` module up to the GSTIN / PAN check.
+- **PRs #19–#24 were merged into the session branch
+  `claude/exciting-wright-nmaspm`, not into `main`.** `main` is therefore **17 commits
+  behind** and is missing: vendor team and applications, the front-end prototype
+  (`frontend/prototype/`), the screen-flow reference, the prototype-to-back-end fit check,
+  the 25 Nov ownership record, and the vendor profile extras (contractor kind, operating
+  areas, past experience, delivery mode, vendor since).
+- **Action needed:** open a pull request from `claude/exciting-wright-nmaspm` into `main`
+  so that work lands where everyone branches from. Until that is done, anyone starting a
+  branch from `main` will not have the prototype or the fit check, and will re-create work.
+- No module of Ayush's exists in `backend/app/modules/` yet; only `vendors` (Aarya's) does.
 
-| Step | PR | Owner | Contents | Gate before next |
-|---|---|---|---|---|
-| 0 | #1 → #5 | Ayush | Phase 0 docs, foundation, identity, organisations, access + Super Admin policy | Founder review, CI green, merged in order |
-| 1 | docs | Ayush | This architecture plan (ownership, dependencies, specs, contracts, registers) | Founder approval |
-| 2 | 5b | Ayush (foundation) | Org chart (wizard step 3), user invitations | Review |
-| 3 | #6 | Ayush (foundation) | Approval engine (ADR-0012) with founder seeds | Review |
-| 3b | relay | Ayush (foundation) | Outbox relay and idempotent consumer framework (events are written today but never delivered) | Review — needed before any event-driven integration |
-| 4 | #7 | **Aarya** | Vendors (global profile, Layer A/B) | Aarya's review process |
-| 5 | A1 | Ayush | `documents` + `ai_gateway` (simulated provider labelled, production-refused) + deterministic parsing library | Review |
-| 6 | A2 | Ayush | `projects` platform module | Review |
-| 7 | A3 | Ayush | `materials` (catalogue, project lines, import) | Review; BRG-M1–M3 answered |
-| 8 | A4 | Ayush | `services` | Review |
-| 9 | A5 | Ayush | `capex` drafts, step 1, BOQ import (CSV / XLSX / paste / template; workbook BOQ sheet) | BRG-P4/P5 answers for those parts |
-| 10 | A6 | Ayush | Tender documents and extraction review (deterministic text + simulated suggestions) | — |
-| 11 | A7 | Ayush | Step 3 CAPEX, step 4 departments and team, atomic create, calendar, events | BRG-Q2 (rounding) **must** be answered |
-| 12+ | A8… | Ayush | Requisitions (needs #6), RFQ + quotations (needs #7 contract X1, X2), negotiation, purchase orders | Specs reviewed per module |
+## Order (by screen owner, after the 26 Nov split)
 
-Steps 2–3 (foundation) and Aarya's #7 can proceed in parallel with steps 5–8 once PR #5
-is resolved, because A1–A4 depend only on merged foundation. Nothing in Workstream A
-that needs the approval engine (requisitions onward) starts before #6 is reviewed.
+Three people now work in parallel. The only hard ordering left is between modules that
+depend on each other.
 
-GitHub assigns PR numbers in creation order, so "A1…A7" are labels; the PR titles carry
-them (e.g. "A2 — projects platform module").
+### Ayush
+
+| Step | Branch label | Contents | Blocked by |
+|---|---|---|---|
+| Y1 | `users-and-access` | List users of my company; invite / create a user (set-password link, never a shown password). Completes **Users & Access Control**. | nothing — `access` and `identity` are built |
+| Y2 | `org-chart` | Org chart / team management (wizard step 3). Completes **Company Registration & Org Chart**. | nothing |
+| Y3 | `org-setup-gaps` | Stock guard "off", the CAPEX-justification rule, modules on / off per company, renaming designations. Completes **Organisation Setup & Rules**. | nothing |
+| Y4 | `projects` | `projects` platform module: projects, departments, members. Unblocks **Department Views** and **Projects & Budget**, and Savitri's **Project Teams**. | nothing |
+| Y5 | `ai-gateway` | `ai_gateway` platform module (simulated provider labelled, refused in production) and the deterministic parsing library. | nothing |
+| Y6 | `capex` | CAPEX drafts, step 1, BOQ import; **Project & CAPEX Setup**. | Y4; Savitri's `materials` / `services` (O-3) |
+| Y7 | `tender-plan` | Tender documents and extraction review. **Tender & Project Plan**. | Y4, Y5, `documents` (built) |
+| Y8 | `requisitions` | **Material Requisitions**. | Aarya's approval engine; Savitri's masters |
+| Y9 | `rfq` | **RFQ Management**, using `vendors.public.eligible_vendors` (ready). | Y4, Y8 |
+| Y10 | `quotations` | Quote intake and **AI Quotation Comparison**. | Y5, Y9 |
+| Y11 | `purchase-orders` | Purchase orders — Ayush's half of the shared screen. | Y9, approval engine |
+| Y12 | `analytics` | **Dashboard** and **CEO Summary**. | most of the above — they read everyone's numbers |
+
+Y1–Y5 have no blockers and can be done in any order. Y1–Y3 finish screens whose back end
+is already most of the way there.
+
+### Aarya
+Vendor fields and the contractor kind; then the **approval engine** (Ayush's requisitions,
+POs and CAPEX, and her own bills, all wait on it); then Receive Material, invoices and GST
+verification, bills and payables, party ledger and payments, service orders, bulk orders
+and call-offs, inventory and assets, analytics and reports, past data and forecast, and the
+delivery / GRN / invoices half of the shared purchase-order screen.
+
+### Savitri
+Material Master, Service Master (categories must match the 15 product and 12 service vendor
+categories), Notification Center, and Project Teams once Ayush's `projects` module is in.
+
+### Later pool (no owner yet)
+AI Procurement Planner, Market Rate Intelligence, Negotiation & Auction, AI Procurement
+Assistant.
 
 ## Branches
-- **Naming:** `claude/ayush-<label>-<slug>` for Ayush's work (e.g.
-  `claude/ayush-a2-projects`); Aarya's work uses her own prefix. Foundation work keeps
-  `claude/phase1-<slug>`.
-- **Worktree:** Ayush's business modules in a separate worktree
-  (`../GoXL-Procurement-ayush`) so foundation fixes on PR branches never mix with module
-  work.
-- **Base:** while the stack is unmerged, a new branch starts from the head of the PR it
-  depends on and its PR targets that branch; GitHub retargets it to `main` when the base
-  merges. Once #1–#5 are merged, new branches start from `main`.
-- **Updating:** merge the base into the head (no rebase or force-push on a branch with an
-  open PR or one someone else uses).
-- **Never** commit to another developer's branch. Cross-workstream changes are proposed to
-  the owner (issue or PR comment), not pushed.
-- **Shared files** (`app/main.py`, `alembic.ini`, harness, architecture docs): one-line,
-  owner-scoped changes; conflicts resolved by the coordinator.
+- **Naming:** `claude/<name>-<label>-<slug>`, e.g. `claude/ayush-y4-projects`,
+  `claude/aarya-approval-engine`, `claude/savitri-material-master`.
+- **Base:** start from `main`. If the work depends on something not yet merged, start from
+  that branch and target its PR; GitHub retargets to `main` when the base merges.
+- **Updating:** merge the base into the head. No rebase or force-push on a branch with an
+  open PR, or on one someone else uses.
+- **Never** commit to another person's branch, and never change another person's screens.
+  Cross-screen needs go through the owning module's `public` interface or a request to its
+  owner.
+- **Shared files** (`backend/app/main.py`, `backend/alembic.ini`, the test harness,
+  architecture docs): one-line, owner-scoped changes; conflicts resolved by Ayush as
+  coordinator.
+- **Merge into `main`**, not into a session branch — see the current-state note above.
 
 ## Every PR
 Area report (scope, modules, database, security, acceptance tests) in the description;
-ruff, mypy --strict, full suite, boundary and tenant-isolation tests run and reported;
-CI result reported from GitHub; registers updated when a decision or gap is touched.
+ruff, mypy --strict, the full suite, and the boundary and tenant-isolation tests run and
+reported; CI result reported from GitHub; registers updated when a decision or gap is
+touched.
