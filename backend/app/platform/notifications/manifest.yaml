@@ -1,0 +1,9 @@
+id: notifications
+name: Notification Center
+version: 0.1.0
+kind: platform
+depends_on: [organisations, audit]
+owns_tables:
+  - notifications
+api_prefix: /notifications
+docs: docs/implementation/module-specifications/notifications.md
