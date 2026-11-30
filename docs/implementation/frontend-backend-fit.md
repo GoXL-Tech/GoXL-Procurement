@@ -36,50 +36,57 @@ Legend:
 - **Partly**: some of it exists.
 - **Not built**: no back end yet.
 
-Owner (decision, Aarya, 25 Nov 2026): A = Ayush; **B = Aarya, who builds everything that
-is not Ayush's**, including the shared foundation and the previously unassigned screens.
+Owner: the three-person screen split of **26 Nov 2026**
+(`docs/implementation/team-task-split.pdf`, ADR-0017). **Later** = one of the 4 hardest
+screens, kept for whoever is free. This replaces the A / B workstream letters used before.
 
 | # | Screen (menu group) | Owner | Back end | Notes |
 |---|---|---|---|---|
-| 1 | Sign in | B | Partly | Login, logout, session and password reset exist. The prototype signs in with a **user ID**; ours uses email or phone. The list of demo accounts and passwords must be removed. |
-| 2 | Dashboard (Overview) | B | Not built | Needs requisitions, RFQs, POs, invoices. |
-| 3 | CEO Summary (Overview) | B | Not built | Read-only roll-up of other modules. |
-| 4 | Department Views (Overview) | A | Not built | Needs projects and departments. |
-| 5 | Tender & Project Plan (Plan & Request) | A | Not built | `documents` storage exists for the tender files. |
-| 6 | AI Procurement Planner (Plan & Request) | B | Not built | |
-| 7 | Projects & Budget (Plan & Request) | A | Not built | |
-| 8 | Material Master (Plan & Request) | A | Not built | The 15 categories already match the vendor categories. |
-| 9 | Service Master (Plan & Request) | A | Not built | The 12 service categories match. |
-| 10 | Material Requisitions (Plan & Request) | A | Not built | Needs the approval engine (foundation #6). |
-| 11 | **Vendor Management** (Source) | B | **Ready** | Table, filters, four count boxes, register vendor, documents, bank and status actions all exist. See the differences below. |
-| 12 | RFQ Management (Source) | A | Not built | Will use `vendors.public.eligible_vendors` / `is_eligible`, which are ready. |
-| 13 | AI Quotation Comparison (Source) | A | Not built | |
-| 14 | Market Rate Intelligence (Source) | B | Not built | No data source chosen. |
-| 15 | Negotiation & Auction (Source) | A | Not built | |
-| 16 | Approval Workflow (Approve & Buy) | B | Not built | Approval engine (#6). |
-| 17 | Bulk Orders & Call-offs (Approve & Buy) | B | Not built | |
-| 18 | Bills & Payables (Approve & Buy) | B | Not built | |
-| 19 | Service Orders (Approve & Buy) | B | Not built | |
-| 20 | Party Ledger & Payments (Approve & Buy) | B | Not built | |
-| 21 | GST Verification (Approve & Buy) | B | Not built | This is GSTR-1, 3B and 2B reconciliation for invoices. It is a different thing from our sign-up GSTIN / PAN check. |
-| 22 | Inventory & Assets (Approve & Buy) | B | Not built | |
-| 23 | POs, Delivery & Invoices (Approve & Buy) | A (POs) + B | Not built | Purchase orders (A); delivery, GRN and invoices (B). |
-| 24 | Receive Material (Approve & Buy) | B | Not built | |
-| 25 | Analytics & Reports (Insights) | B | Partly | The audit log is recorded, but there is no endpoint yet to read it. Reports are not built. |
-| 26 | Past Data & Forecast (Insights) | B | Not built | |
-| 27 | Notification Center (Insights) | B | Not built | The email / SMS port exists (simulated). |
-| 28 | AI Procurement Assistant (Insights) | A (`ai_gateway`) | Not built | |
-| 29 | Company Registration & Org Chart (Super Admin) | B | Partly | Wizard steps 1–2 exist (`/register/buyer`, size suggestion). Step 3, the org chart, is not built (PR 5b). The prototype's list of several companies with "Activate" is a demo device. In the real system each company is its own workspace. |
-| 30 | Project & CAPEX Setup (Super Admin) | A | Not built | |
-| 31 | Project Teams (Super Admin) | A | Not built | Per-user project / site / store scopes exist in `access`. |
-| 32 | Approval Workflow Setup (Super Admin) | B | Not built | Approval engine (#6). |
-| 33 | Organisation Setup & Rules (Super Admin) | B | Mostly | Presets, minimum quotes, stock guard, match tolerance, GST hold and the non-L1 reason all exist. Missing: stock guard "off", the CAPEX-justification rule, the company switching modules on or off, and renaming designations. |
-| 34 | Users & Access Control (Super Admin) | B | Partly | Roles, per-person grants and denies, scopes, enable / disable and designation defaults exist. Missing: **list users** and **create a user**. The prototype creates a user ID and shows a password; ours should send a set-password link and never show passwords. |
-| 35 | **Vendor Portal** (Vendor side) | B | Partly | Dashboard, profile, documents, bank, team, invitations and applications are ready. RFQs & quotations, negotiation, POs, invoices, service orders, statement and GST filing tabs wait for those modules. |
+| 1 | Sign in | Ayush | Partly | Login, logout, session and password reset exist. The prototype signs in with a **user ID**; ours uses email or phone. The list of demo accounts and passwords must be removed. |
+| 2 | Dashboard (Overview) | Ayush | Not built | Needs requisitions, RFQs, POs, invoices. |
+| 3 | CEO Summary (Overview) | Ayush | Not built | Read-only roll-up of other modules. |
+| 4 | Department Views (Overview) | Ayush | Not built | Needs projects and departments. |
+| 5 | Tender & Project Plan (Plan & Request) | Ayush | Not built | `documents` storage exists for the tender files. |
+| 6 | AI Procurement Planner (Plan & Request) | Later | Not built | |
+| 7 | Projects & Budget (Plan & Request) | Ayush | Not built | |
+| 8 | Material Master (Plan & Request) | Savitri | Not built | The 15 categories already match the vendor categories. |
+| 9 | Service Master (Plan & Request) | Savitri | Not built | The 12 service categories match. |
+| 10 | Material Requisitions (Plan & Request) | Ayush | Not built | Needs the approval engine (foundation #6). |
+| 11 | **Vendor Management** (Source) | Aarya | **Ready** | Table, filters, four count boxes, register vendor, documents, bank and status actions all exist. See the differences below. |
+| 12 | RFQ Management (Source) | Ayush | Not built | Will use `vendors.public.eligible_vendors` / `is_eligible`, which are ready. |
+| 13 | AI Quotation Comparison (Source) | Ayush | Not built | |
+| 14 | Market Rate Intelligence (Source) | Later | Not built | No data source chosen. |
+| 15 | Negotiation & Auction (Source) | Later | Not built | |
+| 16 | Approval Workflow (Approve & Buy) | Aarya | Not built | Approval engine (#6). |
+| 17 | Bulk Orders & Call-offs (Approve & Buy) | Aarya | Not built | |
+| 18 | Bills & Payables (Approve & Buy) | Aarya | Not built | |
+| 19 | Service Orders (Approve & Buy) | Aarya | Not built | |
+| 20 | Party Ledger & Payments (Approve & Buy) | Aarya | Not built | |
+| 21 | GST Verification (Approve & Buy) | Aarya | Not built | This is GSTR-1, 3B and 2B reconciliation for invoices. It is a different thing from our sign-up GSTIN / PAN check. |
+| 22 | Inventory & Assets (Approve & Buy) | Aarya | Not built | |
+| 23 | POs, Delivery & Invoices (Approve & Buy) | Ayush (POs) + Aarya | Not built | Purchase orders are Ayush's half; delivery, GRN and invoices are Aarya's half of the same screen. Aarya's half reads Ayush's purchase order. |
+| 24 | Receive Material (Approve & Buy) | Aarya | Not built | |
+| 25 | Analytics & Reports (Insights) | Aarya | Partly | The audit log is recorded, but there is no endpoint yet to read it. Reports are not built. |
+| 26 | Past Data & Forecast (Insights) | Aarya | Not built | |
+| 27 | Notification Center (Insights) | Savitri | Not built | The email / SMS port exists (simulated). |
+| 28 | AI Procurement Assistant (Insights) | Later | Not built | Uses Ayush's `ai_gateway`. Must never show a person what they are not allowed to see. |
+| 29 | Company Registration & Org Chart (Super Admin) | Ayush | Partly | Wizard steps 1–2 exist (`/register/buyer`, size suggestion). Step 3, the org chart, is not built (was PR 5b; moved to Ayush on 26 Nov). The prototype's list of several companies with "Activate" is a demo device. In the real system each company is its own workspace. |
+| 30 | Project & CAPEX Setup (Super Admin) | Ayush | Not built | |
+| 31 | Project Teams (Super Admin) | Savitri + Ayush | Not built | Per-user project / site / store scopes exist in `access`. Teams belong to projects, which Ayush builds, so this waits on his `projects` module and its published interface. |
+| 32 | Approval Workflow Setup (Super Admin) | Aarya | Not built | Approval engine (#6). |
+| 33 | Organisation Setup & Rules (Super Admin) | Ayush | Mostly | Presets, minimum quotes, stock guard, match tolerance, GST hold and the non-L1 reason all exist. Missing: stock guard "off", the CAPEX-justification rule, the company switching modules on or off, and renaming designations. |
+| 34 | Users & Access Control (Super Admin) | Ayush | Partly | Roles, per-person grants and denies, scopes, enable / disable and designation defaults exist. Missing: **list users** and **create a user**. The prototype creates a user ID and shows a password; ours should send a set-password link and never show passwords. |
+| 35 | **Vendor Portal** (Vendor side) | Aarya | Partly | Dashboard, profile, documents, bank, team, invitations and applications are ready. RFQs & quotations, negotiation, POs, invoices, service orders, statement and GST filing tabs wait for those modules. |
 
 **In numbers:** 35 screens. 1 ready, 6 partly (counting Organisation Setup, which is
-mostly done), 28 not built yet. Of the 28, 12 are Ayush's and 15 are Aarya's; 1 is joint
-(Ayush builds purchase orders, Aarya builds delivery, GRN and invoices).
+mostly done), 28 not built yet. Of the 28: 9 are Ayush's, 10 are Aarya's, 4 are Savitri's,
+4 are in the later pool, and 1 is joint (Ayush builds purchase orders, Aarya builds
+delivery, GRN and invoices).
+
+Of the 6 partly built, **4 are Ayush's** (Sign in; Company Registration & Org Chart;
+Organisation Setup & Rules; Users & Access Control) — these are the screens closest to
+being finished, because the identity, organisations and access platform modules are
+already built.
 
 ## Where the prototype and the back end disagree (decisions needed)
 
@@ -114,11 +121,18 @@ mostly done), 28 not built yet. Of the 28, 12 are Ayush's and 15 are Aarya's; 1 
 ## Suggested order (back end only)
 
 1. **Decide** items 1, 2, 5 and 7 above.
-2. **Aarya:** the missing vendor fields (item 4) and the contractor kind (item 1); then the
-   foundation everyone needs (list / create users, org chart 5b, approval engine #6,
-   modules on / off per company, reading the audit log, notifications); then delivery /
-   GRN, invoices, GST verification, payables and ledger, service orders, bulk orders,
-   inventory, and the dashboards, reports and planner screens that read from them.
-3. **Ayush:** projects, masters, requisitions, RFQ / quotations, negotiation, POs, the
-   tender plan and the AI assistant.
-4. **Only when all of that is built and checked:** connect the front end, screen by screen.
+2. **Ayush:** finish what the built platform almost covers — list / create users for
+   Users & Access Control, and the org chart (wizard step 3) for Company Registration;
+   then `projects` (which also unblocks Savitri's Project Teams), CAPEX and the tender
+   plan, then requisitions (needs Aarya's approval engine), RFQ, quotation comparison and
+   purchase orders; Dashboard and CEO Summary last, because they read everyone's numbers.
+3. **Aarya:** the missing vendor fields (item 4) and the contractor kind (item 1); then
+   the approval engine (#6), which Ayush's requisitions, POs, CAPEX and her own bills all
+   wait on; then delivery / GRN, invoices, GST verification, payables and ledger, service
+   orders, bulk orders, inventory, and the reports that read from them.
+4. **Savitri:** Material Master and Service Master (categories must match the 15 product
+   and 12 service vendor categories), Notification Center (every screen sends alerts
+   here), and Project Teams once Ayush's `projects` module publishes its interface.
+5. **Later pool, unassigned:** AI Procurement Planner, Market Rate Intelligence,
+   Negotiation & Auction, AI Procurement Assistant.
+6. **Only when all of that is built and checked:** connect the front end, screen by screen.

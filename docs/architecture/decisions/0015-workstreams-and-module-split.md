@@ -1,6 +1,8 @@
 # ADR-0015: Workstream ownership and module split
 
-**Status:** Proposed for founder review (22 Nov 2026), from founder decisions of the same day.
+**Status:** Decision 1 superseded by **ADR-0017** (three-person split by screen,
+26 Nov 2026). Decisions 2–5 still stand. Originally proposed for founder review
+(22 Nov 2026), from founder decisions of the same day.
 
 ## Decision
 1. Two workstreams. **Ayush (A):** projects, capex, materials, services, requisitions,

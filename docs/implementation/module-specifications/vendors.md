@@ -1,6 +1,6 @@
 # Module specification — `vendors` (optional)
 
-Owner: Aarya (Workstream B) · Consumers: rfq, quotations, purchase_orders (contract X1),
+Owner: Aarya · Consumers: rfq, quotations, purchase_orders (contract X1),
 payables, vendor_portal · Design: ADR-0016 (each company checks and approves its own
 vendors), with the vendor profile and per-company relationships of ADR-0004.
 

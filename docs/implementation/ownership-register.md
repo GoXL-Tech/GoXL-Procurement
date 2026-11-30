@@ -1,77 +1,152 @@
-# Ownership register — Ayush / Aarya
+# Ownership register — Ayush, Aarya, Savitri
 
-Status: proposed for founder review (22 Nov 2026). Source: founder direction "Workstream A"
-and the ownership decision of the same day. The Development Division Plan itself has not
-been shared with the engineering side; this register records the decisions given in
-conversation and must be reconciled with that plan when it is available.
+Status: current. Source: **Team Task Split, 26 Nov 2026**
+(`docs/implementation/team-task-split.pdf`), which supersedes the two-workstream split of
+22 Nov (ADR-0015) and the "everything not Ayush's is Aarya's" decision of 25 Nov. Recorded
+as ADR-0017.
 
-## Rules
-1. One owner per module. The owner writes its code, migrations, tests and docs.
-2. Nobody edits another owner's *business* module. Cross-module needs go through that
-   module's published `public` interface, versioned events, or a change request to its
-   owner.
-3. **Platform modules are shared by Ayush and Aarya** (decision of 24 Nov 2026, Aarya:
-   "it will not only belong to Ayush but to Aarya also"). Either may change them; changes
-   are additive where possible, made in small separate commits, and the other owner is
-   told. Ayush still coordinates module boundaries and integration contracts; contract
-   changes are agreed by both owners.
-4. The automated module-boundary checks (`tests/test_boundaries.py`) stay in force for
-   everyone: they decide which *code* may touch which tables, independently of who owns
-   the code.
-5. Completed foundation work (PRs #1–#5) is preserved; nothing is recreated.
+**What changed on 26 Nov:** three people instead of two; work is divided **by screen**, not
+by module. Ayush and Aarya have 13 screens each plus one half of the shared purchase-order
+screen; Savitri starts with 4 separate screens; the 4 hardest screens are kept for later and
+go to whoever is free.
 
-## Platform (always installed)
+13 + 13 + 4 + 4 = 34 screens, plus the purchase-order screen Ayush and Aarya share = **35**.
+
+## 1. Screen split (authoritative)
+
+| # | Ayush | Aarya | Savitri | Later pool (whoever is free) |
+|---|---|---|---|---|
+| 1 | Sign in | Vendor Management | Material Master | AI Procurement Planner |
+| 2 | Users & Access Control | Vendor Portal | Service Master | Market Rate Intelligence |
+| 3 | Company Registration & Org Chart | Approval Workflow | Project Teams | Negotiation & Auction |
+| 4 | Organisation Setup & Rules | Approval Workflow Setup | Notification Center | AI Procurement Assistant |
+| 5 | Department Views | Receive Material | | |
+| 6 | Tender & Project Plan | Bills & Payables | | |
+| 7 | Projects & Budget | Party Ledger & Payments | | |
+| 8 | Material Requisitions | GST Verification | | |
+| 9 | RFQ Management | Service Orders | | |
+| 10 | AI Quotation Comparison | Bulk Orders & Call-offs | | |
+| 11 | Project & CAPEX Setup | Inventory & Assets | | |
+| 12 | Dashboard | Analytics & Reports | | |
+| 13 | CEO Summary | Past Data & Forecast | | |
+| + | Purchase orders (Ayush's half of "POs, Delivery & Invoices") | Delivery, goods receipt and invoices (Aarya's half of the same screen) | | |
+
+**In words.** Ayush: sign-in, users and company setup, projects and the sourcing flow
+(requisitions, RFQs, quotation comparison), Dashboard and CEO Summary. Aarya: vendors and
+the vendor portal, the approval engine, receiving, bills, payments, GST, orders, inventory
+and reports. Savitri: four separate screens to start with; when they are done, more screens
+are given or the later pool is shared out.
+
+### Why the 4 are kept for later
+These are the hardest and most time-consuming screens. They sit on top of the main buying
+flow, so the system works without them. Two came from Aarya's list and two from Ayush's, so
+both still have exactly 13.
+
+| Screen | Why it takes longer |
+|---|---|
+| AI Procurement Planner | AI that plans purchases from tenders and project plans. |
+| Market Rate Intelligence | Needs an outside price data source, and none has been chosen (D-pending). |
+| Negotiation & Auction | Live online bidding between vendors, with strict fairness rules. |
+| AI Procurement Assistant | An AI chat over all company data that must never show a person what they are not allowed to see. |
+
+## 2. Module ownership (derived from the screen split)
+
+One owner per module. The owner writes its code, migrations, tests and docs. Nobody edits
+another owner's **business** module: cross-module needs go through that module's published
+`public` interface, versioned events, or a change request to its owner. The automated
+module-boundary checks (`backend/tests/test_boundaries.py`) stay in force for everyone and
+decide which *code* may touch which tables, independently of who owns the code.
+
+### Platform (always installed) — shared base
+
+The shared base (login, permissions, history log, file storage) may be changed by anyone, in
+small separate commits, telling the others. Ayush coordinates module boundaries and
+integration contracts; contract changes are agreed by the owners involved.
 
 | Module | Owner | Status |
 |---|---|---|
-| core (tenancy, sessions, registry, outbox, SQL helpers) | Ayush + Aarya (shared) | PR #2 |
-| organisations | Ayush + Aarya (shared) | PRs #2, #4 |
-| audit | Ayush + Aarya (shared) | PR #2 |
-| entitlements | Ayush + Aarya (shared) | PR #2 |
-| jobs | Ayush + Aarya (shared) | PR #2 |
-| identity | Ayush + Aarya (shared) | PR #3 |
-| onboarding | Ayush + Aarya (shared) | PR #4 |
-| access (roles, permissions, scopes, Super Admin policy, recovery) | Ayush + Aarya (shared) | PR #5 |
-| org chart / team management | **Aarya** (decision 25 Nov 2026) | PR 5b — foundation |
-| workflow (approval engine) | **Aarya** (decision 25 Nov 2026) | Built 30 Nov 2026 — engine, rules, setup (`module-specifications/workflow.md`) |
-| projects (projects, departments, members) | **Ayush** | Workstream A |
-| documents | Ayush + Aarya (shared), consumed by both | Built by Aarya 25 Nov 2026 (Ayush informed) |
-| ai_gateway | **Ayush**, consumed by both | Workstream A — shared platform |
+| core (tenancy, sessions, registry, outbox, SQL helpers) | shared | built (PR #2) |
+| organisations | shared | built (PRs #2, #4) |
+| audit | shared | built (PR #2) |
+| entitlements | shared | built (PR #2) |
+| jobs | shared | built (PR #2) |
+| identity | shared | built (PR #3) |
+| onboarding | shared | built (PR #4) |
+| access (roles, permissions, scopes, Super Admin policy, recovery) | shared | built (PR #5) |
+| documents | shared, consumed by all | built by Aarya, 25 Nov 2026 |
+| org chart / team management | **Ayush** (26 Nov: "Company Registration & Org Chart") | not built — was PR 5b |
+| workflow (approval engine) | **Aarya** (Approval Workflow + its Setup screen) | built 30 Nov 2026 (PR #26, `module-specifications/workflow.md`) |
+| projects (projects, departments, members) | **Ayush** | not built |
+| notifications | **Savitri** (Notification Center) | not built |
+| ai_gateway | **Ayush**, consumed by all | not built |
 
-## Optional (licensable) business modules
+### Optional (licensable) business modules
 
-| Module | Owner | Workstream |
+| Module | Owner | Screens it serves |
 |---|---|---|
-| capex (project setup wizard, BOQ, CAPEX plan, allocations, calendar, tender extraction review) | Ayush | A |
-| materials (Material Master) | Ayush | A |
-| services (Service Master) | Ayush | A |
-| requisitions (material, service, small store items) | Ayush | A |
-| rfq (RFQ management) | Ayush | A |
-| quotations (quote intake, comparison) | Ayush — part of "RFQ & Sourcing" | A |
-| negotiation (negotiation & reverse auction) | Ayush | A |
-| purchase_orders | Ayush | A |
-| vendors (global profile, Layer A verification, Layer B relationships) | **Aarya** | B — PR #7 |
-| vendor_portal | **Aarya** | B |
-| delivery / grn | **Aarya** | B |
-| invoices / gst | **Aarya** | B |
-| payables (bills, party ledger, payments, TDS, retention) and bank_reconciliation | **Aarya** | B ("Finance/Ledger") |
+| capex (project setup wizard, BOQ, CAPEX plan, allocations, calendar, tender extraction) | **Ayush** | Project & CAPEX Setup, Tender & Project Plan, Projects & Budget |
+| requisitions (material, service, small store items) | **Ayush** | Material Requisitions |
+| rfq | **Ayush** | RFQ Management |
+| quotations (quote intake, comparison) | **Ayush** | AI Quotation Comparison |
+| purchase_orders | **Ayush** | POs (his half of the shared screen) |
+| analytics — dashboards and CEO roll-up | **Ayush** | Dashboard, CEO Summary |
+| materials (Material Master) | **Savitri** (moved from Ayush, 26 Nov) | Material Master |
+| services (Service Master) | **Savitri** (moved from Ayush, 26 Nov) | Service Master |
+| vendors (global profile, Layer A verification, Layer B relationships) | **Aarya** | Vendor Management |
+| vendor_portal | **Aarya** | Vendor Portal |
+| delivery / grn | **Aarya** | Receive Material, delivery half of the shared screen |
+| invoices / gst | **Aarya** | GST Verification, invoices half of the shared screen |
+| payables (bills, party ledger, payments, TDS, retention), bank_reconciliation | **Aarya** | Bills & Payables, Party Ledger & Payments |
+| service_orders | **Aarya** | Service Orders |
+| bulk_orders (call-offs) | **Aarya** | Bulk Orders & Call-offs |
+| inventory / assets | **Aarya** | Inventory & Assets |
+| reporting (reports, past data, forecast) | **Aarya** | Analytics & Reports, Past Data & Forecast |
+| negotiation | **later pool** (was Ayush) | Negotiation & Auction |
+| procurement_planner | **later pool** (was Aarya) | AI Procurement Planner |
+| market_rates | **later pool** (was Aarya) | Market Rate Intelligence |
+| procurement_assistant | **later pool** (was Ayush) | AI Procurement Assistant |
 
-## Previously unassigned (decided 25 Nov 2026, Aarya)
-Everything that is not Ayush's is built by Aarya. Aarya: Inventory & Assets, Bulk Orders &
-Call-offs, Service Orders & RA bills, Site Purchases, Market Rate Intelligence, AI
-Procurement Planner, Analytics / CEO Summary / Dashboards, Notifications. Ayush (part of
-his 12 screens): Tender & Project Plan screen (capex), AI Procurement Assistant
-(ai_gateway). This closes BRG-O1.
+## 3. Work that needs teamwork
 
-## Shared files (coordinated by Ayush; change by small, separate commits)
+| Shared piece | Who | What to agree on |
+|---|---|---|
+| POs, Delivery & Invoices | Ayush + Aarya | Ayush makes the purchase order; Aarya's delivery, goods receipt and invoices read it. |
+| Approval engine | Aarya builds, Ayush uses | Requisitions, purchase orders, CAPEX and bills all go through it. |
+| RFQs to vendors | Ayush uses Aarya's vendors | RFQs go only to vendors the company has approved (`vendors.public.eligible_vendors`). |
+| Vendor Portal: RFQs and quotes | Aarya + Ayush | The vendor's RFQ inbox and quote form sit on Ayush's RFQ and quotation parts. |
+| Project Teams | Savitri + Ayush | Teams belong to projects, which Ayush builds. |
+| Material & Service Masters | Savitri, used by all | Categories must match the 15 product and 12 service vendor categories. |
+| Notification Center | Savitri, used by all | Every screen sends its alerts here (in-app, email, SMS). |
+| Dashboards & reports | Ayush + Aarya | They read numbers from everyone's screens. |
+
+## 4. How we work
+
+- The **back end is built first**, for every screen. The front end is connected only after
+  the back end is complete and checked.
+- Each piece of work goes on **its own branch**. Pull requests are raised and merged into
+  `main`.
+- The **shared base** (login, permissions, history log, file storage) can be changed by
+  anyone, in small steps, telling the others.
+- **Nobody changes another person's screens.** Ask the owner, or use what their part offers.
+
+## 5. Shared files (coordinated by Ayush; change by small, separate commits)
 
 | File | Why shared | Rule |
 |---|---|---|
 | `backend/app/main.py` (`PLATFORM_PACKAGES`, `OPTIONAL_PACKAGES`) | registers modules | each PR adds only its own line |
 | `backend/alembic.ini` (`version_locations`) | lists migration folders | each PR adds only its own line |
-| `backend/tests/conftest.py`, `tests/architecture.py` | shared harness | changes reviewed by both owners |
+| `backend/tests/conftest.py`, `backend/tests/architecture.py` | shared harness | changes reviewed by the owners affected |
 | `docs/architecture/*`, `docs/implementation/roadmap.md`, registers | shared truth | owner of the change updates; coordinator reviews |
 
-Proposal for the coordinator (foundation, needs approval): discover modules and migration
-folders from manifests instead of the two hand-edited lists, removing the main merge-
-conflict hotspot between workstreams.
+Standing proposal for the coordinator: discover modules and migration folders from
+manifests instead of the two hand-edited lists, removing the main merge-conflict hotspot.
+
+## 6. Open questions raised by the 26 Nov split
+
+| # | Question | Why it matters |
+|---|---|---|
+| O-1 | **Site Purchases** was Aarya's on 25 Nov but does not appear among the 35 screens of 26 Nov. Dropped, renamed, or folded into another screen? | Nobody is building it today. |
+| O-2 | Project Teams is Savitri's screen, but project members live in Ayush's `projects` module. Does Savitri own a `project_teams` area, or does she build the screen on `projects.public`? | Decides who writes the migration and who the boundary check allows. |
+| O-3 | `materials` and `services` moved to Savitri, but `capex` hard-depends on both (ADR-0015). Does Savitri build them to the `capex` contract, or does Ayush publish the contract first? | Blocks Project & CAPEX Setup. |
+| O-4 | The later pool has no owner and no date. Who picks a screen up, and on what signal? | Four screens have no plan. |
+| O-5 | Savitri's next 4 screens are "given when the first 4 are done". From which list? | Avoids a second re-split. |

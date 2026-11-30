@@ -1,6 +1,6 @@
 # Module specification — `documents` (platform)
 
-Owner: Ayush + Aarya (shared platform) · Built by Aarya on 25 Nov 2026 (Ayush informed) · Consumers: every module that stores files (capex, materials, services,
+Owner: shared platform base (anyone may change it, in small separate commits, telling the others) · Built by Aarya on 25 Nov 2026 (Ayush informed) · Consumers: every module that stores files (capex, materials, services,
 quotations, vendors, vendor portal, grn, invoices, …) · Status: specification for review.
 Founder approval 22 Nov 2026: private storage, tenant isolation, file validation,
 metadata, permission-checked access.
