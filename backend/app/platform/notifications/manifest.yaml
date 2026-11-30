@@ -2,13 +2,16 @@ id: notifications
 name: Notification Center
 version: 0.1.0
 kind: platform
-depends_on: [organisations, identity, audit]
+depends_on: [organisations, identity, audit, access]
 permissions:
   - id: notifications.setup
     description: Set the company's reminder rules - which events are watched, the channels and the lead times (Super Admin)
+  - id: notifications.send
+    description: Send reminders from the Notification Center to colleagues and vendors
 owns_tables:
   - notifications
   - notification_rules
   - notification_rule_events
+  - notification_deliveries
 api_prefix: /notifications
 docs: docs/implementation/module-specifications/notifications.md

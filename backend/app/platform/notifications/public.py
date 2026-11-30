@@ -6,6 +6,17 @@
     notify_many(db, *, recipient_user_ids, ...)        -> list of ids that were created
     reminder_rules(db, org_id)                         -> the company's reminder rules
 
+For the Upcoming Events tab, an owning module registers an event source once, at import
+time, and the Notification Center asks it whenever somebody opens the screen:
+
+    register_source("payables", ("bill_due", "bill_overdue"), my_source)
+
+    def my_source(db, ctx) -> Sequence[ReminderEvent]: ...
+
+`ctx` carries the company, today's date, the company's lead times and the event types it
+still watches. The source only looks at its **own** tables; the Notification Center applies
+the company's rules, sorts the events, sends them and keeps the delivery log.
+
 This is the **only** way an alert is created: there is no endpoint a browser can call. The
 write happens in the caller's own transaction, so an alert appears only if the business
 change that caused it was also saved.
@@ -29,6 +40,14 @@ from collections.abc import Iterable
 
 from sqlalchemy.orm import Session
 
+from app.platform.notifications.events import (
+    PRIORITIES,
+    Recipient,
+    ReminderEvent,
+    ScanContext,
+    register_source,
+    unregister_source,
+)
 from app.platform.notifications.rules import (
     CHANNELS,
     EVENTS,
@@ -41,11 +60,17 @@ __all__ = [
     "CHANNELS",
     "EVENTS",
     "KINDS",
+    "PRIORITIES",
     "InvalidNotification",
     "InvalidRules",
+    "Recipient",
+    "ReminderEvent",
+    "ScanContext",
     "notify",
     "notify_many",
+    "register_source",
     "reminder_rules",
+    "unregister_source",
 ]
 
 notify = create

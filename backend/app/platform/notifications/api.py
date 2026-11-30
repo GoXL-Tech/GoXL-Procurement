@@ -6,7 +6,9 @@ Two parts:
   there is no endpoint that creates an alert (other back-end modules do that through
   `notifications.public.notify`);
 * the company's reminder rules (the Rules tab) — everybody in the company may read them, so
-  people can see which reminders they will get; only `notifications.setup` may change them.
+  people can see which reminders they will get; only `notifications.setup` may change them;
+* the upcoming events that need a reminder, and sending them — reading is open to the
+  company, sending needs `notifications.send`. Only in-app reminders are really delivered.
 """
 
 from __future__ import annotations
@@ -16,12 +18,12 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.platform.notifications import rules, service
+from app.platform.notifications import delivery, events, rules, service
 
 router = APIRouter(tags=["notifications"])
 
@@ -42,8 +44,16 @@ def _setup(ctx: ContextDep) -> RequestContext:
     return ctx
 
 
+def _sender(ctx: ContextDep) -> RequestContext:
+    _buyer(ctx)
+    if "notifications.send" not in ctx.principal.permissions:
+        raise Forbidden()
+    return ctx
+
+
 BuyerCtx = Annotated[RequestContext, Depends(_buyer)]
 SetupCtx = Annotated[RequestContext, Depends(_setup)]
+SenderCtx = Annotated[RequestContext, Depends(_sender)]
 
 
 @router.get("/notifications")
@@ -133,3 +143,62 @@ def put_rules(body: RulesIn, ctx: SetupCtx) -> dict[str, Any]:
         )
     except rules.InvalidRules as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+# -- upcoming events and sending reminders ----------------------------------------------
+
+
+class SendIn(BaseModel):
+    """Which reminders to send. Nothing given means every event that needs one."""
+
+    model_config = {"extra": "forbid"}
+
+    keys: list[Annotated[str, Field(max_length=200)]] | None = Field(default=None, max_length=200)
+    kinds: list[str] | None = Field(default=None, max_length=20)
+
+
+@router.get("/notifications/events")
+def upcoming_events(
+    ctx: BuyerCtx, kind: Annotated[list[str] | None, Query()] = None
+) -> list[dict[str, Any]]:
+    """Everything that needs a reminder now: title, message, who it is for, priority, due
+    date, project, reference and the channels the company allows. Read-only.
+
+    Event types the company switched off in its rules are not listed.
+    """
+    return events.upcoming(ctx.db, ctx.principal, kinds=kind)
+
+
+@router.get("/notifications/events/summary")
+def events_summary(ctx: BuyerCtx) -> dict[str, Any]:
+    """Counts for the tiles: in total, per event type and per priority.
+
+    `event_types_without_a_source` lists the event types whose module is not built yet.
+    """
+    return events.summary(ctx.db, ctx.principal)
+
+
+@router.get("/notifications/channels")
+def channels(ctx: BuyerCtx) -> list[dict[str, Any]]:
+    """What each channel can really do. `delivers` is true only for the in-app inbox."""
+    return delivery.channel_status()
+
+
+@router.post("/notifications/events/send")
+def send_reminders(body: SendIn, ctx: SenderCtx) -> dict[str, Any]:
+    """Send reminders now. Needs `notifications.send`.
+
+    In-app reminders land in people's inboxes. E-mail, SMS and WhatsApp are recorded as
+    `pending_provider`: no provider is connected, so nothing is sent on them. Asking twice
+    on the same day sends nothing again; a reminder that failed is tried again.
+    """
+    return delivery.send(ctx.db, ctx.principal, keys=body.keys, kinds=body.kinds)
+
+
+@router.get("/notifications/deliveries")
+def delivery_log(
+    ctx: BuyerCtx, limit: Annotated[int, Query(ge=1, le=200)] = delivery.LOG_LIMIT
+) -> list[dict[str, Any]]:
+    """The company's delivery log, newest first: who was told what, on which channel, and
+    whether it really went out (`delivered`)."""
+    return delivery.log(ctx.db, ctx.principal, limit=limit)
