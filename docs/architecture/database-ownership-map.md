@@ -21,6 +21,11 @@ Also built since: `documents` (shared, built by Aarya) and Aarya's `vendors` mod
 
 ## Planned — shared platform
 
+`relay` is **built** (30 Nov 2026): `relay_deliveries` (one row per event and consumer),
+plus `outbox_pending()` and `outbox_mark_published()` in `core` (core_0002), because
+`outbox_events` is core's table.
+
+
 | Module | Owner | Branch | Depends on (heads) | Tables |
 |---|---|---|---|---|
 | org chart | **Ayush** | inside `organisations` and `access` | org_0003, acc_0002 | org_chart_entries; (invitations reuse identity tokens) |

@@ -1,0 +1,9 @@
+id: relay
+name: Event relay (outbox delivery)
+version: 0.1.0
+kind: platform
+depends_on: [organisations, entitlements, audit]
+owns_tables:
+  - relay_deliveries
+events_consumed: []
+docs: docs/implementation/module-specifications/relay.md

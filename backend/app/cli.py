@@ -2,6 +2,7 @@
 
 python -m app.cli sync-registry          # upsert module/capability catalogue
 python -m app.cli bootstrap-platform NAME # create the provider (platform) organisation
+python -m app.cli relay [BATCH]          # deliver outbox events to their consumers once
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from sqlalchemy import text
 
 from app.core.db import owner_engine
 from app.core.modules import ModuleRegistry
+from app.core.registry_state import set_registry
 from app.main import build_registry
 
 
@@ -158,6 +160,19 @@ def main(argv: Sequence[str]) -> int:
     if argv[0] == "bootstrap-platform" and len(argv) == 2:
         print(bootstrap_platform(argv[1]))
         return 0
+    if argv[0] == "relay" and len(argv) in (1, 2):
+        from app.platform.relay.public import DEFAULT_BATCH, run_once
+
+        set_registry(build_registry())  # handlers register as their modules are imported
+        report = run_once(limit=int(argv[1]) if len(argv) == 2 else DEFAULT_BATCH)
+        print(
+            f"read {report.read}, delivered {report.delivered}, skipped {report.skipped},"
+            f" failed {report.failed}, gave up {report.dead_lettered},"
+            f" published {report.published}"
+        )
+        for line in report.errors:
+            print(f"  {line}", file=sys.stderr)
+        return 1 if report.dead_lettered else 0
     print(__doc__)
     return 2
 

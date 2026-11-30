@@ -16,6 +16,11 @@ Status: updated 30 Nov 2026 for the three-person screen split (ADR-0017,
 - **Unblocked by the approval engine:** requisitions, purchase orders and CAPEX no longer
   wait on it. Modules call `workflow.public.start(...)` and listen to
   `workflow.approval_decided.v1`; they never read its tables.
+- **The event relay is built** (30 Nov, `app/platform/relay`). Until then events were
+  written to the outbox and never delivered, so "the owning module listens to …" could not
+  work and the first module needing to react would have had to read another's tables.
+  Consumers now register with `@on(event_type, version=..., consumer=..., capability=...)`.
+  No module consumes anything yet; a scheduled worker is still a deployment decision.
 
 ## Order (by screen owner, after the 26 Nov split)
 
@@ -31,6 +36,7 @@ depend on each other.
 | Y3 | `org-setup-gaps` | Stock guard "off", the CAPEX-justification rule, modules on / off per company, renaming designations. Completes **Organisation Setup & Rules**. | nothing |
 | Y4 | `projects` | `projects` platform module: projects, departments, members. Unblocks **Department Views** and **Projects & Budget**, and Savitri's **Project Teams**. | nothing |
 | Y5 | `ai-gateway` | `ai_gateway` platform module (simulated provider labelled, refused in production) and the deterministic parsing library. | nothing |
+| ~~Y0~~ | ~~`relay`~~ | ~~Outbox relay and idempotent consumer framework.~~ **Done 30 Nov 2026.** | — |
 | Y6 | `capex` | CAPEX drafts, step 1, BOQ import; **Project & CAPEX Setup**. | Y4; Savitri's `materials` / `services` (O-3) |
 | Y7 | `tender-plan` | Tender documents and extraction review. **Tender & Project Plan**. | Y4, Y5, `documents` (built) |
 | Y8 | `requisitions` | **Material Requisitions**. | Savitri's masters (the approval engine is built) |
