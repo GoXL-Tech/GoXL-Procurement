@@ -91,9 +91,10 @@ def send(acx: Acx, headers: dict[str, str], body: dict[str, Any] | None = None) 
 
 
 def log(acx: Acx, headers: dict[str, str]) -> list[dict[str, Any]]:
+    """The Sent Log rows (Phase 4 wraps them in a page with `next` and `counters`)."""
     r = acx.client.get(LOG, headers=headers)
     assert r.status_code == 200, r.text
-    return list(r.json())
+    return list(r.json()["items"])
 
 
 def inbox(acx: Acx, headers: dict[str, str]) -> list[str]:

@@ -9,6 +9,10 @@ What this module promises and what it does not:
   message was delivered on those channels.
 * Nothing is sent automatically: a person with `notifications.send` asks for it.
 
+The Sent Log and the dashboard counters read the same table, so a reminder is counted as
+sent only when it really was: a reminder waiting for a provider, or one that failed, is
+never added to "sent today" or "total sent".
+
 Every attempt is written to `notification_deliveries`, one row per reminder, per recipient,
 per channel, per day. That single row is what stops a second send on the same day and is
 what a retry updates, so retrying is always safe.
@@ -18,6 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -28,8 +33,9 @@ from app.core.principal import Principal
 from app.platform.access.public import role_holders
 from app.platform.audit.public import record
 from app.platform.notifications import events as ev
-from app.platform.notifications import service
+from app.platform.notifications import rules, service
 from app.platform.notifications.rules import CHANNELS
+from app.platform.notifications.rules import EVENTS as EVENT_LABELS
 
 SENT = "sent"
 PENDING_PROVIDER = "pending_provider"
@@ -39,8 +45,8 @@ LOG_LIMIT = 50
 
 FIELDS = (
     "id, event_kind, event_key, recipient_kind, recipient_id, recipient_name, channel,"
-    " status, notification_id, attempts, last_error, title, priority, project, reference,"
-    " sent_on, requested_by, created_at, updated_at"
+    " status, notification_id, attempts, last_error, title, message, priority, project,"
+    " reference, sent_on, requested_by, created_at, updated_at"
 )
 
 
@@ -208,9 +214,10 @@ def _write(
         text(
             "INSERT INTO notification_deliveries (id, org_id, event_kind, event_key,"
             " recipient_kind, recipient_id, recipient_name, channel, status, notification_id,"
-            " attempts, last_error, title, priority, project, reference, sent_on, requested_by)"
-            " VALUES (:id, :o, :kind, :key, :rk, :ri, :rn, :c, :s, :n, :a, :e, :t, :p, :proj,"
-            " :ref, :d, :by)"
+            " attempts, last_error, title, message, priority, project, reference, sent_on,"
+            " requested_by)"
+            " VALUES (:id, :o, :kind, :key, :rk, :ri, :rn, :c, :s, :n, :a, :e, :t, :msg, :p,"
+            " :proj, :ref, :d, :by)"
         ),
         {
             "id": uuid.uuid4(),
@@ -226,6 +233,7 @@ def _write(
             "a": attempts,
             "e": result.error,
             "t": event.title[:200],
+            "msg": event.message[:2000],
             "p": event.priority,
             "proj": (event.project or None) and event.project[:64],
             "ref": (event.reference or None) and event.reference[:64],
@@ -330,44 +338,163 @@ def send(
     }
 
 
-def log(db: Session, principal: Principal, *, limit: int = LOG_LIMIT) -> list[dict[str, Any]]:
-    """The company's delivery log, newest first."""
+def counters(db: Session, principal: Principal) -> dict[str, int]:
+    """How many reminders really went out, in total and today.
+
+    Only `sent` counts. A reminder waiting for a provider, or one that failed, is never
+    counted as sent — the front end shows those separately.
+    """
+    rows = db.execute(
+        text(
+            "SELECT status, count(*) AS total,"
+            " count(*) FILTER (WHERE sent_on = current_date) AS today"
+            " FROM notification_deliveries WHERE org_id = app_current_org() GROUP BY status"
+        )
+    ).all()
+    by_status = {r.status: (int(r.total), int(r.today)) for r in rows}
+    total, today = by_status.get(SENT, (0, 0))
+    waiting_total, waiting_today = by_status.get(PENDING_PROVIDER, (0, 0))
+    failed_total, failed_today = by_status.get(FAILED, (0, 0))
+    return {
+        "sent_today": today,
+        "total_sent": total,
+        "pending_provider_today": waiting_today,
+        "pending_provider_total": waiting_total,
+        "failed_today": failed_today,
+        "failed_total": failed_total,
+    }
+
+
+def dashboard(db: Session, principal: Principal) -> dict[str, Any]:
+    """The four tiles at the top of the Notification Center, in one call."""
+    waiting = ev.summary(db, principal)
+    counts = counters(db, principal)
+    live = rules.effective(db, principal.org_id)
+    return {
+        "events_needing_reminders": waiting["total"],
+        "high_priority": waiting["by_priority"]["high"],
+        "by_priority": waiting["by_priority"],
+        "sent_today": counts["sent_today"],
+        "total_sent": counts["total_sent"],
+        # Never added to the two counts above.
+        "not_delivered": {
+            "pending_provider_today": counts["pending_provider_today"],
+            "pending_provider_total": counts["pending_provider_total"],
+            "failed_today": counts["failed_today"],
+            "failed_total": counts["failed_total"],
+        },
+        "automatic_mode": {
+            # What the company asked for in its rules...
+            "configured": live["auto_scan"],
+            # ...and what really happens: nothing runs on its own in this phase.
+            "running": False,
+            "note": (
+                "Automatic reminders are not running: there is no scheduler yet, so a"
+                " person has to press send. The setting is only remembered."
+            ),
+        },
+        "channels": channel_status(),
+        # Event types no module supplies yet: nothing can be found for them.
+        "event_types_without_a_source": waiting["event_types_without_a_source"],
+    }
+
+
+def _row(r: Any) -> dict[str, Any]:
+    return {
+        "id": str(r["id"]),
+        "sent_at": r["created_at"],
+        "updated_at": r["updated_at"],
+        "sent_on": r["sent_on"],
+        "event_kind": r["event_kind"],
+        "event_label": EVENT_LABELS.get(r["event_kind"], r["event_kind"]),
+        "event_key": r["event_key"],
+        "title": r["title"],
+        "message": r["message"],
+        "recipient": {
+            "kind": r["recipient_kind"],
+            "id": r["recipient_id"],
+            "name": r["recipient_name"],
+        },
+        "channel": r["channel"],
+        "status": r["status"],
+        "delivered": r["status"] == SENT,
+        # last_error is the raw reason; the two fields below say which kind it is.
+        "last_error": r["last_error"],
+        "failure_reason": r["last_error"] if r["status"] == FAILED else None,
+        "waiting_reason": r["last_error"] if r["status"] == PENDING_PROVIDER else None,
+        "notification_id": str(r["notification_id"]) if r["notification_id"] else None,
+        "attempts": r["attempts"],
+        "priority": r["priority"],
+        "project": r["project"],
+        "reference": r["reference"],
+        "requested_by": str(r["requested_by"]) if r["requested_by"] else None,
+    }
+
+
+def log(
+    db: Session,
+    principal: Principal,
+    *,
+    limit: int = LOG_LIMIT,
+    status: str | None = None,
+    kinds: Sequence[str] | None = None,
+    channel: str | None = None,
+    recipient_kind: str | None = None,
+    reference: str | None = None,
+    date_from: dt.date | None = None,
+    date_to: dt.date | None = None,
+    before: dt.datetime | None = None,
+    before_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """The Sent Log: what was sent, to whom, on which channel, and what came of it.
+
+    Newest first, in pages. `next` carries the cursor for the page after this one. Every
+    filter is optional; unknown filter values are refused by the caller (`api.py`).
+    """
+    size = max(1, min(limit, 200))
+    cursor = before is not None and before_id is not None
     rows = (
         db.execute(
             text(
                 f"SELECT {FIELDS} FROM notification_deliveries"  # noqa: S608 - fixed columns
                 " WHERE org_id = app_current_org()"
+                " AND (CAST(:status AS varchar) IS NULL OR status = :status)"
+                " AND (CAST(:kinds AS varchar[]) IS NULL"
+                "      OR event_kind = ANY(CAST(:kinds AS varchar[])))"
+                " AND (CAST(:channel AS varchar) IS NULL OR channel = :channel)"
+                " AND (CAST(:rk AS varchar) IS NULL OR recipient_kind = :rk)"
+                " AND (CAST(:ref AS varchar) IS NULL OR reference = :ref)"
+                " AND (CAST(:d_from AS date) IS NULL OR sent_on >= CAST(:d_from AS date))"
+                " AND (CAST(:d_to AS date) IS NULL OR sent_on <= CAST(:d_to AS date))"
+                " AND (NOT :cursor OR (created_at, id)"
+                "      < (CAST(:before AS timestamptz), CAST(:before_id AS uuid)))"
                 " ORDER BY created_at DESC, id DESC LIMIT :limit"
             ),
-            {"limit": max(1, min(limit, 200))},
+            {
+                "status": status,
+                "kinds": list(kinds) if kinds else None,
+                "channel": channel,
+                "rk": recipient_kind,
+                "ref": reference,
+                "d_from": date_from,
+                "d_to": date_to,
+                "cursor": cursor,
+                "before": before,
+                "before_id": before_id,
+                "limit": size + 1,
+            },
         )
         .mappings()
         .all()
     )
-    return [
-        {
-            "id": str(r["id"]),
-            "event_kind": r["event_kind"],
-            "event_key": r["event_key"],
-            "recipient": {
-                "kind": r["recipient_kind"],
-                "id": r["recipient_id"],
-                "name": r["recipient_name"],
-            },
-            "channel": r["channel"],
-            "status": r["status"],
-            "delivered": r["status"] == SENT,
-            "notification_id": str(r["notification_id"]) if r["notification_id"] else None,
-            "attempts": r["attempts"],
-            "last_error": r["last_error"],
-            "title": r["title"],
-            "priority": r["priority"],
-            "project": r["project"],
-            "reference": r["reference"],
-            "sent_on": r["sent_on"],
-            "requested_by": str(r["requested_by"]) if r["requested_by"] else None,
-            "created_at": r["created_at"],
-            "updated_at": r["updated_at"],
-        }
-        for r in rows
-    ]
+    more = len(rows) > size
+    last = rows[size - 1] if more else None
+    return {
+        "items": [_row(r) for r in rows[:size]],
+        "next": (
+            {"before": last["created_at"], "before_id": str(last["id"])}
+            if last is not None
+            else None
+        ),
+        "counters": counters(db, principal),
+    }
