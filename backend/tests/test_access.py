@@ -245,16 +245,28 @@ def test_deny_by_default(acx: Acx) -> None:
         ("vendor", "vendors.profile.manage"),
         ("accounts_finance", "vendors.bank.view"),  # ADR-0004: finance sees bank details
         ("vendor_admin", "vendors.team.manage"),  # several users per vendor company
+        # role-screen-access.md (prototype PERM, adopted 30 Nov 2026): Vendor Management
+        ("procurement_manager", "vendors.view"),
+        ("procurement_officer", "vendors.view"),
+        ("procurement_manager", "notifications.send"),
+        ("procurement_officer", "notifications.send"),
+        ("project_manager", "notifications.send"),
+        ("accounts_finance", "notifications.send"),
     }
     nobody, h = acx.member(b)
     assert acx.perms(b, nobody) == []
     roles = acx.client.get("/api/v1/access/roles", headers=b.admin).json()
-    documented = {"accounts_finance": ["vendors.bank.view"]}
+    documented = {
+        "accounts_finance": ["notifications.send", "vendors.bank.view"],
+        "procurement_manager": ["notifications.send", "vendors.view"],
+        "procurement_officer": ["notifications.send", "vendors.view"],
+        "project_manager": ["notifications.send"],
+    }
     for role in roles:
         if role["code"] != "super_admin":
             assert role["default_permissions"] == documented.get(role["code"], []), role["code"]
     everyone, _ = acx.member(b, *(r["code"] for r in roles if r["code"] != "super_admin"))
-    assert acx.perms(b, everyone) == ["vendors.bank.view"]
+    assert acx.perms(b, everyone) == ["notifications.send", "vendors.bank.view", "vendors.view"]
     assert acx.client.get("/api/v1/access/roles", headers=h).status_code == 403
 
 
@@ -286,8 +298,8 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         )
         == 204
     )
-    assert acx.perms(a, pm_a) == ["organisations.configure"]
-    assert acx.perms(b, pm_b) == []
+    assert acx.perms(a, pm_a) == ["notifications.send", "organisations.configure", "vendors.view"]
+    assert acx.perms(b, pm_b) == ["notifications.send", "vendors.view"]
 
 
 def test_inheritance_only_when_configured(acx: Acx) -> None:
@@ -304,7 +316,11 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         put(acx, b.admin, "roles/store_manager/inherits", {"inherits": ["procurement_manager"]})
         == 204
     )
-    assert acx.perms(b, store) == ["organisations.configure"]
+    assert acx.perms(b, store) == [
+        "notifications.send",
+        "organisations.configure",
+        "vendors.view",
+    ]
     assert (
         put(acx, b.admin, "roles/procurement_manager/inherits", {"inherits": ["store_manager"]})
         == 409
