@@ -77,7 +77,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | org chart / team management | **Ayush** (26 Nov: "Company Registration & Org Chart") | not built — was PR 5b |
 | workflow (approval engine) | **Aarya** (Approval Workflow + its Setup screen) | built 30 Nov 2026 (PR #26, `module-specifications/workflow.md`) |
 | projects (projects, departments, members) | **Ayush** | not built |
-| notifications | **Savitri** (Notification Center) | Phases 1–4 built 30 Nov 2026 (in-app inbox, reminder rules, upcoming events, delivery, Sent Log and dashboard; `module-specifications/notifications.md`) |
+| notifications | **Savitri** (Notification Center) | **Core backend completed (1 Dec 2026).** All five PRs merged into `main` (#30, #31, #32, #34, #35): inbox, reminder rules, upcoming events framework, manual in-app delivery, Sent Log, dashboard, security, and IST business-day fix. Final verification: 462 automated tests passed. Cross-module event sources, external messaging providers, automatic scheduling, and outstanding business decisions remain documented for later work (`module-specifications/notifications.md`, `notification-center-verification.md`). |
 | ai_gateway | **Ayush**, consumed by all | not built |
 
 ### Optional (licensable) business modules
