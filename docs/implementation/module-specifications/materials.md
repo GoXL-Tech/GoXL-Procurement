@@ -1,9 +1,9 @@
 # Module specification — `materials` (Material Master)
 
 Owner: **Savitri** (moved from Ayush on 26 Nov 2026, ADR-0017) · Kind: optional ·
-Status: **Phases 1–2 built 1 Dec 2026** (the catalogue tables, the service layer and the
-endpoints for materials, categories and project rates); bulk upload, the quantity ledger and
-price history are still for review.
+Status: **Phases 1–3 built 1 Dec 2026** — the catalogue, its endpoints, bulk upload, the
+quantity ledger and purchase price history. What remains is the event consumption that fills
+the ledger and the price history, and the published events.
 Source: founder journey PDF screen 10 (pp. 19–20), screenshot `10-material-master.jpg`.
 
 ## Purpose
@@ -62,11 +62,12 @@ line source refused; HSN digits accepted and letters refused; rates and quantity
 project; one line per material per project; decimals kept; negative rates and quantities
 refused; the benchmark source is always `manual`; and rates may be left empty.
 
-### Still to build (after Phase 2)
+### Still to build (after Phase 3)
 
-Excel / CSV bulk upload through `documents`, `material_quantity_ledger`,
-`material_price_history`, `material_imports`, the published events, the public read interface
-for other modules, and consuming the BOQ, purchase-order and goods-receipt events.
+Consuming the BOQ, purchase-order and goods-receipt events so the ledger and the price
+history fill themselves (the doors are built and tested; nothing is wired), and publishing
+`materials.item_created.v1`, `materials.item_updated.v1` and
+`materials.project_line_changed.v1`.
 
 ## Capabilities
 | Capability | Default for module | Description |
@@ -150,6 +151,94 @@ different rates per project, a second assignment updating one line, unknown proj
 a person without project access refused and then allowed once the project is in scope, bad
 line values refused, another company's material refused, company isolation, and every change
 appearing in the history log.
+
+## Phase 3 — built (1 Dec 2026): bulk upload, quantities and prices
+
+### Bulk upload — always two steps
+
+| Step | Endpoint | What happens |
+|---|---|---|
+| 1. check | `POST /materials/imports` (`materials.manage`, multipart: `file`, `kind`, optional `project_id`) | the sheet is read and every row is checked. The reply gives the counts, the rows that passed and a line-by-line report of those that did not. **Nothing reaches the catalogue.** A copy of the file is kept through the `documents` module (purpose `material_import`, `xlsx` or `csv`, 5 MB). |
+| 2. decide | `POST …/imports/{id}/confirm` or `…/cancel` (`materials.manage`) | confirm applies only the rows that passed, in one transaction; cancel throws the upload away. An upload can be decided **once**. |
+
+Also `GET /materials/imports` (recent uploads), `GET /materials/imports/{id}` (one upload
+with its error report) and `GET /materials/imports/columns` (the columns a sheet may
+contain, for a template) — all `materials.view`.
+
+Two kinds of sheet: `items` (`item_code`, `description`, `uom`, `specification`,
+`category_code`, `hsn_code`, `approved_brands` separated by `;`) and `project_lines`
+(`item_code`, `tender_rate_paise`, `capex_rate_paise`, `benchmark_rate_paise`,
+`approved_qty`). Rates are given **in paise**, so no rupee conversion is invented. A sheet of
+project rates needs a project and goes through the usual project check, so it answers **503**
+while the `projects` module is not available. A sheet of rates never creates a material: an
+unknown code is reported as an error.
+
+Reading the sheet is deterministic and needs no new dependency: CSV, or the first worksheet
+of an `.xlsx` file read with the standard library (`sheets.py`). The file type is decided by
+what the file is, not by its name. A workbook carrying XML document-type or entity
+declarations is refused before parsing, and each part is size-checked when unpacked, so a
+hostile file cannot attack the reader.
+
+### Quantity ledger
+
+`material_quantity_ledger` is append-only, one row per source event. `GET
+/materials/projects/{project_id}/items/{item_id}/quantities` (`materials.view` + project
+access) gives the totals and the movements behind them:
+
+| Field | Meaning |
+|---|---|
+| `ordered`, `received`, `cancelled` | the plain totals |
+| `net_ordered` | ordered less cancelled |
+| `awaiting_delivery` | net ordered less received |
+
+**No remaining-budget or approved-scope figure is worked out anywhere** — which rate those
+use is still open (BRG-M6), and there is a test that no such field appears.
+
+**Nothing fills the ledger yet.** The purchase-order and goods-receipt modules are not built,
+and this phase invents no purchase or receipt data. The door they will use is
+`materials.public.record_quantity(...)`, which stores at most one row per `source_event_id`,
+so the same event reported twice changes nothing.
+
+### Purchase price history
+
+`material_price_history` is append-only, one row per source event, and only prices from
+orders raised inside the suite are ever stored (BRG-M7 — no legacy import).
+`GET /materials/items/{item_id}/prices` needs **both** `materials.view` and the separate
+`materials.price_history` licence, which is **off unless a company buys it**; a company with
+only the catalogue licence gets 404. It returns the purchases newest first with the last,
+lowest, highest and average rate in paise. The door for the orders module is
+`materials.public.record_price(...)`, idempotent in the same way.
+
+### Public reads for other modules
+
+`get_item`, `project_items`, `quantities`, `price_history` — all read-only, own company only,
+under the caller's row-level security. Nothing is wired to another module.
+
+### Data added by migration `mat_0002`
+
+| Table | Holds | Rights |
+|---|---|---|
+| `material_imports` | one record per upload: kind, project, stored file, counts, the error report and the rows that passed (cleared once decided) | `SELECT`, `INSERT`, `UPDATE` |
+| `material_quantity_ledger` | one movement per source event, with a unique key on (company, event) | `SELECT`, `INSERT` only |
+| `material_price_history` | one purchase price per source event, same unique key | `SELECT`, `INSERT` only |
+
+Forced RLS on `org_id` on all three. A ledger row names its project line **with** the
+company, and a price row names its material the same way, so neither can point at another
+company's row. `material_project_lines` gained a unique key on (org_id, id) for that.
+
+### Tests
+
+`backend/tests/test_material_imports.py` — 28 tests: a good CSV checked but not applied, an
+Excel sheet read, every bad row reported with its line number, missing columns, unreadable
+and hostile files refused, the column template, confirm applying only the rows that passed,
+cancel applying nothing, an upload decided only once, uploads listed and read back, project
+rates refused with 503 and then imported once the project can be checked, permission and
+licence checks, the history-log entries, company isolation for uploads, an empty ledger
+before any module reports anything, movements added up, the same event counted once, bad
+movements refused, quantities needing the project check, a material not on the project, the
+price history needing its own licence, prices recorded and read back with the same order not
+counted twice, bad prices refused, company isolation for prices, no remaining-budget field
+anywhere, and the public reads.
 
 ## What the reference shows (screen 10)
 - Table: item code, HSN, description/specification, UoM, tender rate, CAPEX rate, benchmark

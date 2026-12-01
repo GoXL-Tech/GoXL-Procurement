@@ -25,6 +25,7 @@ from app.core.principal import OrgKind
 from app.main import build_registry
 from tests.conftest import EXTRA, World
 
+# The three tables this file is about. Phase 3 adds three more, tested separately.
 TABLES = ("material_categories", "material_items", "material_project_lines")
 
 
@@ -123,9 +124,14 @@ def test_the_module_is_registered_as_a_licensable_module() -> None:
     assert "materials" in registry.modules
     manifest = registry.modules["materials"].manifest
     assert manifest.kind.value == "optional"
-    assert [c.id for c in manifest.capabilities] == ["materials.catalogue"]
+    assert [c.id for c in manifest.capabilities] == [
+        "materials.catalogue",
+        "materials.price_history",
+    ]
     assert manifest.capabilities[0].default is True
-    assert set(manifest.owns_tables) == set(TABLES)
+    # The price history is a licence of its own and is off unless a company buys it.
+    assert manifest.capabilities[1].default is False
+    assert set(TABLES) <= set(manifest.owns_tables)
     # Phase 2 declares both permissions. A Super Admin holds every company-level
     # permission of an installed module by default (ADR-0016, rule 5).
     assert [p.id for p in manifest.permissions] == ["materials.view", "materials.manage"]

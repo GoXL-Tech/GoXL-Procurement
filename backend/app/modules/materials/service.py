@@ -28,7 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.principal import Principal
-from app.modules.materials import public
+from app.modules.materials import directory
 from app.platform.access.public import in_scope
 from app.platform.audit.public import record
 
@@ -155,6 +155,22 @@ def _audit(
         subject_id=str(subject_id),
         data=data,
     )
+
+
+def validate_item_fields(row: dict[str, Any]) -> None:
+    """Check a material's fields without writing anything (used by the bulk import)."""
+    _text("description", row.get("description"), required=True)
+    _text("uom", row.get("uom"), required=True)
+    _text("specification", row.get("specification"))
+    _hsn(row.get("hsn_code"))
+    _brands(row.get("approved_brands"))
+
+
+def validate_line_fields(row: dict[str, Any]) -> None:
+    """Check a project line's figures without writing anything."""
+    for name in ("tender_rate_paise", "capex_rate_paise", "benchmark_rate_paise"):
+        _money(name, row.get(name))
+    _quantity(row.get("approved_qty"))
 
 
 # -- categories --------------------------------------------------------------------------
@@ -378,8 +394,12 @@ def create_item(
     category_id: uuid.UUID | None = None,
     hsn_code: str | None = None,
     approved_brands: list[str] | None = None,
+    audit: bool = True,
 ) -> dict[str, Any]:
-    """Add a material. The code is always supplied: nothing generates one (BRG-M1)."""
+    """Add a material. The code is always supplied: nothing generates one (BRG-M1).
+
+    `audit=False` is used by the bulk import, which writes one entry for the whole sheet.
+    """
     code = _text("item_code", item_code, required=True)
     assert code is not None
     if _exists(db, "material_items", "item_code", code):
@@ -407,7 +427,8 @@ def create_item(
             "by": actor.user_id,
         },
     )
-    _audit(db, actor, "materials.item_created", new_id, {"item_code": code})
+    if audit:
+        _audit(db, actor, "materials.item_created", new_id, {"item_code": code})
     return get_item(db, new_id)
 
 
@@ -505,12 +526,12 @@ def ensure_project(db: Session, actor: Principal, project_id: uuid.UUID) -> None
        refused. An unchecked project id is never stored.
     2. The person must have access to that project (`access.public.in_scope`).
     """
-    if not public.project_directory_available():
+    if not directory.project_directory_available():
         raise ProjectsUnavailable(
             "project work needs the projects module, which is not available yet;"
             " a material's project rates cannot be set until it is"
         )
-    if not public._check_project(db, actor.org_id, project_id):
+    if not directory.check_project(db, actor.org_id, project_id):
         raise InvalidMaterial("unknown project")
     if not in_scope(db, actor, "project", project_id):
         raise NoProjectAccess("you do not have access to that project")
@@ -574,6 +595,7 @@ def set_project_line(
     approved_qty: str | int | float | None = None,
     source: str = "manual",
     source_ref: str | None = None,
+    audit: bool = True,
 ) -> dict[str, Any]:
     """Assign an existing material to a project, or change what it already has there.
 
@@ -611,6 +633,8 @@ def set_project_line(
     )
     after = _find_line(db, project_id, item_id)
     assert after is not None
+    if not audit:
+        return after
     _audit(
         db,
         actor,
@@ -633,6 +657,20 @@ _COMPARED = (
     "approved_qty",
     "source",
 )
+
+
+def project_line_id(db: Session, project_id: uuid.UUID, item_id: uuid.UUID) -> uuid.UUID:
+    """The id of the line for one material on one project, or a 404 for the caller."""
+    found = db.scalar(
+        text(
+            "SELECT id FROM material_project_lines WHERE org_id = app_current_org()"
+            " AND project_id = :p AND item_id = :i"
+        ),
+        {"p": project_id, "i": item_id},
+    )
+    if found is None:
+        raise LookupError("this material is not on that project")
+    return uuid.UUID(str(found))
 
 
 def _find_line(db: Session, project_id: uuid.UUID, item_id: uuid.UUID) -> dict[str, Any] | None:

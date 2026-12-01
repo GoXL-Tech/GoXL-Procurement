@@ -1,61 +1,62 @@
-"""Public interface of Material Master.
+"""Public interface of Material Master (every module may use it).
 
     CAPABILITY                              the licence this module needs
+    PRICE_HISTORY                           the separate licence for purchase prices
+
     register_project_directory(check)       the projects module offers a project check
     unregister_project_directory()
     project_directory_available()           is a check available right now?
 
-**Why a project directory port.** A material's rates and approved quantity belong to one
-project, but the `projects` module is not built yet. This module will not invent a project
-lookup and will not store a project id nobody has checked: until a directory is registered,
-every project endpoint answers 503 and explains why. When the projects module exists, it
-registers one function at start-up and nothing here has to change:
+Reads for other modules (own company only, under the caller's row-level security):
 
-    register_project_directory(lambda db, org_id, project_id: ...)   # True if it exists
+    get_item(db, item_id)                   one material
+    project_items(db, actor, project_id)    the materials on a project, with their rates
+    quantities(db, project_line_id)         ordered, received, cancelled, awaiting delivery
+    price_history(db, item_id)              what the material has cost
 
-The check is asked inside the caller's own transaction and under the caller's row-level
-security, so it can only confirm a project of the caller's own company.
+Doors for the modules that will report what happened (**none is wired up yet**):
+
+    record_quantity(db, *, org_id, project_line_id, kind, qty, source_module,
+                    source_event_id)        -> True when stored, False when already counted
+    record_price(db, *, org_id, item_id, unit_rate_paise, source_module, source_event_id,
+                 project_id=None, po_ref=None)
+
+Both are counted once per `source_event_id`, so the same event reported twice changes
+nothing, and both are written in the caller's own transaction. The project directory port is
+described in `directory.py`.
 """
 
 from __future__ import annotations
 
-import uuid
-from collections.abc import Callable
-
-from sqlalchemy.orm import Session
+from app.modules.materials.directory import (
+    ProjectDirectory,
+    project_directory_available,
+    register_project_directory,
+    unregister_project_directory,
+)
+from app.modules.materials.ledger import (
+    price_history,
+    quantities,
+    record_price,
+    record_quantity,
+)
+from app.modules.materials.service import get_item
+from app.modules.materials.service import list_project_lines as project_items
 
 CAPABILITY = "materials.catalogue"
-
-# db, org_id, project_id -> True when that project exists in that company.
-ProjectDirectory = Callable[[Session, uuid.UUID, uuid.UUID], bool]
-
-_directory: ProjectDirectory | None = None
+PRICE_HISTORY = "materials.price_history"
 
 __all__ = [
     "CAPABILITY",
+    "PRICE_HISTORY",
     "ProjectDirectory",
+    "get_item",
+    "price_history",
     "project_directory_available",
+    "project_items",
+    "quantities",
+    "record_price",
+    "record_quantity",
     "register_project_directory",
     "unregister_project_directory",
 ]
-
-
-def register_project_directory(check: ProjectDirectory) -> None:
-    global _directory
-    _directory = check
-
-
-def unregister_project_directory() -> None:
-    global _directory
-    _directory = None
-
-
-def project_directory_available() -> bool:
-    return _directory is not None
-
-
-def _check_project(db: Session, org_id: uuid.UUID, project_id: uuid.UUID) -> bool:
-    """Internal: ask the registered directory. Raises if none is registered."""
-    if _directory is None:
-        raise LookupError("no project directory is registered")
-    return _directory(db, org_id, project_id)

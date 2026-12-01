@@ -15,19 +15,21 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.errors import Forbidden
 from app.core.http import RequestContext
-from app.modules.materials import service
-from app.modules.materials.public import CAPABILITY
+from app.modules.materials import imports, ledger, service, sheets
+from app.modules.materials.public import CAPABILITY, PRICE_HISTORY
 from app.platform.entitlements.public import requires
 
 router = APIRouter(tags=["materials"])
 
 View = Annotated[RequestContext, Depends(requires(CAPABILITY, "materials.view"))]
 Manage = Annotated[RequestContext, Depends(requires(CAPABILITY, "materials.manage"))]
+# The purchase price history is a licence of its own, and off unless a company buys it.
+Prices = Annotated[RequestContext, Depends(requires(PRICE_HISTORY, "materials.view"))]
 
 Code = Annotated[str, Field(min_length=1, max_length=32)]
 ItemCode = Annotated[str, Field(min_length=1, max_length=40)]
@@ -52,7 +54,13 @@ def _guard[T](call: Callable[[], T]) -> T:
         return call()
     except service.NoProjectAccess as exc:
         raise Forbidden(str(exc)) from exc
-    except (service.InvalidMaterial, service.ProjectsUnavailable, LookupError) as exc:
+    except (
+        service.InvalidMaterial,
+        service.ProjectsUnavailable,
+        ledger.InvalidMovement,
+        sheets.InvalidSheet,
+        LookupError,
+    ) as exc:
         raise _answer(exc) from exc
 
 
@@ -232,3 +240,108 @@ def set_project_item(
             source_ref=body.source_ref,
         )
     )
+
+
+# -- how much has been ordered, and what it has cost -------------------------------------
+
+
+@router.get("/materials/projects/{project_id}/items/{item_id}/quantities")
+def item_quantities(project_id: uuid.UUID, item_id: uuid.UUID, ctx: View) -> dict[str, Any]:
+    """Ordered, received, cancelled and awaiting delivery for one material on one project.
+
+    Filled from what the purchase-order and goods-receipt modules report; until they exist
+    every total is zero. No remaining-budget figure is worked out (BRG-M6).
+    """
+
+    def read() -> dict[str, Any]:
+        service.ensure_project(ctx.db, ctx.principal, project_id)
+        line = service.project_line_id(ctx.db, project_id, item_id)
+        return {
+            "project_id": str(project_id),
+            "item_id": str(item_id),
+            "totals": ledger.quantities(ctx.db, line),
+            "movements": ledger.movements(ctx.db, line),
+        }
+
+    return _guard(read)
+
+
+@router.get("/materials/items/{item_id}/prices")
+def item_prices(
+    item_id: uuid.UUID,
+    ctx: Prices,
+    limit: Annotated[int, Query(ge=1, le=ledger.MAX_PRICE_PAGE)] = ledger.PRICE_PAGE,
+) -> dict[str, Any]:
+    """What this material has cost, newest first, with the last, lowest, highest and
+    average rate. Needs the separate `materials.price_history` licence.
+
+    Only prices from orders raised inside the suite are ever stored (BRG-M7).
+    """
+
+    def read() -> dict[str, Any]:
+        service.get_item(ctx.db, item_id)  # this company's material, or 404
+        return ledger.price_history(ctx.db, item_id, limit=limit)
+
+    return _guard(read)
+
+
+# -- bulk upload -------------------------------------------------------------------------
+
+
+@router.get("/materials/imports/columns")
+def import_columns(ctx: View) -> dict[str, list[str]]:
+    """The columns a sheet may contain, so the screen can offer a template."""
+    return {kind: list(imports.columns_for(kind)) for kind in imports.KINDS}
+
+
+@router.get("/materials/imports")
+def list_imports(
+    ctx: View, limit: Annotated[int, Query(ge=1, le=100)] = 20
+) -> list[dict[str, Any]]:
+    """The company's recent uploads, newest first."""
+    return imports.recent(ctx.db, limit=limit)
+
+
+@router.get("/materials/imports/{import_id}")
+def get_import(import_id: uuid.UUID, ctx: View) -> dict[str, Any]:
+    """One upload: its counts, the rows that passed and the report of those that did not."""
+    return _guard(lambda: imports.get(ctx.db, import_id))
+
+
+@router.post("/materials/imports", status_code=201)
+async def upload_sheet(
+    ctx: Manage,
+    file: Annotated[UploadFile, File()],
+    kind: Annotated[Literal["items", "project_lines"], Form()] = "items",
+    project_id: Annotated[uuid.UUID | None, Form()] = None,
+) -> dict[str, Any]:
+    """Step 1: check a CSV or Excel sheet. **Nothing is saved to the catalogue yet.**
+
+    The reply says how many rows passed, which rows did not and why. Confirm it to apply
+    the rows that passed, or cancel it to throw it away. A sheet of project rates needs a
+    project, and that goes through the usual project check (503 while the projects module
+    is not available).
+    """
+    data = await file.read()
+    return _guard(
+        lambda: imports.check(
+            ctx.db,
+            ctx.principal,
+            kind=kind,
+            filename=file.filename or "upload.csv",
+            data=data,
+            project_id=project_id,
+        )
+    )
+
+
+@router.post("/materials/imports/{import_id}/confirm")
+def confirm_import(import_id: uuid.UUID, ctx: Manage) -> dict[str, Any]:
+    """Step 2: apply the rows that passed. An upload can be decided only once."""
+    return _guard(lambda: imports.confirm(ctx.db, ctx.principal, import_id))
+
+
+@router.post("/materials/imports/{import_id}/cancel")
+def cancel_import(import_id: uuid.UUID, ctx: Manage) -> dict[str, Any]:
+    """Throw the upload away. Nothing was applied, so nothing has to be undone."""
+    return _guard(lambda: imports.cancel(ctx.db, ctx.principal, import_id))
