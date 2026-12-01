@@ -1,0 +1,34 @@
+id: materials
+name: Material Master
+version: 0.1.0
+kind: optional
+capabilities:
+  - id: materials.catalogue
+    name: Material catalogue (items, categories, project rates and quantities)
+    default: true
+  - id: materials.price_history
+    name: Purchase price history per material
+    default: false
+    requires: [materials.catalogue]
+permissions:
+  - id: materials.view
+    description: See the company's material catalogue and its project rates and approved quantities
+  - id: materials.manage
+    description: Add, edit and deactivate materials and categories, and set a material's rates and approved quantity on a project
+owns_tables:
+  - material_categories
+  - material_items
+  - material_project_lines
+  - material_imports
+  - material_quantity_ledger
+  - material_price_history
+api_prefix: /materials
+events_published:
+  - materials.item_created
+  - materials.item_updated
+  - materials.project_line_changed
+document_purposes:
+  - id: material_import
+    types: [xlsx, csv]
+    max_mb: 5
+docs: docs/implementation/module-specifications/materials.md

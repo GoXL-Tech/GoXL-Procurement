@@ -1,0 +1,240 @@
+"""How much of a material has been ordered and received, and what it has cost.
+
+Both are **read models**: they are filled from what other modules report, never from
+anything this module decides. Both are append-only and counted once per source event, so a
+module that reports the same event twice changes nothing.
+
+**Nothing fills them yet.** The purchase-order and goods-receipt modules are not built, and
+this phase invents no purchase or receipt data. The two `record_*` functions below are the
+doors those modules will use, and they are tested with made-up event ids so the counting,
+the idempotency and the isolation are proven before the first real event arrives.
+
+What is worked out from the ledger, and what is not:
+
+* `ordered`, `received`, `cancelled` - the plain totals.
+* `net_ordered` = ordered less cancelled, and `awaiting_delivery` = net_ordered less
+  received.
+  Both come only from the ledger, so they need no agreement about rates or budgets.
+* **No remaining budget and no approved-scope value.** Which rate those use is still open
+  (BRG-M6), so no such figure is worked out anywhere.
+"""
+
+from __future__ import annotations
+
+import uuid
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+LEDGER_KINDS = ("ordered", "received", "cancelled")
+PRICE_PAGE = 50
+MAX_PRICE_PAGE = 200
+
+
+class InvalidMovement(ValueError):
+    """A module reported a quantity or a price that cannot be stored."""
+
+
+def _positive(qty: str | int | float | Decimal) -> str:
+    try:
+        amount = Decimal(str(qty))
+    except (ArithmeticError, TypeError, ValueError) as exc:
+        raise InvalidMovement("qty must be a number") from exc
+    if amount <= 0:
+        raise InvalidMovement("qty must be above zero")
+    if amount.as_tuple().exponent < -4:  # type: ignore[operator]
+        raise InvalidMovement("qty allows at most 4 decimal places")
+    return str(amount)
+
+
+def _event(source_module: str, source_event_id: str) -> tuple[str, str]:
+    module = source_module.strip()
+    event = source_event_id.strip()
+    if not module or len(module) > 64:
+        raise InvalidMovement("source_module is required")
+    if not event or len(event) > 120:
+        raise InvalidMovement("source_event_id is required")
+    return module, event
+
+
+def record_quantity(
+    db: Session,
+    *,
+    org_id: uuid.UUID,
+    project_line_id: uuid.UUID,
+    kind: str,
+    qty: str | int | float | Decimal,
+    source_module: str,
+    source_event_id: str,
+) -> bool:
+    """Record one movement against a material on a project.
+
+    Returns True when it was stored, and False when that event was already counted. The
+    row is written in the caller's own transaction, so the quantity appears only if the
+    order or receipt that caused it was saved too.
+    """
+    if kind not in LEDGER_KINDS:
+        raise InvalidMovement(f"kind must be one of {', '.join(LEDGER_KINDS)}")
+    module, event = _event(source_module, source_event_id)
+    result = db.execute(
+        text(
+            "INSERT INTO material_quantity_ledger (id, org_id, project_line_id, kind, qty,"
+            " source_module, source_event_id)"
+            " VALUES (:id, :o, :line, :kind, CAST(:qty AS numeric), :module, :event)"
+            " ON CONFLICT (org_id, source_event_id) DO NOTHING"
+        ),
+        {
+            "id": uuid.uuid4(),
+            "o": org_id,
+            "line": project_line_id,
+            "kind": kind,
+            "qty": _positive(qty),
+            "module": module,
+            "event": event,
+        },
+    )
+    return bool(getattr(result, "rowcount", 0))
+
+
+def quantities(db: Session, project_line_id: uuid.UUID) -> dict[str, str]:
+    """The totals for one material on one project, as text so the decimals are exact."""
+    row = db.execute(
+        text(
+            "SELECT"
+            " coalesce(sum(qty) FILTER (WHERE kind = 'ordered'), 0) AS ordered,"
+            " coalesce(sum(qty) FILTER (WHERE kind = 'received'), 0) AS received,"
+            " coalesce(sum(qty) FILTER (WHERE kind = 'cancelled'), 0) AS cancelled"
+            " FROM material_quantity_ledger"
+            " WHERE org_id = app_current_org() AND project_line_id = :line"
+        ),
+        {"line": project_line_id},
+    ).one()
+    ordered = Decimal(row.ordered)
+    received = Decimal(row.received)
+    cancelled = Decimal(row.cancelled)
+    net = ordered - cancelled
+    return {
+        "ordered": str(ordered),
+        "received": str(received),
+        "cancelled": str(cancelled),
+        "net_ordered": str(net),
+        "awaiting_delivery": str(net - received),
+    }
+
+
+def movements(db: Session, project_line_id: uuid.UUID, *, limit: int = 50) -> list[dict[str, Any]]:
+    """The movements behind those totals, newest first."""
+    rows = (
+        db.execute(
+            text(
+                "SELECT id, kind, qty, source_module, source_event_id, recorded_at"
+                " FROM material_quantity_ledger"
+                " WHERE org_id = app_current_org() AND project_line_id = :line"
+                " ORDER BY recorded_at DESC, id DESC LIMIT :n"
+            ),
+            {"line": project_line_id, "n": max(1, min(limit, 200))},
+        )
+        .mappings()
+        .all()
+    )
+    return [
+        {
+            "id": str(r["id"]),
+            "kind": r["kind"],
+            "qty": str(r["qty"]),
+            "source_module": r["source_module"],
+            "source_event_id": r["source_event_id"],
+            "recorded_at": r["recorded_at"],
+        }
+        for r in rows
+    ]
+
+
+# -- what a material has cost ------------------------------------------------------------
+
+
+def record_price(
+    db: Session,
+    *,
+    org_id: uuid.UUID,
+    item_id: uuid.UUID,
+    unit_rate_paise: int,
+    source_module: str,
+    source_event_id: str,
+    project_id: uuid.UUID | None = None,
+    po_ref: str | None = None,
+) -> bool:
+    """Record what a material cost on one order (BRG-M7: only orders raised in the suite).
+
+    Returns True when it was stored, False when that event was already recorded.
+    """
+    module, event = _event(source_module, source_event_id)
+    if isinstance(unit_rate_paise, bool) or not isinstance(unit_rate_paise, int):
+        raise InvalidMovement("unit_rate_paise must be a whole number of paise")
+    if unit_rate_paise < 0:
+        raise InvalidMovement("unit_rate_paise cannot be negative")
+    result = db.execute(
+        text(
+            "INSERT INTO material_price_history (id, org_id, item_id, project_id,"
+            " unit_rate_paise, po_ref, source_module, source_event_id)"
+            " VALUES (:id, :o, :item, :p, :rate, :ref, :module, :event)"
+            " ON CONFLICT (org_id, source_event_id) DO NOTHING"
+        ),
+        {
+            "id": uuid.uuid4(),
+            "o": org_id,
+            "item": item_id,
+            "p": project_id,
+            "rate": unit_rate_paise,
+            "ref": (po_ref or None) and po_ref[:64],
+            "module": module,
+            "event": event,
+        },
+    )
+    return bool(getattr(result, "rowcount", 0))
+
+
+def price_history(db: Session, item_id: uuid.UUID, *, limit: int = PRICE_PAGE) -> dict[str, Any]:
+    """What this material has cost, newest first, with the last price and the average."""
+    rows = (
+        db.execute(
+            text(
+                "SELECT id, project_id, unit_rate_paise, po_ref, source_module, recorded_at"
+                " FROM material_price_history"
+                " WHERE org_id = app_current_org() AND item_id = :i"
+                " ORDER BY recorded_at DESC, id DESC LIMIT :n"
+            ),
+            {"i": item_id, "n": max(1, min(limit, MAX_PRICE_PAGE))},
+        )
+        .mappings()
+        .all()
+    )
+    totals = db.execute(
+        text(
+            "SELECT count(*) AS purchases, min(unit_rate_paise) AS lowest,"
+            " max(unit_rate_paise) AS highest, avg(unit_rate_paise) AS average"
+            " FROM material_price_history WHERE org_id = app_current_org() AND item_id = :i"
+        ),
+        {"i": item_id},
+    ).one()
+    return {
+        "purchases": [
+            {
+                "id": str(r["id"]),
+                "project_id": str(r["project_id"]) if r["project_id"] else None,
+                "unit_rate_paise": r["unit_rate_paise"],
+                "po_ref": r["po_ref"],
+                "source_module": r["source_module"],
+                "recorded_at": r["recorded_at"],
+            }
+            for r in rows
+        ],
+        "count": int(totals.purchases),
+        "last_rate_paise": rows[0]["unit_rate_paise"] if rows else None,
+        "lowest_rate_paise": totals.lowest,
+        "highest_rate_paise": totals.highest,
+        # Rounded to whole paise; no rate conversion and no budget figure is worked out.
+        "average_rate_paise": round(float(totals.average)) if totals.average else None,
+    }
