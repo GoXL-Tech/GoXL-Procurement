@@ -23,6 +23,10 @@ owns_tables:
   - material_quantity_ledger
   - material_price_history
 api_prefix: /materials
+events_published:
+  - materials.item_created
+  - materials.item_updated
+  - materials.project_line_changed
 document_purposes:
   - id: material_import
     types: [xlsx, csv]

@@ -1,9 +1,9 @@
 # Module specification — `materials` (Material Master)
 
 Owner: **Savitri** (moved from Ayush on 26 Nov 2026, ADR-0017) · Kind: optional ·
-Status: **Phases 1–3 built 1 Dec 2026** — the catalogue, its endpoints, bulk upload, the
-quantity ledger and purchase price history. What remains is the event consumption that fills
-the ledger and the price history, and the published events.
+Status: **built 1 Dec 2026** — the catalogue, its endpoints, bulk upload, the quantity
+ledger, purchase price history and the three published events. The module's own backend work
+is complete; what remains needs other modules (see "Waiting on other modules").
 Source: founder journey PDF screen 10 (pp. 19–20), screenshot `10-material-master.jpg`.
 
 ## Purpose
@@ -62,12 +62,12 @@ line source refused; HSN digits accepted and letters refused; rates and quantity
 project; one line per material per project; decimals kept; negative rates and quantities
 refused; the benchmark source is always `manual`; and rates may be left empty.
 
-### Still to build (after Phase 3)
+### Still to build (needs other modules)
 
 Consuming the BOQ, purchase-order and goods-receipt events so the ledger and the price
-history fill themselves (the doors are built and tested; nothing is wired), and publishing
-`materials.item_created.v1`, `materials.item_updated.v1` and
-`materials.project_line_changed.v1`.
+history fill themselves. The doors are built and tested; nothing is wired, because those
+modules do not exist yet. The three events this module publishes are built (see "Published
+events").
 
 ## Capabilities
 | Capability | Default for module | Description |
@@ -228,6 +228,13 @@ company's row. `material_project_lines` gained a unique key on (org_id, id) for 
 
 ### Tests
 
+`backend/tests/test_material_events.py` — 16 tests: each event's payload, an imported
+material and imported rates publishing their own events, a cancelled import publishing
+nothing, no event when a record is unchanged (same values, same status, same rates), a
+rolled-back transaction and a refused change leaving no event, every event belonging to the
+company that caused it, row-level security on the outbox, and the manifest declaring all
+three.
+
 `backend/tests/test_material_imports.py` — 28 tests: a good CSV checked but not applied, an
 Excel sheet read, every bad row reported with its line number, missing columns, unreadable
 and hostile files refused, the column template, confirm applying only the rows that passed,
@@ -239,6 +246,32 @@ movements refused, quantities needing the project check, a material not on the p
 price history needing its own licence, prices recorded and read back with the same order not
 counted twice, bad prices refused, company isolation for prices, no remaining-budget field
 anywhere, and the public reads.
+
+## Published events (1 Dec 2026)
+
+Three versioned events, written to the core transactional outbox (`app.core.events.publish`,
+ADR-0010) **in the same transaction as the change that caused them**. So an event exists only
+if the change was committed, and a change that was rolled back or refused leaves none.
+
+| Event | When | Payload |
+|---|---|---|
+| `materials.item_created` v1 | a material is added, by hand **or** by a confirmed bulk import | `org_id`, `item_id`, `item_code`, `description`, `uom`, `category_id`, `hsn_code`, `status`, `source` (`manual` / `import`), `source_ref` (the upload id when imported) |
+| `materials.item_updated` v1 | a material is edited, activated or deactivated | `org_id`, `item_id`, `item_code`, `status`, `reason` (`edited` / `activated` / `deactivated`), `changed` as `{field: {before, after}}` |
+| `materials.project_line_changed` v1 | a material's rates or approved quantity on a project are set or changed | `org_id`, `line_id`, `project_id`, `item_id`, `item_code`, `source`, `added` (true the first time), `changed` as `{field: {before, after}}` |
+
+Rules kept:
+
+* **Nothing is published for an unchanged record.** Sending the same description, the same
+  status or the same rates again changes nothing and publishes nothing.
+* **Nothing is published for work that was not saved.** A refused row, a cancelled import or
+  a rolled-back transaction leaves no event.
+* A confirmed bulk import publishes **one event per material or line**, each carrying the
+  upload id, while the history log keeps one entry for the whole sheet.
+* The event name carries no version suffix; the outbox row holds `event_version = 1`, as in
+  the other modules.
+
+**No consumer and no relay.** Nothing listens to these events yet and nothing delivers them;
+that relay is a separate work package. A consumer must be idempotent, keyed by the outbox id.
 
 ## What the reference shows (screen 10)
 - Table: item code, HSN, description/specification, UoM, tender rate, CAPEX rate, benchmark

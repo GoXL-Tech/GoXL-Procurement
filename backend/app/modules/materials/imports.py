@@ -316,7 +316,9 @@ def confirm(db: Session, actor: Principal, import_id: uuid.UUID) -> dict[str, An
                 category_id=uuid.UUID(row["category_id"]) if row["category_id"] else None,
                 hsn_code=row["hsn_code"],
                 approved_brands=row["approved_brands"],
-                audit=False,  # one entry for the whole import, below
+                audit=False,  # one history entry for the whole import, below
+                source="import",  # the event says which upload it came from
+                source_ref=str(import_id),
             )
         else:
             service.set_project_line(

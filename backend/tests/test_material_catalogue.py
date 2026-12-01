@@ -501,7 +501,8 @@ def test_every_change_is_written_to_the_history_log(
     ]
     data = dict(acx.audit(buyer.org_id))
     assert data["materials.item_status_changed"]["after"] == "inactive"
-    assert data["materials.project_line_set"]["after"]["tender_rate_paise"] == 500
+    line_change = data["materials.project_line_set"]["changed"]["tender_rate_paise"]
+    assert line_change == {"before": None, "after": 500}
 
 
 def test_the_service_refuses_project_work_without_a_directory(acx: Acx, buyer: Buyer) -> None:

@@ -27,10 +27,19 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.events import publish
 from app.core.principal import Principal
 from app.modules.materials import directory
 from app.platform.access.public import in_scope
 from app.platform.audit.public import record
+
+MODULE = "materials"
+# Versioned events other modules may listen to. Nothing consumes them yet, and no relay
+# delivers them: `publish` only writes them in this transaction (ADR-0010).
+ITEM_CREATED = "materials.item_created"
+ITEM_UPDATED = "materials.item_updated"
+PROJECT_LINE_CHANGED = "materials.project_line_changed"
+EVENT_VERSION = 1
 
 CATEGORY_SOURCES = ("reference", "organisation")
 ITEM_STATUSES = ("active", "inactive")
@@ -171,6 +180,33 @@ def validate_line_fields(row: dict[str, Any]) -> None:
     for name in ("tender_rate_paise", "capex_rate_paise", "benchmark_rate_paise"):
         _money(name, row.get(name))
     _quantity(row.get("approved_qty"))
+
+
+def _publish(db: Session, actor: Principal, event_type: str, payload: dict[str, Any]) -> None:
+    """Write one event in the same transaction as the change that caused it.
+
+    So an event exists only if the change was committed, and a change that was rolled back
+    leaves no event behind.
+    """
+    publish(
+        db,
+        org_id=actor.org_id,
+        module=MODULE,
+        event_type=event_type,
+        version=EVENT_VERSION,
+        payload={"org_id": str(actor.org_id), **payload},
+    )
+
+
+def _differences(
+    before: dict[str, Any], after: dict[str, Any], fields: tuple[str, ...]
+) -> dict[str, dict[str, Any]]:
+    """What really changed, field by field. Empty when the record is unchanged."""
+    return {
+        name: {"before": before[name], "after": after[name]}
+        for name in fields
+        if before[name] != after[name]
+    }
 
 
 # -- categories --------------------------------------------------------------------------
@@ -395,10 +431,14 @@ def create_item(
     hsn_code: str | None = None,
     approved_brands: list[str] | None = None,
     audit: bool = True,
+    source: str = "manual",
+    source_ref: str | None = None,
 ) -> dict[str, Any]:
     """Add a material. The code is always supplied: nothing generates one (BRG-M1).
 
-    `audit=False` is used by the bulk import, which writes one entry for the whole sheet.
+    `audit=False` is used by the bulk import, which writes one history entry for the whole
+    sheet; `source` and `source_ref` then say which upload the material came from. The
+    event is published either way, one per material.
     """
     code = _text("item_code", item_code, required=True)
     assert code is not None
@@ -429,7 +469,24 @@ def create_item(
     )
     if audit:
         _audit(db, actor, "materials.item_created", new_id, {"item_code": code})
-    return get_item(db, new_id)
+    created = get_item(db, new_id)
+    _publish(
+        db,
+        actor,
+        ITEM_CREATED,
+        {
+            "item_id": created["id"],
+            "item_code": created["item_code"],
+            "description": created["description"],
+            "uom": created["uom"],
+            "category_id": created["category_id"],
+            "hsn_code": created["hsn_code"],
+            "status": created["status"],
+            "source": source,
+            "source_ref": source_ref,
+        },
+    )
+    return created
 
 
 EDITABLE = ("description", "specification", "category_id", "uom", "hsn_code", "approved_brands")
@@ -475,15 +532,26 @@ def update_item(
         {**clean, "by": actor.user_id, "id": item_id},
     )
     after = get_item(db, item_id)
+    changed = _differences(before, after, tuple(clean))
+    if not changed:
+        return after  # the values sent were the ones already stored
     _audit(
         db,
         actor,
         "materials.item_updated",
         item_id,
+        {"item_code": before["item_code"], "changed": changed},
+    )
+    _publish(
+        db,
+        actor,
+        ITEM_UPDATED,
         {
-            "item_code": before["item_code"],
-            "before": {k: before[k] for k in clean},
-            "after": {k: after[k] for k in clean},
+            "item_id": after["id"],
+            "item_code": after["item_code"],
+            "status": after["status"],
+            "reason": "edited",
+            "changed": changed,
         },
     )
     return after
@@ -512,7 +580,20 @@ def set_item_status(
         item_id,
         {"item_code": before["item_code"], "before": before["status"], "after": status},
     )
-    return get_item(db, item_id)
+    after = get_item(db, item_id)
+    _publish(
+        db,
+        actor,
+        ITEM_UPDATED,
+        {
+            "item_id": after["id"],
+            "item_code": after["item_code"],
+            "status": after["status"],
+            "reason": "activated" if status == "active" else "deactivated",
+            "changed": {"status": {"before": before["status"], "after": status}},
+        },
+    )
+    return after
 
 
 # -- a material on a project -------------------------------------------------------------
@@ -633,18 +714,37 @@ def set_project_line(
     )
     after = _find_line(db, project_id, item_id)
     assert after is not None
-    if not audit:
-        return after
-    _audit(
+    changed = (
+        {name: {"before": None, "after": after[name]} for name in _COMPARED}
+        if before is None
+        else _differences(before, after, _COMPARED)
+    )
+    if not changed:
+        return after  # the same figures were sent again: nothing changed
+    if audit:
+        _audit(
+            db,
+            actor,
+            "materials.project_line_set",
+            uuid.UUID(after["id"]),
+            {
+                "project_id": str(project_id),
+                "item_code": item["item_code"],
+                "changed": changed,
+            },
+        )
+    _publish(
         db,
         actor,
-        "materials.project_line_set",
-        uuid.UUID(after["id"]),
+        PROJECT_LINE_CHANGED,
         {
+            "line_id": after["id"],
             "project_id": str(project_id),
+            "item_id": str(item_id),
             "item_code": item["item_code"],
-            "before": before and {k: before[k] for k in _COMPARED},
-            "after": {k: after[k] for k in _COMPARED},
+            "source": after["source"],
+            "added": before is None,
+            "changed": changed,
         },
     )
     return after
