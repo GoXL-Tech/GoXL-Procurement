@@ -28,7 +28,7 @@ PLATFORM_PACKAGES: tuple[str, ...] = (
 )
 
 # Optional (licensable) modules are added here as they are built.
-OPTIONAL_PACKAGES: tuple[str, ...] = ("app.modules.vendors",)
+OPTIONAL_PACKAGES: tuple[str, ...] = ("app.modules.vendors", "app.modules.materials")
 
 API_PREFIX = "/api/v1"
 

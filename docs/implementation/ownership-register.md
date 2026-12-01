@@ -90,7 +90,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | quotations (quote intake, comparison) | **Ayush** | AI Quotation Comparison |
 | purchase_orders | **Ayush** | POs (his half of the shared screen) |
 | analytics — dashboards and CEO roll-up | **Ayush** | Dashboard, CEO Summary |
-| materials (Material Master) | **Savitri** (moved from Ayush, 26 Nov) | Material Master |
+| materials (Material Master) | **Savitri** (moved from Ayush, 26 Nov) | Material Master — Phase 1 built 1 Dec 2026 (catalogue tables) |
 | services (Service Master) | **Savitri** (moved from Ayush, 26 Nov) | Service Master |
 | vendors (global profile, Layer A verification, Layer B relationships) | **Aarya** | Vendor Management |
 | vendor_portal | **Aarya** | Vendor Portal |

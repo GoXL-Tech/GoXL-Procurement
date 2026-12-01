@@ -1,12 +1,75 @@
 # Module specification — `materials` (Material Master)
 
-Owner: **Savitri** (moved from Ayush on 26 Nov 2026, ADR-0017) · Kind: optional · Status: specification for review (no code).
+Owner: **Savitri** (moved from Ayush on 26 Nov 2026, ADR-0017) · Kind: optional ·
+Status: **Phase 1 built 1 Dec 2026** (the three catalogue tables, their security and their
+tests); the rest of this specification is still for review.
 Source: founder journey PDF screen 10 (pp. 19–20), screenshot `10-material-master.jpg`.
 
 ## Purpose
 The controlled item list behind requisitions, RFQs and purchase orders: what a material is,
 how it is measured, which rates apply on each project, and how much is approved, ordered
 and pending.
+
+## Phase 1 — built (1 Dec 2026): the catalogue tables
+
+The data layer only. There are **no endpoints yet**, nothing reads or writes another
+module, and no bulk upload.
+
+| Built | Notes |
+|---|---|
+| `material_categories` | id, org_id, code, name, `source` (`reference` / `organisation`), created_at / by. One code per company. **Nothing is seeded** — who owns the shared taxonomy is still open (BRG-O2). |
+| `material_items` | id, org_id, item_code, description, specification, category_id, uom, hsn_code, approved_brands, status (`active` / `inactive`), created and updated by / at. One item code per company. |
+| `material_project_lines` | id, org_id, project_id, item_id, tender / CAPEX / benchmark rate in paise, `benchmark_source`, approved_qty `numeric(18,4)`, `source` (`manual` / `boq` / `import`), source_ref, created and updated by / at. One line per material per project. |
+| Module manifest | optional module, one capability `materials.catalogue` (on by default). **No permission is declared yet** — see below. |
+| Migration `mat_0001` | branch label `materials`; checked up, down and up again on a real database. |
+| Security | forced RLS on `org_id` on all three tables; the application role may `SELECT`, `INSERT` and `UPDATE` but **never `DELETE`** (an item in use is switched off, not removed). A category or an item is referenced **together with `org_id`**, so a row cannot point at another company's row even if the policies were bypassed. |
+| Tests | `backend/tests/test_materials.py` — 34 tests (see below). |
+
+### Open business rules, left open on purpose
+
+| Gap | What Phase 1 does |
+|---|---|
+| BRG-M1 (item-code scheme) | the code is supplied; nothing generates one |
+| BRG-M4 (HSN check) | digits only, which is the agreed part; the column holds up to 8 digits and the exact agreed length is still to be confirmed |
+| BRG-M5 (approved brands) | a free list of names |
+| BRG-M6 (remaining budget formula) | not stored and not derived anywhere |
+| BRG-M8 (benchmark rate source) | only `manual` is accepted, enforced by a check constraint |
+| BRG-O2 (shared taxonomy) | the table has a `source` column for a reference list, but no reference rows are created |
+
+### Why no permissions are declared yet
+
+This specification says "Super Admin receives nothing automatically here", but the platform
+rule of 25 Nov 2026 gives a Super Admin **every** company-level permission of the installed
+modules. A permission declared now would therefore be granted to every Super Admin while
+nothing enforces it, which is a business-rule change by the back door. The two rules have to
+be reconciled; `materials.view` and `materials.manage` are declared together with the
+endpoints that enforce them.
+
+### `project_id` has no foreign key
+
+The `projects` module is not built, and this phase does no cross-module work, so
+`project_id` is stored as a plain id. It is checked once that module publishes a lookup.
+
+### Tests
+
+`backend/tests/test_materials.py` — 34 tests: the module is registered as a licensable
+module with its one default capability and no permissions; forced RLS on all three tables;
+nothing can be deleted; one company cannot see or write another's catalogue; an item cannot
+use another company's category and a line cannot use another company's item; one category
+code and one item code per company, with the same code allowed in a different company; an
+item keeps every field the screen shows; an item may have no category; an item can be
+switched off; blank code, description or unit refused; unknown status, category source or
+line source refused; HSN digits accepted and letters refused; rates and quantity kept per
+project; one line per material per project; decimals kept; negative rates and quantities
+refused; the benchmark source is always `manual`; and rates may be left empty.
+
+### Still to build
+
+Endpoints and the service layer (with `materials.view` / `materials.manage`), the entitlement
+guard on those endpoints, audit entries on every change, Excel / CSV bulk upload through
+`documents`, `material_quantity_ledger`, `material_price_history`, `material_imports`, the
+published events, the public read interface for other modules, and consuming the BOQ,
+purchase-order and goods-receipt events.
 
 ## Capabilities
 | Capability | Default for module | Description |

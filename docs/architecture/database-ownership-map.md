@@ -48,7 +48,7 @@ company's reminder rules, and `notification_deliveries` for the delivery log (fo
 
 | Module | Branch | Depends on | Tables |
 |---|---|---|---|
-| materials | `materials` | projects, documents | material_categories, material_items, material_project_lines, material_quantity_ledger, material_price_history, material_imports |
+| materials | `materials` | projects, documents | material_categories, material_items, material_project_lines **(these three built 1 Dec 2026, mat_0001)**, material_quantity_ledger, material_price_history, material_imports |
 | services | `services` | projects, documents | service_categories, service_items, service_project_lines, service_quantity_ledger, service_imports |
 
 `materials` and `services` moved from Ayush to Savitri on 26 Nov 2026. `capex` hard-depends
