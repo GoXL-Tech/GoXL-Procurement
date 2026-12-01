@@ -1,8 +1,9 @@
 # Module specification — `materials` (Material Master)
 
 Owner: **Savitri** (moved from Ayush on 26 Nov 2026, ADR-0017) · Kind: optional ·
-Status: **Phase 1 built 1 Dec 2026** (the three catalogue tables, their security and their
-tests); the rest of this specification is still for review.
+Status: **Phases 1–2 built 1 Dec 2026** (the catalogue tables, the service layer and the
+endpoints for materials, categories and project rates); bulk upload, the quantity ledger and
+price history are still for review.
 Source: founder journey PDF screen 10 (pp. 19–20), screenshot `10-material-master.jpg`.
 
 ## Purpose
@@ -36,14 +37,12 @@ module, and no bulk upload.
 | BRG-M8 (benchmark rate source) | only `manual` is accepted, enforced by a check constraint |
 | BRG-O2 (shared taxonomy) | the table has a `source` column for a reference list, but no reference rows are created |
 
-### Why no permissions are declared yet
+### The permission question of Phase 1, settled
 
-This specification says "Super Admin receives nothing automatically here", but the platform
-rule of 25 Nov 2026 gives a Super Admin **every** company-level permission of the installed
-modules. A permission declared now would therefore be granted to every Super Admin while
-nothing enforces it, which is a business-rule change by the back door. The two rules have to
-be reconciled; `materials.view` and `materials.manage` are declared together with the
-endpoints that enforce them.
+Phase 1 declared no permission because this specification says "Super Admin receives nothing
+automatically here" while the platform grants a Super Admin everything. **ADR-0016, rule 5**
+is the newer decision and wins: a Super Admin holds every company-level permission of an
+installed module by default. Both permissions are declared in Phase 2.
 
 ### `project_id` has no foreign key
 
@@ -63,19 +62,94 @@ line source refused; HSN digits accepted and letters refused; rates and quantity
 project; one line per material per project; decimals kept; negative rates and quantities
 refused; the benchmark source is always `manual`; and rates may be left empty.
 
-### Still to build
+### Still to build (after Phase 2)
 
-Endpoints and the service layer (with `materials.view` / `materials.manage`), the entitlement
-guard on those endpoints, audit entries on every change, Excel / CSV bulk upload through
-`documents`, `material_quantity_ledger`, `material_price_history`, `material_imports`, the
-published events, the public read interface for other modules, and consuming the BOQ,
-purchase-order and goods-receipt events.
+Excel / CSV bulk upload through `documents`, `material_quantity_ledger`,
+`material_price_history`, `material_imports`, the published events, the public read interface
+for other modules, and consuming the BOQ, purchase-order and goods-receipt events.
 
 ## Capabilities
 | Capability | Default for module | Description |
 |---|---|---|
 | `materials.catalogue` | yes | Catalogue items, categories, project rates and quantities, Excel bulk upload |
 | `materials.price_history` | no | Historical purchase prices per item (needs purchase order events) |
+
+## Phase 2 — built (1 Dec 2026): managing materials and their project rates
+
+The service layer and the endpoints. No bulk upload, no quantity ledger, no price history,
+and no cross-module work.
+
+### Endpoints
+
+| Endpoint | Needs | What it does |
+|---|---|---|
+| `GET /materials/categories` | `materials.view` | the company's categories, by code |
+| `POST /materials/categories` | `materials.manage` | add a category of the company's own |
+| `PATCH /materials/categories/{id}` | `materials.manage` | rename it; the code never changes |
+| `GET /materials/items` | `materials.view` | the catalogue, with `search`, `category_id`, `status`, `limit`, `after_code`, and `total` for the count on the screen |
+| `GET /materials/items/{id}` | `materials.view` | one material |
+| `POST /materials/items` | `materials.manage` | add a material (the code is supplied — BRG-M1) |
+| `PATCH /materials/items/{id}` | `materials.manage` | change it; the item code is not editable |
+| `POST /materials/items/{id}/deactivate` and `/activate` | `materials.manage` | switch it off or back on; there is **no delete** |
+| `GET /materials/projects/{project_id}/items` | `materials.view` + project access | the materials on one project, with their rates and approved quantity |
+| `PUT /materials/projects/{project_id}/items/{item_id}` | `materials.manage` + project access | assign a material to a project, or change what it has there; sending it again updates the same line |
+
+`search` matches the item code, the description or the specification, whatever the letter
+case. Every change writes to the history log: `materials.category_created`,
+`materials.category_updated`, `materials.item_created`, `materials.item_updated`,
+`materials.item_status_changed`, `materials.project_line_set`.
+
+### Permissions
+
+`materials.view` and `materials.manage` are now declared. A Super Admin holds every
+company-level permission of an installed module by default (**ADR-0016, rule 5**), which
+settles the question Phase 1 left open; anybody else is given them explicitly. Every route
+also needs the company's `materials.catalogue` licence, and an unlicensed company gets 404 so
+the module's existence is not disclosed.
+
+### How a project reference is checked
+
+The `projects` module does not exist, so this module **neither invents a lookup nor stores an
+unchecked project id**. It offers a port instead (`materials.public`):
+
+```
+register_project_directory(check)      # check(db, org_id, project_id) -> bool
+project_directory_available()
+```
+
+* No directory registered → every project endpoint answers **503** and says why. Nothing is
+  written.
+* Registered but the project is unknown → **422 "unknown project"**.
+* Known, but the person has no access (`access.public.in_scope`, project scope) → **403**. A
+  Super Admin covers the whole company.
+
+When the projects module is built it registers one function at start-up; nothing here
+changes. **Dependency to raise with its owner:** a public `project_exists(db, org_id,
+project_id)` (or equivalent) for that registration, plus a project name lookup for the
+screen later.
+
+### Validation (no open rule decided here)
+
+Item code always supplied (BRG-M1); HSN digits only (BRG-M4); approved brands a free list of
+at most 20 names (BRG-M5); no remaining-budget figure (BRG-M6); `benchmark_source` always
+`manual` and not settable by a caller (BRG-M8); no reference categories seeded (BRG-O2).
+Rates are whole paise and never negative; the approved quantity allows at most four decimal
+places and is never negative; blank code, description or unit refused; unknown fields
+refused.
+
+### Tests
+
+`backend/tests/test_material_catalogue.py` — 30 tests: the licence check (404 unlicensed),
+the Super Admin holding both permissions, a member without permission refused, 401 unsigned,
+a vendor user shut out, categories added / listed / renamed and their codes unique, a
+material added and read back, item codes unique per company, no code generated, bad values
+refused, editing without changing the code, switching off and back on, no delete route,
+search / filter / count, paging, unknown material 404, project work refused with 503 while
+the projects module is missing (and nothing written), a material assigned with its rates,
+different rates per project, a second assignment updating one line, unknown project refused,
+a person without project access refused and then allowed once the project is in scope, bad
+line values refused, another company's material refused, company isolation, and every change
+appearing in the history log.
 
 ## What the reference shows (screen 10)
 - Table: item code, HSN, description/specification, UoM, tender rate, CAPEX rate, benchmark

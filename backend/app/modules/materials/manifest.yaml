@@ -6,11 +6,11 @@ capabilities:
   - id: materials.catalogue
     name: Material catalogue (items, categories, project rates and quantities)
     default: true
-# No permissions are declared yet. Phase 1 has no endpoints, so nothing would enforce one,
-# and a declared permission is given to every Super Admin automatically (founder decision,
-# 25 Nov 2026) - while the module specification says a Super Admin should receive nothing
-# here until the permission split is decided. The two rules have to be reconciled before
-# materials.view and materials.manage are declared, which happens with the endpoints.
+permissions:
+  - id: materials.view
+    description: See the company's material catalogue and its project rates and approved quantities
+  - id: materials.manage
+    description: Add, edit and deactivate materials and categories, and set a material's rates and approved quantity on a project
 owns_tables:
   - material_categories
   - material_items

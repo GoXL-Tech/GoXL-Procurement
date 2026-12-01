@@ -126,8 +126,10 @@ def test_the_module_is_registered_as_a_licensable_module() -> None:
     assert [c.id for c in manifest.capabilities] == ["materials.catalogue"]
     assert manifest.capabilities[0].default is True
     assert set(manifest.owns_tables) == set(TABLES)
-    # Phase 1 declares no permission: nothing enforces one yet (see the manifest).
-    assert manifest.permissions == ()
+    # Phase 2 declares both permissions. A Super Admin holds every company-level
+    # permission of an installed module by default (ADR-0016, rule 5).
+    assert [p.id for p in manifest.permissions] == ["materials.view", "materials.manage"]
+    assert not any(p.platform_only or p.vendor_only for p in manifest.permissions)
 
 
 def test_the_three_tables_have_forced_row_level_security(world: World) -> None:
