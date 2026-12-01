@@ -20,6 +20,9 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
     Accounts / Finance can send reminders (`notifications.send`, prototype action "notify").
   - Approval Workflow needs no screen permission: anyone whose role is in a chain sees
     their own "waiting for me" list. Seeing *all* requests stays with the Super Admin.
+  - Party Ledger & Payments (acc_0008): Procurement Manager, Procurement Officer, Accounts
+    / Finance and CEO can see it (`payables.view`); Accounts / Finance records and releases
+    payments (`payables.pay`) and keeps opening balances and reversals (`payables.manage`).
   - History log, Approval Workflow Setup, notification rules: Super Admin only.
 
 ## Who sees every project (prototype "Create user" screen)

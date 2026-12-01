@@ -252,21 +252,42 @@ def test_deny_by_default(acx: Acx) -> None:
         ("procurement_officer", "notifications.send"),
         ("project_manager", "notifications.send"),
         ("accounts_finance", "notifications.send"),
+        # Party Ledger (acc_0008, prototype PERM "ledger" and ACT "pay")
+        ("procurement_manager", "payables.view"),
+        ("procurement_officer", "payables.view"),
+        ("accounts_finance", "payables.view"),
+        ("ceo", "payables.view"),
+        ("accounts_finance", "payables.pay"),
+        ("accounts_finance", "payables.manage"),
     }
     nobody, h = acx.member(b)
     assert acx.perms(b, nobody) == []
     roles = acx.client.get("/api/v1/access/roles", headers=b.admin).json()
     documented = {
-        "accounts_finance": ["notifications.send", "vendors.bank.view"],
-        "procurement_manager": ["notifications.send", "vendors.view"],
-        "procurement_officer": ["notifications.send", "vendors.view"],
+        "accounts_finance": [
+            "notifications.send",
+            "payables.manage",
+            "payables.pay",
+            "payables.view",
+            "vendors.bank.view",
+        ],
+        "ceo": ["payables.view"],
+        "procurement_manager": ["notifications.send", "payables.view", "vendors.view"],
+        "procurement_officer": ["notifications.send", "payables.view", "vendors.view"],
         "project_manager": ["notifications.send"],
     }
     for role in roles:
         if role["code"] != "super_admin":
             assert role["default_permissions"] == documented.get(role["code"], []), role["code"]
     everyone, _ = acx.member(b, *(r["code"] for r in roles if r["code"] != "super_admin"))
-    assert acx.perms(b, everyone) == ["notifications.send", "vendors.bank.view", "vendors.view"]
+    assert acx.perms(b, everyone) == [
+        "notifications.send",
+        "payables.manage",
+        "payables.pay",
+        "payables.view",
+        "vendors.bank.view",
+        "vendors.view",
+    ]
     assert acx.client.get("/api/v1/access/roles", headers=h).status_code == 403
 
 
@@ -298,8 +319,13 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         )
         == 204
     )
-    assert acx.perms(a, pm_a) == ["notifications.send", "organisations.configure", "vendors.view"]
-    assert acx.perms(b, pm_b) == ["notifications.send", "vendors.view"]
+    assert acx.perms(a, pm_a) == [
+        "notifications.send",
+        "organisations.configure",
+        "payables.view",
+        "vendors.view",
+    ]
+    assert acx.perms(b, pm_b) == ["notifications.send", "payables.view", "vendors.view"]
 
 
 def test_inheritance_only_when_configured(acx: Acx) -> None:
@@ -319,6 +345,7 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
     assert acx.perms(b, store) == [
         "notifications.send",
         "organisations.configure",
+        "payables.view",
         "vendors.view",
     ]
     assert (
@@ -383,7 +410,9 @@ def test_cannot_grant_or_assign_beyond_own_permissions(acx: Acx) -> None:
     assert put(acx, mh, f"users/{target}/roles", {"roles": ["super_admin"]}) == 403
     assert put(acx, mh, "roles/ceo/permissions", {"grant": ["organisations.configure"]}) == 403
     assert put(acx, mh, f"users/{target}/overrides", {"grant": ["access.manage"]}) == 204
-    assert put(acx, mh, f"users/{target}/roles", {"roles": ["ceo"]}) == 204  # ceo has no perms
+    assert (
+        put(acx, mh, f"users/{target}/roles", {"roles": ["store_in_charge"]}) == 204
+    )  # a role with no default rights
 
 
 def test_platform_only_and_unknown_permissions_refused(acx: Acx) -> None:
@@ -459,24 +488,24 @@ def test_stale_principal_cannot_grant_after_losing_permission(acx: Acx) -> None:
 def test_every_permission_change_is_audited_with_before_and_after(acx: Acx) -> None:
     b = acx.buyer()
     user, _ = acx.member(b)
-    put(acx, b.admin, f"users/{user}/roles", {"roles": ["ceo"]})
+    put(acx, b.admin, f"users/{user}/roles", {"roles": ["store_in_charge"]})
     put(
         acx,
         b.admin,
         f"users/{user}/overrides",
         {"grant": ["organisations.configure"], "deny": ["access.manage"]},
     )
-    put(acx, b.admin, "roles/ceo/permissions", {"grant": ["organisations.configure"]})
-    put(acx, b.admin, "roles/store_manager/inherits", {"inherits": ["ceo"]})
+    put(acx, b.admin, "roles/store_in_charge/permissions", {"grant": ["organisations.configure"]})
+    put(acx, b.admin, "roles/store_manager/inherits", {"inherits": ["store_in_charge"]})
     put(acx, b.admin, f"users/{user}/scopes", {"scopes": [{"type": "site", "id": None}]})
     events = dict(acx.audit(b.org_id))
-    assert events["access.roles_changed"]["after"] == ["ceo"]
+    assert events["access.roles_changed"]["after"] == ["store_in_charge"]
     assert events["access.overrides_changed"]["after"] == {
         "organisations.configure": "grant",
         "access.manage": "deny",
     }
     assert events["access.role_defaults_changed"]["after"] == ["organisations.configure"]
-    assert events["access.inheritance_changed"]["after"] == ["ceo"]
+    assert events["access.inheritance_changed"]["after"] == ["store_in_charge"]
     assert events["access.scopes_changed"]["after"] == [["site", "None"]]
     with pytest.raises(DBAPIError):
         with owner_engine().begin() as conn:
@@ -487,10 +516,10 @@ def test_every_permission_change_is_audited_with_before_and_after(acx: Acx) -> N
 
 def test_explanation_shows_sources(acx: Acx) -> None:
     b = acx.buyer()
-    user, _ = acx.member(b, "ceo")
-    put(acx, b.admin, "roles/ceo/permissions", {"grant": ["organisations.configure"]})
+    user, _ = acx.member(b, "store_in_charge")
+    put(acx, b.admin, "roles/store_in_charge/permissions", {"grant": ["organisations.configure"]})
     put(acx, b.admin, f"users/{user}/overrides", {"deny": ["organisations.configure"]})
     e = acx.client.get(f"/api/v1/access/users/{user}/permissions", headers=b.admin).json()
-    assert e["roles"] == ["ceo"]
-    assert e["from_roles"] == {"ceo": ["organisations.configure"]}
+    assert e["roles"] == ["store_in_charge"]
+    assert e["from_roles"] == {"store_in_charge": ["organisations.configure"]}
     assert e["denied_overrides"] == ["organisations.configure"] and e["effective"] == []
