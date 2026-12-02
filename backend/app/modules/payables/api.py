@@ -1,0 +1,325 @@
+"""Party Ledger and Payments (screen 22) and the vendor's "My statement"."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from pydantic import BaseModel, Field
+
+from app.core.errors import Forbidden
+from app.core.http import ContextDep, RequestContext
+from app.core.principal import OrgKind
+from app.modules.payables import bank, service
+from app.modules.vendors.public import companies_of_vendor
+from app.platform.entitlements.public import requires
+
+router = APIRouter(tags=["payables"])
+
+ViewCtx = Annotated[RequestContext, Depends(requires(service.CAPABILITY, "payables.view"))]
+PayCtx = Annotated[RequestContext, Depends(requires(service.CAPABILITY, "payables.pay"))]
+ManageCtx = Annotated[RequestContext, Depends(requires(service.CAPABILITY, "payables.manage"))]
+Mode = Literal["neft", "rtgs", "imps", "upi", "cheque", "demand_draft"]
+Note = Annotated[str | None, Field(default=None, max_length=500)]
+Amount = Annotated[int, Field(gt=0, le=10**15)]
+
+
+def _invalid(exc: Exception) -> HTTPException:
+    return HTTPException(422, str(exc))
+
+
+class OpeningIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    vendor_org_id: uuid.UUID
+    amount_paise: Amount
+    direction: Literal["we_owe", "advance"]
+    as_on: date
+    note: Note = None
+
+
+class PaymentIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    vendor_org_id: uuid.UUID
+    amount_paise: Amount
+    project_id: uuid.UUID | None = None
+    purpose: Annotated[str | None, Field(default=None, max_length=300)] = None
+
+
+class ReleaseIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    paid_on: date
+    mode: Mode
+    utr: Annotated[str | None, Field(default=None, max_length=40)] = None
+
+
+class UtrIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    utr: Annotated[str, Field(min_length=1, max_length=40)]
+
+
+class ReasonIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    reason: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class CancelIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    reason: Note = None
+
+
+def _run(fn: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    try:
+        result: dict[str, Any] = fn(*args, **kwargs)
+        return result
+    except service.InvalidPayment as exc:
+        raise _invalid(exc) from exc
+
+
+# -- company side ----------------------------------------------------------------------------
+
+
+@router.get("/payables/summary")
+def summary(ctx: ViewCtx) -> dict[str, int]:
+    """Count boxes: total payable, advances, payments recorded, without UTR, waiting."""
+    return service.summary(ctx.db, ctx.principal)
+
+
+@router.get("/payables/parties")
+def parties(ctx: ViewCtx) -> list[dict[str, Any]]:
+    """Party-wise summary."""
+    return service.parties(ctx.db, ctx.principal)
+
+
+@router.get("/payables/parties/{vendor_org_id}/ledger")
+def ledger(
+    vendor_org_id: uuid.UUID,
+    ctx: ViewCtx,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    project_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    return service.party_ledger(
+        ctx.db, ctx.principal, vendor_org_id, date_from=date_from, date_to=date_to,
+        project_id=project_id,
+    )  # fmt: skip
+
+
+@router.get("/payables/parties/{vendor_org_id}/ledger.csv")
+def ledger_csv(
+    vendor_org_id: uuid.UUID,
+    ctx: ViewCtx,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    project_id: uuid.UUID | None = None,
+) -> Response:
+    body = service.ledger_csv(
+        ctx.db, ctx.principal, vendor_org_id, date_from=date_from, date_to=date_to,
+        project_id=project_id,
+    )  # fmt: skip
+    return Response(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="party-ledger.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/payables/opening-balances", status_code=201)
+def opening_balance(body: OpeningIn, ctx: ManageCtx) -> dict[str, Any]:
+    return _run(service.set_opening_balance, ctx.db, ctx.principal, **body.model_dump())
+
+
+@router.post("/payables/entries/{entry_id}/reverse", status_code=201)
+def reverse_entry(entry_id: uuid.UUID, body: ReasonIn, ctx: ManageCtx) -> dict[str, Any]:
+    return _run(service.reverse_entry, ctx.db, ctx.principal, entry_id, body.reason)
+
+
+@router.get("/payables/payments")
+def payments(
+    ctx: ViewCtx,
+    status: str | None = None,
+    vendor_org_id: uuid.UUID | None = None,
+    without_utr: bool = False,
+    bank_match: Literal["matched", "unmatched"] | None = None,
+) -> list[dict[str, Any]]:
+    return service.list_payments(
+        ctx.db,
+        status=status,
+        vendor_org_id=vendor_org_id,
+        without_utr=without_utr,
+        bank_match=bank_match,
+    )
+
+
+@router.post("/payables/payments", status_code=201)
+def record_payment(body: PaymentIn, ctx: PayCtx) -> dict[str, Any]:
+    """An on-account / advance payment; it goes to the payment approval ladder."""
+    return _run(service.record_payment, ctx.db, ctx.principal, **body.model_dump())
+
+
+@router.get("/payables/payments/{payment_id}")
+def payment(payment_id: uuid.UUID, ctx: ViewCtx) -> dict[str, Any]:
+    return service.payment_view(ctx.db, payment_id)
+
+
+@router.post("/payables/payments/{payment_id}/release")
+def release(payment_id: uuid.UUID, body: ReleaseIn, ctx: PayCtx) -> dict[str, Any]:
+    """Record that the approved payment was made (it is never sent from here)."""
+    return _run(service.release, ctx.db, ctx.principal, payment_id, **body.model_dump())
+
+
+@router.post("/payables/payments/{payment_id}/utr")
+def add_utr(payment_id: uuid.UUID, body: UtrIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(service.add_utr, ctx.db, ctx.principal, payment_id, body.utr)
+
+
+@router.post("/payables/payments/{payment_id}/cancel")
+def cancel(payment_id: uuid.UUID, body: CancelIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(service.cancel, ctx.db, ctx.principal, payment_id, body.reason)
+
+
+@router.post("/payables/payments/{payment_id}/reverse")
+def reverse_payment(payment_id: uuid.UUID, body: ReasonIn, ctx: ManageCtx) -> dict[str, Any]:
+    """A released payment that did not go through (e.g. a bounced cheque)."""
+    return _run(service.reverse_payment, ctx.db, ctx.principal, payment_id, body.reason)
+
+
+# -- matching with the bank (part 2) ----------------------------------------------------------
+
+MAX_STATEMENT_BYTES = 5 * 1024 * 1024
+
+
+class MatchIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    payment_id: uuid.UUID
+    note: Note = None
+
+
+class NoteIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    note: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+@router.post("/payables/bank-statements", status_code=201)
+async def upload_statement(
+    ctx: PayCtx,
+    file: Annotated[UploadFile, File()],
+    bank_label: Annotated[str | None, Form(max_length=120)] = None,
+) -> dict[str, Any]:
+    """Upload a bank statement (Excel .xlsx or CSV with a date, a debit amount and the UTR
+    / reference). Money-out lines are kept and matched with released payments at once."""
+    data = await file.read(MAX_STATEMENT_BYTES + 1)
+    if len(data) > MAX_STATEMENT_BYTES:
+        raise HTTPException(413, "the statement is larger than 5 MB")
+    return _run(
+        bank.upload,
+        ctx.db,
+        ctx.principal,
+        filename=file.filename or "statement.csv",
+        data=data,
+        bank_label=bank_label,
+    )
+
+
+@router.get("/payables/bank-statements")
+def list_statements(ctx: ViewCtx) -> list[dict[str, Any]]:
+    return bank.statements(ctx.db)
+
+
+@router.get("/payables/bank-statements/{statement_id}")
+def get_statement(statement_id: uuid.UUID, ctx: ViewCtx) -> dict[str, Any]:
+    return {
+        **bank.statement(ctx.db, statement_id),
+        "lines": bank.lines(ctx.db, statement_id=statement_id),
+    }
+
+
+@router.get("/payables/bank-lines")
+def bank_lines(
+    ctx: ViewCtx, status: Literal["unmatched", "matched", "ignored"] | None = None
+) -> list[dict[str, Any]]:
+    return bank.lines(ctx.db, status=status)
+
+
+@router.post("/payables/bank-match/run")
+def run_matching(ctx: PayCtx) -> dict[str, int]:
+    """Match payments again (e.g. after UTRs were added)."""
+    return bank.auto_match(ctx.db, ctx.principal)
+
+
+@router.post("/payables/bank-lines/{line_id}/match")
+def match_line(line_id: uuid.UUID, body: MatchIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(bank.match_by_hand, ctx.db, ctx.principal, line_id, body.payment_id, body.note)
+
+
+@router.post("/payables/bank-lines/{line_id}/unmatch")
+def unmatch_line(line_id: uuid.UUID, body: ReasonIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(bank.unmatch, ctx.db, ctx.principal, line_id, body.reason)
+
+
+@router.post("/payables/bank-lines/{line_id}/ignore")
+def ignore_line(line_id: uuid.UUID, body: ReasonIn, ctx: PayCtx) -> dict[str, Any]:
+    """Not a vendor payment (salary, tax, bank charges)."""
+    return _run(bank.ignore, ctx.db, ctx.principal, line_id, body.reason)
+
+
+@router.post("/payables/payments/{payment_id}/mark-matched")
+def mark_matched(payment_id: uuid.UUID, body: NoteIn, ctx: PayCtx) -> dict[str, Any]:
+    """Confirmed with the bank another way, without a statement line."""
+    return _run(bank.mark_matched, ctx.db, ctx.principal, payment_id, body.note)
+
+
+@router.post("/payables/payments/{payment_id}/unmark")
+def unmark(payment_id: uuid.UUID, body: ReasonIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(bank.unmark, ctx.db, ctx.principal, payment_id, body.reason)
+
+
+# -- vendor side: My statement ---------------------------------------------------------------
+
+
+def _vendor(ctx: ContextDep) -> RequestContext:
+    if ctx.principal.org_kind is not OrgKind.VENDOR:
+        raise Forbidden()
+    return ctx
+
+
+VendorCtx = Annotated[RequestContext, Depends(_vendor)]
+
+
+@router.get("/payables/me/statements")
+def my_statements(ctx: VendorCtx) -> list[dict[str, Any]]:
+    """Each company the vendor works with, and what it owes the vendor."""
+    out = []
+    for buyer_id, name in companies_of_vendor(ctx.db).items():
+        lines = service.vendor_statement(ctx.db, buyer_id)
+        balance = lines[-1]["balance_paise"] if lines else 0
+        out.append(
+            {
+                "company_org_id": buyer_id,
+                "company_name": name,
+                "due_to_you_paise": max(balance, 0),
+                "advance_received_paise": max(-balance, 0),
+                "entries": len(lines),
+            }
+        )
+    return sorted(out, key=lambda x: x["company_name"].lower())
+
+
+@router.get("/payables/me/statements/{company_org_id}")
+def my_statement(company_org_id: uuid.UUID, ctx: VendorCtx) -> dict[str, Any]:
+    names = companies_of_vendor(ctx.db)
+    if company_org_id not in names:
+        raise HTTPException(404, "Not found")
+    lines = service.vendor_statement(ctx.db, company_org_id)
+    for line in lines:
+        line["type_name"] = service.ENTRY_LABELS.get(line["entry_type"], line["entry_type"])
+    return {
+        "company_org_id": company_org_id,
+        "company_name": names[company_org_id],
+        "lines": lines,
+        "balance_paise": lines[-1]["balance_paise"] if lines else 0,
+    }

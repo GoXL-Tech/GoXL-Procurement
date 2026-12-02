@@ -1,0 +1,40 @@
+# Module specification — `payables` (optional): Party Ledger and Payments
+
+Owner: Aarya · Sources: journey PDF screen 22 (JM p.32–33), BR-506 to BR-510, ADR-0008
+(record payments, never initiate them), approval matrix §3 (payment ladder).
+
+## Part 1 — built (1 Dec 2026)
+
+| Area | What it does |
+|---|---|
+| Ledger | One line per money event with one vendor: date, type, reference / UTR, particulars, project, debit, credit, running balance. **Credit** = the company owes more; **debit** = paid or advanced. Balance payable = credits − debits (negative = advance with the vendor). Lines are append-only; a mistake is corrected by a reversing line. |
+| Opening balance | `POST /payables/opening-balances`: what the company owed the vendor (`we_owe`) or had advanced (`advance`) when it started, "as on" a past date. One per vendor; to change it, reverse it (`POST /payables/entries/{id}/reverse`, reason required) and enter it again. |
+| Advance / on-account payment | `POST /payables/payments` (BR-509): only to vendors the company has approved. It is sent to the **payment approval ladder** (workflow; default up to ₹5 L Super Admin, above Super Admin then CEO). |
+| Release | `POST /payables/payments/{id}/release` by Accounts once approved (BR-506): date, mode (NEFT, RTGS, IMPS, UPI, cheque, demand draft), UTR if known. Pays only to the vendor's primary bank account **verified by this company**; otherwise the payment is held. The bank name, IFSC and last 4 digits are kept, never the full number. Writes the ledger debit and publishes `payables.payment_released.v1`. Nothing is sent to a bank (ADR-0008). |
+| UTR | Added at release or later (`…/utr`); a UTR is used once per company (any case). Payments without a UTR are counted and listed (BR-508). |
+| Cancel / reverse | Cancel before release (the approval is withdrawn). A released payment that did not go through (bounced cheque) is reversed with a reason: the ledger gets a reversing line and the payment shows "reversed". |
+| Screens | `GET /payables/summary` (total payable, advances, payments recorded, without UTR, awaiting approval, ready to release), `GET /payables/parties` (party-wise summary), `GET /payables/parties/{vendor}/ledger` (dates, project filter, brought-forward balance), `…/ledger.csv` (formula-safe export, recorded), `GET /payables/payments`. |
+| Vendor: My statement | `GET /payables/me/statements` (each company and what it owes the vendor) and `…/{company}` (the lines). Read through a database function that returns only the vendor's own lines, without internal notes or projects (BR-510). |
+| Rights | `payables.view`: Procurement Manager and Officer, Accounts, CEO. `payables.pay`: Accounts. `payables.manage` (opening balances, reversals): Accounts. Super Admin: everything. Licensable capability `payables.ledger`. |
+| Privacy | Forced RLS: a company sees only its own ledger; a vendor only its own statement. Every action is in the history log. |
+
+## Part 2 — built (2 Dec 2026): matching payments with the bank
+
+| Area | What it does |
+|---|---|
+| Upload | `POST /payables/bank-statements` (Accounts): an Excel .xlsx or CSV statement, at most 5 MB, kept in the documents module. Needs a date column and a debit (or amount + Dr/Cr) column; UTR / reference and narration are read when present. Common bank column names are understood (Date, Value Date, Debit, Withdrawal Amt, Chq / Ref No, UTR, Narration, Description …). Dates in the usual Indian formats or as Excel day numbers; amounts with commas, ₹ or INR. |
+| What is kept | Only money going out. Money coming in is skipped; unreadable rows are listed as problems, never guessed. The same file is refused the second time; a line already in an earlier statement (same date, amount and reference) is skipped. Lines are kept exactly as the bank sent them (database guard); only their match status changes. |
+| Automatic matching | Right after upload, and on demand (`POST /payables/bank-match/run`): (1) by UTR — the line's reference or narration holds the payment's UTR and the amounts are equal; (2) by amount and date — the payment has no UTR, same amount, bank date within 3 days, and exactly one such pair; the line's reference then becomes the payment's UTR. |
+| By hand | Match a line to a payment (a note is required if the amounts differ), unmatch (reason), ignore a line that is not a vendor payment (reason), or mark a payment matched without a line (note, e.g. confirmed by the bank by email) and unmark it. One line matches at most one payment and a payment at most one line. |
+| Screens | `GET /payables/bank-statements` (each upload with rows read, kept, skipped, problems, matched / unmatched / ignored), `…/{id}` with its lines, `GET /payables/bank-lines?status=unmatched`, payments filter `bank_match=matched|unmatched`. Summary adds "payments matched with bank", "not matched yet" and "bank lines unmatched". |
+| Rights | Upload and match: `payables.pay` (Accounts). Look: `payables.view`. Every action is in the history log. |
+
+## Later (needs bills, which need purchase orders)
+Payments against specific bills, TDS, retention held / released, debit and credit notes,
+ageing, and payments against RA bills and retention (screen 22 payment register).
+
+## Open questions
+| # | Question | Now |
+|---|---|---|
+| L1 | TDS rates / sections, retention percentage and release rules (screen-specifications gap) | Not built (needs bills) |
+| L2 | Can the Super Admin / CEO release payments, or only Accounts? (client question) | Accounts and the Super Admin |

@@ -1,0 +1,29 @@
+id: payables
+name: Bills, party ledger and payments
+version: 0.1.0
+kind: optional
+depends_on: [vendors]
+capabilities:
+  - id: payables.ledger
+    name: Party ledger and payments (record payments, UTR, vendor statements)
+    default: true
+permissions:
+  - id: payables.view
+    description: See the party ledger, balances and payments
+  - id: payables.pay
+    description: Record payments, release approved payments and add UTRs (Accounts / Finance)
+  - id: payables.manage
+    description: Enter opening balances and reverse ledger entries (Accounts / Finance)
+owns_tables:
+  - ledger_entries
+  - payables_payments
+  - bank_statements
+  - bank_statement_lines
+api_prefix: /payables
+events_published:
+  - payables.payment_released
+document_purposes:
+  - id: bank_statement
+    types: [xlsx, csv]
+    max_mb: 5
+docs: docs/implementation/module-specifications/payables.md
