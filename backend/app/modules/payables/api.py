@@ -6,13 +6,13 @@ import uuid
 from datetime import date
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.payables import service
+from app.modules.payables import bank, service
 from app.modules.vendors.public import companies_of_vendor
 from app.platform.entitlements.public import requires
 
@@ -144,9 +144,14 @@ def payments(
     status: str | None = None,
     vendor_org_id: uuid.UUID | None = None,
     without_utr: bool = False,
+    bank_match: Literal["matched", "unmatched"] | None = None,
 ) -> list[dict[str, Any]]:
     return service.list_payments(
-        ctx.db, status=status, vendor_org_id=vendor_org_id, without_utr=without_utr
+        ctx.db,
+        status=status,
+        vendor_org_id=vendor_org_id,
+        without_utr=without_utr,
+        bank_match=bank_match,
     )
 
 
@@ -181,6 +186,96 @@ def cancel(payment_id: uuid.UUID, body: CancelIn, ctx: PayCtx) -> dict[str, Any]
 def reverse_payment(payment_id: uuid.UUID, body: ReasonIn, ctx: ManageCtx) -> dict[str, Any]:
     """A released payment that did not go through (e.g. a bounced cheque)."""
     return _run(service.reverse_payment, ctx.db, ctx.principal, payment_id, body.reason)
+
+
+# -- matching with the bank (part 2) ----------------------------------------------------------
+
+MAX_STATEMENT_BYTES = 5 * 1024 * 1024
+
+
+class MatchIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    payment_id: uuid.UUID
+    note: Note = None
+
+
+class NoteIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    note: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+@router.post("/payables/bank-statements", status_code=201)
+async def upload_statement(
+    ctx: PayCtx,
+    file: Annotated[UploadFile, File()],
+    bank_label: Annotated[str | None, Form(max_length=120)] = None,
+) -> dict[str, Any]:
+    """Upload a bank statement (Excel .xlsx or CSV with a date, a debit amount and the UTR
+    / reference). Money-out lines are kept and matched with released payments at once."""
+    data = await file.read(MAX_STATEMENT_BYTES + 1)
+    if len(data) > MAX_STATEMENT_BYTES:
+        raise HTTPException(413, "the statement is larger than 5 MB")
+    return _run(
+        bank.upload,
+        ctx.db,
+        ctx.principal,
+        filename=file.filename or "statement.csv",
+        data=data,
+        bank_label=bank_label,
+    )
+
+
+@router.get("/payables/bank-statements")
+def list_statements(ctx: ViewCtx) -> list[dict[str, Any]]:
+    return bank.statements(ctx.db)
+
+
+@router.get("/payables/bank-statements/{statement_id}")
+def get_statement(statement_id: uuid.UUID, ctx: ViewCtx) -> dict[str, Any]:
+    return {
+        **bank.statement(ctx.db, statement_id),
+        "lines": bank.lines(ctx.db, statement_id=statement_id),
+    }
+
+
+@router.get("/payables/bank-lines")
+def bank_lines(
+    ctx: ViewCtx, status: Literal["unmatched", "matched", "ignored"] | None = None
+) -> list[dict[str, Any]]:
+    return bank.lines(ctx.db, status=status)
+
+
+@router.post("/payables/bank-match/run")
+def run_matching(ctx: PayCtx) -> dict[str, int]:
+    """Match payments again (e.g. after UTRs were added)."""
+    return bank.auto_match(ctx.db, ctx.principal)
+
+
+@router.post("/payables/bank-lines/{line_id}/match")
+def match_line(line_id: uuid.UUID, body: MatchIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(bank.match_by_hand, ctx.db, ctx.principal, line_id, body.payment_id, body.note)
+
+
+@router.post("/payables/bank-lines/{line_id}/unmatch")
+def unmatch_line(line_id: uuid.UUID, body: ReasonIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(bank.unmatch, ctx.db, ctx.principal, line_id, body.reason)
+
+
+@router.post("/payables/bank-lines/{line_id}/ignore")
+def ignore_line(line_id: uuid.UUID, body: ReasonIn, ctx: PayCtx) -> dict[str, Any]:
+    """Not a vendor payment (salary, tax, bank charges)."""
+    return _run(bank.ignore, ctx.db, ctx.principal, line_id, body.reason)
+
+
+@router.post("/payables/payments/{payment_id}/mark-matched")
+def mark_matched(payment_id: uuid.UUID, body: NoteIn, ctx: PayCtx) -> dict[str, Any]:
+    """Confirmed with the bank another way, without a statement line."""
+    return _run(bank.mark_matched, ctx.db, ctx.principal, payment_id, body.note)
+
+
+@router.post("/payables/payments/{payment_id}/unmark")
+def unmark(payment_id: uuid.UUID, body: ReasonIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(bank.unmark, ctx.db, ctx.principal, payment_id, body.reason)
 
 
 # -- vendor side: My statement ---------------------------------------------------------------
