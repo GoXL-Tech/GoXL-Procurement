@@ -70,7 +70,7 @@ def test_only_a_super_admin_can_appoint_or_remove_super_admins(acx: Acx) -> None
     target, _ = acx.member(b)
     assert put(acx, mh, f"users/{target}/roles", {"roles": ["super_admin"]}) == 403
     assert put(acx, mh, f"users/{b.admin_id}/roles", {"roles": []}) == 403
-    assert put(acx, mh, f"users/{target}/roles", {"roles": ["ceo"]}) == 204  # other roles fine
+    assert put(acx, mh, f"users/{target}/roles", {"roles": ["store_in_charge"]}) == 204
 
 
 def test_super_admins_can_remove_each_other_but_not_themselves(acx: Acx) -> None:

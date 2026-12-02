@@ -22,10 +22,13 @@ from app.platform.entitlements.public import ensure_available
 
 __all__ = [
     "CAPABILITY",
+    "PartyRef",
     "PaymentAccount",
     "VendorRef",
+    "companies_of_vendor",
     "eligible_vendors",
     "is_eligible",
+    "party_refs",
     "payment_account",
 ]
 
@@ -106,3 +109,49 @@ def payment_account(
         actor_user_id=actor_user_id,
         purpose=purpose,
     )
+
+
+@dataclass(frozen=True)
+class PartyRef:
+    """A vendor as this company knows it, for ledgers and payments."""
+
+    vendor_org_id: uuid.UUID
+    name: str
+    vendor_code: str | None
+    gstin: str
+    status: str  # this company's relationship status
+
+
+def party_refs(
+    db: Session, buyer_org_id: uuid.UUID, vendor_org_ids: Iterable[uuid.UUID] | None = None
+) -> dict[uuid.UUID, PartyRef]:
+    """This company's vendors (any relationship status), optionally only the given ones.
+    Buyer tenant context."""
+    ensure_available(db, buyer_org_id, CAPABILITY)
+    ids = None if vendor_org_ids is None else list(vendor_org_ids)
+    rows = db.execute(
+        text(
+            "SELECT r.vendor_org_id, p.display_name, r.vendor_code, p.gstin, r.status"
+            " FROM buyer_vendor_relationships r JOIN vendor_profiles p"
+            " ON p.org_id = r.vendor_org_id WHERE r.org_id = :buyer"
+            " AND (CAST(:ids AS uuid[]) IS NULL OR r.vendor_org_id = ANY (CAST(:ids AS uuid[])))"
+        ),
+        {"buyer": buyer_org_id, "ids": ids},
+    ).all()
+    return {
+        r.vendor_org_id: PartyRef(r.vendor_org_id, r.display_name, r.vendor_code, r.gstin, r.status)
+        for r in rows
+    }
+
+
+def companies_of_vendor(db: Session) -> dict[uuid.UUID, str]:
+    """Vendor tenant context: the companies this vendor works with (has accepted or been
+    approved by), id -> company name."""
+    rows = db.execute(
+        text(
+            "SELECT org_id, buyer_name FROM buyer_vendor_relationships"
+            " WHERE vendor_org_id = app_current_org()"
+            " AND status NOT IN ('invited', 'applied')"
+        )
+    ).all()
+    return {r.org_id: r.buyer_name for r in rows}

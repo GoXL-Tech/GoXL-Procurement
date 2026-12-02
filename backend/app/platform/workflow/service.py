@@ -28,7 +28,7 @@ from app.core.events import publish
 from app.core.principal import OrgKind, Principal
 from app.platform.access.public import SUPER_ADMIN, in_scope, role_holders, user_roles
 from app.platform.audit.public import record
-from app.platform.workflow import rules
+from app.platform.workflow import alerts, rules
 
 OPEN = ("pending", "clarification")
 MODULE = "workflow"
@@ -122,6 +122,17 @@ def _holders(
     return role_holders(db, role)
 
 
+def holders_for(
+    db: Session,
+    role: str,
+    project_scoped: bool,
+    project_id: uuid.UUID | None,
+    raiser: uuid.UUID,
+) -> list[uuid.UUID]:
+    """People who can act on a step (never the raiser)."""
+    return [u for u in _holders(db, role, project_scoped, project_id) if u != raiser]
+
+
 def _build_round(db: Session, req: Any, round_: int) -> None:
     """Write the chain of one round from the request's rule and amount, skipping the
     raiser's own roles, then move to the first step."""
@@ -206,9 +217,13 @@ def _advance(
             "no_approver": not holders,
         },
     )
+    alerts.step_waiting(db, req, nxt.step_no, nxt.role, holders)
 
 
-def _decided(db: Session, req: Any, outcome: str, actor: uuid.UUID | None) -> None:
+def _decided(
+    db: Session, req: Any, outcome: str, actor: uuid.UUID | None, note: str | None = None
+) -> None:
+    alerts.decided(db, req, outcome, actor, note)
     publish(
         db,
         org_id=req.org_id,
@@ -362,7 +377,7 @@ def withdraw(
     )
     _log(db, actor.org_id, request_id, req.round, "withdrawn", actor=actor.user_id,
          comment=_clean(reason))  # fmt: skip
-    _decided(db, _request(db, request_id), "withdrawn", actor.user_id)
+    _decided(db, _request(db, request_id), "withdrawn", actor.user_id, _clean(reason))
     return view(db, request_id)
 
 
@@ -540,6 +555,7 @@ def act(
             _request(db, request_id),
             "rejected" if action == "reject" else "clarification_requested",
             principal.user_id,
+            note,
         )
     return view(db, request_id, principal)
 
