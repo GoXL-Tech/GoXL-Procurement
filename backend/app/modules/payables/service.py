@@ -62,13 +62,23 @@ def _clean(value: str | None, limit: int) -> str | None:
 
 
 def _audit(db: Session, actor: Principal, action: str, sid: Any, **data: Any) -> None:
+    if action.startswith("payment"):
+        subject_type = "payment"
+    elif action.startswith("bank_statement"):
+        subject_type = "bank_statement"
+    elif action.startswith("bank_line"):
+        subject_type = "bank_statement_line"
+    elif action.startswith("ledger_exported"):
+        subject_type = "vendor"
+    else:
+        subject_type = "ledger_entry"
     record(
         db,
         org_id=actor.org_id,
         action=f"payables.{action}",
         actor_user_id=actor.user_id,
         actor_org_id=actor.org_id,
-        subject_type="payment" if "payment" in action else "ledger_entry",
+        subject_type=subject_type,
         subject_id=str(sid),
         data={k: (str(v) if isinstance(v, uuid.UUID | date) else v) for k, v in data.items()},
     )
@@ -232,7 +242,9 @@ def _reverse(db: Session, actor: Principal, row: Any, reason: str) -> uuid.UUID:
 PAYMENT_COLUMNS = (
     "id, vendor_org_id, kind, amount_paise, project_id, purpose, status,"
     " approval_request_id, paid_on, mode, bank_name, ifsc, account_last4, utr,"
-    " ledger_entry_id, created_by, created_at, released_by, released_at, updated_at"
+    " ledger_entry_id, created_by, created_at, released_by, released_at, updated_at,"
+    " bank_match, bank_match_kind, bank_line_id, bank_matched_by, bank_matched_at,"
+    " bank_match_note"
 )
 
 
@@ -498,15 +510,17 @@ def list_payments(
     status: str | None = None,
     vendor_org_id: uuid.UUID | None = None,
     without_utr: bool = False,
+    bank_match: str | None = None,
 ) -> list[dict[str, Any]]:
     ids = db.scalars(
         text(
             "SELECT id FROM payables_payments"
             " WHERE (CAST(:v AS uuid) IS NULL OR vendor_org_id = :v)"
             " AND (NOT :nu OR (status = 'released' AND utr IS NULL))"
+            " AND (CAST(:bm AS text) IS NULL OR (status = 'released' AND bank_match = :bm))"
             " ORDER BY created_at DESC LIMIT 500"
         ),
-        {"v": vendor_org_id, "nu": without_utr},
+        {"v": vendor_org_id, "nu": without_utr, "bm": bank_match},
     ).all()
     out = [payment_view(db, i) for i in ids]
     return [p for p in out if status is None or p["status"] == status]
@@ -610,7 +624,7 @@ def parties(db: Session, actor: Principal) -> list[dict[str, Any]]:
 
 
 def summary(db: Session, actor: Principal) -> dict[str, int]:
-    """The count boxes of screen 22 (bank matching arrives in part 2)."""
+    """The count boxes of screen 22, including how many payments match the bank."""
     lines = parties(db, actor)
     list_payments(db)  # brings approval statuses up to date
     counts = db.execute(
@@ -622,7 +636,10 @@ def summary(db: Session, actor: Principal) -> dict[str, int]:
             " FROM payables_payments"
         )
     ).one()
+    from app.modules.payables.bank import counts as bank_counts
+
     return {
+        **bank_counts(db),
         "total_payable_paise": sum(p["payable_paise"] for p in lines),
         "advances_paise": sum(p["advance_paise"] for p in lines),
         "payments_recorded": int(counts.recorded),

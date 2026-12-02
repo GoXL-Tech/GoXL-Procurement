@@ -18,10 +18,16 @@ Owner: Aarya · Sources: journey PDF screen 22 (JM p.32–33), BR-506 to BR-510,
 | Rights | `payables.view`: Procurement Manager and Officer, Accounts, CEO. `payables.pay`: Accounts. `payables.manage` (opening balances, reversals): Accounts. Super Admin: everything. Licensable capability `payables.ledger`. |
 | Privacy | Forced RLS: a company sees only its own ledger; a vendor only its own statement. Every action is in the history log. |
 
-## Part 2 — next
-Upload a bank statement (Excel / CSV: UTR or reference, debit amount, date — screen 22),
-match payments automatically by UTR and amount, match or mark matched by hand, and the
-"matched with bank" counts.
+## Part 2 — built (2 Dec 2026): matching payments with the bank
+
+| Area | What it does |
+|---|---|
+| Upload | `POST /payables/bank-statements` (Accounts): an Excel .xlsx or CSV statement, at most 5 MB, kept in the documents module. Needs a date column and a debit (or amount + Dr/Cr) column; UTR / reference and narration are read when present. Common bank column names are understood (Date, Value Date, Debit, Withdrawal Amt, Chq / Ref No, UTR, Narration, Description …). Dates in the usual Indian formats or as Excel day numbers; amounts with commas, ₹ or INR. |
+| What is kept | Only money going out. Money coming in is skipped; unreadable rows are listed as problems, never guessed. The same file is refused the second time; a line already in an earlier statement (same date, amount and reference) is skipped. Lines are kept exactly as the bank sent them (database guard); only their match status changes. |
+| Automatic matching | Right after upload, and on demand (`POST /payables/bank-match/run`): (1) by UTR — the line's reference or narration holds the payment's UTR and the amounts are equal; (2) by amount and date — the payment has no UTR, same amount, bank date within 3 days, and exactly one such pair; the line's reference then becomes the payment's UTR. |
+| By hand | Match a line to a payment (a note is required if the amounts differ), unmatch (reason), ignore a line that is not a vendor payment (reason), or mark a payment matched without a line (note, e.g. confirmed by the bank by email) and unmark it. One line matches at most one payment and a payment at most one line. |
+| Screens | `GET /payables/bank-statements` (each upload with rows read, kept, skipped, problems, matched / unmatched / ignored), `…/{id}` with its lines, `GET /payables/bank-lines?status=unmatched`, payments filter `bank_match=matched|unmatched`. Summary adds "payments matched with bank", "not matched yet" and "bank lines unmatched". |
+| Rights | Upload and match: `payables.pay` (Accounts). Look: `payables.view`. Every action is in the history log. |
 
 ## Later (needs bills, which need purchase orders)
 Payments against specific bills, TDS, retention held / released, debit and credit notes,
