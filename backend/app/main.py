@@ -32,6 +32,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.vendors",
     "app.modules.materials",
     "app.modules.payables",
+    "app.modules.service_orders",
     "app.modules.services",
 )
 

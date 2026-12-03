@@ -23,6 +23,10 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
   - Party Ledger & Payments (acc_0008): Procurement Manager, Procurement Officer, Accounts
     / Finance and CEO can see it (`payables.view`); Accounts / Finance records and releases
     payments (`payables.pay`) and keeps opening balances and reversals (`payables.manage`).
+  - Service Orders (acc_0009): see — CEO, Procurement Manager and Officer, Project Manager,
+    Engineer-in-charge, Engineering Head, Accounts; create / release — Procurement Manager and
+    Officer, Project Manager; certify RA bills — Procurement Manager, Engineering Head,
+    Project Manager, Engineer-in-charge; approve RA bills — Engineering Head, Project Manager.
   - History log, Approval Workflow Setup, notification rules: Super Admin only.
 
 ## Who sees every project (prototype "Create user" screen)
