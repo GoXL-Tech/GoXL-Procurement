@@ -30,13 +30,29 @@ RA bills for service orders in the Vendor Portal), role-screen-access.md (rights
 | Rights | view: CEO, Procurement Manager and Officer, Project Manager, Engineer-in-charge, Engineering Head, Accounts; create / release: Procurement Manager and Officer, Project Manager; certify and approve as above. Super Admin: everything. |
 | Privacy | Forced RLS; the vendor reaches only orders released to it. Every action is in the history log. |
 
-## Part 2 — next
-Vendor invoice against an approved bill, finance approval (payment approval ladder), payment
-and UTR through the Party Ledger (bill and TDS lines in the ledger), retention release after
-completion when every bill is paid, and the order closing automatically.
+## Part 2 — built (4 Dec 2026): invoice, finance, payment, retention, closing
+
+Checked against the prototype (Raise tax invoice → Finance review with verification checks
+and "Return to vendor" → approvals → Pay & UTR; retention released after completion when
+every bill is paid; the order closes) and the documents (BR-502, BR-506, ADR-0008).
+
+| Step | What happens |
+|---|---|
+| Tax invoice | For a bill the Project Manager approved: invoice number (unique on the order), date, taxable value, GST — raised by the vendor in the portal, or recorded by the company on its behalf. |
+| Finance review | `GET …/ra-bills/{id}/checks`: taxable value matches the certified bill (±₹1), GST at the order's rate (±₹1), seller GSTIN on file, no billing above the order value. Accounts (`payables.pay`) **verifies**: a failed check needs a comment to override, otherwise the bill is held (BR-502). Or **returns** it to the vendor with a reason. |
+| Ledger | On verification the bill is posted to the Party Ledger at the **certified** amounts: work + GST owed (credit), TDS deducted (debit). Retention stays in the balance. |
+| Payment approval | The bill's net payable goes to the **payment approval ladder** (BR-506). If it is rejected or withdrawn, the bill returns to "approved" and its ledger lines are reversed. |
+| Pay & UTR | Accounts records the payment of a cleared bill (net amount) to the vendor's bank account verified by the company, with mode and UTR; it appears in Payments (kind "against bills") and is matched with the bank like any other payment. Nothing is sent to a bank (ADR-0008). |
+| Retention | After the order is completed and every bill is paid: Accounts requests the release (payment approval ladder), then records it (kind "retention"). |
+| Closing | Completed + every bill paid + retention released (or none held) → **closed** automatically. |
+| Vendor | Raises its invoice in the portal; sees each bill's status, and the bill, TDS, payment and retention lines in "My statement". |
+
+Payables gained `post_bill`, `reverse_bill` and `pay_bill` (pay_0003: payment kinds
+`against_bills` and `retention`, with the paying module's record).
 
 ## Open questions for the client
 | # | Question | Now |
 |---|---|---|
 | S1 | Standard TDS rate(s) / section for contractors | entered per order |
-| S2 | Standard retention % and when it is released | entered per order; released after completion (prototype) |
+| S2 | Standard retention % and when it is released | entered per order; released after completion when every bill is paid (prototype), through payment approval |
+| S3 | GST hold (BR-504) blocks payment approval | added when GST Verification is built |

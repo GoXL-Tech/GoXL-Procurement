@@ -41,7 +41,7 @@ def service_item(acx: Acx, b: Buyer, code: str, unit: str = "sqm") -> str:
 def setup(acx: Acx) -> tuple[Buyer, Vendor, dict[str, Any]]:
     """A company with an approved vendor, two services, and its staff."""
     b, v, _ = approved_relationship(acx)
-    licence(b, "services.catalogue", "service_orders.orders")
+    licence(b, "services.catalogue", "payables.ledger", "service_orders.orders")
     team = {
         "items": [service_item(acx, b, "SRV-SHUT"), service_item(acx, b, "SRV-PAINT")],
         "officer": acx.member(b, "procurement_officer")[1],
