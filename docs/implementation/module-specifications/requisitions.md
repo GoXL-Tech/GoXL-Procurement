@@ -17,7 +17,10 @@ its public interface; none of their tables is read.
 | Area | What it does |
 |---|---|
 | One item per requisition | As the screen's table is laid out: requisition, material, quantity, required by, priority, estimated budget, status, department and raiser. |
-| Kinds | `material` (an item from Material Master, on a project line) and `small_store` (consumables, PPE, tools, stationery, which have no master record). |
+| Kinds | `material` (an item from Material Master, on a project line), **`service`** (work: a description, an SAC code and the scope) and `small_store` (consumables, PPE, tools, stationery, which have no master record). |
+| Service requisitions | A service requisition asks for **work**, and the founder's form is its own: work description, SAC, scope (JM p.22). It names no catalogue item, so this module does **not** depend on Service Master — which answers O-7 without forcing a materials-only customer to licence services. A later phase may add an optional link to a Service Master item. The database keeps the kinds honest: a service carries no material and no project line, and only a service carries an SAC or a scope. |
+| Bulk upload | `POST /requisitions/bulk` reads a CSV or the first sheet of an .xlsx with the shared reader (`app.core.sheets`), and creates one **draft** per row. **All or nothing**: every row is checked first and a single bad row refuses the whole upload, naming the row and what is wrong. Nothing is submitted for approval by an upload. `GET /requisitions/template` names the columns. (Material Master imports in two steps because a catalogue import is large; a requisition sheet is a handful of lines, so one step with a clear refusal is kinder than a staging table.) |
+| Drawings and specifications | Attached through `documents`, with purposes `drawing`, `specification` and `other`. Only the raiser attaches, and only while the request is theirs to change: once it is with the approvers, the papers it is being judged on stay as they are. |
 | The form | Project, requesting department, material, quantity, required-by date, store or location, priority (critical / urgent / normal), estimated rate, specification, remarks. The description and unit come from the material; the rate defaults to the project's CAPEX rate, then the tender rate. |
 | **The value picks the chain** | The estimated value is stored on the row when it is submitted and the engine bands on that, so a later price change cannot move an in-flight request to a different ladder. |
 | **Approved quantity is checked** | A material on a project has an approved quantity; what is already ordered, less what was cancelled, counts against it. Asking for more than is left is refused with the reason: extra quantity needs a scope change, not a requisition. Requisitions that are merely raised do not count — nothing is committed until an order exists. |
@@ -26,6 +29,7 @@ its public interface; none of their tables is read.
 | The decision comes back by event | The engine publishes `workflow.approval_decided`; the relay delivers it to this module's handler, which moves the requisition. Neither module calls the other. The handler is safe to run twice. |
 | Never out of date | The stored status is moved by the relay, and no worker runs the relay yet, so the detail endpoint also reads the engine live (`workflow.public.for_subject`). The screen therefore shows the truth even when the stored status is behind. |
 | Who sees what | `requisitions.view_all` sees every requisition of the company (procurement, finance, the CEO). Everyone else sees the requisitions of the projects they are on. A requisition you may not see answers **404, not 403**, so another project's requisitions cannot be probed. |
+| Reminders | None of this module's own, and none needed: the approval belongs to `workflow`, which already alerts the approvers when a step becomes theirs and registers the Notification Center's `approval` reminder source. A second source here would double every reminder. |
 | Only the raiser changes it | Submitting and withdrawing are the raiser's; a Super Admin cannot submit someone else's request. Approving is the approvals screen's business, not this one's. |
 
 ## Endpoints (`/api/v1/requisitions`)
@@ -53,17 +57,15 @@ belong to the modules that cause them and are not stored here.
    make Service Master a hard dependency of this module, so a customer who licensed
    materials alone would be forced to license services too. That is a licensing decision,
    not a technical one — see O-7.
-3. **Bulk upload (Excel).** Material Master's import framework exists and is the obvious
-   thing to reuse; not wired up.
-4. **Drawings and attachments.** `documents` is built; the form does not take files yet.
-5. **Reminders.** The Notification Center takes a registered event source per module; this
-   module registers none, so a requisition waiting for approval raises no reminder.
+3. **A link from a service requisition to Service Master.** Deliberately absent, as above.
+   If the team later wants a service requisition to pick a catalogue service, that is a
+   licensing decision first (O-7) and a small change here second.
 
 ## Questions
 
 | # | Question | Now |
 |---|---|---|
-| O-7 | Should service requisitions make Service Master a hard dependency of this module, or should the two be separable? | Material and small-store only. |
+| O-7 | Should a service requisition be able to pick a service from Service Master? | **Answered 4 Dec 2026 for now:** it does not. The founder's form asks for a description, an SAC and a scope, not a catalogue pick, so the two modules stay separable and nobody is forced to licence both. Revisit if the team wants catalogue services. |
 | R-1 | Does an approved requisition expire if no RFQ follows? | No rule; it stays approved. |
 | R-2 | May a rejected requisition be re-raised, or must it be a new one? | A new one; the engine's own resubmit covers clarification. |
 | R-3 | Should the approved-quantity check count requisitions already approved but not yet ordered? | No — only what is ordered is committed. Worth confirming with the founder. |

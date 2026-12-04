@@ -461,3 +461,198 @@ def test_the_summary_is_scoped_like_the_list(setup: Setup, world: World) -> None
         "projects": [],
         "departments": [],
     }
+
+
+# -- service requisitions ----------------------------------------------------------------
+
+
+def test_a_service_requisition_asks_for_work_not_a_catalogue_item(setup: Setup) -> None:
+    """The founder's form asks for a work description, an SAC code and the scope — it
+    never asks the raiser to pick a service from a catalogue. That is why this module does
+    not depend on Service Master (O-7)."""
+    response = setup.requisition(
+        kind="service",
+        item_id=None,
+        description="Shuttering and de-shuttering, Block C raft",
+        uom="sqm",
+        quantity="1200",
+        estimated_rate_paise=18000,
+        sac_code="995415",
+        scope="Supply of labour, shuttering material by contractor.",
+    )
+
+    assert response.status_code == 201, response.text
+    created = response.json()
+    assert created["kind"] == "service"
+    assert created["sac_code"] == "995415"
+    assert created["scope"].startswith("Supply of labour")
+    assert created["item_id"] is None and created["project_line_id"] is None
+    assert created["estimated_value_paise"] == 18000 * 1200
+
+
+def test_a_service_requisition_needs_a_description(setup: Setup) -> None:
+    refused = setup.requisition(kind="service", item_id=None, description=None, uom="job")
+
+    assert refused.status_code == 422
+
+
+def test_a_service_requisition_does_not_name_a_material(setup: Setup) -> None:
+    refused = setup.requisition(
+        kind="service", description="Painting", uom="sqm", item_id=setup.item_id
+    )
+
+    assert refused.status_code == 409
+    assert "does not name a material" in refused.json()["detail"]
+
+
+def test_sac_and_scope_belong_to_a_service(setup: Setup) -> None:
+    refused = setup.requisition(sac_code="995415")
+
+    assert refused.status_code == 409
+    assert "service requisition" in refused.json()["detail"]
+
+
+def test_a_service_requisition_goes_through_the_same_approval(setup: Setup) -> None:
+    created = setup.requisition(
+        kind="service",
+        item_id=None,
+        description="Site clearing",
+        uom="job",
+        quantity="1",
+        estimated_rate_paise=500000,
+    ).json()
+
+    submitted = setup.post(
+        f"/api/v1/requisitions/{created['id']}/submit", None, headers=setup.raiser
+    )
+
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["approval_request_id"] is not None
+
+
+# -- bulk upload -------------------------------------------------------------------------
+
+
+def _sheet(*lines: str) -> bytes:
+    return "\n".join(lines).encode()
+
+
+def _upload(setup: Setup, data: bytes, filename: str = "requisitions.csv") -> Any:
+    return setup.world.client.post(
+        "/api/v1/requisitions/bulk",
+        data={"project_id": setup.project_id},
+        files={"file": (filename, data, "text/csv")},
+        headers=setup.raiser,
+    )
+
+
+def test_a_sheet_creates_one_draft_per_row(setup: Setup) -> None:
+    item_code = setup.world.client.get(
+        f"/api/v1/materials/items/{setup.item_id}", headers=setup.headers
+    ).json()["item_code"]
+    sheet = _sheet(
+        "kind,item_code,description,uom,quantity,required_by,priority",
+        f"material,{item_code},,,10,{SOON},urgent",
+        f"small_store,,Safety helmets,no,5,{SOON},normal",
+    )
+
+    response = _upload(setup, sheet)
+
+    assert response.status_code == 201, response.text
+    rows = response.json()
+    assert len(rows) == 2
+    assert all(r["status"] == "draft" for r in rows), "an upload submits nothing"
+    assert rows[0]["priority"] == "urgent"
+
+
+def test_a_sheet_with_one_bad_row_creates_nothing(setup: Setup) -> None:
+    before = len(setup.world.client.get("/api/v1/requisitions", headers=setup.headers).json())
+    sheet = _sheet(
+        "kind,description,uom,quantity,required_by",
+        f"small_store,Gloves,pair,5,{SOON}",
+        f"small_store,Helmets,no,not-a-number,{SOON}",
+    )
+
+    refused = _upload(setup, sheet)
+
+    assert refused.status_code == 409
+    assert "row 3" in refused.json()["detail"]
+    after = setup.world.client.get("/api/v1/requisitions", headers=setup.headers).json()
+    assert len(after) == before, "nothing was created"
+
+
+def test_a_sheet_naming_a_material_that_is_not_on_the_project_is_refused(setup: Setup) -> None:
+    sheet = _sheet("kind,item_code,quantity,required_by", f"material,NOPE-1,5,{SOON}")
+
+    refused = _upload(setup, sheet)
+
+    assert refused.status_code == 409
+    assert "NOPE-1" in refused.json()["detail"]
+
+
+def test_a_sheet_with_an_unknown_column_is_refused(setup: Setup) -> None:
+    sheet = _sheet("kind,quantity,required_by,salary", f"small_store,1,{SOON},100")
+
+    refused = _upload(setup, sheet)
+
+    assert refused.status_code == 409
+    assert "salary" in refused.json()["detail"]
+
+
+def test_the_template_names_the_columns(setup: Setup) -> None:
+    body = setup.world.client.get("/api/v1/requisitions/template", headers=setup.headers).json()
+
+    assert "kind" in body["columns"] and "item_code" in body["columns"]
+    assert body["required"] == ["kind", "quantity", "required_by"]
+
+
+# -- drawings and specifications ---------------------------------------------------------
+
+
+def test_a_drawing_can_be_attached_and_listed(setup: Setup) -> None:
+    created = setup.requisition().json()
+
+    attached = setup.world.client.post(
+        f"/api/v1/requisitions/{created['id']}/documents",
+        data={"purpose": "drawing"},
+        files={"file": ("PR-204-RevB.pdf", b"%PDF-1.4 drawing", "application/pdf")},
+        headers=setup.raiser,
+    )
+
+    assert attached.status_code == 201, attached.text
+    listed = setup.world.client.get(
+        f"/api/v1/requisitions/{created['id']}/documents", headers=setup.headers
+    ).json()
+    assert len(listed) == 1 and listed[0]["purpose"] == "drawing"
+
+
+def test_attachments_are_frozen_once_the_approvers_have_it(setup: Setup) -> None:
+    """The papers a request is judged on do not move while it is being judged."""
+    created = setup.requisition().json()
+    setup.post(f"/api/v1/requisitions/{created['id']}/submit", None, headers=setup.raiser)
+
+    refused = setup.world.client.post(
+        f"/api/v1/requisitions/{created['id']}/documents",
+        data={"purpose": "drawing"},
+        files={"file": ("late.pdf", b"%PDF-1.4 late", "application/pdf")},
+        headers=setup.raiser,
+    )
+
+    assert refused.status_code == 409
+
+
+def test_another_company_cannot_see_the_attachments(setup: Setup, world: World) -> None:
+    created = setup.requisition().json()
+    setup.world.client.post(
+        f"/api/v1/requisitions/{created['id']}/documents",
+        data={"purpose": "drawing"},
+        files={"file": ("PR-204.pdf", b"%PDF-1.4 drawing", "application/pdf")},
+        headers=setup.raiser,
+    )
+    other = world.org()
+    world.entitle(other, *CAPS)
+    outsider = Setup(world, other).headers
+
+    listed = world.client.get(f"/api/v1/requisitions/{created['id']}/documents", headers=outsider)
+
+    assert listed.status_code == 404

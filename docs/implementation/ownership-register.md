@@ -87,7 +87,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | Module | Owner | Screens it serves |
 |---|---|---|
 | capex (project setup wizard, BOQ, CAPEX plan, allocations, calendar, tender extraction) | **Ayush** | Project & CAPEX Setup, Tender & Project Plan, Projects & Budget |
-| requisitions (material, service, small store items) | **Ayush** | Material Requisitions — **built 4 Dec 2026** (material and small-store; service requisitions open, O-7) |
+| requisitions (material, service, small store items) | **Ayush** | Material Requisitions — **built 4 Dec 2026**: all three kinds, bulk upload, attachments. Only the stock guard is left, and it waits on Inventory & Assets. |
 | rfq | **Ayush** | RFQ Management |
 | quotations (quote intake, comparison) | **Ayush** | AI Quotation Comparison |
 | purchase_orders | **Ayush** | POs (his half of the shared screen) |
@@ -152,5 +152,5 @@ manifests instead of the two hand-edited lists, removing the main merge-conflict
 | O-3 | `materials` and `services` moved to Savitri, but `capex` hard-depends on both (ADR-0015). Does Savitri build them to the `capex` contract, or does Ayush publish the contract first? | Blocks Project & CAPEX Setup. |
 | O-4 | The later pool has no owner and no date. Who picks a screen up, and on what signal? | Four screens have no plan. |
 | O-5 | Savitri's next 4 screens are "given when the first 4 are done". From which list? | Avoids a second re-split. |
-| O-7 | Should **service requisitions** make Service Master a hard dependency of `requisitions`? A customer who licensed materials alone would then be forced to license services too. | The Material Requisitions screen offers Service / work as a third kind; only material and small-store are built. |
+| O-7 | ~~Should **service requisitions** make Service Master a hard dependency of `requisitions`?~~ **Answered 4 Dec 2026: no.** The founder's form asks a service requisition for a work description, an SAC and a scope, never for a catalogue pick, so the two modules stay separable and nobody is forced to license both. Revisit only if the team wants catalogue services. | Settled. |
 | O-6 | Who owns **sites** and **stores**? Project Teams adds both (JM p.17-18) and `access` already has `site` and `store` scopes, but stock belongs to Aarya's Inventory & Assets and a site is referenced by requisitions and deliveries. | Project Teams cannot be finished without them, and nobody is building them. |

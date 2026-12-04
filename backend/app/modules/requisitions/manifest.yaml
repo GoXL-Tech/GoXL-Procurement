@@ -22,4 +22,14 @@ events_published:
   - requisitions.decided
 events_consumed:
   - workflow.approval_decided
+document_purposes:
+  - id: drawing
+    types: [pdf, png, jpeg]
+    max_mb: 10
+  - id: specification
+    types: [pdf, docx, xlsx]
+    max_mb: 10
+  - id: other
+    types: [pdf, png, jpeg, docx, xlsx]
+    max_mb: 10
 docs: docs/implementation/module-specifications/requisitions.md

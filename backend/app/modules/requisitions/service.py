@@ -50,7 +50,7 @@ MODULE = "requisitions"
 CAPABILITY = "requisitions.core"
 LADDER = "requisition"
 SUBJECT = "requisition"
-KINDS = ("material", "small_store")
+KINDS = ("material", "service", "small_store")
 PRIORITIES = ("critical", "urgent", "normal")
 OPEN_STATUSES = ("pending_approval", "clarification")
 VIEW_ALL = "requisitions.view_all"
@@ -59,7 +59,7 @@ _COLUMNS = (
     "id, number, project_id, department_id, kind, item_id, project_line_id, description,"
     " uom, quantity, required_by, location, priority, estimated_rate_paise,"
     " estimated_value_paise, specification, remarks, status, approval_request_id,"
-    " decided_at, raised_by, created_at, updated_at"
+    " decided_at, raised_by, created_at, updated_at, sac_code, scope"
 )
 
 
@@ -94,6 +94,8 @@ def _view(row: Any) -> dict[str, Any]:
         "estimated_value_paise": row.estimated_value_paise,
         "specification": row.specification,
         "remarks": row.remarks,
+        "sac_code": row.sac_code,
+        "scope": row.scope,
         "status": row.status,
         "approval_request_id": str(row.approval_request_id) if row.approval_request_id else None,
         "decided_at": row.decided_at.isoformat() if row.decided_at else None,
@@ -316,6 +318,8 @@ def create(
     estimated_rate_paise: int | None = None,
     specification: str | None = None,
     remarks: str | None = None,
+    sac_code: str | None = None,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     """Raise a requisition as a draft. Nothing is approved until it is submitted."""
     if kind not in KINDS:
@@ -345,11 +349,23 @@ def create(
                 f"only {check.left} {uom} of the approved {check.approved} is left on this"
                 " project; extra quantity needs a scope change, not a requisition"
             )
+    elif kind == "service":
+        # A service requisition asks for work, and its form is its own: a description, an
+        # SAC code and the scope (JM p.22). It names no catalogue item on purpose - see
+        # the migration for why Service Master is not a dependency of this module.
+        if not description:
+            raise Conflict("a service requisition needs a work description")
+        if not uom:
+            raise Conflict("a service requisition needs a unit of measure, for example 'job'")
+        if item_id is not None:
+            raise Conflict("a service requisition does not name a material")
     else:
         if not description:
             raise Conflict("a small-store requisition needs a description")
         if not uom:
             raise Conflict("a small-store requisition needs a unit of measure")
+    if kind != "service" and (sac_code or scope):
+        raise Conflict("an SAC code and a scope belong to a service requisition")
 
     value = int(Decimal(rate or 0) * quantity)
     requisition_id = uuid.uuid4()
@@ -358,8 +374,9 @@ def create(
             "INSERT INTO requisitions (id, org_id, number, project_id, department_id, kind,"
             " item_id, project_line_id, description, uom, quantity, required_by, location,"
             " priority, estimated_rate_paise, estimated_value_paise, specification, remarks,"
-            " raised_by) VALUES (:id, :org, :no, :p, :dept, :kind, :item, :line, :desc, :uom,"
-            " :qty, :req_by, :loc, :prio, :rate, :value, :spec, :rem, :by)"
+            " sac_code, scope, raised_by)"
+            " VALUES (:id, :org, :no, :p, :dept, :kind, :item, :line, :desc, :uom,"
+            " :qty, :req_by, :loc, :prio, :rate, :value, :spec, :rem, :sac, :scope, :by)"
         ),
         {
             "id": requisition_id,
@@ -380,6 +397,8 @@ def create(
             "value": value,
             "spec": specification,
             "rem": remarks,
+            "sac": sac_code,
+            "scope": scope,
             "by": actor.user_id,
         },
     )
@@ -393,6 +412,20 @@ def create(
         data={"project_id": str(project_id), "kind": kind, "value_paise": value},
     )
     return _view(_row(db, requisition_id))
+
+
+def attachable(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, Any]:
+    """A requisition whose papers the raiser may still change.
+
+    Once it is with the approvers, the drawings it is being judged on stay as they are; the
+    raiser takes it back or answers a clarification first.
+    """
+    row = _row(db, requisition_id)
+    _require_may_see(db, actor, row.project_id)
+    _own_or_refuse(actor, row)
+    if row.status not in ("draft", "clarification"):
+        raise Conflict(f"a requisition that is {row.status} cannot have its attachments changed")
+    return _view(row)
 
 
 def _own_or_refuse(actor: Principal, row: Any) -> None:
