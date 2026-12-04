@@ -15,12 +15,12 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.errors import Forbidden
 from app.core.http import RequestContext
-from app.modules.services import service
+from app.modules.services import imports, ledger, service, sheets
 from app.modules.services.public import CAPABILITY
 from app.platform.entitlements.public import requires
 
@@ -54,7 +54,13 @@ def _guard[T](call: Callable[[], T]) -> T:
         return call()
     except service.NoProjectAccess as exc:
         raise Forbidden(str(exc)) from exc
-    except (service.InvalidService, service.ProjectsUnavailable, LookupError) as exc:
+    except (
+        service.InvalidService,
+        service.ProjectsUnavailable,
+        sheets.InvalidSheet,
+        ledger.InvalidMovement,
+        LookupError,
+    ) as exc:
         raise _answer(exc) from exc
 
 
@@ -228,3 +234,91 @@ def set_project_item(
             source_ref=body.source_ref,
         )
     )
+
+
+# -- how much has been awarded -----------------------------------------------------------
+
+
+@router.get("/services/projects/{project_id}/items/{item_id}/quantities")
+def item_quantities(project_id: uuid.UUID, item_id: uuid.UUID, ctx: View) -> dict[str, Any]:
+    """Awarded, cancelled and net awarded for one service on one project, with the
+    movements behind those totals.
+
+    Filled from what the Service Orders module reports; until that module exists every
+    total is zero. **No balance to award and no approved-scope value is worked out**: which
+    rate they use is still open (BRG-M6, BRG-O1).
+    """
+
+    def read() -> dict[str, Any]:
+        service.ensure_project(ctx.db, ctx.principal, project_id)
+        line = service.find_line_id(ctx.db, project_id, item_id)
+        return {
+            "project_id": str(project_id),
+            "item_id": str(item_id),
+            "totals": ledger.quantities(ctx.db, line),
+            "movements": ledger.movements(ctx.db, line),
+        }
+
+    return _guard(read)
+
+
+# -- bulk import -------------------------------------------------------------------------
+
+
+@router.get("/services/imports/columns")
+def import_columns(ctx: View) -> dict[str, list[str]]:
+    """The columns a sheet may contain, so the screen can offer a template."""
+    return {kind: list(imports.columns_for(kind)) for kind in imports.KINDS}
+
+
+@router.get("/services/imports")
+def list_imports(
+    ctx: View, limit: Annotated[int, Query(ge=1, le=100)] = 20
+) -> list[dict[str, Any]]:
+    """The company's recent uploads, newest first."""
+    return imports.recent(ctx.db, limit=limit)
+
+
+@router.get("/services/imports/{import_id}")
+def get_import(import_id: uuid.UUID, ctx: View) -> dict[str, Any]:
+    """One upload: its counts, the rows that passed and the report of those that did not."""
+    return _guard(lambda: imports.get(ctx.db, import_id))
+
+
+@router.post("/services/imports", status_code=201)
+async def upload_sheet(
+    ctx: Manage,
+    file: Annotated[UploadFile, File()],
+    kind: Annotated[Literal["items", "project_lines"], Form()] = "items",
+    project_id: Annotated[uuid.UUID | None, Form()] = None,
+) -> dict[str, Any]:
+    """Step 1: check a CSV or Excel sheet. **Nothing is saved to the catalogue yet.**
+
+    The reply says how many rows passed, which rows did not and why. Confirm it to apply
+    the rows that passed, or cancel it to throw it away. A sheet of project rates needs a
+    project, and that goes through the usual project check (503 while the projects module
+    is not available).
+    """
+    data = await file.read()
+    return _guard(
+        lambda: imports.check(
+            ctx.db,
+            ctx.principal,
+            kind=kind,
+            filename=file.filename or "upload.csv",
+            data=data,
+            project_id=project_id,
+        )
+    )
+
+
+@router.post("/services/imports/{import_id}/confirm")
+def confirm_import(import_id: uuid.UUID, ctx: Manage) -> dict[str, Any]:
+    """Step 2: apply the rows that passed. An upload can be decided only once."""
+    return _guard(lambda: imports.confirm(ctx.db, ctx.principal, import_id))
+
+
+@router.post("/services/imports/{import_id}/cancel")
+def cancel_import(import_id: uuid.UUID, ctx: Manage) -> dict[str, Any]:
+    """Throw the upload away. Nothing was applied, so nothing has to be undone."""
+    return _guard(lambda: imports.cancel(ctx.db, ctx.principal, import_id))

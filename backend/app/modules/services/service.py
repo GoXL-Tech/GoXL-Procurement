@@ -186,6 +186,29 @@ def _exists(db: Session, table: str, column: str, value: str) -> bool:
     return found is not None
 
 
+def validate_item_fields(row: dict[str, Any]) -> None:
+    """Check a service's fields without writing anything (used by the bulk import)."""
+    _text("title", row.get("title"), required=True)
+    _text("unit", row.get("unit"), required=True)
+    _text("scope_of_work", row.get("scope_of_work"))
+    _sac(row.get("sac_code"))
+
+
+def validate_line_fields(row: dict[str, Any]) -> None:
+    """Check a project line's figures without writing anything."""
+    for name in ("tender_rate_paise", "capex_rate_paise"):
+        _money(name, row.get(name))
+    _quantity(row.get("approved_qty"))
+
+
+def find_line_id(db: Session, project_id: uuid.UUID, item_id: uuid.UUID) -> uuid.UUID:
+    """The id of the line for one service on one project. Raises LookupError if there is none."""
+    line = _find_line(db, project_id, item_id)
+    if line is None:
+        raise LookupError("that service is not on this project")
+    return uuid.UUID(line["id"])
+
+
 # -- categories --------------------------------------------------------------------------
 
 
@@ -397,8 +420,16 @@ def create_item(
     scope_of_work: str | None = None,
     category_id: uuid.UUID | None = None,
     sac_code: str | None = None,
+    audit: bool = True,
+    source: str = "manual",
+    source_ref: str | None = None,
 ) -> dict[str, Any]:
-    """Add a service. The code is always supplied: nothing generates one (BRG-M1)."""
+    """Add a service. The code is always supplied: nothing generates one (BRG-M1).
+
+    `audit=False` is used by the bulk import, which writes one history entry for the whole
+    sheet; `source` and `source_ref` then say which upload the service came from. The event
+    is always published, so a listener sees every service however it was added.
+    """
     code = _text("service_code", service_code, required=True)
     assert code is not None
     if _exists(db, "service_items", "service_code", code):
@@ -424,7 +455,8 @@ def create_item(
             "by": actor.user_id,
         },
     )
-    _audit(db, actor, "services.item_created", new_id, {"service_code": code})
+    if audit:
+        _audit(db, actor, "services.item_created", new_id, {"service_code": code})
     created = get_item(db, new_id)
     _publish(
         db,
@@ -438,6 +470,8 @@ def create_item(
             "category_id": created["category_id"],
             "sac_code": created["sac_code"],
             "status": created["status"],
+            "source": _one_of("source", source, LINE_SOURCES),
+            "source_ref": _text("source_ref", source_ref),
         },
     )
     return created
@@ -637,6 +671,7 @@ def set_project_line(
     approved_qty: str | int | float | None = None,
     source: str = "manual",
     source_ref: str | None = None,
+    audit: bool = True,
 ) -> dict[str, Any]:
     """Put an existing service on a project, or change what it already has there.
 
@@ -680,17 +715,18 @@ def set_project_line(
     )
     if not changed:
         return after  # the same figures were sent again: nothing changed
-    _audit(
-        db,
-        actor,
-        "services.project_line_set",
-        uuid.UUID(after["id"]),
-        {
-            "project_id": str(project_id),
-            "service_code": item["service_code"],
-            "changed": changed,
-        },
-    )
+    if audit:
+        _audit(
+            db,
+            actor,
+            "services.project_line_set",
+            uuid.UUID(after["id"]),
+            {
+                "project_id": str(project_id),
+                "service_code": item["service_code"],
+                "changed": changed,
+            },
+        )
     _publish(
         db,
         actor,
