@@ -13,6 +13,7 @@ from app.core.modules import DependencyError, RegistryError
 from app.core.registry_state import get_registry
 from app.platform.audit.public import record
 from app.platform.entitlements.models import (
+    OrganisationCapabilitySetting,
     OrganisationEntitlement,
     Package,
     PackageCapability,
@@ -151,3 +152,78 @@ def assign_package(
         actor_user_id=actor_user_id,
         actor_org_id=actor_org_id,
     )
+
+
+# -- the company's own on/off switch (Organisation Setup & Rules, screen 3) --------------------
+
+
+def module_switches(db: Session, org_id: uuid.UUID) -> list[dict[str, object]]:
+    """Every optional capability this company is licensed for, and whether it has switched
+    it on. Licensing is the platform's business; switching is the company's."""
+    registry = get_registry()
+    entitled = current_entitlements(db, org_id)
+    off = {
+        row.capability_id
+        for row in db.execute(
+            select(OrganisationCapabilitySetting).where(
+                OrganisationCapabilitySetting.org_id == org_id,
+                OrganisationCapabilitySetting.enabled.is_(False),
+            )
+        ).scalars()
+    }
+    out: list[dict[str, object]] = []
+    for capability_id in sorted(entitled):
+        entry = registry.capabilities.get(capability_id)
+        out.append(
+            {
+                "capability_id": capability_id,
+                "module_id": registry.module_of(capability_id),
+                "name": entry[0].name if entry else capability_id,
+                "enabled": capability_id not in off,
+            }
+        )
+    return out
+
+
+def set_module_switch(
+    db: Session, *, org_id: uuid.UUID, actor: uuid.UUID, capability_id: str, enabled: bool
+) -> list[dict[str, object]]:
+    """Switch one of the company's licensed modules on or off.
+
+    Switching off is refused while something it is licensed for still depends on it, so a
+    company cannot leave itself with a module whose foundation is gone. The check is the
+    same one the platform uses when revoking a licence.
+    """
+    registry = get_registry()
+    entitled = current_entitlements(db, org_id)
+    if capability_id not in entitled:
+        raise NotAvailable()
+    if not enabled:
+        off = {
+            row.capability_id
+            for row in db.execute(
+                select(OrganisationCapabilitySetting).where(
+                    OrganisationCapabilitySetting.org_id == org_id,
+                    OrganisationCapabilitySetting.enabled.is_(False),
+                )
+            ).scalars()
+        }
+        try:
+            registry.check_removal(entitled - off, {capability_id})
+        except DependencyError as exc:
+            raise Conflict(str(exc)) from exc
+    db.merge(
+        OrganisationCapabilitySetting(
+            org_id=org_id, capability_id=capability_id, enabled=enabled, updated_by=actor
+        )
+    )
+    record(
+        db,
+        org_id=org_id,
+        action="entitlements.module_switched",
+        actor_user_id=actor,
+        subject_type="capability",
+        subject_id=capability_id,
+        data={"enabled": enabled},
+    )
+    return module_switches(db, org_id)

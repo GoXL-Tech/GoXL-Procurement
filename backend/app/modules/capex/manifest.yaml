@@ -1,0 +1,33 @@
+id: capex
+name: Project & CAPEX Setup
+version: 0.1.0
+kind: optional
+depends_on: []   # projects, documents and organisations are platform modules
+capabilities:
+  - id: capex.setup
+    name: Project and CAPEX setup wizard (BOQ, CAPEX plan, departments)
+    default: true
+permissions:
+  - id: capex.view
+    description: See a project's CAPEX plan and its BOQ
+  - id: capex.manage
+    description: Run the setup wizard - draft a project, import a BOQ, create the plan (Super Admin)
+owns_tables:
+  - capex_setup_drafts
+  - capex_boq_lines
+  - capex_plans
+  - capex_allocations
+api_prefix: /capex
+events_published:
+  - capex.plan_created
+document_purposes:
+  - id: tender
+    types: [pdf, docx]
+    max_mb: 20
+  - id: boq
+    types: [xlsx, pdf]
+    max_mb: 10
+  - id: other
+    types: [pdf, png, jpeg, docx, xlsx]
+    max_mb: 10
+docs: docs/implementation/module-specifications/capex.md

@@ -1,0 +1,26 @@
+id: rfq
+name: RFQ Management
+version: 0.1.0
+kind: optional
+depends_on: [requisitions, vendors]
+capabilities:
+  - id: rfq.core
+    name: Requests for quotation (invite vendors, release, close)
+    default: true
+permissions:
+  - id: rfq.view
+    description: See the company's RFQs and the requisition queue
+  - id: rfq.view_all
+    description: See every RFQ of the company, not only those of your own projects
+  - id: rfq.create
+    description: Create an RFQ and invite vendors (Procurement Officer or Manager)
+  - id: rfq.release
+    description: Release an RFQ to vendors, and approve one an Officer prepared (Procurement Manager)
+owns_tables:
+  - rfqs
+  - rfq_vendors
+api_prefix: /rfq
+events_published:
+  - rfq.released
+  - rfq.closed
+docs: docs/implementation/module-specifications/rfq.md

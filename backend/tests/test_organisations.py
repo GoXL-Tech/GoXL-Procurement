@@ -469,3 +469,33 @@ def test_register_function_cannot_create_platform_or_active_orgs(world: World) -
             ).scalar_one()
             == "pending_activation"
         )
+
+
+def test_the_stock_guard_can_be_turned_off(world: World) -> None:
+    """The reference offers off / warn / block (screen 3); only warn and block could be
+    stored, so a company could not actually turn the guard off."""
+    org_id, _, _ = register(world)
+    h = as_user(world, org_id, "organisations.configure")
+
+    for value in ("block", "warn", "off"):
+        saved = world.client.patch(
+            "/api/v1/organisation/rules", json={"stock_guard": value}, headers=h
+        )
+        assert saved.status_code == 200, saved.text
+        assert world.client.get("/api/v1/organisation", headers=h).json()["stock_guard"] == value
+
+
+def test_the_capex_justification_rule_is_stored(world: World) -> None:
+    """ "A requisition above the department's CAPEX allocation needs a written reason" is a
+    preset rule (approval-matrix §3) that nothing stored. Off until it is turned on."""
+    org_id, _, _ = register(world)
+    h = as_user(world, org_id, "organisations.configure")
+    read = world.client.get("/api/v1/organisation", headers=h).json()
+    assert read["capex_justification_required"] is False
+
+    world.client.patch(
+        "/api/v1/organisation/rules", json={"capex_justification_required": True}, headers=h
+    )
+
+    after = world.client.get("/api/v1/organisation", headers=h).json()
+    assert after["capex_justification_required"] is True

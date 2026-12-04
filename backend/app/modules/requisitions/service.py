@@ -1,0 +1,557 @@
+"""Raising a requisition, and what happens to it afterwards.
+
+A requisition is the start of the buying flow: someone on a project asks for a material,
+the company's approval ladder decides, and once approved it can go to RFQ. This module
+owns the request itself and nothing else. The approval is `workflow`'s, the material and
+its approved quantity are Material Master's, and the project and its departments are
+`projects`'. Each is asked through its public interface; none of their tables is touched.
+
+Two rules from the founder's screen (JM p.21-22) are enforced here:
+
+- **The value picks the chain.** The estimated value is stored on the row when it is
+  submitted and the approval engine bands on that, so a later price change cannot move an
+  in-flight request to a different ladder.
+- **Approved quantity is checked.** A material on a project has an approved quantity; what
+  is already ordered counts against it. Asking for more than is left is refused, because
+  extra quantity needs a scope change, not a requisition.
+
+The stock guard of the same screen ("when existing stock covers the need, a justification
+is required") is **not** implemented: stock lives in Inventory & Assets, which is not
+built. Nothing here pretends to check it.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.core.errors import Conflict, Forbidden, NotAvailable
+from app.core.events import publish
+from app.core.principal import Principal
+from app.modules.materials.public import get_item, project_items, quantities
+from app.platform.audit.public import record
+from app.platform.projects.public import (
+    department,
+    departments,
+    projects_of,
+    require_visible,
+    sees_every_project,
+    visible,
+)
+from app.platform.workflow.public import InvalidRequest, for_subject, start, withdraw
+
+MODULE = "requisitions"
+CAPABILITY = "requisitions.core"
+LADDER = "requisition"
+SUBJECT = "requisition"
+KINDS = ("material", "service", "small_store")
+PRIORITIES = ("critical", "urgent", "normal")
+OPEN_STATUSES = ("pending_approval", "clarification")
+VIEW_ALL = "requisitions.view_all"
+
+_COLUMNS = (
+    "id, number, project_id, department_id, kind, item_id, project_line_id, description,"
+    " uom, quantity, required_by, location, priority, estimated_rate_paise,"
+    " estimated_value_paise, specification, remarks, status, approval_request_id,"
+    " decided_at, raised_by, created_at, updated_at, sac_code, scope"
+)
+
+
+class NotFound(NotAvailable):
+    """A requisition this person may not see reports 404, never 403, so the requisitions
+    of a project they are not on cannot be probed."""
+
+
+@dataclass(frozen=True)
+class QuantityCheck:
+    approved: Decimal | None
+    committed: Decimal
+    left: Decimal | None
+
+
+def _view(row: Any) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "number": row.number,
+        "project_id": str(row.project_id),
+        "department_id": str(row.department_id) if row.department_id else None,
+        "kind": row.kind,
+        "item_id": str(row.item_id) if row.item_id else None,
+        "project_line_id": str(row.project_line_id) if row.project_line_id else None,
+        "description": row.description,
+        "uom": row.uom,
+        "quantity": str(row.quantity),
+        "required_by": row.required_by.isoformat(),
+        "location": row.location,
+        "priority": row.priority,
+        "estimated_rate_paise": row.estimated_rate_paise,
+        "estimated_value_paise": row.estimated_value_paise,
+        "specification": row.specification,
+        "remarks": row.remarks,
+        "sac_code": row.sac_code,
+        "scope": row.scope,
+        "status": row.status,
+        "approval_request_id": str(row.approval_request_id) if row.approval_request_id else None,
+        "decided_at": row.decided_at.isoformat() if row.decided_at else None,
+        "raised_by": str(row.raised_by),
+        "created_at": row.created_at.isoformat(),
+    }
+
+
+# -- reading ----------------------------------------------------------------------------------
+
+
+def _row(db: Session, requisition_id: uuid.UUID) -> Any:
+    row = db.execute(
+        text(f"SELECT {_COLUMNS} FROM requisitions WHERE id = :r"),  # noqa: S608
+        {"r": requisition_id},
+    ).one_or_none()
+    if row is None:
+        raise NotFound()
+    return row
+
+
+def sees_all(db: Session, actor: Principal) -> bool:
+    """Who sees every requisition of the company.
+
+    This module's own permission decides, not the projects module's: `requisitions.view_all`
+    is what procurement, finance and the CEO are given. Someone who may already see every
+    project is included, because refusing them the requisitions of a project they can open
+    would be a distinction without a difference.
+    """
+    return VIEW_ALL in actor.permissions or sees_every_project(db, actor)
+
+
+def _require_may_see(db: Session, actor: Principal, project_id: uuid.UUID) -> None:
+    """404, never 403: the requisitions of a project you are not on must not be probeable."""
+    if sees_all(db, actor):
+        return
+    if not visible(db, actor, project_id):
+        raise NotFound()
+
+
+def get(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, Any]:
+    row = _row(db, requisition_id)
+    _require_may_see(db, actor, row.project_id)
+    view = _view(row)
+    view["approval"] = live_approval(db, requisition_id)
+    return view
+
+
+def live_approval(db: Session, requisition_id: uuid.UUID) -> dict[str, Any] | None:
+    """The approval as the engine has it right now.
+
+    The stored status is moved by the relay when a decision is delivered, and the relay is
+    run by a worker that does not exist yet, so the screen reads the engine directly and is
+    never out of date while that remains true.
+    """
+    request = for_subject(
+        db, owner_module=MODULE, subject_type=SUBJECT, subject_id=str(requisition_id)
+    )
+    if request is None:
+        return None
+    return dict(request)
+
+
+def listing(
+    db: Session,
+    actor: Principal,
+    *,
+    project_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    status: str | None = None,
+    mine: bool = False,
+) -> list[dict[str, Any]]:
+    """Department Views opens one department and shows its requisitions, which is why
+    `department_id` is here."""
+    where = ["TRUE"]
+    params: dict[str, Any] = {}
+    if not sees_all(db, actor):
+        # Which projects this person is on is the projects module's business, not a table
+        # this one may read.
+        mine_ids = [str(p) for p in projects_of(db, actor.user_id)]
+        if not mine_ids:
+            return []
+        where.append("project_id = ANY(CAST(:ids AS uuid[]))")
+        params["ids"] = mine_ids
+    if project_id is not None:
+        where.append("project_id = :p")
+        params["p"] = project_id
+    if department_id is not None:
+        where.append("department_id = :dept")
+        params["dept"] = department_id
+    if status is not None:
+        where.append("status = :s")
+        params["s"] = status
+    if mine:
+        where.append("raised_by = :me")
+        params["me"] = actor.user_id
+    sql = (
+        f"SELECT {_COLUMNS} FROM requisitions WHERE {' AND '.join(where)}"  # noqa: S608
+        " ORDER BY created_at DESC"
+    )
+    return [_view(r) for r in db.execute(text(sql), params).all()]
+
+
+def summary(
+    db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
+) -> dict[str, Any]:
+    """Requisition counts and values, per project and per department.
+
+    This is what Department Views and Projects & Budget can show **today**. The rest of
+    those screens - a department's CAPEX allocation, what is committed against it, and
+    expected deliveries - is computed from `capex`, purchase orders and goods receipts,
+    none of which exists. Those figures are left out rather than shown as zero, because a
+    zero would read as "nothing committed" when the truth is "nobody has built it".
+    """
+    where = ["TRUE"]
+    params: dict[str, Any] = {}
+    if not sees_all(db, actor):
+        mine_ids = [str(p) for p in projects_of(db, actor.user_id)]
+        if not mine_ids:
+            return {"projects": [], "departments": []}
+        where.append("project_id = ANY(CAST(:ids AS uuid[]))")
+        params["ids"] = mine_ids
+    if project_id is not None:
+        where.append("project_id = :p")
+        params["p"] = project_id
+    clause = " AND ".join(where)
+    totals = (
+        "count(*) AS raised,"
+        " count(*) FILTER (WHERE status IN ('pending_approval', 'clarification'))"
+        "   AS awaiting_approval,"
+        " count(*) FILTER (WHERE status = 'approved') AS approved,"
+        " count(*) FILTER (WHERE status = 'rejected') AS rejected,"
+        " coalesce(sum(estimated_value_paise), 0) AS value_paise,"
+        " coalesce(sum(estimated_value_paise) FILTER (WHERE status = 'approved'), 0)"
+        "   AS approved_value_paise"
+    )
+    # The column list and the conditions are module constants; only bound values vary.
+    project_sql = (
+        f"SELECT project_id, {totals} FROM requisitions"  # noqa: S608
+        f" WHERE {clause} GROUP BY project_id"
+    )
+    department_sql = (
+        f"SELECT project_id, department_id, {totals} FROM requisitions"  # noqa: S608
+        f" WHERE {clause} GROUP BY project_id, department_id"
+    )
+    by_project = db.execute(text(project_sql), params).all()
+    by_department = db.execute(text(department_sql), params).all()
+
+    def shape(row: Any, *, with_department: bool) -> dict[str, Any]:
+        out = {
+            "project_id": str(row.project_id),
+            "raised": row.raised,
+            "awaiting_approval": row.awaiting_approval,
+            "approved": row.approved,
+            "rejected": row.rejected,
+            "value_paise": int(row.value_paise),
+            "approved_value_paise": int(row.approved_value_paise),
+        }
+        if with_department:
+            out["department_id"] = str(row.department_id) if row.department_id else None
+        return out
+
+    return {
+        "projects": [shape(r, with_department=False) for r in by_project],
+        "departments": [shape(r, with_department=True) for r in by_department],
+    }
+
+
+# -- the approved-quantity check --------------------------------------------------------------
+
+
+def _line_for_item(
+    db: Session, actor: Principal, project_id: uuid.UUID, item_id: uuid.UUID
+) -> dict[str, Any]:
+    for line in project_items(db, actor, project_id):
+        if line["item_id"] == str(item_id):
+            return line
+    raise Conflict("that material is not on this project; add it to the project first")
+
+
+def quantity_left(db: Session, line: dict[str, Any]) -> QuantityCheck:
+    """How much of a project's approved quantity is still free.
+
+    What is already ordered, less what was cancelled, counts against the approved quantity.
+    Requisitions that are only raised do not: nothing is committed until an order exists.
+    """
+    approved = Decimal(line["approved_qty"]) if line["approved_qty"] is not None else None
+    totals = quantities(db, uuid.UUID(line["id"]))
+    committed = Decimal(totals["ordered"]) - Decimal(totals["cancelled"])
+    left = None if approved is None else approved - committed
+    return QuantityCheck(approved, committed, left)
+
+
+# -- writing ----------------------------------------------------------------------------------
+
+
+def _check_department(db: Session, project_id: uuid.UUID, department_id: uuid.UUID | None) -> None:
+    if department_id is None:
+        return
+    found = department(db, department_id)
+    if found is None or found.project_id != project_id:
+        raise Conflict("that department does not belong to this project")
+
+
+def _number(db: Session, org_id: uuid.UUID, project_code: str) -> str:
+    prefix = "REQ-" + "".join(c for c in project_code.upper() if c.isalnum())[:8]
+    number = db.scalar(text("SELECT requisitions_next_number(:o, :p)"), {"o": org_id, "p": prefix})
+    assert isinstance(number, str)
+    return number
+
+
+def create(
+    db: Session,
+    actor: Principal,
+    *,
+    project_id: uuid.UUID,
+    kind: str,
+    quantity: Decimal,
+    required_by: dt.date,
+    department_id: uuid.UUID | None = None,
+    item_id: uuid.UUID | None = None,
+    description: str | None = None,
+    uom: str | None = None,
+    location: str | None = None,
+    priority: str = "normal",
+    estimated_rate_paise: int | None = None,
+    specification: str | None = None,
+    remarks: str | None = None,
+    sac_code: str | None = None,
+    scope: str | None = None,
+) -> dict[str, Any]:
+    """Raise a requisition as a draft. Nothing is approved until it is submitted."""
+    if kind not in KINDS:
+        raise Conflict(f"kind must be one of {list(KINDS)}")
+    if priority not in PRIORITIES:
+        raise Conflict(f"priority must be one of {list(PRIORITIES)}")
+    if quantity <= 0:
+        raise Conflict("quantity must be more than zero")
+    project = require_visible(db, actor, project_id)
+    _check_department(db, project_id, department_id)
+
+    project_line_id: uuid.UUID | None = None
+    rate = estimated_rate_paise
+    if kind == "material":
+        if item_id is None:
+            raise Conflict("a material requisition names a material")
+        line = _line_for_item(db, actor, project_id, item_id)
+        project_line_id = uuid.UUID(line["id"])
+        item = get_item(db, item_id)
+        description = description or item["description"]
+        uom = uom or item["uom"]
+        if rate is None:
+            rate = line["capex_rate_paise"] or line["tender_rate_paise"]
+        check = quantity_left(db, line)
+        if check.left is not None and quantity > check.left:
+            raise Conflict(
+                f"only {check.left} {uom} of the approved {check.approved} is left on this"
+                " project; extra quantity needs a scope change, not a requisition"
+            )
+    elif kind == "service":
+        # A service requisition asks for work, and its form is its own: a description, an
+        # SAC code and the scope (JM p.22). It names no catalogue item on purpose - see
+        # the migration for why Service Master is not a dependency of this module.
+        if not description:
+            raise Conflict("a service requisition needs a work description")
+        if not uom:
+            raise Conflict("a service requisition needs a unit of measure, for example 'job'")
+        if item_id is not None:
+            raise Conflict("a service requisition does not name a material")
+    else:
+        if not description:
+            raise Conflict("a small-store requisition needs a description")
+        if not uom:
+            raise Conflict("a small-store requisition needs a unit of measure")
+    if kind != "service" and (sac_code or scope):
+        raise Conflict("an SAC code and a scope belong to a service requisition")
+
+    value = int(Decimal(rate or 0) * quantity)
+    requisition_id = uuid.uuid4()
+    db.execute(
+        text(
+            "INSERT INTO requisitions (id, org_id, number, project_id, department_id, kind,"
+            " item_id, project_line_id, description, uom, quantity, required_by, location,"
+            " priority, estimated_rate_paise, estimated_value_paise, specification, remarks,"
+            " sac_code, scope, raised_by)"
+            " VALUES (:id, :org, :no, :p, :dept, :kind, :item, :line, :desc, :uom,"
+            " :qty, :req_by, :loc, :prio, :rate, :value, :spec, :rem, :sac, :scope, :by)"
+        ),
+        {
+            "id": requisition_id,
+            "org": actor.org_id,
+            "no": _number(db, actor.org_id, project.code),
+            "p": project_id,
+            "dept": department_id,
+            "kind": kind,
+            "item": item_id,
+            "line": project_line_id,
+            "desc": description,
+            "uom": uom,
+            "qty": quantity,
+            "req_by": required_by,
+            "loc": location,
+            "prio": priority,
+            "rate": rate,
+            "value": value,
+            "spec": specification,
+            "rem": remarks,
+            "sac": sac_code,
+            "scope": scope,
+            "by": actor.user_id,
+        },
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="requisitions.created",
+        actor_user_id=actor.user_id,
+        subject_type=SUBJECT,
+        subject_id=str(requisition_id),
+        data={"project_id": str(project_id), "kind": kind, "value_paise": value},
+    )
+    return _view(_row(db, requisition_id))
+
+
+def attachable(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, Any]:
+    """A requisition whose papers the raiser may still change.
+
+    Once it is with the approvers, the drawings it is being judged on stay as they are; the
+    raiser takes it back or answers a clarification first.
+    """
+    row = _row(db, requisition_id)
+    _require_may_see(db, actor, row.project_id)
+    _own_or_refuse(actor, row)
+    if row.status not in ("draft", "clarification"):
+        raise Conflict(f"a requisition that is {row.status} cannot have its attachments changed")
+    return _view(row)
+
+
+def _own_or_refuse(actor: Principal, row: Any) -> None:
+    if row.raised_by != actor.user_id:
+        raise Forbidden("only the person who raised a requisition can change it")
+
+
+def submit(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, Any]:
+    """Send it for approval. The stored value picks the band, and the raiser's own role is
+    skipped by the engine."""
+    row = _row(db, requisition_id)
+    _require_may_see(db, actor, row.project_id)
+    _own_or_refuse(actor, row)
+    if row.status not in ("draft", "clarification"):
+        raise Conflict(f"a requisition that is {row.status} cannot be submitted")
+    try:
+        request = start(
+            db,
+            actor,
+            ladder=LADDER,
+            owner_module=MODULE,
+            subject_type=SUBJECT,
+            subject_id=str(requisition_id),
+            amount_paise=row.estimated_value_paise,
+            project_id=row.project_id,
+            title=f"{row.number} — {row.description}",
+        )
+    except InvalidRequest as exc:
+        raise Conflict(str(exc)) from exc
+    request_id = uuid.UUID(str(request["id"]))
+    decided = str(request.get("status")) in ("approved", "rejected")
+    status = str(request["status"]) if decided else "pending_approval"
+    db.execute(
+        text(
+            "UPDATE requisitions SET status = :s, approval_request_id = :a,"
+            " decided_at = CASE WHEN :decided THEN now() ELSE NULL END, updated_at = now()"
+            " WHERE id = :r"
+        ),
+        {"s": status, "a": request_id, "decided": decided, "r": requisition_id},
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="requisitions.submitted",
+        actor_user_id=actor.user_id,
+        subject_type=SUBJECT,
+        subject_id=str(requisition_id),
+        data={"approval_request_id": str(request_id), "value_paise": row.estimated_value_paise},
+    )
+    publish(
+        db,
+        org_id=actor.org_id,
+        module=MODULE,
+        event_type="requisitions.submitted",
+        version=1,
+        payload={
+            "requisition_id": str(requisition_id),
+            "number": row.number,
+            "project_id": str(row.project_id),
+            "value_paise": row.estimated_value_paise,
+        },
+    )
+    return _view(_row(db, requisition_id))
+
+
+def withdraw_requisition(
+    db: Session, actor: Principal, requisition_id: uuid.UUID, *, reason: str | None = None
+) -> dict[str, Any]:
+    row = _row(db, requisition_id)
+    _require_may_see(db, actor, row.project_id)
+    _own_or_refuse(actor, row)
+    if row.status not in OPEN_STATUSES and row.status != "draft":
+        raise Conflict(f"a requisition that is {row.status} cannot be withdrawn")
+    if row.approval_request_id is not None and row.status in OPEN_STATUSES:
+        try:
+            withdraw(db, actor, row.approval_request_id, reason=reason)
+        except InvalidRequest as exc:
+            raise Conflict(str(exc)) from exc
+    db.execute(
+        text("UPDATE requisitions SET status = 'withdrawn', updated_at = now() WHERE id = :r"),
+        {"r": requisition_id},
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="requisitions.withdrawn",
+        actor_user_id=actor.user_id,
+        subject_type=SUBJECT,
+        subject_id=str(requisition_id),
+        data={"reason": reason},
+    )
+    return _view(_row(db, requisition_id))
+
+
+# -- what the approval engine tells us --------------------------------------------------------
+
+_OUTCOME_STATUS = {
+    "approved": "approved",
+    "rejected": "rejected",
+    "clarification_requested": "clarification",
+    "withdrawn": "withdrawn",
+}
+
+
+def apply_decision(db: Session, *, request_id: uuid.UUID, outcome: str) -> bool:
+    """Move the requisition that started this approval. Called by the relay handler, and
+    safe to call twice: a decision already applied changes nothing."""
+    status = _OUTCOME_STATUS.get(outcome)
+    if status is None:
+        return False
+    moved = db.scalar(
+        text(
+            "UPDATE requisitions SET status = :s, decided_at = now(), updated_at = now()"
+            " WHERE approval_request_id = :a AND status IS DISTINCT FROM :s"
+            " RETURNING id"
+        ),
+        {"s": status, "a": request_id},
+    )
+    return moved is not None
+
+
+def department_names(db: Session, project_id: uuid.UUID) -> dict[str, str]:
+    return {str(d.id): d.name for d in departments(db, project_id)}

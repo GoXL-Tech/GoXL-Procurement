@@ -1,0 +1,35 @@
+id: requisitions
+name: Material Requisitions
+version: 0.1.0
+kind: optional
+depends_on: [materials]   # platform modules are always installed and are not declared
+capabilities:
+  - id: requisitions.core
+    name: Raise and approve requisitions
+    default: true
+permissions:
+  - id: requisitions.view
+    description: See requisitions of the projects you are on
+  - id: requisitions.view_all
+    description: See every requisition of the company, not only your projects
+  - id: requisitions.raise
+    description: Raise a requisition and withdraw or resubmit your own
+owns_tables:
+  - requisitions
+api_prefix: /requisitions
+events_published:
+  - requisitions.submitted
+  - requisitions.decided
+events_consumed:
+  - workflow.approval_decided
+document_purposes:
+  - id: drawing
+    types: [pdf, png, jpeg]
+    max_mb: 10
+  - id: specification
+    types: [pdf, docx, xlsx]
+    max_mb: 10
+  - id: other
+    types: [pdf, png, jpeg, docx, xlsx]
+    max_mb: 10
+docs: docs/implementation/module-specifications/requisitions.md

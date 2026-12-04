@@ -136,16 +136,37 @@ def resend_password_setup(user_id: uuid.UUID, request: Request, ctx: ManageCtx) 
     _send_setup_link(request, ctx, invited, first_time=False)
 
 
+class Designations(BaseModel):
+    """role code -> what this company calls it. An empty name restores the system name."""
+
+    model_config = {"extra": "forbid"}
+
+    names: dict[str, str] = Field(max_length=40)
+
+
+@tenant.get("/designations")
+def designations(ctx: ManageCtx) -> dict[str, str]:
+    return service.designation_names(ctx.db)
+
+
+@tenant.put("/designations")
+def put_designations(body: Designations, ctx: ManageCtx) -> dict[str, str]:
+    return service.rename_designations(ctx.db, ctx.principal, body.names)
+
+
 @tenant.get("/roles")
 def roles(ctx: ManageCtx) -> list[dict[str, Any]]:
     rows = ctx.db.execute(
         text("SELECT code, name, source FROM system_roles WHERE org_kind = 'buyer' ORDER BY name")
     ).all()
     perms = service.role_permissions(ctx.db, ctx.principal.org_id, [r.code for r in rows])
+    renamed = service.designation_names(ctx.db)
     return [
         {
             "code": r.code,
-            "name": r.name,
+            "name": renamed.get(r.code, r.name),
+            "system_name": r.name,
+            "renamed": r.code in renamed,
             "source": r.source,
             "default_permissions": sorted(perms[r.code]),
         }

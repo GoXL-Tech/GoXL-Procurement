@@ -40,7 +40,7 @@ Related registers: `permission-gap-register.md` (permissions), `docs/discovery/o
 | ID | Question | Source | Behaviour until decided |
 |---|---|---|---|
 | BRG-Q1 | Quantity formulator: formula combining driver quantity, × factor and + waste % | Screenshot 07c columns | Columns stored as entered; quantity is what the user enters; no formula applied |
-| BRG-Q2 | Rounding of tender value, CAPEX budget, planned saving and allocations (paise? rupees? which method? who absorbs the remainder?) | — | Amounts stored exactly in paise only where the result is exact; otherwise creation blocked with a "rounding rule not configured" message — **needs a decision before step 3 can complete** |
+| BRG-Q2 | Rounding of tender value, CAPEX budget, planned saving and allocations | — | **Decided 4 Dec 2026 (Ayush, on the founder's behalf — to be confirmed):** every money amount is rounded to the **nearest paisa, half up**, the common Indian accounting practice. On department allocations the remainder goes to the **largest share**, so the allocations always add up to the CAPEX budget exactly and to 100%. The rule lives in one place (`app/modules/capex/money.py`); if the founder wants something else it is one change. |
 | BRG-Q3 | Target saving %: allowed range, default, per project or per organisation | Screenshot 07c shows 5% | Required input, 0–100%, no default |
 | BRG-Q4 | Unit of measure list (free text or controlled) | Screenshots show MT, Bag, m, Nos, inch-dia | Free text, trimmed |
 | BRG-Q5 | Category auto-detection ("categories are auto-detected") — method | Screen 7 step 2 | Category left empty unless supplied in the file |
