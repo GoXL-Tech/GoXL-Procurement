@@ -95,7 +95,9 @@ ORDER_COLUMNS = (
     "id, org_id, order_no, vendor_org_id, project_id, site, title, scope, gst_bp, tds_bp,"
     " retention_bp, pay_days, start_date, end_date, terms, value_paise, status,"
     " approval_request_id, created_by, created_at, released_by, released_at,"
-    " acknowledged_by, acknowledged_at, completed_by, completed_at, updated_at"
+    " acknowledged_by, acknowledged_at, completed_by, completed_at, updated_at,"
+    " retention_paise, retention_request_id, retention_payment_id, retention_released_at,"
+    " closed_at"
 )
 
 
@@ -454,6 +456,9 @@ def mark_completed(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[s
         {"u": actor.user_id, "id": order_id},
     )
     _audit(db, actor.org_id, actor.user_id, "order_completed", "service_order", order_id)
+    from app.modules.service_orders.finance import after_completion
+
+    after_completion(db, actor, order_id)
     return order_view(db, order_id)
 
 
@@ -463,7 +468,10 @@ BILL_COLUMNS = (
     "id, order_id, bill_no, bill_date, submitted_by, submitted_by_vendor, note, status,"
     " taxable_paise, gst_paise, tds_paise, retention_paise, net_paise, certified_by,"
     " certified_at, certify_note, measurement_corrected, approved_by, approved_at,"
-    " rejected_by, rejected_at, reject_reason, created_at, updated_at"
+    " rejected_by, rejected_at, reject_reason, created_at, updated_at, invoice_no,"
+    " invoice_date, invoice_taxable_paise, invoice_gst_paise, invoiced_by, invoiced_by_vendor,"
+    " invoiced_at, verified_by, verified_at, verify_note, checks_failed, finance_request_id,"
+    " payment_id, paid_at, returned_reason, ledger_entry_ids"
 )
 
 
@@ -735,7 +743,10 @@ def _totals(db: Session, order_id: uuid.UUID) -> dict[str, int]:
         text(
             "SELECT coalesce(sum(taxable_paise), 0) AS billed,"
             " coalesce(sum(retention_paise), 0) AS retention,"
-            " count(*) FILTER (WHERE status IN ('submitted', 'certified')) AS waiting"
+            " count(*) FILTER (WHERE status IN ('submitted', 'certified')) AS waiting,"
+            " count(*) FILTER (WHERE status IN ('approved', 'invoiced', 'in_finance',"
+            " 'cleared')) AS with_finance,"
+            " coalesce(sum(net_paise) FILTER (WHERE status = 'paid'), 0) AS paid"
             " FROM ra_bills WHERE order_id = :o AND status <> 'rejected'"
         ),
         {"o": order_id},
@@ -744,6 +755,8 @@ def _totals(db: Session, order_id: uuid.UUID) -> dict[str, int]:
         "billed_paise": int(row.billed),
         "retention_held_paise": int(row.retention),
         "bills_waiting": int(row.waiting),
+        "bills_in_finance": int(row.with_finance),
+        "paid_paise": int(row.paid),
     }
 
 
@@ -822,4 +835,6 @@ def summary(db: Session) -> dict[str, int]:
         "value_billed_paise": sum(o["billed_paise"] for o in orders),
         "retention_held_paise": sum(o["retention_held_paise"] for o in orders),
         "bills_to_certify_or_approve": sum(o["bills_waiting"] for o in orders),
+        "bills_in_invoice_or_finance": sum(o["bills_in_finance"] for o in orders),
+        "value_paid_paise": sum(o["paid_paise"] for o in orders),
     }

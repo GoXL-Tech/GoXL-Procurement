@@ -16,7 +16,8 @@ from app.core.db import set_tenant_context
 from app.core.errors import Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.service_orders import service
+from app.modules.payables.public import InvalidPayment
+from app.modules.service_orders import finance, service
 from app.modules.vendors.public import companies_of_vendor
 from app.platform.entitlements.public import requires
 
@@ -26,6 +27,9 @@ ViewCtx = Annotated[RequestContext, Depends(requires(CAP, "service_orders.view")
 CreateCtx = Annotated[RequestContext, Depends(requires(CAP, "service_orders.create"))]
 CertifyCtx = Annotated[RequestContext, Depends(requires(CAP, "service_orders.certify"))]
 ApproveCtx = Annotated[RequestContext, Depends(requires(CAP, "service_orders.approve"))]
+# Finance review, payment and retention release: Accounts (prototype ACT verify_inv / pay).
+FinanceCtx = Annotated[RequestContext, Depends(requires(CAP, "payables.pay"))]
+Mode = Literal["neft", "rtgs", "imps", "upi", "cheque", "demand_draft"]
 Text = Annotated[str | None, Field(default=None, max_length=2000)]
 Qty = Annotated[str, Field(max_length=20)]
 
@@ -33,7 +37,7 @@ Qty = Annotated[str, Field(max_length=20)]
 def _run(fn: Callable[..., dict[str, Any]], *args: Any, **kwargs: Any) -> dict[str, Any]:
     try:
         return fn(*args, **kwargs)
-    except service.InvalidOrder as exc:
+    except (service.InvalidOrder, InvalidPayment) as exc:
         raise HTTPException(422, str(exc)) from exc
 
 
@@ -123,7 +127,11 @@ def create(body: OrderIn, ctx: CreateCtx) -> dict[str, Any]:
 
 @router.get("/service-orders/{order_id}")
 def order(order_id: uuid.UUID, ctx: ViewCtx) -> dict[str, Any]:
-    return service.order_view(ctx.db, order_id)
+    view = service.order_view(ctx.db, order_id)
+    waiting = [b["id"] for b in view["bills"] if b["status"] == "in_finance"]
+    for bill_id in waiting:  # follow the payment approval
+        finance.sync_finance(ctx.db, ctx.principal, bill_id)
+    return service.order_view(ctx.db, order_id) if waiting else view
 
 
 @router.patch("/service-orders/{order_id}")
@@ -199,6 +207,78 @@ def reject(bill_id: uuid.UUID, body: ReasonIn, ctx: ContextDep) -> dict[str, Any
     if needed not in ctx.principal.permissions:
         raise Forbidden()
     return _run(service.reject_bill, ctx.db, ctx.principal, bill_id, body.reason)
+
+
+# -- part 2: invoice, finance review, payment, retention -------------------------------------
+
+
+class InvoiceIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    invoice_no: Annotated[str, Field(min_length=1, max_length=40)]
+    invoice_date: date
+    taxable_paise: Annotated[int, Field(gt=0, le=10**15)]
+    gst_paise: Annotated[int, Field(ge=0, le=10**15)]
+
+
+class VerifyIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    note: Text = None
+
+
+class PayIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    paid_on: date
+    mode: Mode
+    utr: Annotated[str | None, Field(default=None, max_length=40)] = None
+
+
+@router.post("/service-orders/ra-bills/{bill_id}/invoice")
+def company_invoice(bill_id: uuid.UUID, body: InvoiceIn, ctx: CreateCtx) -> dict[str, Any]:
+    """Record the contractor's tax invoice on its behalf (normally raised in the portal)."""
+    return _run(
+        finance.raise_invoice,
+        ctx.db,
+        ctx.principal.org_id,
+        ctx.principal.user_id,
+        bill_id,
+        by_vendor=False,
+        **body.model_dump(),
+    )
+
+
+@router.get("/service-orders/ra-bills/{bill_id}/checks")
+def invoice_checks(bill_id: uuid.UUID, ctx: ViewCtx) -> list[dict[str, Any]]:
+    """The finance review's verification checks."""
+    return finance.checks(ctx.db, bill_id)
+
+
+@router.post("/service-orders/ra-bills/{bill_id}/verify")
+def verify(bill_id: uuid.UUID, body: VerifyIn, ctx: FinanceCtx) -> dict[str, Any]:
+    """Accounts verifies the invoice; it is posted to the ledger and goes for payment
+    approval. A failed check needs a comment to override (BR-502)."""
+    return _run(finance.verify, ctx.db, ctx.principal, bill_id, body.note)
+
+
+@router.post("/service-orders/ra-bills/{bill_id}/return")
+def return_invoice(bill_id: uuid.UUID, body: ReasonIn, ctx: FinanceCtx) -> dict[str, Any]:
+    return _run(finance.return_to_vendor, ctx.db, ctx.principal, bill_id, body.reason)
+
+
+@router.post("/service-orders/ra-bills/{bill_id}/pay")
+def pay(bill_id: uuid.UUID, body: PayIn, ctx: FinanceCtx) -> dict[str, Any]:
+    """Pay & UTR: record the payment of a bill cleared by finance (never sent from here)."""
+    return _run(finance.pay, ctx.db, ctx.principal, bill_id, **body.model_dump())
+
+
+@router.post("/service-orders/{order_id}/retention/request")
+def request_retention(order_id: uuid.UUID, ctx: FinanceCtx) -> dict[str, Any]:
+    """After completion with every bill paid: the retention goes for payment approval."""
+    return _run(finance.request_retention, ctx.db, ctx.principal, order_id)
+
+
+@router.post("/service-orders/{order_id}/retention/release")
+def release_retention(order_id: uuid.UUID, body: PayIn, ctx: FinanceCtx) -> dict[str, Any]:
+    return _run(finance.release_retention, ctx.db, ctx.principal, order_id, **body.model_dump())
 
 
 # -- vendor side -----------------------------------------------------------------------------
@@ -288,4 +368,25 @@ def vendor_bill(order_id: uuid.UUID, body: BillIn, ctx: VendorCtx) -> dict[str, 
     return result
 
 
-_ = Literal  # kept for future status filters
+@router.post("/service-orders/me/orders/{order_id}/ra-bills/{bill_id}/invoice")
+def vendor_invoice(
+    order_id: uuid.UUID, bill_id: uuid.UUID, body: InvoiceIn, ctx: VendorCtx
+) -> dict[str, Any]:
+    """The vendor raises its tax invoice for a bill the Project Manager approved."""
+
+    def act(company: uuid.UUID) -> dict[str, Any]:
+        bill = service.bill_view(ctx.db, bill_id)
+        if bill["order_id"] != order_id:
+            raise NotAvailable()
+        return _run(
+            finance.raise_invoice,
+            ctx.db,
+            company,
+            ctx.principal.user_id,
+            bill_id,
+            by_vendor=True,
+            **body.model_dump(),
+        )
+
+    result: dict[str, Any] = _as_company(ctx, order_id, act)
+    return result

@@ -185,8 +185,15 @@ def set_opening_balance(
         particulars="Opening balance" + (" (amount owed)" if owe else " (advance with vendor)"),
         note=_clean(note, 500),
     )
-    _audit(db, actor, "opening_balance_set", entry_id, vendor_org_id=vendor_org_id,
-           amount_paise=amount_paise, direction=direction)  # fmt: skip
+    _audit(
+        db,
+        actor,
+        "opening_balance_set",
+        entry_id,
+        vendor_org_id=vendor_org_id,
+        amount_paise=amount_paise,
+        direction=direction,
+    )
     return {"entry_id": entry_id}
 
 
@@ -244,7 +251,7 @@ PAYMENT_COLUMNS = (
     " approval_request_id, paid_on, mode, bank_name, ifsc, account_last4, utr,"
     " ledger_entry_id, created_by, created_at, released_by, released_at, updated_at,"
     " bank_match, bank_match_kind, bank_line_id, bank_matched_by, bank_matched_at,"
-    " bank_match_note"
+    " bank_match_note, source_module, source_type, source_id"
 )
 
 
@@ -310,8 +317,14 @@ def record_payment(
         text("UPDATE payables_payments SET approval_request_id = :r, status = :s WHERE id = :id"),
         {"r": req["id"], "s": status, "id": payment_id},
     )
-    _audit(db, actor, "payment_recorded", payment_id, vendor_org_id=vendor_org_id,
-           amount_paise=amount_paise)  # fmt: skip
+    _audit(
+        db,
+        actor,
+        "payment_recorded",
+        payment_id,
+        vendor_org_id=vendor_org_id,
+        amount_paise=amount_paise,
+    )
     return payment_view(db, payment_id)
 
 
@@ -405,8 +418,9 @@ def release(
             )
     except IntegrityError as exc:
         raise Conflict("this UTR is already recorded for another payment") from exc
-    _audit(db, actor, "payment_released", payment_id, amount_paise=row.amount_paise,
-           mode=mode, utr=utr)  # fmt: skip
+    _audit(
+        db, actor, "payment_released", payment_id, amount_paise=row.amount_paise, mode=mode, utr=utr
+    )
     publish(
         db,
         org_id=actor.org_id,
@@ -705,3 +719,200 @@ def vendor_statement(db: Session, buyer_org_id: uuid.UUID) -> list[dict[str, Any
     ]
     # From the vendor's side: a credit (the company owes more) is money due to the vendor.
     return _lines(rows)
+
+
+# -- bills and their payments, posted by the module that owns the bill -------------------------
+
+
+def post_bill(
+    db: Session,
+    actor: Principal,
+    *,
+    vendor_org_id: uuid.UUID,
+    entry_date: date,
+    gross_paise: int,
+    tds_paise: int,
+    reference: str,
+    particulars: str,
+    project_id: uuid.UUID | None,
+    source: tuple[str, uuid.UUID],
+) -> list[uuid.UUID]:
+    """A verified bill: the gross amount (work + GST) is owed to the vendor (credit) and the
+    TDS deducted is a debit. Retention stays inside the balance until it is released."""
+    _party(db, actor, vendor_org_id)
+    ids = [
+        _entry(
+            db,
+            actor,
+            vendor_org_id=vendor_org_id,
+            entry_date=entry_date,
+            entry_type="bill",
+            credit=gross_paise,
+            reference=reference,
+            particulars=particulars,
+            project_id=project_id,
+            source=source,
+        )
+    ]
+    if tds_paise > 0:
+        ids.append(
+            _entry(
+                db,
+                actor,
+                vendor_org_id=vendor_org_id,
+                entry_date=entry_date,
+                entry_type="tds",
+                debit=tds_paise,
+                reference=f"{reference}-TDS",
+                particulars=f"TDS deducted on {reference}",
+                project_id=project_id,
+                source=source,
+            )
+        )
+    _audit(
+        db,
+        actor,
+        "bill_posted",
+        ids[0],
+        vendor_org_id=vendor_org_id,
+        reference=reference,
+        gross_paise=gross_paise,
+        tds_paise=tds_paise,
+    )
+    return ids
+
+
+def reverse_bill(db: Session, actor: Principal, entry_ids: list[uuid.UUID], reason: str) -> None:
+    """Take a posted bill back out of the ledger (e.g. finance rejected it)."""
+    for entry_id in entry_ids:
+        row = db.execute(
+            text(
+                "SELECT id, vendor_org_id, entry_type, debit_paise, credit_paise, reference,"
+                " project_id FROM ledger_entries WHERE id = :id"
+            ),
+            {"id": entry_id},
+        ).first()
+        if row is None:
+            raise NotAvailable()
+        _reverse(db, actor, row, reason)
+
+
+def pay_bill(
+    db: Session,
+    actor: Principal,
+    *,
+    vendor_org_id: uuid.UUID,
+    amount_paise: int,
+    kind: str,
+    paid_on: date,
+    mode: str,
+    utr: str | None,
+    project_id: uuid.UUID | None,
+    purpose: str,
+    source: tuple[str, str, uuid.UUID],
+    approval_request_id: uuid.UUID | None,
+) -> dict[str, Any]:
+    """Record a payment already approved by the owning module's finance approval: to the
+    vendor's bank account verified by this company, with its ledger debit (BR-506)."""
+    if kind not in ("against_bills", "retention"):
+        raise InvalidPayment("kind must be against_bills or retention")
+    if amount_paise <= 0:
+        raise InvalidPayment("the amount must be more than zero")
+    if mode not in MODES:
+        raise InvalidPayment(f"mode must be one of {', '.join(MODES)}")
+    if paid_on > date.today():
+        raise InvalidPayment("the payment date cannot be in the future")
+    payment_id = uuid.uuid4()
+    account = payment_account(
+        db,
+        actor.org_id,
+        vendor_org_id,
+        actor_user_id=actor.user_id,
+        purpose=f"payment {payment_id}",
+    )
+    if account is None:
+        raise Conflict(
+            "the vendor has no bank account verified by your company (or is no longer"
+            " approved); the payment is on hold"
+        )
+    utr = _clean(utr, 40)
+    label = "Retention release" if kind == "retention" else "Payment"
+    entry_id = _entry(
+        db,
+        actor,
+        vendor_org_id=vendor_org_id,
+        entry_date=paid_on,
+        entry_type="retention_released" if kind == "retention" else "payment",
+        debit=amount_paise,
+        reference=utr,
+        particulars=f"{label} - {purpose} - by {MODES[mode]} to {account.bank_name}"
+        f" a/c ending {account.account_number[-4:]}",
+        project_id=project_id,
+        source=("payment", payment_id),
+    )
+    try:
+        with db.begin_nested():
+            db.execute(
+                text(
+                    "INSERT INTO payables_payments (id, org_id, vendor_org_id, kind,"
+                    " amount_paise, project_id, purpose, status, approval_request_id, paid_on,"
+                    " mode, bank_account_id, bank_name, ifsc, account_last4, utr,"
+                    " ledger_entry_id, created_by, released_by, released_at, source_module,"
+                    " source_type, source_id) VALUES (:id, :o, :v, :k, :a, :p, :why,"
+                    " 'released', :r, :d, :m, :b, :bn, :ifsc, :l4, :utr, :e, :u, :u, now(),"
+                    " :sm, :st, :si)"
+                ),
+                {
+                    "id": payment_id,
+                    "o": actor.org_id,
+                    "v": vendor_org_id,
+                    "k": kind,
+                    "a": amount_paise,
+                    "p": project_id,
+                    "why": purpose[:300],
+                    "r": approval_request_id,
+                    "d": paid_on,
+                    "m": mode,
+                    "b": account.account_id,
+                    "bn": account.bank_name,
+                    "ifsc": account.ifsc,
+                    "l4": account.account_number[-4:],
+                    "utr": utr,
+                    "e": entry_id,
+                    "u": actor.user_id,
+                    "sm": source[0],
+                    "st": source[1],
+                    "si": source[2],
+                },
+            )
+    except IntegrityError as exc:
+        if "utr" in str(exc.orig):
+            raise Conflict("this UTR is already recorded for another payment") from exc
+        raise Conflict("this has already been paid") from exc
+    _audit(
+        db,
+        actor,
+        "payment_released",
+        payment_id,
+        amount_paise=amount_paise,
+        mode=mode,
+        utr=utr,
+        kind=kind,
+    )
+    publish(
+        db,
+        org_id=actor.org_id,
+        module=MODULE,
+        event_type="payables.payment_released",
+        version=1,
+        payload={
+            "payment_id": str(payment_id),
+            "vendor_org_id": str(vendor_org_id),
+            "amount_paise": amount_paise,
+            "paid_on": paid_on.isoformat(),
+            "utr": utr,
+            "kind": kind,
+            "source": [source[0], source[1], str(source[2])],
+        },
+    )
+    return payment_view(db, payment_id)
