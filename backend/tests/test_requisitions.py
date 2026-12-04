@@ -425,3 +425,39 @@ def _project_line_id(setup: Setup) -> uuid.UUID:
         f"/api/v1/materials/projects/{setup.project_id}/items", headers=setup.headers
     ).json()
     return uuid.UUID(lines[0]["id"])
+
+
+def test_the_summary_feeds_department_views_and_projects_and_budget(setup: Setup) -> None:
+    """What those two screens can show today: counts and values, per project and per
+    department. The CAPEX allocation, what is committed against it and expected deliveries
+    come from capex, purchase orders and goods receipts, none of which exists, so they are
+    absent rather than reported as zero."""
+    department = setup.departments()[0]["id"]
+    setup.requisition(quantity="10", department_id=department)
+    second = setup.requisition(quantity="5", department_id=department).json()
+    setup.post(f"/api/v1/requisitions/{second['id']}/submit", None, headers=setup.raiser)
+    setup.requisition(quantity="2")  # no department
+
+    body = setup.world.client.get("/api/v1/requisitions/summary", headers=setup.headers).json()
+
+    project = next(p for p in body["projects"] if p["project_id"] == setup.project_id)
+    assert project["raised"] == 3
+    assert project["awaiting_approval"] + project["approved"] == 1
+    assert project["value_paise"] == 250000 * 17
+
+    rows = {d["department_id"]: d for d in body["departments"]}
+    assert rows[department]["raised"] == 2
+    assert rows[department]["value_paise"] == 250000 * 15
+    assert rows[None]["raised"] == 1, "a requisition with no department is still counted"
+
+
+def test_the_summary_is_scoped_like_the_list(setup: Setup, world: World) -> None:
+    setup.requisition()
+    other = world.org()
+    world.entitle(other, *CAPS)  # licensed, so this is about scope and not about the licence
+    outsider = Setup(world, other).headers
+
+    assert world.client.get("/api/v1/requisitions/summary", headers=outsider).json() == {
+        "projects": [],
+        "departments": [],
+    }

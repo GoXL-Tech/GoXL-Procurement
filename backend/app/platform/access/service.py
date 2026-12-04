@@ -586,6 +586,47 @@ def set_scopes(
         )
 
 
+def designation_names(db: Session) -> dict[str, str]:
+    """What this company calls each role, where it has renamed one."""
+    rows = db.execute(text("SELECT role_code, name FROM org_role_names")).all()
+    return {r.role_code: r.name for r in rows}
+
+
+def rename_designations(db: Session, actor: Principal, names: dict[str, str]) -> dict[str, str]:
+    """Rename designations (Organisation Setup & Rules, screen 3).
+
+    Only the label moves. The thirteen role codes are fixed - permissions, approval chains
+    and the whole of access are keyed on them - but what a company *calls* a role is its
+    own business. An empty name puts the system name back.
+    """
+    assignable = _roles_for_kind(db, actor.org_kind)
+    unknown = sorted(set(names) - assignable)
+    if unknown:
+        raise Conflict(f"unknown or non-assignable roles: {unknown}")
+    for role, name in names.items():
+        label = name.strip()
+        if label:
+            db.execute(
+                text(
+                    "INSERT INTO org_role_names (org_id, role_code, name, updated_by)"
+                    " VALUES (:o, :r, :n, :a) ON CONFLICT (org_id, role_code) DO UPDATE"
+                    " SET name = EXCLUDED.name, updated_by = EXCLUDED.updated_by,"
+                    " updated_at = now()"
+                ),
+                {"o": actor.org_id, "r": role, "n": label, "a": actor.user_id},
+            )
+        else:
+            db.execute(text("DELETE FROM org_role_names WHERE role_code = :r"), {"r": role})
+    record(
+        db,
+        org_id=actor.org_id,
+        action="access.designations_renamed",
+        actor_user_id=actor.user_id,
+        data={"roles": sorted(names)},
+    )
+    return designation_names(db)
+
+
 # -- the Users & Access Control screen --------------------------------------------------------
 
 INVITE_LINK_TTL_MINUTES = 7 * 24 * 60

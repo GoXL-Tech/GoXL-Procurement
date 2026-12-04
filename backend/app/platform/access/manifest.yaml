@@ -21,5 +21,6 @@ owns_tables:
   - user_permission_overrides
   - user_scopes
   - super_admin_recovery_cases
+  - org_role_names
 api_prefix: /access
 docs: docs/founder-requirements/role-permissions.md

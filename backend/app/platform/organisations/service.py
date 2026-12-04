@@ -41,7 +41,8 @@ def read(db: Session, org_id: uuid.UUID) -> dict[str, Any]:
                 " p.contact_email, p.contact_phone, p.gstin_status, p.pan_status,"
                 " s.business_model, s.company_size, s.company_size_suggested, s.rule_preset,"
                 " s.min_quotations, s.stock_guard, s.match_tolerance_bp,"
-                " s.non_l1_reason_required, s.gst_hold_enabled, b.terminology"
+                " s.non_l1_reason_required, s.gst_hold_enabled,"
+                " s.capex_justification_required, b.terminology"
                 " FROM organisations o"
                 " LEFT JOIN organisation_profiles p ON p.org_id = o.id"
                 " LEFT JOIN organisation_settings s ON s.org_id = o.id"
@@ -123,6 +124,7 @@ RULE_FIELDS = {
     "match_tolerance_bp",
     "non_l1_reason_required",
     "gst_hold_enabled",
+    "capex_justification_required",
 }
 
 

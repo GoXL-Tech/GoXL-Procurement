@@ -15,5 +15,6 @@ owns_tables:
   - organisation_settings
   - rule_presets
   - business_model_profiles
+  - org_chart_entries
 api_prefix: /organisation
 docs: docs/architecture/decisions/0005-multi-tenant-data-model.md

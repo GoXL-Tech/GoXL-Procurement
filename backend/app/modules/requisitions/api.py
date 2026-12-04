@@ -95,6 +95,16 @@ def list_requisitions(
     return service.listing(ctx.db, ctx.principal, project_id=project_id, status=status, mine=mine)
 
 
+@router.get("/summary", dependencies=[Depends(requires(service.CAPABILITY))])
+def requisition_summary(
+    ctx: ViewerCtx, project_id: Annotated[uuid.UUID | None, Query()] = None
+) -> dict[str, Any]:
+    """Counts and values per project and per department, for Department Views (screen 9)
+    and Projects & Budget (screen 7). Declared before `/{requisition_id}` so the path is
+    not read as an id."""
+    return service.summary(ctx.db, ctx.principal, project_id=project_id)
+
+
 @router.post("", status_code=201, dependencies=[Depends(requires(service.CAPABILITY))])
 def raise_requisition(body: NewRequisition, ctx: RaiserCtx) -> dict[str, Any]:
     return service.create(ctx.db, ctx.principal, **body.model_dump())

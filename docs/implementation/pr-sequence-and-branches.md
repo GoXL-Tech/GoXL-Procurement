@@ -32,8 +32,8 @@ depend on each other.
 | Step | Branch label | Contents | Blocked by |
 |---|---|---|---|
 | ~~Y1~~ | ~~`users-and-access`~~ | ~~List users; invite a user.~~ **Done 30 Nov 2026**: `GET/POST /access/users`, resend link, roles and scopes at creation. | — |
-| Y2 | `org-chart` | Org chart / team management (wizard step 3). Completes **Company Registration & Org Chart**. | nothing |
-| Y3 | `org-setup-gaps` | Stock guard "off", the CAPEX-justification rule, modules on / off per company, renaming designations. Completes **Organisation Setup & Rules**. | nothing |
+| ~~Y2~~ | ~~`org-chart`~~ | ~~Org chart (wizard step 3).~~ **Done 4 Dec 2026.** | — |
+| ~~Y3~~ | ~~`org-setup-gaps`~~ | ~~Stock guard "off", the CAPEX rule, modules on/off, renaming designations.~~ **Done 4 Dec 2026.** | — |
 | ~~Y4~~ | ~~`projects`~~ | ~~`projects` platform module.~~ **Done 30 Nov 2026**: projects, departments, teams, scoped visibility, events. Savitri's **Project Teams** is unblocked (she builds on `projects.public`). | — |
 | Y5 | `ai-gateway` | `ai_gateway` platform module (simulated provider labelled, refused in production) and the deterministic parsing library. | nothing |
 | ~~Y0~~ | ~~`relay`~~ | ~~Outbox relay and idempotent consumer framework.~~ **Done 30 Nov 2026.** | — |

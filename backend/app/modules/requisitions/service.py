@@ -191,6 +191,71 @@ def listing(
     return [_view(r) for r in db.execute(text(sql), params).all()]
 
 
+def summary(
+    db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
+) -> dict[str, Any]:
+    """Requisition counts and values, per project and per department.
+
+    This is what Department Views and Projects & Budget can show **today**. The rest of
+    those screens - a department's CAPEX allocation, what is committed against it, and
+    expected deliveries - is computed from `capex`, purchase orders and goods receipts,
+    none of which exists. Those figures are left out rather than shown as zero, because a
+    zero would read as "nothing committed" when the truth is "nobody has built it".
+    """
+    where = ["TRUE"]
+    params: dict[str, Any] = {}
+    if not sees_all(db, actor):
+        mine_ids = [str(p) for p in projects_of(db, actor.user_id)]
+        if not mine_ids:
+            return {"projects": [], "departments": []}
+        where.append("project_id = ANY(CAST(:ids AS uuid[]))")
+        params["ids"] = mine_ids
+    if project_id is not None:
+        where.append("project_id = :p")
+        params["p"] = project_id
+    clause = " AND ".join(where)
+    totals = (
+        "count(*) AS raised,"
+        " count(*) FILTER (WHERE status IN ('pending_approval', 'clarification'))"
+        "   AS awaiting_approval,"
+        " count(*) FILTER (WHERE status = 'approved') AS approved,"
+        " count(*) FILTER (WHERE status = 'rejected') AS rejected,"
+        " coalesce(sum(estimated_value_paise), 0) AS value_paise,"
+        " coalesce(sum(estimated_value_paise) FILTER (WHERE status = 'approved'), 0)"
+        "   AS approved_value_paise"
+    )
+    # The column list and the conditions are module constants; only bound values vary.
+    project_sql = (
+        f"SELECT project_id, {totals} FROM requisitions"  # noqa: S608
+        f" WHERE {clause} GROUP BY project_id"
+    )
+    department_sql = (
+        f"SELECT project_id, department_id, {totals} FROM requisitions"  # noqa: S608
+        f" WHERE {clause} GROUP BY project_id, department_id"
+    )
+    by_project = db.execute(text(project_sql), params).all()
+    by_department = db.execute(text(department_sql), params).all()
+
+    def shape(row: Any, *, with_department: bool) -> dict[str, Any]:
+        out = {
+            "project_id": str(row.project_id),
+            "raised": row.raised,
+            "awaiting_approval": row.awaiting_approval,
+            "approved": row.approved,
+            "rejected": row.rejected,
+            "value_paise": int(row.value_paise),
+            "approved_value_paise": int(row.approved_value_paise),
+        }
+        if with_department:
+            out["department_id"] = str(row.department_id) if row.department_id else None
+        return out
+
+    return {
+        "projects": [shape(r, with_department=False) for r in by_project],
+        "departments": [shape(r, with_department=True) for r in by_department],
+    }
+
+
 # -- the approved-quantity check --------------------------------------------------------------
 
 

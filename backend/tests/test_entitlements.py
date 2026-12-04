@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from app.core.db import owner_engine
 from app.core.principal import OrgKind
-from tests.conftest import World
+from tests.conftest import Org, World
 
 ITEMS = "/api/v1/refmod/items"
 SUMMARY = "/api/v1/refdep/summary"
@@ -182,3 +182,83 @@ def test_tenant_cannot_write_its_own_entitlements(world: World) -> None:
                 ),
                 {"o": org.id},
             )
+
+
+# -- the company's own on/off switch (Organisation Setup & Rules, screen 3) --------------------
+
+
+def _configure(world: World, org: Org) -> dict[str, str]:
+    return world.user(org, "organisations.configure")
+
+
+def test_a_company_sees_the_modules_it_is_licensed_for(world: World) -> None:
+    org = world.org()
+    world.entitle(org, "refmod.basic")
+
+    listed = world.client.get("/api/v1/organisation/modules", headers=_configure(world, org))
+
+    assert listed.status_code == 200, listed.text
+    rows = {r["capability_id"]: r for r in listed.json()}
+    assert "refmod.basic" in rows
+    assert rows["refmod.basic"]["enabled"] is True
+    assert rows["refmod.basic"]["module_id"] == "refmod"
+
+
+def test_a_company_can_switch_a_module_off_and_back_on(world: World) -> None:
+    org = world.org()
+    world.entitle(org, "refmod.basic")
+    headers = _configure(world, org)
+    worker = world.user(org, "refmod.write")
+
+    off = world.client.put(
+        "/api/v1/organisation/modules/refmod.basic", json={"enabled": False}, headers=headers
+    )
+    assert off.status_code == 200, off.text
+    assert (
+        world.client.post("/api/v1/refmod/items", json={"name": "one"}, headers=worker).status_code
+        == 404
+    ), "a module switched off is not there"
+
+    world.client.put(
+        "/api/v1/organisation/modules/refmod.basic", json={"enabled": True}, headers=headers
+    )
+    assert (
+        world.client.post("/api/v1/refmod/items", json={"name": "one"}, headers=worker).status_code
+        == 201
+    )
+
+
+def test_switching_off_is_refused_while_something_depends_on_it(world: World) -> None:
+    """The same check the platform uses when revoking a licence: a company cannot leave
+    itself with a module whose foundation is gone."""
+    org = world.org()
+    world.entitle(org, "refmod.basic", "refdep.basic")
+
+    refused = world.client.put(
+        "/api/v1/organisation/modules/refmod.basic",
+        json={"enabled": False},
+        headers=_configure(world, org),
+    )
+
+    assert refused.status_code == 409
+    assert "refdep.basic" in refused.json()["detail"]
+
+
+def test_a_module_the_company_is_not_licensed_for_is_not_switchable(world: World) -> None:
+    org = world.org()
+
+    refused = world.client.put(
+        "/api/v1/organisation/modules/refmod.basic",
+        json={"enabled": False},
+        headers=_configure(world, org),
+    )
+
+    assert refused.status_code == 404
+
+
+def test_switching_modules_needs_the_configure_permission(world: World) -> None:
+    org = world.org()
+    world.entitle(org, "refmod.basic")
+    nobody = world.user(org)
+
+    assert world.client.get("/api/v1/organisation/modules", headers=nobody).status_code == 403

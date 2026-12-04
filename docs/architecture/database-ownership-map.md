@@ -10,7 +10,7 @@ module has its own Alembic branch (label = module id). The platform modules belo
 | Module (owner) | Branch | Revisions | Tables / SQL functions |
 |---|---|---|---|
 | core (shared) | `core` | core_0001 | outbox_events; app_current_org(), app_is_platform(), app_forbid_change() |
-| organisations (shared) | `organisations` | org_0001–0003 | organisations, organisation_profiles, organisation_settings, rule_presets, business_model_profiles; organisation_public_info(), organisations_register() |
+| organisations (shared) | `organisations` | org_0001–0006 | organisations, organisation_profiles, organisation_settings, rule_presets, business_model_profiles; organisation_public_info(), organisations_register() |
 | audit (shared) | `audit` | audit_0001 | audit_events |
 | entitlements (shared) | `entitlements` | ent_0001 | registry_modules, registry_capabilities, packages, package_capabilities, organisation_entitlements, organisation_capability_settings |
 | identity (shared) | `identity` | idn_0001–0003 | users, user_credentials, sessions, password_reset_tokens, otp_challenges; identity_* functions |

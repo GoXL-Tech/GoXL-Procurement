@@ -75,7 +75,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | access (roles, permissions, scopes, Super Admin policy, recovery) | shared | built (PR #5) |
 | documents | shared, consumed by all | built by Aarya, 25 Nov 2026 |
 | relay (event delivery) | shared, consumed by all | **built 30 Nov 2026** by Ayush — `module-specifications/relay.md` |
-| org chart / team management | **Ayush** (26 Nov: "Company Registration & Org Chart") | not built — was PR 5b |
+| org chart / team management | **Ayush** (26 Nov: "Company Registration & Org Chart") | **built 4 Dec 2026** — `org_chart_entries` in `organisations` |
 | workflow (approval engine) | **Aarya** (Approval Workflow + its Setup screen) | built 30 Nov 2026 (PR #26, `module-specifications/workflow.md`) |
 | projects (projects, departments, members) | **Ayush** | **built 30 Nov 2026** — `module-specifications/projects.md` |
 | relay (event delivery) | shared, consumed by all | **built 30 Nov 2026** — `module-specifications/relay.md` |

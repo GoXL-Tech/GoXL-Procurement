@@ -10,7 +10,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 from app.core.errors import Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext, requires_platform
-from app.platform.organisations import service
+from app.platform.organisations import org_chart, service
 
 router = APIRouter()
 PlatformCtx = Annotated[RequestContext, Depends(requires_platform("organisations.manage"))]
@@ -49,10 +49,11 @@ class RulesPatch(BaseModel):
     company_size: Literal["small", "medium", "large"] | None = None
     business_model: Literal["epc", "civil", "manufacturer", "general_contractor"] | None = None
     min_quotations: int | None = Field(default=None, ge=1, le=20)
-    stock_guard: Literal["warn", "block"] | None = None
+    stock_guard: Literal["off", "warn", "block"] | None = None
     match_tolerance_bp: int | None = Field(default=None, ge=0, le=10000)
     non_l1_reason_required: bool | None = None
     gst_hold_enabled: bool | None = None
+    capex_justification_required: bool | None = None
 
 
 class PresetIn(BaseModel):
@@ -61,6 +62,39 @@ class PresetIn(BaseModel):
 
 class StatusChange(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
+
+
+class ChartEntry(BaseModel):
+    """One person in the chart. `id` is sent back on an edit so the links survive."""
+
+    model_config = {"extra": "forbid"}
+
+    id: uuid.UUID | None = None
+    full_name: str = Field(min_length=1, max_length=200)
+    designation: str | None = Field(default=None, max_length=100)
+    role_code: str | None = Field(default=None, max_length=40)
+    reports_to: uuid.UUID | None = None
+    user_id: uuid.UUID | None = None
+
+
+class ChartIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    entries: list[ChartEntry] = Field(max_length=org_chart.MAX_ROWS)
+
+
+@router.get("/organisation/chart")
+def get_org_chart(ctx: ContextDep) -> list[dict[str, Any]]:
+    """Step 3 of the wizard, and the "Chart and flow" view afterwards."""
+    own_org(ctx)
+    return org_chart.chart(ctx.db)
+
+
+@router.put("/organisation/chart")
+def put_org_chart(body: ChartIn, ctx: ConfigureCtx) -> list[dict[str, Any]]:
+    """Save the whole chart at once, as the wizard does. A rejected save changes nothing."""
+    entries = [e.model_dump() for e in body.entries]
+    return org_chart.save(ctx.db, ctx.principal, entries)
 
 
 @router.get("/organisation")

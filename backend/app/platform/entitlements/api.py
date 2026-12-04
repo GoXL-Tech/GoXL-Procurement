@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from app.core.errors import Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext
 from app.platform.entitlements import service
 from app.platform.entitlements.public import available_capabilities, requires_platform
@@ -29,6 +30,44 @@ class PackageIn(BaseModel):
     code: str = Field(pattern=r"^[a-z0-9_-]{2,64}$")
     name: str = Field(min_length=1, max_length=200)
     capabilities: list[str]
+
+
+class ModuleSwitch(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    enabled: bool
+
+
+def _configure(ctx: ContextDep) -> RequestContext:
+    """The company's own setup screen: a buyer Super Admin, not the platform."""
+    if ctx.principal.is_platform or ctx.principal.org_kind.value != "buyer":
+        raise NotAvailable()
+    if "organisations.configure" not in ctx.principal.permissions:
+        raise Forbidden()
+    return ctx
+
+
+ConfigureCtx = Annotated[RequestContext, Depends(_configure)]
+
+
+@router.get("/organisation/modules")
+def organisation_modules(ctx: ConfigureCtx) -> list[dict[str, object]]:
+    """ "Switch optional modules on or off" (screen 3): what this company is licensed for
+    and what it has turned on. Licensing is the platform's; switching is the company's."""
+    return service.module_switches(ctx.db, ctx.principal.org_id)
+
+
+@router.put("/organisation/modules/{capability_id}")
+def switch_organisation_module(
+    capability_id: str, body: ModuleSwitch, ctx: ConfigureCtx
+) -> list[dict[str, object]]:
+    return service.set_module_switch(
+        ctx.db,
+        org_id=ctx.principal.org_id,
+        actor=ctx.principal.user_id,
+        capability_id=capability_id,
+        enabled=body.enabled,
+    )
 
 
 @router.get("/me/capabilities", response_model=CapabilityList)

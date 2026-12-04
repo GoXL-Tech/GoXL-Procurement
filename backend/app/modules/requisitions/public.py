@@ -16,9 +16,9 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.principal import Principal
-from app.modules.requisitions.service import CAPABILITY, get, listing
+from app.modules.requisitions.service import CAPABILITY, get, listing, summary
 
-__all__ = ["CAPABILITY", "approved_for_rfq", "get", "listing"]
+__all__ = ["CAPABILITY", "approved_for_rfq", "get", "listing", "summary"]
 
 
 def approved_for_rfq(
