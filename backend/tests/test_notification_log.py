@@ -236,8 +236,10 @@ def test_an_untouched_company_sees_zeros_and_automatic_mode_not_running(acx: Acx
     # ...but nothing runs, and the answer says so plainly.
     assert body["automatic_mode"]["running"] is False
     assert "no scheduler" in body["automatic_mode"]["note"]
-    # "approval" reminders come from the approval engine (workflow module).
-    assert sorted(body["event_types_without_a_source"]) == sorted(set(rules.EVENTS) - {"approval"})
+    # "approval" reminders come from the approval engine; bill ones from payables.
+    assert sorted(body["event_types_without_a_source"]) == sorted(
+        set(rules.EVENTS) - {"approval", "bill_due", "bill_overdue"}
+    )
 
 
 def test_counters_follow_what_was_really_sent(acx: Acx, source: FakeSource) -> None:

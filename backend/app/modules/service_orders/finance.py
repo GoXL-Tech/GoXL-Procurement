@@ -17,7 +17,7 @@ the retention release are recorded there too.
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -25,7 +25,13 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import Conflict, NotAvailable
 from app.core.principal import Principal
-from app.modules.payables.public import pay_bill, post_bill, reverse_bill
+from app.modules.payables.public import (
+    PendingBill,
+    pay_bill,
+    post_bill,
+    register_bill_source,
+    reverse_bill,
+)
 from app.modules.service_orders.service import (
     MODULE,
     InvalidOrder,
@@ -468,4 +474,38 @@ def after_completion(db: Session, actor: Principal, order_id: uuid.UUID) -> None
     _maybe_close(db, actor.org_id, actor.user_id, order_id)
 
 
+# -- unpaid RA bills for the Bills & Payables screen -----------------------------------------
+
+
+def _pending_bills(db: Session) -> list[PendingBill]:
+    """Every RA bill not yet paid (and not rejected): due on its date + the order's payment
+    days (prototype), for its net payable."""
+    rows = db.execute(
+        text(
+            "SELECT b.bill_no, b.bill_date, b.status, b.net_paise, o.vendor_org_id,"
+            " o.project_id, o.title, o.order_no, o.pay_days, (SELECT l.sac_code FROM"
+            " service_order_lines l WHERE l.order_id = o.id ORDER BY l.line_no LIMIT 1) AS sac"
+            " FROM ra_bills b JOIN service_orders o ON o.id = b.order_id"
+            " WHERE b.status NOT IN ('paid', 'rejected')"
+        )
+    ).all()
+    return [
+        PendingBill(
+            ref=r.bill_no,
+            kind="service",
+            vendor_org_id=r.vendor_org_id,
+            project_id=r.project_id,
+            description=f"RA bill - {r.title}",
+            hsn_sac=r.sac,
+            amount_paise=r.net_paise,
+            invoice_date=r.bill_date,
+            due_date=r.bill_date + timedelta(days=r.pay_days),
+            status=r.status,
+            order_ref=r.order_no,
+        )
+        for r in rows
+    ]
+
+
+register_bill_source(MODULE, _pending_bills)
 _ = NotAvailable
