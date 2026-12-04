@@ -61,7 +61,17 @@ def event_type() -> str:
 
 
 @pytest.fixture(autouse=True)
-def _clear() -> Iterator[None]:
+def _clear(world: World) -> Iterator[None]:
+    """Start from an empty outbox.
+
+    Other modules' tests publish events and never run the relay, so by the time these run
+    there can be a backlog of undelivered events older than the ones a test publishes
+    itself. `run_once` takes the oldest batch, so without this a test's own event would
+    sit behind that backlog and never be delivered. Draining first costs nothing — an
+    event nobody consumes is released immediately — and keeps these tests independent of
+    what the rest of the suite left behind.
+    """
+    drain()
     SEEN.clear()
     yield
     SEEN.clear()
