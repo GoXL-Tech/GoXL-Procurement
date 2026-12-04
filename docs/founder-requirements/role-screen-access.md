@@ -27,6 +27,9 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
     Engineer-in-charge, Engineering Head, Accounts; create / release — Procurement Manager and
     Officer, Project Manager; certify RA bills — Procurement Manager, Engineering Head,
     Project Manager, Engineer-in-charge; approve RA bills — Engineering Head, Project Manager.
+  - GST Verification (acc_0010): Procurement Manager, Accounts / Finance and CEO can see it
+    (`payables.gst.view`); Accounts / Finance uploads GSTR-2B and holds / releases
+    (`payables.pay`).
   - History log, Approval Workflow Setup, notification rules: Super Admin only.
 
 ## Who sees every project (prototype "Create user" screen)

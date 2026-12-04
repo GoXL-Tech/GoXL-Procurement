@@ -151,6 +151,7 @@ def _insert(
     note: str | None,
     source: str,
     clean: dict[str, Any],
+    gst_rate_bp: int = 1800,
 ) -> uuid.UUID:
     bill_id = uuid.uuid4()
     entry_id = _entry(
@@ -171,8 +172,8 @@ def _insert(
                 text(
                     "INSERT INTO payables_bills (id, org_id, vendor_org_id, invoice_no,"
                     " invoice_date, due_date, amount_paise, description, hsn_sac, project_id,"
-                    " source, note, ledger_entry_id, created_by) VALUES (:id, :o, :v, :no, :d,"
-                    " :due, :a, :desc, :hsn, :p, :src, :note, :e, :u)"
+                    " source, note, ledger_entry_id, created_by, gst_rate_bp) VALUES (:id, :o, :v,"
+                    " :no, :d, :due, :a, :desc, :hsn, :p, :src, :note, :e, :u, :rate)"
                 ),
                 {
                     "id": bill_id,
@@ -189,6 +190,7 @@ def _insert(
                     "note": (note or "").strip()[:500] or None,
                     "e": entry_id,
                     "u": actor.user_id,
+                    "rate": gst_rate_bp,
                 },
             )
     except IntegrityError as exc:
@@ -208,6 +210,7 @@ def add_bill(
     due_date: date | None = None,
     credit_days: int | None = None,
     hsn_sac: str | None = None,
+    gst_rate_bp: int = 1800,
     project_id: uuid.UUID | None = None,
     note: str | None = None,
 ) -> dict[str, Any]:
@@ -237,6 +240,7 @@ def add_bill(
         note=note,
         source="entered",
         clean=clean,
+        gst_rate_bp=gst_rate_bp,
     )
     _audit(
         db,
@@ -258,6 +262,7 @@ IMPORT_COLUMNS = {
     "credit_days": ("credit_days", "payment_days"),
     "description": ("description", "particulars", "for", "item"),
     "hsn_sac": ("hsn", "sac", "hsn_sac", "hsn/sac"),
+    "gst_rate": ("gst_rate", "gst_%", "gst_rate_%", "gst_rate_(%)"),
 }
 
 
@@ -266,6 +271,17 @@ def _col(row: dict[str, str], key: str) -> str:
         if row.get(name, "").strip():
             return row[name].strip()
     return ""
+
+
+def _rate(raw: str) -> int:
+    """'18' or '18%' -> 1800 basis points; blank -> 18% (prototype)."""
+    value = raw.replace("%", "").strip()
+    if not value:
+        return 1800
+    bp = round(float(value) * 100)
+    if not 0 <= bp <= 2800:
+        raise ValueError(f"GST rate {raw!r} is not between 0 and 28%")
+    return bp
 
 
 def import_bills(
@@ -319,6 +335,7 @@ def import_bills(
                     "due": due,
                     "amount": amount,
                     "clean": clean,
+                    "rate": _rate(_col(row, "gst_rate")),
                 }
             )
         except (InvalidPayment, ValueError) as exc:
@@ -352,6 +369,7 @@ def import_bills(
                     note=None,
                     source="imported",
                     clean=r["clean"],
+                    gst_rate_bp=r["rate"],
                 )
     except Conflict as exc:
         return {**report, "problems": [str(exc)]}
@@ -376,9 +394,18 @@ def _sync(db: Session, row: Any) -> str:
     return status
 
 
+def _not_on_gst_hold(db: Session, bill_id: uuid.UUID) -> None:
+    from app.modules.payables.gst import hold_reason
+
+    reason = hold_reason(db, MODULE, "bill", bill_id)
+    if reason:
+        raise Conflict(f"payment is on GST hold: {reason}")
+
+
 def request_payment(db: Session, actor: Principal, bill_id: uuid.UUID) -> dict[str, Any]:
     """Send the bill to the payment approval ladder (BR-506)."""
     row = _bill(db, bill_id, lock=True)
+    _not_on_gst_hold(db, bill_id)
     if _sync(db, row) != "pending":
         raise Conflict(
             f"only a pending bill can go for payment approval (this one is {row.status})"
@@ -424,6 +451,7 @@ def pay(
     utr: str | None,
 ) -> dict[str, Any]:
     row = _bill(db, bill_id, lock=True)
+    _not_on_gst_hold(db, bill_id)
     status = _sync(db, row)
     if status != "approved":
         raise Conflict(f"only an approved bill can be paid (this one is {status})")

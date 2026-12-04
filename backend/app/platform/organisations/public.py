@@ -27,6 +27,7 @@ __all__ = [
     "get_kind",
     "get_name",
     "get_status",
+    "gst_settings",
     "hidden_modules",
     "rule_preset",
     "suggest_company_size",
@@ -77,6 +78,18 @@ def get_name(db: Session, org_id: uuid.UUID) -> str | None:
     """Name of an organisation visible in the current tenant context (normally the
     caller's own organisation), else None."""
     return db.scalar(select(Organisation.name).where(Organisation.id == org_id))
+
+
+def gst_settings(db: Session, org_id: uuid.UUID) -> tuple[str | None, bool]:
+    """(the company's own GSTIN, whether its "GST hold" rule is on). Own organisation."""
+    gstin = db.execute(
+        text("SELECT gstin FROM organisation_profiles WHERE org_id = :o"), {"o": org_id}
+    ).scalar()
+    hold = db.execute(
+        text("SELECT gst_hold_enabled FROM organisation_settings WHERE org_id = :o"),
+        {"o": org_id},
+    ).scalar()
+    return (str(gstin) if gstin else None), (True if hold is None else bool(hold))
 
 
 def find_buyer_by_gstin(db: Session, gstin: str) -> tuple[uuid.UUID, str] | None:

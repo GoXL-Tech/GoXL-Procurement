@@ -259,6 +259,10 @@ def test_deny_by_default(acx: Acx) -> None:
         ("ceo", "payables.view"),
         ("accounts_finance", "payables.pay"),
         ("accounts_finance", "payables.manage"),
+        # GST Verification (acc_0010, prototype PERM "gst")
+        ("procurement_manager", "payables.gst.view"),
+        ("accounts_finance", "payables.gst.view"),
+        ("ceo", "payables.gst.view"),
         # Service Orders (acc_0009, prototype PERM "services", ACT svc_create / svc_cert /
         # svc_approve)
         *{
@@ -295,13 +299,14 @@ def test_deny_by_default(acx: Acx) -> None:
     documented = {
         "accounts_finance": [
             "notifications.send",
+            "payables.gst.view",
             "payables.manage",
             "payables.pay",
             "payables.view",
             "service_orders.view",
             "vendors.bank.view",
         ],
-        "ceo": ["payables.view", "service_orders.view"],
+        "ceo": ["payables.gst.view", "payables.view", "service_orders.view"],
         "engineer_in_charge": ["service_orders.certify", "service_orders.view"],
         "engineering_head": [
             "service_orders.approve",
@@ -310,6 +315,7 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "procurement_manager": [
             "notifications.send",
+            "payables.gst.view",
             "payables.view",
             "service_orders.certify",
             "service_orders.create",
@@ -337,6 +343,7 @@ def test_deny_by_default(acx: Acx) -> None:
     everyone, _ = acx.member(b, *(r["code"] for r in roles if r["code"] != "super_admin"))
     assert acx.perms(b, everyone) == [
         "notifications.send",
+        "payables.gst.view",
         "payables.manage",
         "payables.pay",
         "payables.view",
@@ -381,6 +388,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
     assert acx.perms(a, pm_a) == [
         "notifications.send",
         "organisations.configure",
+        "payables.gst.view",
         "payables.view",
         "service_orders.certify",
         "service_orders.create",
@@ -389,6 +397,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
     ]
     assert acx.perms(b, pm_b) == [
         "notifications.send",
+        "payables.gst.view",
         "payables.view",
         "service_orders.certify",
         "service_orders.create",
@@ -414,6 +423,7 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
     assert acx.perms(b, store) == [
         "notifications.send",
         "organisations.configure",
+        "payables.gst.view",
         "payables.view",
         "service_orders.certify",
         "service_orders.create",

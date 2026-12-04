@@ -26,10 +26,13 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, NotAvailable
 from app.core.principal import Principal
 from app.modules.payables.public import (
+    GstInvoice,
     PendingBill,
+    hold_reason,
     pay_bill,
     post_bill,
     register_bill_source,
+    register_gst_invoice_source,
     reverse_bill,
 )
 from app.modules.service_orders.service import (
@@ -156,6 +159,7 @@ def verify(db: Session, actor: Principal, bill_id: uuid.UUID, note: str | None) 
     bill = _bill(db, bill_id, lock=True)
     if bill.status != "invoiced":
         raise Conflict(f"only an invoiced bill can be verified (this one is {bill.status})")
+    _not_on_gst_hold(db, bill_id)
     failed = [c["check"] for c in checks(db, bill_id) if not c["ok"]]
     comment = (note or "").strip()
     if failed and not comment:
@@ -310,6 +314,7 @@ def pay(
     utr: str | None,
 ) -> dict[str, Any]:
     """Accounts records the payment of a cleared bill (its net amount)."""
+    _not_on_gst_hold(db, bill_id)
     if sync_finance(db, actor, bill_id) != "cleared":
         bill = _bill(db, bill_id)
         raise Conflict(f"only a bill cleared by finance can be paid (this one is {bill.status})")
@@ -508,4 +513,48 @@ def _pending_bills(db: Session) -> list[PendingBill]:
 
 
 register_bill_source(MODULE, _pending_bills)
+
+
+def _not_on_gst_hold(db: Session, bill_id: uuid.UUID) -> None:
+    """BR-504: payment approval (and payment) is blocked while the invoice is on GST hold."""
+    reason = hold_reason(db, MODULE, "ra_bill", bill_id)
+    if reason:
+        raise Conflict(f"payment is on GST hold: {reason}")
+
+
+def _gst_invoices(db: Session) -> list[GstInvoice]:
+    """RA bills with a vendor tax invoice, for GST Verification."""
+    rows = db.execute(
+        text(
+            "SELECT b.id, b.invoice_no, b.invoice_date, b.invoice_taxable_paise,"
+            " b.invoice_gst_paise, b.status, b.finance_request_id, o.vendor_org_id,"
+            " o.project_id, o.title, o.gst_bp, (SELECT l.sac_code FROM service_order_lines l"
+            " WHERE l.order_id = o.id ORDER BY l.line_no LIMIT 1) AS sac"
+            " FROM ra_bills b JOIN service_orders o ON o.id = b.order_id"
+            " WHERE b.invoice_no IS NOT NULL"
+        )
+    ).all()
+    return [
+        GstInvoice(
+            MODULE,
+            "ra_bill",
+            r.id,
+            r.invoice_no,
+            "service",
+            r.vendor_org_id,
+            r.invoice_date,
+            r.invoice_taxable_paise,
+            r.invoice_gst_paise,
+            r.gst_bp,
+            r.sac,
+            f"RA bill - {r.title}",
+            r.project_id,
+            r.status == "paid",
+            r.finance_request_id if r.status == "in_finance" else None,
+        )
+        for r in rows
+    ]
+
+
+register_gst_invoice_source(MODULE, _gst_invoices)
 _ = NotAvailable
