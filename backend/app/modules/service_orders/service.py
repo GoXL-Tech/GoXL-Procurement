@@ -1,0 +1,840 @@
+"""Service / work orders and RA bills, part 1 (reference prototype: Service Orders screen).
+
+Order:  draft -> pending_approval (order approval ladder) -> approved -> released (by the
+        company) -> acknowledged (by the vendor) -> in_progress (first RA bill) -> completed.
+        A draft, rejected or approved order can be cancelled. Part 2 closes an order once
+        every bill and the retention are paid.
+RA bill: submitted (vendor in the portal, or the company) -> certified (measurement checked;
+        the certifier may correct quantities) -> approved (Project Manager). Either step can
+        reject it with a reason; the vendor then submits a new bill. Part 2 continues with
+        the vendor invoice, finance approval and payment.
+
+Money (prototype): work value = qty x rate per line; GST, TDS and retention are percentages
+of the work value; net payable = work value + GST - TDS - retention. All in paise.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.core.errors import Conflict, NotAvailable
+from app.core.events import publish
+from app.core.principal import Principal
+from app.modules.services.public import get_item
+from app.modules.vendors.public import party_refs
+from app.platform.audit.public import record
+from app.platform.workflow import public as workflow
+
+MODULE = "service_orders"
+CAPABILITY = "service_orders.orders"
+MAX_LINES = 50
+QTY_PLACES = Decimal("0.001")
+CANCELLABLE = ("draft", "pending_approval", "approved", "rejected")
+BILLABLE = ("released", "acknowledged", "in_progress")
+
+
+class InvalidOrder(ValueError):
+    pass
+
+
+def _qty(value: Any) -> Decimal:
+    try:
+        q = Decimal(str(value)).quantize(QTY_PLACES)
+    except (InvalidOperation, ValueError) as exc:
+        raise InvalidOrder(f"unreadable quantity {value!r}") from exc
+    return q
+
+
+def _pct(amount: int, bp: int) -> int:
+    return int((Decimal(amount) * bp / 10000).to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def _line_amount(qty: Decimal, rate_paise: int) -> int:
+    return int((qty * rate_paise).to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def money(taxable: int, order: Any) -> dict[str, int]:
+    gst = _pct(taxable, order.gst_bp)
+    tds = _pct(taxable, order.tds_bp)
+    ret = _pct(taxable, order.retention_bp)
+    return {
+        "taxable_paise": taxable,
+        "gst_paise": gst,
+        "tds_paise": tds,
+        "retention_paise": ret,
+        "net_paise": taxable + gst - tds - ret,
+    }
+
+
+def _audit(
+    db: Session, org_id: uuid.UUID, actor: uuid.UUID, action: str, kind: str, sid: Any, **data: Any
+) -> None:
+    record(
+        db,
+        org_id=org_id,
+        action=f"service_orders.{action}",
+        actor_user_id=actor,
+        actor_org_id=org_id,
+        subject_type=kind,
+        subject_id=str(sid),
+        data={
+            k: str(v) if isinstance(v, uuid.UUID | Decimal | date) else v for k, v in data.items()
+        },
+    )
+
+
+# -- orders ----------------------------------------------------------------------------------
+
+ORDER_COLUMNS = (
+    "id, org_id, order_no, vendor_org_id, project_id, site, title, scope, gst_bp, tds_bp,"
+    " retention_bp, pay_days, start_date, end_date, terms, value_paise, status,"
+    " approval_request_id, created_by, created_at, released_by, released_at,"
+    " acknowledged_by, acknowledged_at, completed_by, completed_at, updated_at,"
+    " retention_paise, retention_request_id, retention_payment_id, retention_released_at,"
+    " closed_at"
+)
+
+
+def _order(db: Session, order_id: uuid.UUID, *, lock: bool = False) -> Any:
+    row = db.execute(
+        text(
+            f"SELECT {ORDER_COLUMNS} FROM service_orders WHERE id = :id"  # noqa: S608
+            + (" FOR UPDATE" if lock else "")
+        ),
+        {"id": order_id},
+    ).first()
+    if row is None:
+        raise NotAvailable()
+    return row
+
+
+def _check_lines(db: Session, lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not 1 <= len(lines) <= MAX_LINES:
+        raise InvalidOrder(f"give 1 to {MAX_LINES} service lines")
+    out = []
+    seen: set[str] = set()
+    for n, line in enumerate(lines, start=1):
+        item_id = str(line["item_id"])
+        if item_id in seen:
+            raise InvalidOrder("the same service is listed twice")
+        seen.add(item_id)
+        try:
+            item = get_item(db, uuid.UUID(item_id))
+        except (LookupError, ValueError) as exc:
+            raise InvalidOrder(f"line {n}: not a service of your company's Service Master") from exc
+        if item["status"] != "active":
+            raise InvalidOrder(f"line {n}: the service {item['service_code']} is switched off")
+        qty = _qty(line["qty"])
+        rate = int(line["rate_paise"])
+        if qty <= 0 or rate <= 0:
+            raise InvalidOrder(f"line {n}: quantity and rate must be more than zero")
+        out.append(
+            {
+                "line_no": n,
+                "item_id": uuid.UUID(item_id),
+                "service_code": item["service_code"],
+                "title": item["title"],
+                "unit": item["unit"],
+                "sac_code": item["sac_code"],
+                "qty": qty,
+                "rate_paise": rate,
+            }
+        )
+    return out
+
+
+def _write_lines(
+    db: Session, org_id: uuid.UUID, order_id: uuid.UUID, lines: list[dict[str, Any]]
+) -> int:
+    db.execute(text("DELETE FROM service_order_lines WHERE order_id = :o"), {"o": order_id})
+    total = 0
+    for line in lines:
+        db.execute(
+            text(
+                "INSERT INTO service_order_lines (id, org_id, order_id, line_no, item_id,"
+                " service_code, title, unit, sac_code, qty, rate_paise) VALUES (:id, :org, :o,"
+                " :n, :item, :code, :title, :unit, :sac, :qty, :rate)"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "org": org_id,
+                "o": order_id,
+                "n": line["line_no"],
+                "item": line["item_id"],
+                "code": line["service_code"],
+                "title": line["title"],
+                "unit": line["unit"],
+                "sac": line["sac_code"],
+                "qty": line["qty"],
+                "rate": line["rate_paise"],
+            },
+        )
+        total += _line_amount(line["qty"], line["rate_paise"])
+    return total
+
+
+def _check_terms(fields: dict[str, Any]) -> None:
+    for key, top in (("gst_bp", 2800), ("tds_bp", 3000), ("retention_bp", 2500)):
+        if key in fields and not 0 <= int(fields[key]) <= top:
+            raise InvalidOrder(f"{key} must be between 0 and {top}")
+    s, e = fields.get("start_date"), fields.get("end_date")
+    if s and e and e < s:
+        raise InvalidOrder("the end date is before the start date")
+
+
+def create_order(
+    db: Session,
+    actor: Principal,
+    *,
+    vendor_org_id: uuid.UUID,
+    lines: list[dict[str, Any]],
+    **fields: Any,
+) -> dict[str, Any]:
+    """A draft order directly to an approved vendor (the from-award path comes with RFQs)."""
+    ref = party_refs(db, actor.org_id, [vendor_org_id]).get(vendor_org_id)
+    if ref is None:
+        raise NotAvailable()
+    if ref.status != "approved":
+        raise Conflict("service orders can be given only to vendors your company has approved")
+    _check_terms(fields)
+    checked = _check_lines(db, lines)
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"so:{actor.org_id}"})
+    year = date.today().year
+    seq = 1 + int(
+        db.scalar(
+            text("SELECT count(*) FROM service_orders WHERE order_no LIKE :p"),
+            {"p": f"SO-{year}-%"},
+        )
+        or 0
+    )
+    order_id = uuid.uuid4()
+    db.execute(
+        text(
+            "INSERT INTO service_orders (id, org_id, order_no, vendor_org_id, project_id, site,"
+            " title, scope, gst_bp, tds_bp, retention_bp, pay_days, start_date, end_date, terms,"
+            " created_by) VALUES (:id, :o, :no, :v, :p, :site, :title, :scope, :gst, :tds, :ret,"
+            " :days, :sd, :ed, :terms, :u)"
+        ),
+        {
+            "id": order_id,
+            "o": actor.org_id,
+            "no": f"SO-{year}-{seq:04d}",
+            "v": vendor_org_id,
+            "p": fields.get("project_id"),
+            "site": fields.get("site"),
+            "title": fields["title"].strip(),
+            "scope": fields.get("scope"),
+            "gst": fields.get("gst_bp", 1800),
+            "tds": fields.get("tds_bp", 0),
+            "ret": fields.get("retention_bp", 0),
+            "days": fields.get("pay_days", 30),
+            "sd": fields.get("start_date"),
+            "ed": fields.get("end_date"),
+            "terms": fields.get("terms"),
+            "u": actor.user_id,
+        },
+    )
+    value = _write_lines(db, actor.org_id, order_id, checked)
+    db.execute(
+        text("UPDATE service_orders SET value_paise = :v WHERE id = :id"),
+        {"v": value, "id": order_id},
+    )
+    _audit(
+        db,
+        actor.org_id,
+        actor.user_id,
+        "order_created",
+        "service_order",
+        order_id,
+        vendor_org_id=vendor_org_id,
+        value_paise=value,
+    )
+    return order_view(db, order_id)
+
+
+EDITABLE = (
+    "title",
+    "scope",
+    "site",
+    "project_id",
+    "gst_bp",
+    "tds_bp",
+    "retention_bp",
+    "pay_days",
+    "start_date",
+    "end_date",
+    "terms",
+)
+
+
+def update_draft(
+    db: Session, actor: Principal, order_id: uuid.UUID, changes: dict[str, Any]
+) -> dict[str, Any]:
+    order = _order(db, order_id, lock=True)
+    if order.status not in ("draft", "rejected"):
+        raise Conflict("only a draft (or a rejected order) can be changed")
+    lines = changes.pop("lines", None)
+    unknown = set(changes) - set(EDITABLE)
+    if unknown:
+        raise InvalidOrder(f"fields not editable: {sorted(unknown)}")
+    _check_terms({**order._asdict(), **changes})
+    if changes:
+        sets = ", ".join(f"{k} = :{k}" for k in changes)
+        db.execute(
+            text(f"UPDATE service_orders SET {sets}, updated_at = now() WHERE id = :id"),  # noqa: S608
+            {**changes, "id": order_id},
+        )
+    if lines is not None:
+        value = _write_lines(db, actor.org_id, order_id, _check_lines(db, lines))
+        db.execute(
+            text("UPDATE service_orders SET value_paise = :v WHERE id = :id"),
+            {"v": value, "id": order_id},
+        )
+    if order.status == "rejected":
+        db.execute(
+            text("UPDATE service_orders SET status = 'draft' WHERE id = :id"), {"id": order_id}
+        )
+    _audit(
+        db,
+        actor.org_id,
+        actor.user_id,
+        "order_changed",
+        "service_order",
+        order_id,
+        fields=sorted([*changes, *(["lines"] if lines is not None else [])]),
+    )
+    return order_view(db, order_id)
+
+
+def _sync(db: Session, order: Any) -> str:
+    """Bring a waiting order in line with its approval request."""
+    if order.status != "pending_approval":
+        return str(order.status)
+    req = workflow.for_subject(
+        db, owner_module=MODULE, subject_type="service_order", subject_id=str(order.id)
+    )
+    if req is None:
+        return str(order.status)
+    status = {
+        "approved": "approved",
+        "rejected": "rejected",
+        "withdrawn": "draft",
+        "clarification": "rejected",
+    }.get(req["status"], "pending_approval")
+    if status != order.status:
+        db.execute(
+            text("UPDATE service_orders SET status = :s, updated_at = now() WHERE id = :id"),
+            {"s": status, "id": order.id},
+        )
+    return status
+
+
+def submit(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[str, Any]:
+    """Send the order to the order approval ladder (by its value, excluding GST)."""
+    order = _order(db, order_id, lock=True)
+    if order.status != "draft":
+        raise Conflict(f"only a draft can be sent for approval (this one is {order.status})")
+    ref = party_refs(db, actor.org_id, [order.vendor_org_id]).get(order.vendor_org_id)
+    if ref is None or ref.status != "approved":
+        raise Conflict("the vendor is no longer approved by your company")
+    existing = workflow.for_subject(
+        db, owner_module=MODULE, subject_type="service_order", subject_id=str(order_id)
+    )
+    if existing is not None and existing["status"] in ("clarification", "rejected"):
+        req = workflow.resubmit(db, actor, existing["id"], amount_paise=order.value_paise)
+    else:
+        req = workflow.start(
+            db,
+            actor,
+            ladder="order",
+            owner_module=MODULE,
+            subject_type="service_order",
+            subject_id=str(order_id),
+            amount_paise=order.value_paise,
+            project_id=order.project_id,
+            title=f"{order.order_no} {order.title} - {ref.name}",
+        )
+    status = "approved" if req["status"] == "approved" else "pending_approval"
+    db.execute(
+        text(
+            "UPDATE service_orders SET status = :s, approval_request_id = :r, updated_at = now()"
+            " WHERE id = :id"
+        ),
+        {"s": status, "r": req["id"], "id": order_id},
+    )
+    _audit(db, actor.org_id, actor.user_id, "order_submitted", "service_order", order_id)
+    return order_view(db, order_id)
+
+
+def release(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[str, Any]:
+    """Issue the approved order to the vendor. Its lines are fixed from now on."""
+    order = _order(db, order_id, lock=True)
+    status = _sync(db, order)
+    if status != "approved":
+        raise Conflict(f"only an approved order can be released (this one is {status})")
+    db.execute(
+        text(
+            "UPDATE service_orders SET status = 'released', released_by = :u,"
+            " released_at = now(), updated_at = now() WHERE id = :id"
+        ),
+        {"u": actor.user_id, "id": order_id},
+    )
+    for line in _lines(db, order_id):
+        publish(
+            db,
+            org_id=actor.org_id,
+            module=MODULE,
+            event_type="service_orders.quantity_ordered",
+            version=1,
+            payload={
+                "order_id": str(order_id),
+                "order_no": order.order_no,
+                "project_id": str(order.project_id) if order.project_id else None,
+                "item_id": str(line["item_id"]),
+                "qty": str(line["qty"]),
+                "rate_paise": line["rate_paise"],
+            },
+        )
+    _audit(db, actor.org_id, actor.user_id, "order_released", "service_order", order_id)
+    return order_view(db, order_id)
+
+
+def cancel(db: Session, actor: Principal, order_id: uuid.UUID, reason: str) -> dict[str, Any]:
+    order = _order(db, order_id, lock=True)
+    status = _sync(db, order)
+    if status not in CANCELLABLE:
+        raise Conflict("a released order cannot be cancelled here")
+    if not (reason or "").strip():
+        raise InvalidOrder("give the reason")
+    req = workflow.for_subject(
+        db, owner_module=MODULE, subject_type="service_order", subject_id=str(order_id)
+    )
+    if req is not None and req["status"] in ("pending", "clarification"):
+        workflow.withdraw(db, actor, req["id"], reason=reason)
+    db.execute(
+        text("UPDATE service_orders SET status = 'cancelled', updated_at = now() WHERE id = :id"),
+        {"id": order_id},
+    )
+    _audit(
+        db, actor.org_id, actor.user_id, "order_cancelled", "service_order", order_id, reason=reason
+    )
+    return order_view(db, order_id)
+
+
+def acknowledge(
+    db: Session, org_id: uuid.UUID, vendor_user: uuid.UUID, order_id: uuid.UUID
+) -> None:
+    """The vendor accepts the released order (runs in the company's context)."""
+    order = _order(db, order_id, lock=True)
+    if order.status != "released":
+        raise Conflict(f"only a released order can be acknowledged (this one is {order.status})")
+    db.execute(
+        text(
+            "UPDATE service_orders SET status = 'acknowledged', acknowledged_by = :u,"
+            " acknowledged_at = now(), updated_at = now() WHERE id = :id"
+        ),
+        {"u": vendor_user, "id": order_id},
+    )
+    _audit(db, org_id, vendor_user, "order_acknowledged", "service_order", order_id)
+
+
+def mark_completed(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[str, Any]:
+    order = _order(db, order_id, lock=True)
+    if order.status not in ("acknowledged", "in_progress"):
+        raise Conflict("only an order the vendor has acknowledged can be completed")
+    db.execute(
+        text(
+            "UPDATE service_orders SET status = 'completed', completed_by = :u,"
+            " completed_at = now(), updated_at = now() WHERE id = :id"
+        ),
+        {"u": actor.user_id, "id": order_id},
+    )
+    _audit(db, actor.org_id, actor.user_id, "order_completed", "service_order", order_id)
+    from app.modules.service_orders.finance import after_completion
+
+    after_completion(db, actor, order_id)
+    return order_view(db, order_id)
+
+
+# -- RA bills --------------------------------------------------------------------------------
+
+BILL_COLUMNS = (
+    "id, order_id, bill_no, bill_date, submitted_by, submitted_by_vendor, note, status,"
+    " taxable_paise, gst_paise, tds_paise, retention_paise, net_paise, certified_by,"
+    " certified_at, certify_note, measurement_corrected, approved_by, approved_at,"
+    " rejected_by, rejected_at, reject_reason, created_at, updated_at, invoice_no,"
+    " invoice_date, invoice_taxable_paise, invoice_gst_paise, invoiced_by, invoiced_by_vendor,"
+    " invoiced_at, verified_by, verified_at, verify_note, checks_failed, finance_request_id,"
+    " payment_id, paid_at, returned_reason, ledger_entry_ids"
+)
+
+
+def _lines(
+    db: Session, order_id: uuid.UUID, exclude_bill: uuid.UUID | None = None
+) -> list[dict[str, Any]]:
+    rows = db.execute(
+        text(
+            "SELECT l.id, l.line_no, l.item_id, l.service_code, l.title, l.unit, l.sac_code,"
+            " l.qty, l.rate_paise, coalesce((SELECT sum(bl.qty) FROM ra_bill_lines bl"
+            " JOIN ra_bills b ON b.id = bl.bill_id WHERE bl.order_line_id = l.id"
+            " AND b.status <> 'rejected' AND (CAST(:ex AS uuid) IS NULL OR b.id <> :ex)), 0)"
+            " AS billed FROM service_order_lines l WHERE l.order_id = :o ORDER BY l.line_no"
+        ),
+        {"o": order_id, "ex": exclude_bill},
+    ).mappings()
+    out = []
+    for r in rows:
+        line = dict(r)
+        line["balance"] = line["qty"] - line["billed"]
+        line["value_paise"] = _line_amount(line["qty"], line["rate_paise"])
+        out.append(line)
+    return out
+
+
+def _bill_amounts(
+    db: Session, order: Any, quantities: dict[str, Any], exclude_bill: uuid.UUID | None = None
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    lines = {str(line["id"]): line for line in _lines(db, order.id, exclude_bill)}
+    chosen = []
+    for line_id, raw in quantities.items():
+        line = lines.get(str(line_id))
+        if line is None:
+            raise InvalidOrder("a bill line is not part of this order")
+        qty = _qty(raw)
+        if qty <= 0:
+            continue
+        if qty > line["balance"]:
+            raise InvalidOrder(
+                f"{line['service_code']}: {qty} {line['unit']} is more than the balance of"
+                f" {line['balance']} {line['unit']}"
+            )
+        chosen.append(
+            {
+                "order_line_id": line["id"],
+                "qty": qty,
+                "amount_paise": _line_amount(qty, line["rate_paise"]),
+            }
+        )
+    if not chosen:
+        raise InvalidOrder("give the quantity done for at least one line")
+    return chosen, money(sum(c["amount_paise"] for c in chosen), order)
+
+
+def _write_bill_lines(
+    db: Session, org_id: uuid.UUID, bill_id: uuid.UUID, chosen: list[dict[str, Any]]
+) -> None:
+    db.execute(text("DELETE FROM ra_bill_lines WHERE bill_id = :b"), {"b": bill_id})
+    for c in chosen:
+        db.execute(
+            text(
+                "INSERT INTO ra_bill_lines (bill_id, org_id, order_line_id, qty, amount_paise)"
+                " VALUES (:b, :o, :l, :q, :a)"
+            ),
+            {
+                "b": bill_id,
+                "o": org_id,
+                "l": c["order_line_id"],
+                "q": c["qty"],
+                "a": c["amount_paise"],
+            },
+        )
+
+
+def submit_bill(
+    db: Session,
+    org_id: uuid.UUID,
+    user_id: uuid.UUID,
+    order_id: uuid.UUID,
+    *,
+    by_vendor: bool,
+    bill_date: date,
+    quantities: dict[str, Any],
+    note: str | None,
+) -> dict[str, Any]:
+    """An RA bill for the quantity done so far (vendor in the portal, or the company)."""
+    order = _order(db, order_id, lock=True)
+    if order.status not in BILLABLE:
+        raise Conflict(
+            f"RA bills can be added only to a released order (this one is {order.status})"
+        )
+    if by_vendor and order.status == "released":
+        raise Conflict("acknowledge the order before billing it")
+    if bill_date > date.today():
+        raise InvalidOrder("the bill date cannot be in the future")
+    chosen, amounts = _bill_amounts(db, order, quantities)
+    n = 1 + int(
+        db.scalar(text("SELECT count(*) FROM ra_bills WHERE order_id = :o"), {"o": order_id}) or 0
+    )
+    bill_id = uuid.uuid4()
+    db.execute(
+        text(
+            "INSERT INTO ra_bills (id, org_id, order_id, bill_no, bill_date, submitted_by,"
+            " submitted_by_vendor, note, taxable_paise, gst_paise, tds_paise, retention_paise,"
+            " net_paise) VALUES (:id, :o, :so, :no, :d, :u, :v, :n, :tx, :g, :t, :r, :net)"
+        ),
+        {
+            "id": bill_id,
+            "o": org_id,
+            "so": order_id,
+            "no": f"RA-{order.order_no[3:]}-{n}",
+            "d": bill_date,
+            "u": user_id,
+            "v": by_vendor,
+            "n": (note or "").strip()[:1000] or None,
+            "tx": amounts["taxable_paise"],
+            "g": amounts["gst_paise"],
+            "t": amounts["tds_paise"],
+            "r": amounts["retention_paise"],
+            "net": amounts["net_paise"],
+        },
+    )
+    _write_bill_lines(db, org_id, bill_id, chosen)
+    db.execute(
+        text(
+            "UPDATE service_orders SET status = 'in_progress', updated_at = now()"
+            " WHERE id = :id AND status IN ('released', 'acknowledged')"
+        ),
+        {"id": order_id},
+    )
+    _audit(
+        db,
+        org_id,
+        user_id,
+        "ra_bill_submitted",
+        "ra_bill",
+        bill_id,
+        order_id=order_id,
+        by_vendor=by_vendor,
+        taxable_paise=amounts["taxable_paise"],
+    )
+    return bill_view(db, bill_id)
+
+
+def _bill(db: Session, bill_id: uuid.UUID, *, lock: bool = False) -> Any:
+    row = db.execute(
+        text(
+            f"SELECT {BILL_COLUMNS} FROM ra_bills WHERE id = :id"  # noqa: S608
+            + (" FOR UPDATE" if lock else "")
+        ),
+        {"id": bill_id},
+    ).first()
+    if row is None:
+        raise NotAvailable()
+    return row
+
+
+def certify(
+    db: Session,
+    actor: Principal,
+    bill_id: uuid.UUID,
+    *,
+    note: str | None,
+    quantities: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The measurement is checked on site. The certifier may correct the quantities; the
+    amounts are then worked out again and the bill shows it was corrected."""
+    bill = _bill(db, bill_id, lock=True)
+    if bill.status != "submitted":
+        raise Conflict(f"only a submitted bill can be certified (this one is {bill.status})")
+    corrected = False
+    if quantities:
+        order = _order(db, bill.order_id)
+        chosen, amounts = _bill_amounts(db, order, quantities, exclude_bill=bill_id)
+        _write_bill_lines(db, actor.org_id, bill_id, chosen)
+        db.execute(
+            text(
+                "UPDATE ra_bills SET taxable_paise = :tx, gst_paise = :g, tds_paise = :t,"
+                " retention_paise = :r, net_paise = :net WHERE id = :id"
+            ),
+            {
+                "tx": amounts["taxable_paise"],
+                "g": amounts["gst_paise"],
+                "t": amounts["tds_paise"],
+                "r": amounts["retention_paise"],
+                "net": amounts["net_paise"],
+                "id": bill_id,
+            },
+        )
+        corrected = True
+    db.execute(
+        text(
+            "UPDATE ra_bills SET status = 'certified', certified_by = :u, certified_at = now(),"
+            " certify_note = :n, measurement_corrected = :c, updated_at = now() WHERE id = :id"
+        ),
+        {
+            "u": actor.user_id,
+            "n": (note or "").strip()[:1000] or None,
+            "c": corrected,
+            "id": bill_id,
+        },
+    )
+    _audit(
+        db,
+        actor.org_id,
+        actor.user_id,
+        "ra_bill_certified",
+        "ra_bill",
+        bill_id,
+        corrected=corrected,
+    )
+    return bill_view(db, bill_id)
+
+
+def approve_bill(db: Session, actor: Principal, bill_id: uuid.UUID) -> dict[str, Any]:
+    bill = _bill(db, bill_id, lock=True)
+    if bill.status != "certified":
+        raise Conflict(f"only a certified bill can be approved (this one is {bill.status})")
+    db.execute(
+        text(
+            "UPDATE ra_bills SET status = 'approved', approved_by = :u, approved_at = now(),"
+            " updated_at = now() WHERE id = :id"
+        ),
+        {"u": actor.user_id, "id": bill_id},
+    )
+    _audit(db, actor.org_id, actor.user_id, "ra_bill_approved", "ra_bill", bill_id)
+    return bill_view(db, bill_id)
+
+
+def reject_bill(db: Session, actor: Principal, bill_id: uuid.UUID, reason: str) -> dict[str, Any]:
+    """Sent back with a reason: its quantity is free again for a new bill."""
+    if not (reason or "").strip():
+        raise InvalidOrder("give the reason")
+    bill = _bill(db, bill_id, lock=True)
+    if bill.status not in ("submitted", "certified"):
+        raise Conflict(f"a {bill.status} bill cannot be rejected")
+    db.execute(
+        text(
+            "UPDATE ra_bills SET status = 'rejected', rejected_by = :u, rejected_at = now(),"
+            " reject_reason = :r, updated_at = now() WHERE id = :id"
+        ),
+        {"u": actor.user_id, "r": reason.strip()[:1000], "id": bill_id},
+    )
+    _audit(db, actor.org_id, actor.user_id, "ra_bill_rejected", "ra_bill", bill_id, reason=reason)
+    return bill_view(db, bill_id)
+
+
+# -- reads -----------------------------------------------------------------------------------
+
+
+def bill_view(db: Session, bill_id: uuid.UUID) -> dict[str, Any]:
+    out = dict(_bill(db, bill_id)._asdict())
+    out["lines"] = [
+        dict(r)
+        for r in db.execute(
+            text(
+                "SELECT bl.order_line_id, l.service_code, l.title, l.unit, l.rate_paise, bl.qty,"
+                " bl.amount_paise FROM ra_bill_lines bl JOIN service_order_lines l"
+                " ON l.id = bl.order_line_id WHERE bl.bill_id = :b ORDER BY l.line_no"
+            ),
+            {"b": bill_id},
+        ).mappings()
+    ]
+    return out
+
+
+def _totals(db: Session, order_id: uuid.UUID) -> dict[str, int]:
+    row = db.execute(
+        text(
+            "SELECT coalesce(sum(taxable_paise), 0) AS billed,"
+            " coalesce(sum(retention_paise), 0) AS retention,"
+            " count(*) FILTER (WHERE status IN ('submitted', 'certified')) AS waiting,"
+            " count(*) FILTER (WHERE status IN ('approved', 'invoiced', 'in_finance',"
+            " 'cleared')) AS with_finance,"
+            " coalesce(sum(net_paise) FILTER (WHERE status = 'paid'), 0) AS paid"
+            " FROM ra_bills WHERE order_id = :o AND status <> 'rejected'"
+        ),
+        {"o": order_id},
+    ).one()
+    return {
+        "billed_paise": int(row.billed),
+        "retention_held_paise": int(row.retention),
+        "bills_waiting": int(row.waiting),
+        "bills_in_finance": int(row.with_finance),
+        "paid_paise": int(row.paid),
+    }
+
+
+def order_view(db: Session, order_id: uuid.UUID) -> dict[str, Any]:
+    order = _order(db, order_id)
+    out = dict(order._asdict())
+    out["status"] = _sync(db, order)
+    out["lines"] = _lines(db, order_id)
+    out["totals"] = money(order.value_paise, order)
+    out.update(_totals(db, order_id))
+    out["billed_pct"] = (
+        round(out["billed_paise"] * 100 / order.value_paise, 1) if order.value_paise else 0
+    )
+    out["bills"] = [
+        bill_view(db, b)
+        for b in db.scalars(
+            text("SELECT id FROM ra_bills WHERE order_id = :o ORDER BY created_at"),
+            {"o": order_id},
+        )
+    ]
+    return out
+
+
+def list_orders(
+    db: Session,
+    *,
+    status: str | None = None,
+    vendor_org_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
+) -> list[dict[str, Any]]:
+    rows = db.execute(
+        text(
+            "SELECT id FROM service_orders WHERE"
+            " (CAST(:v AS uuid) IS NULL OR vendor_org_id = :v)"
+            " AND (CAST(:p AS uuid) IS NULL OR project_id = :p)"
+            " ORDER BY created_at DESC LIMIT 500"
+        ),
+        {"v": vendor_org_id, "p": project_id},
+    ).scalars()
+    out = []
+    for oid in rows:
+        order = _order(db, oid)
+        st = _sync(db, order)
+        if status is not None and st != status:
+            continue
+        out.append(
+            {
+                "id": order.id,
+                "order_no": order.order_no,
+                "title": order.title,
+                "vendor_org_id": order.vendor_org_id,
+                "project_id": order.project_id,
+                "site": order.site,
+                "status": st,
+                "value_paise": order.value_paise,
+                **_totals(db, oid),
+                "created_at": order.created_at,
+            }
+        )
+    return out
+
+
+def summary(db: Session) -> dict[str, int]:
+    orders = list_orders(db)
+    open_ = [o for o in orders if o["status"] in ("released", "acknowledged", "in_progress")]
+    return {
+        "open_orders": len(open_),
+        "in_progress": sum(1 for o in orders if o["status"] == "in_progress"),
+        "completed": sum(1 for o in orders if o["status"] in ("completed", "closed")),
+        "awaiting_approval": sum(1 for o in orders if o["status"] == "pending_approval"),
+        "value_ordered_paise": sum(
+            o["value_paise"]
+            for o in orders
+            if o["status"] not in ("draft", "pending_approval", "rejected", "cancelled")
+        ),
+        "value_billed_paise": sum(o["billed_paise"] for o in orders),
+        "retention_held_paise": sum(o["retention_held_paise"] for o in orders),
+        "bills_to_certify_or_approve": sum(o["bills_waiting"] for o in orders),
+        "bills_in_invoice_or_finance": sum(o["bills_in_finance"] for o in orders),
+        "value_paid_paise": sum(o["paid_paise"] for o in orders),
+    }

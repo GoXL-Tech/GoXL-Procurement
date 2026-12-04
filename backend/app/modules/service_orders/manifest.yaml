@@ -1,0 +1,27 @@
+id: service_orders
+name: Service orders and RA bills
+version: 0.1.0
+kind: optional
+depends_on: [vendors, services, payables]
+capabilities:
+  - id: service_orders.orders
+    name: Service / work orders and running-account (RA) bills
+    default: true
+permissions:
+  - id: service_orders.view
+    description: See the company's service orders and their RA bills
+  - id: service_orders.create
+    description: Create, submit and release service / work orders, and mark them completed
+  - id: service_orders.certify
+    description: Certify the measured quantity of a contractor's RA bill
+  - id: service_orders.approve
+    description: Approve a certified RA bill (Project Manager)
+owns_tables:
+  - service_orders
+  - service_order_lines
+  - ra_bills
+  - ra_bill_lines
+api_prefix: /service-orders
+events_published:
+  - service_orders.quantity_ordered
+docs: docs/implementation/module-specifications/service-orders.md

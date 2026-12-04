@@ -78,7 +78,8 @@ integration contracts; contract changes are agreed by the owners involved.
 | org chart / team management | **Ayush** (26 Nov: "Company Registration & Org Chart") | not built — was PR 5b |
 | workflow (approval engine) | **Aarya** (Approval Workflow + its Setup screen) | built 30 Nov 2026 (PR #26, `module-specifications/workflow.md`) |
 | projects (projects, departments, members) | **Ayush** | **built 30 Nov 2026** — `module-specifications/projects.md` |
-| notifications | **Savitri** (Notification Center) | not built |
+| relay (event delivery) | shared, consumed by all | **built 30 Nov 2026** — `module-specifications/relay.md` |
+| notifications | **Savitri** (Notification Center) | **Core backend completed (1 Dec 2026).** All five PRs merged into `main` (#30, #31, #32, #34, #35): inbox, reminder rules, upcoming events framework, manual in-app delivery, Sent Log, dashboard, security, and IST business-day fix. Cross-module event sources, external messaging providers and automatic scheduling remain for later (`module-specifications/notifications.md`). |
 | ai_gateway | **Ayush**, consumed by all | not built |
 
 ### Optional (licensable) business modules
@@ -91,8 +92,8 @@ integration contracts; contract changes are agreed by the owners involved.
 | quotations (quote intake, comparison) | **Ayush** | AI Quotation Comparison |
 | purchase_orders | **Ayush** | POs (his half of the shared screen) |
 | analytics — dashboards and CEO roll-up | **Ayush** | Dashboard, CEO Summary |
-| materials (Material Master) | **Savitri** (moved from Ayush, 26 Nov) | Material Master |
-| services (Service Master) | **Savitri** (moved from Ayush, 26 Nov) | Service Master |
+| materials (Material Master) | **Savitri** (moved from Ayush, 26 Nov) | Material Master — backend complete 1 Dec 2026 (catalogue, endpoints, bulk upload, quantity ledger, price history, published events); event consumption waits on other modules |
+| services (Service Master) | **Savitri** (moved from Ayush, 26 Nov) | Service Master — Phase 1 built 2 Dec 2026 (catalogue tables and management endpoints) |
 | vendors (global profile, Layer A verification, Layer B relationships) | **Aarya** | Vendor Management |
 | vendor_portal | **Aarya** | Vendor Portal |
 | delivery / grn | **Aarya** | Receive Material, delivery half of the shared screen |

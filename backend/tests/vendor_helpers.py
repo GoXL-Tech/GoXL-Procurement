@@ -95,8 +95,9 @@ def buyer(acx: Acx) -> Buyer:
 
 
 def staff(acx: Acx, b: Buyer, *permissions: str) -> dict[str, str]:
-    """A company user who holds exactly `permissions`, granted by the Super Admin."""
-    uid, h = acx.member(b, "procurement_officer")
+    """A company user who holds exactly `permissions`, granted by the Super Admin. Uses
+    a role with no default rights in the vendor module (role-screen-access.md)."""
+    uid, h = acx.member(b, "department_head")
     if permissions:
         r = acx.client.put(
             f"{API}/access/users/{uid}/overrides",

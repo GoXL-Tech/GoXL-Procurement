@@ -1,0 +1,23 @@
+id: services
+name: Service Master
+version: 0.1.0
+kind: optional
+capabilities:
+  - id: services.catalogue
+    name: Service catalogue (services, categories, project rates and quantities)
+    default: true
+permissions:
+  - id: services.view
+    description: See the company's service catalogue and its project rates and approved quantities
+  - id: services.manage
+    description: Add, edit and deactivate services and categories, and set a service's rates and approved quantity on a project
+owns_tables:
+  - service_categories
+  - service_items
+  - service_project_lines
+api_prefix: /services
+events_published:
+  - services.item_created
+  - services.item_updated
+  - services.project_line_changed
+docs: docs/implementation/module-specifications/services.md
