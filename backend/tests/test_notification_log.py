@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.core.principal import OrgKind
 from app.platform.notifications import events, rules
 from app.platform.notifications import public as notif
+from app.platform.notifications.clock import business_day
 from tests.access_harness import Acx, Buyer
 
 API = "/api/v1"
@@ -176,7 +177,7 @@ def test_filters(acx: Acx, source: FakeSource) -> None:
     assert len(rows(acx, b.admin, recipient_kind="vendor")) == 0
     assert [r["reference"] for r in rows(acx, b.admin, reference="ITEM-9")] == ["ITEM-9"]
 
-    today = dt.date.today()
+    today = business_day()  # the log filters by the day in India, not the server's day
     assert len(rows(acx, b.admin, date_from=today.isoformat())) == 2
     assert len(rows(acx, b.admin, date_to=today.isoformat())) == 2
     tomorrow = (today + dt.timedelta(days=1)).isoformat()
