@@ -259,6 +259,35 @@ def test_deny_by_default(acx: Acx) -> None:
         ("ceo", "payables.view"),
         ("accounts_finance", "payables.pay"),
         ("accounts_finance", "payables.manage"),
+        # Service Orders (acc_0009, prototype PERM "services", ACT svc_create / svc_cert /
+        # svc_approve)
+        *{
+            (r, "service_orders.view")
+            for r in (
+                "ceo",
+                "procurement_manager",
+                "procurement_officer",
+                "project_manager",
+                "engineer_in_charge",
+                "engineering_head",
+                "accounts_finance",
+            )
+        },
+        *{
+            (r, "service_orders.create")
+            for r in ("procurement_manager", "procurement_officer", "project_manager")
+        },
+        *{
+            (r, "service_orders.certify")
+            for r in (
+                "procurement_manager",
+                "engineering_head",
+                "project_manager",
+                "engineer_in_charge",
+            )
+        },
+        ("engineering_head", "service_orders.approve"),
+        ("project_manager", "service_orders.approve"),
     }
     nobody, h = acx.member(b)
     assert acx.perms(b, nobody) == []
@@ -269,12 +298,38 @@ def test_deny_by_default(acx: Acx) -> None:
             "payables.manage",
             "payables.pay",
             "payables.view",
+            "service_orders.view",
             "vendors.bank.view",
         ],
-        "ceo": ["payables.view"],
-        "procurement_manager": ["notifications.send", "payables.view", "vendors.view"],
-        "procurement_officer": ["notifications.send", "payables.view", "vendors.view"],
-        "project_manager": ["notifications.send"],
+        "ceo": ["payables.view", "service_orders.view"],
+        "engineer_in_charge": ["service_orders.certify", "service_orders.view"],
+        "engineering_head": [
+            "service_orders.approve",
+            "service_orders.certify",
+            "service_orders.view",
+        ],
+        "procurement_manager": [
+            "notifications.send",
+            "payables.view",
+            "service_orders.certify",
+            "service_orders.create",
+            "service_orders.view",
+            "vendors.view",
+        ],
+        "procurement_officer": [
+            "notifications.send",
+            "payables.view",
+            "service_orders.create",
+            "service_orders.view",
+            "vendors.view",
+        ],
+        "project_manager": [
+            "notifications.send",
+            "service_orders.approve",
+            "service_orders.certify",
+            "service_orders.create",
+            "service_orders.view",
+        ],
     }
     for role in roles:
         if role["code"] != "super_admin":
@@ -285,6 +340,10 @@ def test_deny_by_default(acx: Acx) -> None:
         "payables.manage",
         "payables.pay",
         "payables.view",
+        "service_orders.approve",
+        "service_orders.certify",
+        "service_orders.create",
+        "service_orders.view",
         "vendors.bank.view",
         "vendors.view",
     ]
@@ -323,9 +382,19 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "notifications.send",
         "organisations.configure",
         "payables.view",
+        "service_orders.certify",
+        "service_orders.create",
+        "service_orders.view",
         "vendors.view",
     ]
-    assert acx.perms(b, pm_b) == ["notifications.send", "payables.view", "vendors.view"]
+    assert acx.perms(b, pm_b) == [
+        "notifications.send",
+        "payables.view",
+        "service_orders.certify",
+        "service_orders.create",
+        "service_orders.view",
+        "vendors.view",
+    ]
 
 
 def test_inheritance_only_when_configured(acx: Acx) -> None:
@@ -346,6 +415,9 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "notifications.send",
         "organisations.configure",
         "payables.view",
+        "service_orders.certify",
+        "service_orders.create",
+        "service_orders.view",
         "vendors.view",
     ]
     assert (

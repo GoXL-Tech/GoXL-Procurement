@@ -25,6 +25,7 @@ from app.core.db import tenant_session
 from app.core.principal import OrgKind, Principal
 from app.platform.notifications import delivery, events, rules
 from app.platform.notifications import public as notif
+from app.platform.notifications.clock import business_day
 from tests.access_harness import Acx, Buyer
 
 API = "/api/v1"
@@ -197,7 +198,8 @@ def test_a_source_is_told_the_companys_lead_times(acx: Acx, source: FakeSource) 
     context = source.contexts[-1]
     assert context.lead_days["bill"] == 14
     assert context.org_id == b.org_id
-    assert context.today == dt.date.today()
+    # "Today" is the business day in India, whatever the server's own clock says.
+    assert context.today == business_day()
 
 
 def test_a_source_cannot_smuggle_in_a_switched_off_event(acx: Acx, source: FakeSource) -> None:
