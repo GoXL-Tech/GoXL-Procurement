@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.payables import bank, bills, service
+from app.modules.payables import bank, bills, gst, service
 from app.modules.vendors.public import companies_of_vendor
 from app.platform.entitlements.public import requires
 
@@ -21,6 +21,7 @@ router = APIRouter(tags=["payables"])
 ViewCtx = Annotated[RequestContext, Depends(requires(service.CAPABILITY, "payables.view"))]
 PayCtx = Annotated[RequestContext, Depends(requires(service.CAPABILITY, "payables.pay"))]
 ManageCtx = Annotated[RequestContext, Depends(requires(service.CAPABILITY, "payables.manage"))]
+GstViewCtx = Annotated[RequestContext, Depends(requires(service.CAPABILITY, "payables.gst.view"))]
 Mode = Literal["neft", "rtgs", "imps", "upi", "cheque", "demand_draft"]
 Note = Annotated[str | None, Field(default=None, max_length=500)]
 Amount = Annotated[int, Field(gt=0, le=10**15)]
@@ -299,6 +300,7 @@ class BillIn(BaseModel):
     due_date: date | None = None
     credit_days: Annotated[int | None, Field(default=None, ge=0, le=365)] = None
     hsn_sac: Annotated[str | None, Field(default=None, max_length=8)] = None
+    gst_rate_bp: Annotated[int, Field(ge=0, le=2800)] = 1800
     project_id: uuid.UUID | None = None
     note: Note = None
 
@@ -370,6 +372,121 @@ def pay_bill(bill_id: uuid.UUID, body: BillPayIn, ctx: PayCtx) -> dict[str, Any]
 @router.post("/payables/bills/{bill_id}/cancel")
 def cancel_bill(bill_id: uuid.UUID, body: ReasonIn, ctx: ManageCtx) -> dict[str, Any]:
     return _run(bills.cancel, ctx.db, ctx.principal, bill_id, body.reason)
+
+
+# -- GST Verification (screen 20) -----------------------------------------------------------
+
+SourceModule = Annotated[str, Field(min_length=1, max_length=64)]
+
+
+class GstRefIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    source_module: SourceModule
+    subject_type: Annotated[str, Field(min_length=1, max_length=32)]
+    subject_id: uuid.UUID
+
+
+class GstHoldIn(GstRefIn):
+    reason: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class GstReconcileIn(GstRefIn):
+    note: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+@router.get("/payables/gst/summary")
+def gst_summary(ctx: GstViewCtx) -> dict[str, Any]:
+    """ITC eligible, ITC at risk, vendors to chase, payments on GST hold; vendor GST
+    compliance and HSN-wise summary."""
+    return gst.summary(ctx.db, ctx.principal)
+
+
+@router.get("/payables/gst/invoices")
+def gst_invoices(
+    ctx: GstViewCtx,
+    status: str | None = None,
+    vendor_org_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
+) -> list[dict[str, Any]]:
+    """Invoice reconciliation: every invoice against GSTR-2B, most ITC at risk first."""
+    return gst.invoice_rows(
+        ctx.db, ctx.principal, status=status, vendor_org_id=vendor_org_id, project_id=project_id
+    )
+
+
+@router.post("/payables/gst/gstr2b", status_code=201)
+async def upload_gstr2b(
+    ctx: PayCtx,
+    file: Annotated[UploadFile, File()],
+    period: Annotated[str | None, Form(max_length=7)] = None,
+) -> dict[str, Any]:
+    """Upload GSTR-2B (Excel / CSV from the GST portal); reconciliation runs at once."""
+    data = await file.read(MAX_STATEMENT_BYTES + 1)
+    if len(data) > MAX_STATEMENT_BYTES:
+        raise HTTPException(413, "the file is larger than 5 MB")
+    return _run(
+        gst.upload_gstr2b,
+        ctx.db,
+        ctx.principal,
+        filename=file.filename or "gstr2b.csv",
+        data=data,
+        period=period,
+    )
+
+
+@router.get("/payables/gst/gstr2b")
+def gstr2b_uploads(ctx: GstViewCtx) -> list[dict[str, Any]]:
+    return gst.uploads(ctx.db)
+
+
+@router.post("/payables/gst/reconcile")
+def run_reconciliation(ctx: PayCtx) -> dict[str, int]:
+    """Run reconciliation again (e.g. after new invoices)."""
+    return gst.reconcile(ctx.db, ctx.principal)
+
+
+@router.post("/payables/gst/sync")
+def sync_gst_portal(ctx: PayCtx) -> dict[str, str]:
+    """Sync GST portal: needs a GST data provider (GSP), which is not connected yet."""
+    raise HTTPException(
+        409,
+        "No GST data provider (GSP) is connected yet. Upload GSTR-2B from the GST portal instead.",
+    )
+
+
+@router.post("/payables/gst/hold")
+def gst_hold(body: GstHoldIn, ctx: PayCtx) -> dict[str, Any]:
+    """Hold payment of an invoice for GST (BR-504: blocks its payment approval)."""
+    return _run(
+        gst.hold,
+        ctx.db,
+        ctx.principal,
+        body.source_module,
+        body.subject_type,
+        body.subject_id,
+        body.reason,
+    )
+
+
+@router.post("/payables/gst/release")
+def gst_release(body: GstRefIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(
+        gst.release, ctx.db, ctx.principal, body.source_module, body.subject_type, body.subject_id
+    )
+
+
+@router.post("/payables/gst/mark-reconciled")
+def gst_mark_reconciled(body: GstReconcileIn, ctx: PayCtx) -> dict[str, Any]:
+    """Manual reconciliation with a reason or proof reference (BR-505)."""
+    return _run(
+        gst.mark_reconciled,
+        ctx.db,
+        ctx.principal,
+        body.source_module,
+        body.subject_type,
+        body.subject_id,
+        body.note,
+    )
 
 
 # -- vendor side: My statement ---------------------------------------------------------------

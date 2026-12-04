@@ -10,6 +10,10 @@
              project_id, purpose, source, approval_request_id) -> payment
     register_bill_source(module, source) / PendingBill
                                                   a module's unpaid bills for Bills & Payables
+    register_gst_invoice_source(module, source) / GstInvoice
+                                                  a module's invoices for GST Verification
+    hold_reason(db, module, subject_type, subject_id) -> str | None
+                                                  GST hold blocks payment approval (BR-504)
 
 Bills are approved by the module that owns them; payables keeps the ledger and records the
 payment to the vendor's bank account verified by this company (never sends money).
@@ -18,6 +22,7 @@ payment to the vendor's bank account verified by this company (never sends money
 from __future__ import annotations
 
 from app.modules.payables.bills import PendingBill, register_bill_source
+from app.modules.payables.gst import GstInvoice, hold_reason, register_gst_invoice_source
 from app.modules.payables.service import (
     CAPABILITY,
     MODES,
@@ -30,10 +35,13 @@ from app.modules.payables.service import (
 __all__ = [
     "CAPABILITY",
     "MODES",
+    "GstInvoice",
     "InvalidPayment",
     "PendingBill",
+    "hold_reason",
     "pay_bill",
     "post_bill",
     "register_bill_source",
+    "register_gst_invoice_source",
     "reverse_bill",
 ]

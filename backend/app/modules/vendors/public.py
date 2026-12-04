@@ -27,6 +27,7 @@ __all__ = [
     "VendorRef",
     "companies_of_vendor",
     "eligible_vendors",
+    "gstin_status",
     "is_eligible",
     "party_refs",
     "payment_account",
@@ -155,3 +156,15 @@ def companies_of_vendor(db: Session) -> dict[uuid.UUID, str]:
         )
     ).all()
     return {r.org_id: r.buyer_name for r in rows}
+
+
+def gstin_status(db: Session, vendor_org_id: uuid.UUID) -> str | None:
+    """The vendor's GSTIN registration status from its latest GSTIN check by a real
+    provider ("active", "cancelled", "suspended", ...), or None when not known."""
+    from app.modules.vendors import tax_check
+
+    latest = tax_check.latest(db, vendor_org_id)
+    if latest is None or latest.get("simulated"):
+        return None
+    status = latest.get("gstin_status")
+    return str(status).lower() if status else None

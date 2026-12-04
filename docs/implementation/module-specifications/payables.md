@@ -47,6 +47,24 @@ Accounts pays and records the UTR).
 | Screen | `GET /payables/bills/summary`: total pending, overdue, due in 7 days, **accrued liability (delivered, not invoiced) = unknown until POs and goods receipts exist**, ageing (not yet due, 1–30, 31–60, over 60 days late), project-wise and vendor-wise (with share). `GET /payables/bills/pending`: every unpaid bill, most overdue first, filters by project and vendor. |
 | Reminders | A reminder source for the Notification Center: `bill_overdue` (high) and `bill_due` (within the company's "bill" lead time, default 5 days), to Accounts / Finance and the Procurement Manager. The screen's "Send payment reminders" is the Notification Center's send for these two kinds. |
 
+## GST Verification part 1 — built (4 Dec 2026), screen 20
+Follows the six-stage journey ("a mismatch holds payment"), BR-502, BR-504 and BR-505, and
+the prototype's GST screen.
+
+| Area | What it does |
+|---|---|
+| Invoices | Every purchase invoice in the suite: legacy bills (taxable worked out from the amount and the bill's GST rate, default 18 %) and service-order RA bills with an invoice number. Modules offer them through `register_gst_invoice_source`. Tax type CGST + SGST or IGST from the company's state. |
+| GSTR-2B | `POST /payables/gst/gstr2b`: the company's GSTR-2B as Excel or CSV (supplier GSTIN, invoice no, date, taxable, IGST / CGST / SGST). Stored in documents; the same file twice is refused; unreadable rows are reported. |
+| Matching | GSTIN + invoice number, tax within ₹1 → **matched** (GSTR-1 filed, ITC eligible); different tax → **value mismatch**; not there → **not in GSTR-2B**, or **awaiting GSTR-1** before the 11th of the next month, or **GSTIN cancelled / suspended** from the vendor's GSTIN check; **not checked** before any GSTR-2B. |
+| Holds (BR-504) | When the company's "GST hold" rule is on, a problem invoice that is not paid is put on hold automatically and released when it matches. Accounts can also hold / release by hand. A held invoice cannot go for payment approval or be paid; a hold during approval stops the approval. |
+| Manual (BR-505) | `mark-reconciled` with a reason: stays reconciled, releases the hold, kept in the history log. |
+| Screen | `GET /payables/gst/summary`: ITC eligible / at risk, vendors to chase, payments on GST hold, vendor-wise (with GSTIN status) and HSN-wise totals. `GET /payables/gst/invoices` with filters. |
+| Rights | See: `payables.gst.view` (Procurement Manager, Accounts / Finance, CEO). Upload, hold, release, reconcile: `payables.pay`. |
+| GST portal sync | `POST /payables/gst/sync` answers "no GSP connected yet". GSTR-3B "tax paid by vendor" stays unknown until a GSP is chosen. |
+
+Part 2 (planned): ask the vendor to file / pay, the vendor's GST tab, proof upload and
+verification, and the GSP sync.
+
 ## Later (needs bills from purchase orders)
 Payments against specific bills, TDS, retention held / released, debit and credit notes,
 ageing, and payments against RA bills and retention (screen 22 payment register).
@@ -56,3 +74,4 @@ ageing, and payments against RA bills and retention (screen 22 payment register)
 |---|---|---|
 | L1 | TDS rates / sections, retention percentage and release rules (screen-specifications gap) | Not built (needs bills) |
 | L2 | Can the Super Admin / CEO release payments, or only Accounts? (client question) | Accounts and the Super Admin |
+| G1 | Which GSP (GST data provider), and API credentials? Company GSTIN(s) to check? Monthly or quarterly (QRMP) filing? | GSTR-2B by upload until then |

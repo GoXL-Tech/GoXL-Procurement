@@ -14,16 +14,24 @@ permissions:
     description: Record payments, release approved payments and add UTRs (Accounts / Finance)
   - id: payables.manage
     description: Enter opening balances and reverse ledger entries (Accounts / Finance)
+  - id: payables.gst.view
+    description: See GST Verification - invoices against GSTR-2B, vendor GST compliance, ITC
 owns_tables:
   - ledger_entries
   - payables_payments
   - bank_statements
   - bank_statement_lines
   - payables_bills
+  - gstr2b_uploads
+  - gstr2b_lines
+  - gst_invoice_checks
 api_prefix: /payables
 events_published:
   - payables.payment_released
 document_purposes:
+  - id: gstr2b
+    types: [xlsx, csv]
+    max_mb: 5
   - id: bill_import
     types: [xlsx, csv]
     max_mb: 5
