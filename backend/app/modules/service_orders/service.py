@@ -26,9 +26,10 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
-from app.modules.services.public import get_item
+from app.modules.services.public import get_item, project_line_id, record_awarded_quantity
 from app.modules.vendors.public import party_refs
 from app.platform.audit.public import record
+from app.platform.projects.public import get as get_project
 from app.platform.workflow import public as workflow
 
 MODULE = "service_orders"
@@ -188,6 +189,17 @@ def _check_terms(fields: dict[str, Any]) -> None:
         raise InvalidOrder("the end date is before the start date")
 
 
+def _check_project(db: Session, project_id: uuid.UUID | None) -> None:
+    """An order may name a project only if it is one of this company's, and not closed."""
+    if project_id is None:
+        return
+    project = get_project(db, project_id)
+    if project is None:
+        raise InvalidOrder("unknown project")
+    if project.status == "closed":
+        raise InvalidOrder("the project is closed")
+
+
 def create_order(
     db: Session,
     actor: Principal,
@@ -203,6 +215,7 @@ def create_order(
     if ref.status != "approved":
         raise Conflict("service orders can be given only to vendors your company has approved")
     _check_terms(fields)
+    _check_project(db, fields.get("project_id"))
     checked = _check_lines(db, lines)
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"so:{actor.org_id}"})
     year = date.today().year
@@ -284,6 +297,8 @@ def update_draft(
     if unknown:
         raise InvalidOrder(f"fields not editable: {sorted(unknown)}")
     _check_terms({**order._asdict(), **changes})
+    if "project_id" in changes:
+        _check_project(db, changes["project_id"])
     if changes:
         sets = ", ".join(f"{k} = :{k}" for k in changes)
         db.execute(
@@ -386,6 +401,7 @@ def release(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[str, Any
         {"u": actor.user_id, "id": order_id},
     )
     for line in _lines(db, order_id):
+        _record_awarded(db, actor.org_id, order, line)
         publish(
             db,
             org_id=actor.org_id,
@@ -403,6 +419,27 @@ def release(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[str, Any
         )
     _audit(db, actor.org_id, actor.user_id, "order_released", "service_order", order_id)
     return order_view(db, order_id)
+
+
+def _record_awarded(db: Session, org_id: uuid.UUID, order: Any, line: dict[str, Any]) -> None:
+    """Service Master's "Awarded" for this service on the order's project (Savitri's
+    quantity ledger). Counted once per order line, in the release's own transaction. A
+    service that is not on the project's list, or an order with no project, counts nowhere."""
+    if order.project_id is None:
+        return
+    try:
+        line_id = project_line_id(db, order.project_id, uuid.UUID(str(line["item_id"])))
+    except LookupError:
+        return
+    record_awarded_quantity(
+        db,
+        org_id=org_id,
+        project_line_id=line_id,
+        kind="awarded",
+        qty=line["qty"],
+        source_module=MODULE,
+        source_event_id=f"service_order:{order.id}:line:{line['line_no']}",
+    )
 
 
 def cancel(db: Session, actor: Principal, order_id: uuid.UUID, reason: str) -> dict[str, Any]:
