@@ -14,6 +14,7 @@ flowchart LR
     orgchart["org chart — Ayush"]
     workflow["workflow / approvals — Aarya"]
     notifications["notifications — Savitri"]
+    relay["relay — event delivery (built)"]
     projects
     documents
     ai_gateway

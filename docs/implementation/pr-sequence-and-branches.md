@@ -3,21 +3,24 @@
 Status: updated 30 Nov 2026 for the three-person screen split (ADR-0017,
 `docs/implementation/team-task-split.pdf`). Owners are in `ownership-register.md`.
 
-## Current state (honest, checked 30 Nov 2026)
+## Current state (checked 30 Nov 2026)
 
-- **PRs #1–#18 are merged into `main`.** `main` has the platform foundation (core,
-  organisations, audit, entitlements, jobs, identity, onboarding, access, documents) and
-  Aarya's `vendors` module up to the GSTIN / PAN check.
-- **PRs #19–#24 were merged into the session branch
-  `claude/exciting-wright-nmaspm`, not into `main`.** `main` is therefore **17 commits
-  behind** and is missing: vendor team and applications, the front-end prototype
-  (`frontend/prototype/`), the screen-flow reference, the prototype-to-back-end fit check,
-  the 25 Nov ownership record, and the vendor profile extras (contractor kind, operating
-  areas, past experience, delivery mode, vendor since).
-- **Action needed:** open a pull request from `claude/exciting-wright-nmaspm` into `main`
-  so that work lands where everyone branches from. Until that is done, anyone starting a
-  branch from `main` will not have the prototype or the fit check, and will re-create work.
-- No module of Ayush's exists in `backend/app/modules/` yet; only `vendors` (Aarya's) does.
+- **`main` is current.** PRs #1–#26 are on it. For a few hours PRs #19–#24 sat only on the
+  session branch `claude/exciting-wright-nmaspm`; PR #26 carried them across, so branching
+  from `main` is correct again.
+- **Built:** the platform foundation (core, organisations, audit, entitlements, jobs,
+  identity, onboarding, access, documents), Aarya's `vendors` module, the front-end
+  prototype as a reference, and — since 30 Nov — Aarya's **approval engine**
+  (`app/platform/workflow`: three ladders, amount bands, inbox, presets, holds, events).
+- **Not built:** every module of Ayush's. `backend/app/modules/` holds only `vendors`.
+- **Unblocked by the approval engine:** requisitions, purchase orders and CAPEX no longer
+  wait on it. Modules call `workflow.public.start(...)` and listen to
+  `workflow.approval_decided.v1`; they never read its tables.
+- **The event relay is built** (30 Nov, `app/platform/relay`). Until then events were
+  written to the outbox and never delivered, so "the owning module listens to …" could not
+  work and the first module needing to react would have had to read another's tables.
+  Consumers now register with `@on(event_type, version=..., consumer=..., capability=...)`.
+  No module consumes anything yet; a scheduled worker is still a deployment decision.
 
 ## Order (by screen owner, after the 26 Nov split)
 
@@ -28,25 +31,25 @@ depend on each other.
 
 | Step | Branch label | Contents | Blocked by |
 |---|---|---|---|
-| Y1 | `users-and-access` | List users of my company; invite / create a user (set-password link, never a shown password). Completes **Users & Access Control**. | nothing — `access` and `identity` are built |
+| ~~Y1~~ | ~~`users-and-access`~~ | ~~List users; invite a user.~~ **Done 30 Nov 2026**: `GET/POST /access/users`, resend link, roles and scopes at creation. | — |
 | Y2 | `org-chart` | Org chart / team management (wizard step 3). Completes **Company Registration & Org Chart**. | nothing |
 | Y3 | `org-setup-gaps` | Stock guard "off", the CAPEX-justification rule, modules on / off per company, renaming designations. Completes **Organisation Setup & Rules**. | nothing |
-| Y4 | `projects` | `projects` platform module: projects, departments, members. Unblocks **Department Views** and **Projects & Budget**, and Savitri's **Project Teams**. | nothing |
+| ~~Y4~~ | ~~`projects`~~ | ~~`projects` platform module.~~ **Done 30 Nov 2026**: projects, departments, teams, scoped visibility, events. Savitri's **Project Teams** is unblocked (she builds on `projects.public`). | — |
 | Y5 | `ai-gateway` | `ai_gateway` platform module (simulated provider labelled, refused in production) and the deterministic parsing library. | nothing |
+| ~~Y0~~ | ~~`relay`~~ | ~~Outbox relay and idempotent consumer framework.~~ **Done 30 Nov 2026.** | — |
 | Y6 | `capex` | CAPEX drafts, step 1, BOQ import; **Project & CAPEX Setup**. | Y4; Savitri's `materials` / `services` (O-3) |
 | Y7 | `tender-plan` | Tender documents and extraction review. **Tender & Project Plan**. | Y4, Y5, `documents` (built) |
-| Y8 | `requisitions` | **Material Requisitions**. | Aarya's approval engine; Savitri's masters |
+| Y8 | `requisitions` | **Material Requisitions**. | Savitri's masters (the approval engine is built) |
 | Y9 | `rfq` | **RFQ Management**, using `vendors.public.eligible_vendors` (ready). | Y4, Y8 |
 | Y10 | `quotations` | Quote intake and **AI Quotation Comparison**. | Y5, Y9 |
-| Y11 | `purchase-orders` | Purchase orders — Ayush's half of the shared screen. | Y9, approval engine |
+| Y11 | `purchase-orders` | Purchase orders — Ayush's half of the shared screen. | Y9 (the approval engine is built) |
 | Y12 | `analytics` | **Dashboard** and **CEO Summary**. | most of the above — they read everyone's numbers |
 
 Y1–Y5 have no blockers and can be done in any order. Y1–Y3 finish screens whose back end
 is already most of the way there.
 
 ### Aarya
-Vendor fields and the contractor kind; then the **approval engine** (Ayush's requisitions,
-POs and CAPEX, and her own bills, all wait on it); then Receive Material, invoices and GST
+Vendor fields, the contractor kind and the **approval engine** are done. Next: Receive Material, invoices and GST
 verification, bills and payables, party ledger and payments, service orders, bulk orders
 and call-offs, inventory and assets, analytics and reports, past data and forecast, and the
 delivery / GRN / invoices half of the shared purchase-order screen.

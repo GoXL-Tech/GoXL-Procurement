@@ -27,10 +27,16 @@ company's reminder rules, and `notification_deliveries` for the delivery log (fo
 
 ## Planned — shared platform
 
+`relay` is **built** (30 Nov 2026): `relay_deliveries` (one row per event and consumer),
+plus `outbox_pending()` and `outbox_mark_published()` in `core` (core_0002), because
+`outbox_events` is core's table.
+
+
 | Module | Owner | Branch | Depends on (heads) | Tables |
 |---|---|---|---|---|
 | org chart | **Ayush** | inside `organisations` and `access` | org_0003, acc_0002 | org_chart_entries; (invitations reuse identity tokens) |
-| workflow (approval engine) | **Aarya** | `workflow` | acc_0002 | workflow_definitions, workflow_bands, workflow_band_steps, approval_requests, approval_steps |
+| workflow (approval engine) | **Aarya** | `workflow` | acc_0002 | **built 30 Nov 2026** — see `app/platform/workflow/migrations/0001_workflow.py` |
+| notifications | **Savitri** | `notifications` | core, identity | **built 1 Dec 2026** — see `app/platform/notifications/migrations/` |
 
 ## Planned — Ayush
 
@@ -38,7 +44,7 @@ company's reminder rules, and `notification_deliveries` for the delivery log (fo
 |---|---|---|---|
 | documents (platform) | `documents` | core | documents |
 | ai_gateway (platform) | `ai_gateway` | documents | ai_requests, ai_results |
-| projects (platform) | `projects` | org_0003, acc_0002 | projects, project_departments, project_members |
+| projects (platform) | `projects` | org_0001, idn_0001, acc_0001 | **built 30 Nov 2026** — projects, project_departments, project_members |
 | capex | `capex` | projects, documents, ai_gateway, materials, services | capex_setup_drafts, capex_boq_imports, capex_boq_lines, capex_plans, capex_allocations, capex_procurement_calendar, capex_tender_extractions |
 | requisitions | `requisitions` | materials, workflow | (later spec) |
 | rfq, quotations, purchase_orders | own branches | per dependency map | (later specs) |

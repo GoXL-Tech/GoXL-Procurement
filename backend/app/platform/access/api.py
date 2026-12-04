@@ -9,8 +9,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import Settings, get_settings
 from app.core.errors import Forbidden, NotAvailable
@@ -18,6 +19,7 @@ from app.core.http import ContextDep, RequestContext, requires_platform
 from app.integrations.messaging import Messaging
 from app.platform.access import recovery, service
 from app.platform.identity.public import user_status
+from app.platform.organisations.public import get_name
 
 tenant = APIRouter(prefix="/access", tags=["access"])
 router = APIRouter()
@@ -59,6 +61,79 @@ class Scope(BaseModel):
 
 class Scopes(BaseModel):
     scopes: list[Scope] = Field(max_length=500)
+
+
+class NewUser(BaseModel):
+    """Create a colleague. No password is chosen here and none is ever shown: the person
+    sets their own through a single-use link (screen 5, production note)."""
+
+    model_config = {"extra": "forbid"}
+
+    full_name: str = Field(min_length=1, max_length=200)
+    email: EmailStr | None = None
+    phone: str | None = Field(default=None, max_length=20)
+    roles: list[str] = Field(default_factory=list, max_length=20)
+    scopes: list[Scope] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def _one_contact(self) -> NewUser:
+        if not (self.email or self.phone):
+            raise ValueError("an email address or phone number is required to send the link")
+        return self
+
+
+def _send_setup_link(
+    request: Request, ctx: RequestContext, invited: service.InvitedUser, *, first_time: bool
+) -> None:
+    company = get_name(ctx.db, ctx.principal.org_id) or "Your company"
+    link = f"{get_settings().public_base_url}/reset-password#token={invited.token}"
+    opening = (
+        f"{company} has created an account for you on Go Procurement Suite."
+        if first_time
+        else f"A new set-password link was requested for your {company} account."
+    )
+    body = f"{opening} Set your password to sign in (the link works for 7 days): {link}"
+    if invited.email:
+        request.app.state.messaging.email.send_email(
+            invited.email, "Set your password for Go Procurement Suite", body
+        )
+    else:
+        assert invited.phone is not None
+        request.app.state.messaging.sms.send_sms(invited.phone, body)
+
+
+@tenant.get("/users")
+def list_users(ctx: ManageCtx) -> list[dict[str, Any]]:
+    """The accounts list: everyone in this company, with roles and scopes."""
+    return service.org_users(ctx.db)
+
+
+@tenant.post("/users", status_code=201)
+def create_user(body: NewUser, request: Request, ctx: ManageCtx) -> dict[str, Any]:
+    try:
+        with ctx.db.begin_nested():
+            invited = service.invite_user(
+                ctx.db,
+                ctx.principal,
+                full_name=body.full_name,
+                email=str(body.email) if body.email else None,
+                phone=body.phone,
+                roles=set(body.roles),
+                scopes=[(s.type, s.id) for s in body.scopes],
+            )
+    except IntegrityError as exc:
+        raise HTTPException(409, "an account with this email or phone already exists") from exc
+    _send_setup_link(request, ctx, invited, first_time=True)
+    created = next(u for u in service.org_users(ctx.db) if u["user_id"] == invited.user_id)
+    return created
+
+
+@tenant.post("/users/{user_id}/password-setup", status_code=204)
+def resend_password_setup(user_id: uuid.UUID, request: Request, ctx: ManageCtx) -> None:
+    """The reference's "generate a new password", as production does it: a fresh link,
+    never a password the administrator can read."""
+    invited = service.reissue_password_setup(ctx.db, ctx.principal, user_id=user_id)
+    _send_setup_link(request, ctx, invited, first_time=False)
 
 
 @tenant.get("/roles")

@@ -228,6 +228,18 @@ def user_status(db: Session, user_id: uuid.UUID) -> str | None:
     return str(status) if status is not None else None
 
 
+def contact_for_link(db: Session, user_id: uuid.UUID) -> tuple[str | None, str | None]:
+    """(email, phone) of a user visible in the current tenant context, verified or not.
+
+    `verified_contact` deliberately hides an address nobody has confirmed yet. This is for
+    the opposite case: sending an invitation or set-password link, which is the very thing
+    that confirms it. Published because `users` is this module's table — a module that
+    needs a colleague's address asks for it here rather than reading the table.
+    """
+    row = db.execute(text("SELECT email, phone FROM users WHERE id = :u"), {"u": user_id}).first()
+    return (row.email, row.phone) if row else (None, None)
+
+
 def verified_contact(db: Session, user_id: uuid.UUID) -> tuple[str | None, str | None]:
     """(verified email, verified phone) of a user visible in the current tenant context."""
     row = db.execute(

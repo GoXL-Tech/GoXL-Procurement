@@ -16,6 +16,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -25,7 +26,13 @@ from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.principal import OrgKind, Principal
 from app.core.registry_state import get_registry
 from app.platform.audit.public import record
-from app.platform.identity.public import user_status
+from app.platform.identity.public import (
+    contact_for_link,
+    create_invited_user,
+    issue_password_setup,
+    tenant_users,
+    user_status,
+)
 
 SUPER_ADMIN = "super_admin"
 SCOPE_TYPES = ("project", "department", "site", "store")
@@ -577,6 +584,185 @@ def set_scopes(
             subject_id=str(user_id),
             data={"before": before, "after": after},
         )
+
+
+# -- the Users & Access Control screen --------------------------------------------------------
+
+INVITE_LINK_TTL_MINUTES = 7 * 24 * 60
+
+
+@dataclass(frozen=True)
+class InvitedUser:
+    """`token` goes into the set-password link and is delivered to the person. It is
+    never returned to the administrator: the reference screen shows each user's password
+    to the Super Admin, and production does not (screen 5, production note)."""
+
+    user_id: uuid.UUID
+    email: str | None
+    phone: str | None
+    token: str
+
+
+def _roles_by_user(db: Session) -> dict[uuid.UUID, list[str]]:
+    rows = db.execute(text("SELECT user_id, role_code FROM user_roles ORDER BY role_code")).all()
+    out: dict[uuid.UUID, list[str]] = {}
+    for row in rows:
+        out.setdefault(row.user_id, []).append(row.role_code)
+    return out
+
+
+def _scopes_by_user(db: Session) -> dict[uuid.UUID, list[dict[str, str | None]]]:
+    rows = db.execute(
+        text("SELECT user_id, scope_type, scope_id FROM user_scopes ORDER BY scope_type")
+    ).all()
+    out: dict[uuid.UUID, list[dict[str, str | None]]] = {}
+    for row in rows:
+        out.setdefault(row.user_id, []).append(
+            {"type": row.scope_type, "id": str(row.scope_id) if row.scope_id else None}
+        )
+    return out
+
+
+def org_users(db: Session) -> list[dict[str, Any]]:
+    """The accounts list of the Users & Access Control screen: every user of the caller's
+    own organisation (RLS), with roles and scopes. Never credentials.
+
+    Roles and scopes are read in one query each rather than per user, so the list costs
+    three queries whatever the size of the company.
+    """
+    roles = _roles_by_user(db)
+    scopes = _scopes_by_user(db)
+    out: list[dict[str, Any]] = []
+    for user in tenant_users(db):
+        user_id = user["user_id"]
+        assert isinstance(user_id, uuid.UUID)
+        out.append({**user, "roles": roles.get(user_id, []), "scopes": scopes.get(user_id, [])})
+    return out
+
+
+def invite_user(
+    db: Session,
+    actor: Principal,
+    *,
+    full_name: str,
+    email: str | None,
+    phone: str | None,
+    roles: set[str],
+    scopes: list[tuple[str, uuid.UUID | None]],
+) -> InvitedUser:
+    """Create a colleague who sets their own password through a single-use link.
+
+    No password is chosen here and none is shown. The roles are checked against what the
+    actor may assign before anything is written, so a failed invitation leaves no user.
+    """
+    if not (email or phone):
+        raise Conflict("an email address or phone number is required to send the link")
+    _check_roles_assignable(db, actor, roles)
+    if any(t not in SCOPE_TYPES for t, _ in scopes):
+        raise Conflict(f"scope type must be one of {SCOPE_TYPES}")
+    user_id = create_invited_user(
+        db, org_id=actor.org_id, full_name=full_name, email=email, phone=phone
+    )
+    if roles:
+        set_roles(db, actor, user_id=user_id, roles=roles)
+    for scope_type, scope_id in sorted(set(scopes), key=lambda s: (s[0], str(s[1]))):
+        db.execute(
+            text(
+                "INSERT INTO user_scopes (org_id, user_id, scope_type, scope_id)"
+                " VALUES (:o, :u, :t, :i) ON CONFLICT DO NOTHING"
+            ),
+            {"o": actor.org_id, "u": user_id, "t": scope_type, "i": scope_id},
+        )
+    token = issue_password_setup(
+        db, user_id=user_id, org_id=actor.org_id, ttl_minutes=INVITE_LINK_TTL_MINUTES
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="access.user_invited",
+        actor_user_id=actor.user_id,
+        subject_type="user",
+        subject_id=str(user_id),
+        data={"roles": sorted(roles), "scopes": [[t, str(i)] for t, i in scopes]},
+    )
+    return InvitedUser(user_id, email, phone, token)
+
+
+def reissue_password_setup(db: Session, actor: Principal, *, user_id: uuid.UUID) -> InvitedUser:
+    """ "Generate a new password" of the reference screen, as production does it: a fresh
+    single-use link, never a password anyone can read."""
+    _check_target(db, actor, user_id)
+    email, phone = contact_for_link(db, user_id)
+    if not (email or phone):
+        raise Conflict("this account has no email address or phone number to send a link to")
+    token = issue_password_setup(
+        db, user_id=user_id, org_id=actor.org_id, ttl_minutes=INVITE_LINK_TTL_MINUTES
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="access.password_setup_reissued",
+        actor_user_id=actor.user_id,
+        subject_type="user",
+        subject_id=str(user_id),
+    )
+    return InvitedUser(user_id, email, phone, token)
+
+
+def grant_scope(
+    db: Session, actor: Principal, *, user_id: uuid.UUID, scope_type: str, scope_id: uuid.UUID
+) -> bool:
+    """Add one scope without touching the others, for a module that assigns people to a
+    thing it owns (a project, a site). `set_scopes` replaces the whole set and would wipe
+    scopes the caller knows nothing about. Returns True if the scope was new."""
+    _check_target(db, actor, user_id)
+    if scope_type not in SCOPE_TYPES:
+        raise Conflict(f"scope type must be one of {SCOPE_TYPES}")
+    added = db.scalar(
+        text(
+            "INSERT INTO user_scopes (org_id, user_id, scope_type, scope_id)"
+            " VALUES (:o, :u, :t, :i) ON CONFLICT DO NOTHING RETURNING user_id"
+        ),
+        {"o": actor.org_id, "u": user_id, "t": scope_type, "i": scope_id},
+    )
+    if added is not None:
+        record(
+            db,
+            org_id=actor.org_id,
+            action="access.scope_granted",
+            actor_user_id=actor.user_id,
+            subject_type="user",
+            subject_id=str(user_id),
+            data={"scope_type": scope_type, "scope_id": str(scope_id)},
+        )
+    return added is not None
+
+
+def revoke_scope(
+    db: Session, actor: Principal, *, user_id: uuid.UUID, scope_type: str, scope_id: uuid.UUID
+) -> bool:
+    """Remove one scope, leaving the rest. Returns True if there was one."""
+    _check_target(db, actor, user_id)
+    if scope_type not in SCOPE_TYPES:
+        raise Conflict(f"scope type must be one of {SCOPE_TYPES}")
+    gone = db.scalar(
+        text(
+            "DELETE FROM user_scopes WHERE user_id = :u AND scope_type = :t"
+            " AND scope_id = :i RETURNING user_id"
+        ),
+        {"u": user_id, "t": scope_type, "i": scope_id},
+    )
+    if gone is not None:
+        record(
+            db,
+            org_id=actor.org_id,
+            action="access.scope_revoked",
+            actor_user_id=actor.user_id,
+            subject_type="user",
+            subject_id=str(user_id),
+            data={"scope_type": scope_type, "scope_id": str(scope_id)},
+        )
+    return gone is not None
 
 
 # -- bootstrap --------------------------------------------------------------------------------
