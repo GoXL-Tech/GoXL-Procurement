@@ -8,6 +8,8 @@
     reverse_bill(db, actor, entry_ids, reason)
     pay_bill(db, actor, *, vendor_org_id, amount_paise, kind, paid_on, mode, utr,
              project_id, purpose, source, approval_request_id) -> payment
+    register_bill_source(module, source) / PendingBill
+                                                  a module's unpaid bills for Bills & Payables
 
 Bills are approved by the module that owns them; payables keeps the ledger and records the
 payment to the vendor's bank account verified by this company (never sends money).
@@ -15,6 +17,7 @@ payment to the vendor's bank account verified by this company (never sends money
 
 from __future__ import annotations
 
+from app.modules.payables.bills import PendingBill, register_bill_source
 from app.modules.payables.service import (
     CAPABILITY,
     MODES,
@@ -24,4 +27,13 @@ from app.modules.payables.service import (
     reverse_bill,
 )
 
-__all__ = ["CAPABILITY", "MODES", "InvalidPayment", "pay_bill", "post_bill", "reverse_bill"]
+__all__ = [
+    "CAPABILITY",
+    "MODES",
+    "InvalidPayment",
+    "PendingBill",
+    "pay_bill",
+    "post_bill",
+    "register_bill_source",
+    "reverse_bill",
+]

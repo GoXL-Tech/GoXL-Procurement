@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.payables import bank, service
+from app.modules.payables import bank, bills, service
 from app.modules.vendors.public import companies_of_vendor
 from app.platform.entitlements.public import requires
 
@@ -101,9 +101,13 @@ def ledger(
     project_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     return service.party_ledger(
-        ctx.db, ctx.principal, vendor_org_id, date_from=date_from, date_to=date_to,
+        ctx.db,
+        ctx.principal,
+        vendor_org_id,
+        date_from=date_from,
+        date_to=date_to,
         project_id=project_id,
-    )  # fmt: skip
+    )
 
 
 @router.get("/payables/parties/{vendor_org_id}/ledger.csv")
@@ -115,9 +119,13 @@ def ledger_csv(
     project_id: uuid.UUID | None = None,
 ) -> Response:
     body = service.ledger_csv(
-        ctx.db, ctx.principal, vendor_org_id, date_from=date_from, date_to=date_to,
+        ctx.db,
+        ctx.principal,
+        vendor_org_id,
+        date_from=date_from,
+        date_to=date_to,
         project_id=project_id,
-    )  # fmt: skip
+    )
     return Response(
         content=body,
         media_type="text/csv; charset=utf-8",
@@ -276,6 +284,92 @@ def mark_matched(payment_id: uuid.UUID, body: NoteIn, ctx: PayCtx) -> dict[str, 
 @router.post("/payables/payments/{payment_id}/unmark")
 def unmark(payment_id: uuid.UUID, body: ReasonIn, ctx: PayCtx) -> dict[str, Any]:
     return _run(bank.unmark, ctx.db, ctx.principal, payment_id, body.reason)
+
+
+# -- Bills & Payables (screen 21) -----------------------------------------------------------
+
+
+class BillIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    vendor_org_id: uuid.UUID
+    invoice_no: Annotated[str, Field(min_length=1, max_length=40)]
+    invoice_date: date
+    amount_paise: Amount
+    description: Annotated[str, Field(min_length=1, max_length=300)]
+    due_date: date | None = None
+    credit_days: Annotated[int | None, Field(default=None, ge=0, le=365)] = None
+    hsn_sac: Annotated[str | None, Field(default=None, max_length=8)] = None
+    project_id: uuid.UUID | None = None
+    note: Note = None
+
+
+class BillPayIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    paid_on: date
+    mode: Mode
+    utr: Annotated[str | None, Field(default=None, max_length=40)] = None
+
+
+@router.get("/payables/bills/summary")
+def bills_summary(ctx: ViewCtx, project_id: uuid.UUID | None = None) -> dict[str, Any]:
+    """Total pending, overdue, due in 7 days, accrued (needs purchase orders), ageing,
+    project-wise and vendor-wise."""
+    return bills.summary(ctx.db, ctx.principal, project_id)
+
+
+@router.get("/payables/bills/pending")
+def pending_bills(
+    ctx: ViewCtx, project_id: uuid.UUID | None = None, vendor_org_id: uuid.UUID | None = None
+) -> list[dict[str, Any]]:
+    """Every unpaid bill - legacy invoices and bills raised in the suite - most overdue
+    first."""
+    return bills.pending(ctx.db, ctx.principal, project_id=project_id, vendor_org_id=vendor_org_id)
+
+
+@router.post("/payables/bills", status_code=201)
+def add_bill(body: BillIn, ctx: PayCtx) -> dict[str, Any]:
+    """A legacy invoice entered by hand; it is posted to the vendor's ledger as owed."""
+    return _run(bills.add_bill, ctx.db, ctx.principal, **body.model_dump())
+
+
+@router.post("/payables/bills/import")
+async def import_bills(
+    ctx: PayCtx, file: Annotated[UploadFile, File()], confirm: Annotated[bool, Form()] = False
+) -> dict[str, Any]:
+    """Import legacy invoices (Excel or CSV). First without `confirm` to see the report;
+    then with `confirm=true` to save. All or nothing."""
+    data = await file.read(MAX_STATEMENT_BYTES + 1)
+    if len(data) > MAX_STATEMENT_BYTES:
+        raise HTTPException(413, "the file is larger than 5 MB")
+    return _run(
+        bills.import_bills,
+        ctx.db,
+        ctx.principal,
+        filename=file.filename or "bills.csv",
+        data=data,
+        confirm=confirm,
+    )
+
+
+@router.get("/payables/bills/{bill_id}")
+def get_bill(bill_id: uuid.UUID, ctx: ViewCtx) -> dict[str, Any]:
+    return bills.bill_view(ctx.db, bill_id)
+
+
+@router.post("/payables/bills/{bill_id}/request-payment")
+def request_bill_payment(bill_id: uuid.UUID, ctx: PayCtx) -> dict[str, Any]:
+    """Send the bill to the payment approval ladder."""
+    return _run(bills.request_payment, ctx.db, ctx.principal, bill_id)
+
+
+@router.post("/payables/bills/{bill_id}/pay")
+def pay_bill(bill_id: uuid.UUID, body: BillPayIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(bills.pay, ctx.db, ctx.principal, bill_id, **body.model_dump())
+
+
+@router.post("/payables/bills/{bill_id}/cancel")
+def cancel_bill(bill_id: uuid.UUID, body: ReasonIn, ctx: ManageCtx) -> dict[str, Any]:
+    return _run(bills.cancel, ctx.db, ctx.principal, bill_id, body.reason)
 
 
 # -- vendor side: My statement ---------------------------------------------------------------

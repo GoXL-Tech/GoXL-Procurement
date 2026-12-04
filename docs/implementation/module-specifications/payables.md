@@ -29,7 +29,25 @@ Owner: Aarya · Sources: journey PDF screen 22 (JM p.32–33), BR-506 to BR-510,
 | Screens | `GET /payables/bank-statements` (each upload with rows read, kept, skipped, problems, matched / unmatched / ignored), `…/{id}` with its lines, `GET /payables/bank-lines?status=unmatched`, payments filter `bank_match=matched|unmatched`. Summary adds "payments matched with bank", "not matched yet" and "bank lines unmatched". |
 | Rights | Upload and match: `payables.pay` (Accounts). Look: `payables.view`. Every action is in the history log. |
 
-## Later (needs bills, which need purchase orders)
+## Bills & Payables — built (4 Dec 2026), screen 21
+
+Checked against the journey PDF (screen 21: "every pending bill — legacy invoices and those
+raised in the suite"; send payment reminders) and the prototype (legacy bills with invoice
+number, vendor, project, description, HSN, amount, invoice and due dates, posted to the
+vendor's ledger; service bills due on bill date + payment days; ageing buckets; reminders
+to Accounts / Procurement). Payment follows BR-506 (payment approval by amount band, then
+Accounts pays and records the UTR).
+
+| Area | What it does |
+|---|---|
+| Legacy bill | `POST /payables/bills` (Accounts): vendor, invoice number (once per vendor), invoice date (not in the future), due date or credit days (default 30), amount, description, HSN / SAC (4–8 digits), optional project. Posted to the Party Ledger as owed. A wrong one is cancelled (ledger line reversed), never edited. |
+| Import | `POST /payables/bills/import`: Excel or CSV — invoice no, vendor GSTIN, invoice date, amount, due date or credit days, description, HSN / SAC. A preview first; saving is all or nothing (any wrong row saves nothing). Closes the "import format not specified" gap for now; to confirm with the client. |
+| Paying | Request payment → **payment approval ladder** → Accounts pays (mode, UTR) to the vendor's verified bank account; the bill becomes paid. |
+| Bills from the suite | Modules that raise bills offer them through `register_bill_source` (payables never reads their tables): service orders' RA bills now (net payable, due on bill date + payment days); purchase invoices when POs exist. |
+| Screen | `GET /payables/bills/summary`: total pending, overdue, due in 7 days, **accrued liability (delivered, not invoiced) = unknown until POs and goods receipts exist**, ageing (not yet due, 1–30, 31–60, over 60 days late), project-wise and vendor-wise (with share). `GET /payables/bills/pending`: every unpaid bill, most overdue first, filters by project and vendor. |
+| Reminders | A reminder source for the Notification Center: `bill_overdue` (high) and `bill_due` (within the company's "bill" lead time, default 5 days), to Accounts / Finance and the Procurement Manager. The screen's "Send payment reminders" is the Notification Center's send for these two kinds. |
+
+## Later (needs bills from purchase orders)
 Payments against specific bills, TDS, retention held / released, debit and credit notes,
 ageing, and payments against RA bills and retention (screen 22 payment register).
 
