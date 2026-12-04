@@ -10,6 +10,6 @@ created by hand through `projects` has no plan, which is why `plan_or_none` exis
 
 from __future__ import annotations
 
-from app.modules.capex.service import CAPABILITY, plan, plan_or_none
+from app.modules.capex.service import CAPABILITY, plan, plan_or_none, plans
 
-__all__ = ["CAPABILITY", "plan", "plan_or_none"]
+__all__ = ["CAPABILITY", "plan", "plan_or_none", "plans"]

@@ -196,6 +196,12 @@ def create_project_and_plan(draft_id: uuid.UUID, ctx: ManagerCtx) -> dict[str, A
 # -- the plan afterwards ----------------------------------------------------------------------
 
 
+@router.get("/plans", dependencies=[Licensed])
+def list_plans(ctx: ViewerCtx) -> list[dict[str, Any]]:
+    """Every project's plan, for the Projects & Budget table."""
+    return service.plans(ctx.db)
+
+
 @router.get("/projects/{project_id}/plan", dependencies=[Licensed])
 def project_plan(project_id: uuid.UUID, ctx: ViewerCtx) -> dict[str, Any]:
     """What Projects & Budget and Department Views show in rupees."""

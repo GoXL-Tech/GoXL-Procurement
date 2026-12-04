@@ -164,9 +164,12 @@ def listing(
     actor: Principal,
     *,
     project_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
     status: str | None = None,
     mine: bool = False,
 ) -> list[dict[str, Any]]:
+    """Department Views opens one department and shows its requisitions, which is why
+    `department_id` is here."""
     where = ["TRUE"]
     params: dict[str, Any] = {}
     if not sees_all(db, actor):
@@ -180,6 +183,9 @@ def listing(
     if project_id is not None:
         where.append("project_id = :p")
         params["p"] = project_id
+    if department_id is not None:
+        where.append("department_id = :dept")
+        params["dept"] = department_id
     if status is not None:
         where.append("status = :s")
         params["s"] = status

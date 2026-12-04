@@ -394,3 +394,24 @@ def test_without_the_licence_the_module_is_not_there(world: World) -> None:
         world.client.get(f"{API}/drafts", headers={"Authorization": f"Bearer {token}"}).status_code
         == 404
     )
+
+
+def test_every_plan_is_listed_for_projects_and_budget(wizard: Wizard) -> None:
+    """Without this the screen would ask for one project's plan at a time."""
+    wizard.paste(BOQ)
+    wizard.departments([{"name": "Civil", "capex_share_bp": 10000}])
+    created = wizard.create().json()
+
+    listed = wizard.world.client.get(f"{API}/plans", headers=wizard.headers).json()
+
+    assert [p["project_id"] for p in listed] == [created["project_id"]]
+    assert listed[0]["capex_budget_paise"] == created["capex_budget_paise"]
+
+
+def test_one_company_s_plans_do_not_reach_another(wizard: Wizard, world: World) -> None:
+    wizard.paste(BOQ)
+    wizard.departments([{"name": "Civil", "capex_share_bp": 10000}])
+    wizard.create()
+    outsider = Wizard(world)
+
+    assert world.client.get(f"{API}/plans", headers=outsider.headers).json() == []

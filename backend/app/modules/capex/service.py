@@ -534,6 +534,31 @@ def plan(db: Session, project_id: uuid.UUID) -> dict[str, Any]:
     }
 
 
+def plans(db: Session) -> list[dict[str, Any]]:
+    """Every project's plan in this company, for the Projects & Budget list.
+
+    Without this the screen would ask for one project's plan at a time; a company with
+    thirty projects would make thirty calls to draw one table.
+    """
+    rows = db.execute(
+        text(
+            "SELECT project_id, tender_value_paise, target_saving_bp, capex_budget_paise,"
+            " planned_saving_paise, created_at FROM capex_plans ORDER BY created_at DESC"
+        )
+    ).all()
+    return [
+        {
+            "project_id": str(r.project_id),
+            "tender_value_paise": r.tender_value_paise,
+            "target_saving_bp": r.target_saving_bp,
+            "capex_budget_paise": r.capex_budget_paise,
+            "planned_saving_paise": r.planned_saving_paise,
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in rows
+    ]
+
+
 def plan_or_none(db: Session, project_id: uuid.UUID) -> dict[str, Any] | None:
     try:
         return plan(db, project_id)
@@ -554,6 +579,7 @@ __all__ = [
     "open_drafts",
     "plan",
     "plan_or_none",
+    "plans",
     "remove_line",
     "replace_lines",
     "set_draft_departments",

@@ -98,10 +98,18 @@ class Reason(BaseModel):
 def list_requisitions(
     ctx: ViewerCtx,
     project_id: Annotated[uuid.UUID | None, Query()] = None,
+    department_id: Annotated[uuid.UUID | None, Query()] = None,
     status: Annotated[Status | None, Query()] = None,
     mine: Annotated[bool, Query()] = False,
 ) -> list[dict[str, Any]]:
-    return service.listing(ctx.db, ctx.principal, project_id=project_id, status=status, mine=mine)
+    return service.listing(
+        ctx.db,
+        ctx.principal,
+        project_id=project_id,
+        department_id=department_id,
+        status=status,
+        mine=mine,
+    )
 
 
 @router.get("/summary", dependencies=[Depends(requires(service.CAPABILITY))])

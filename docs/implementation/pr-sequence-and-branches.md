@@ -40,7 +40,7 @@ depend on each other.
 | ~~Y6~~ | ~~`capex`~~ | ~~CAPEX drafts, BOQ import, **Project & CAPEX Setup**.~~ **Done 4 Dec 2026**: all four steps and one atomic create. Tender reading waits on `ai_gateway`; the calendar and the Material Master write-back are open. | — |
 | Y7 | `tender-plan` | Tender documents and extraction review. **Tender & Project Plan**. | Y4, Y5, `documents` (built) |
 | ~~Y8~~ | ~~`requisitions`~~ | ~~**Material Requisitions**.~~ **Done 4 Dec 2026**: material and small-store requisitions, the approved-quantity check, approval through the engine and the decision back through the relay. Service requisitions open (O-7); the stock guard waits on Inventory & Assets. | — |
-| Y9 | `rfq` | **RFQ Management**, using `vendors.public.eligible_vendors` (ready). | Y4, Y8 |
+| ~~Y9~~ | ~~`rfq`~~ | ~~**RFQ Management**.~~ **Done 4 Dec 2026**: queue, counts, create from an approved requisition, two-vendor rule, eligibility re-checked at release, the Manager/Officer release rule, chase and close. Quotes are Y10. | — |
 | Y10 | `quotations` | Quote intake and **AI Quotation Comparison**. | Y5, Y9 |
 | Y11 | `purchase-orders` | Purchase orders — Ayush's half of the shared screen. | Y9 (the approval engine is built) |
 | Y12 | `analytics` | **Dashboard** and **CEO Summary**. | most of the above — they read everyone's numbers |

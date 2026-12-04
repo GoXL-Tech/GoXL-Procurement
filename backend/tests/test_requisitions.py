@@ -656,3 +656,17 @@ def test_another_company_cannot_see_the_attachments(setup: Setup, world: World) 
     listed = world.client.get(f"/api/v1/requisitions/{created['id']}/documents", headers=outsider)
 
     assert listed.status_code == 404
+
+
+def test_one_department_s_requisitions_can_be_listed(setup: Setup) -> None:
+    """Department Views opens a department and shows its requisitions."""
+    department = setup.departments()[0]["id"]
+    setup.requisition(department_id=department)
+    setup.requisition()  # no department
+
+    listed = setup.world.client.get(
+        f"/api/v1/requisitions?department_id={department}", headers=setup.headers
+    ).json()
+
+    assert len(listed) == 1
+    assert listed[0]["department_id"] == department
