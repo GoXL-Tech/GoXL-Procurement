@@ -39,7 +39,7 @@ depend on each other.
 | ~~Y0~~ | ~~`relay`~~ | ~~Outbox relay and idempotent consumer framework.~~ **Done 30 Nov 2026.** | — |
 | Y6 | `capex` | CAPEX drafts, step 1, BOQ import; **Project & CAPEX Setup**. | Y4; Savitri's `materials` / `services` (O-3) |
 | Y7 | `tender-plan` | Tender documents and extraction review. **Tender & Project Plan**. | Y4, Y5, `documents` (built) |
-| Y8 | `requisitions` | **Material Requisitions**. | Savitri's masters (the approval engine is built) |
+| ~~Y8~~ | ~~`requisitions`~~ | ~~**Material Requisitions**.~~ **Done 4 Dec 2026**: material and small-store requisitions, the approved-quantity check, approval through the engine and the decision back through the relay. Service requisitions open (O-7); the stock guard waits on Inventory & Assets. | — |
 | Y9 | `rfq` | **RFQ Management**, using `vendors.public.eligible_vendors` (ready). | Y4, Y8 |
 | Y10 | `quotations` | Quote intake and **AI Quotation Comparison**. | Y5, Y9 |
 | Y11 | `purchase-orders` | Purchase orders — Ayush's half of the shared screen. | Y9 (the approval engine is built) |

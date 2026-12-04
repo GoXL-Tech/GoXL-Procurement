@@ -51,7 +51,7 @@ screens, kept for whoever is free. This replaces the A / B workstream letters us
 | 7 | Projects & Budget (Plan & Request) | Ayush | **Partly** | The project, its contract value, status and departments exist (30 Nov). Tender value, CAPEX, committed and actual come from `capex` and the ordering modules. |
 | 8 | Material Master (Plan & Request) | Savitri | Not built | The 15 categories already match the vendor categories. |
 | 9 | Service Master (Plan & Request) | Savitri | Not built | The 12 service categories match. |
-| 10 | Material Requisitions (Plan & Request) | Ayush | Not built | The approval engine is built (30 Nov); call `workflow.public.start(...)` on the `requisition` ladder. |
+| 10 | Material Requisitions (Plan & Request) | Ayush | **Mostly** | Built 4 Dec: raise, the approved-quantity check, submit for approval, withdraw, and the decision arriving back through the relay. Missing: the **stock guard** (needs Inventory & Assets), **service requisitions** (licensing decision O-7), bulk Excel upload and drawings. |
 | 11 | **Vendor Management** (Source) | Aarya | **Ready** | Table, filters, four count boxes, register vendor, documents, bank and status actions all exist. See the differences below. |
 | 12 | RFQ Management (Source) | Ayush | Not built | Will use `vendors.public.eligible_vendors` / `is_eligible`, which are ready. |
 | 13 | AI Quotation Comparison (Source) | Ayush | Not built | |

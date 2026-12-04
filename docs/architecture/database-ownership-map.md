@@ -46,7 +46,7 @@ plus `outbox_pending()` and `outbox_mark_published()` in `core` (core_0002), bec
 | ai_gateway (platform) | `ai_gateway` | documents | ai_requests, ai_results |
 | projects (platform) | `projects` | org_0001, idn_0001, acc_0001 | **built 30 Nov 2026** — projects, project_departments, project_members |
 | capex | `capex` | projects, documents, ai_gateway, materials, services | capex_setup_drafts, capex_boq_imports, capex_boq_lines, capex_plans, capex_allocations, capex_procurement_calendar, capex_tender_extractions |
-| requisitions | `requisitions` | materials, workflow | (later spec) |
+| requisitions | `requisitions` | materials, workflow, projects | **built 4 Dec 2026** — `requisitions` (one table); see `module-specifications/requisitions.md` |
 | rfq, quotations, purchase_orders | own branches | per dependency map | (later specs) |
 | analytics (Dashboard, CEO Summary) | `analytics` | reads other modules' public interfaces | (read-only; no tables of its own expected) |
 

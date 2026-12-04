@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Sequence
+from importlib import import_module
 
 from fastapi import FastAPI
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings, validate_for_environment
 from app.core.modules import ModuleRegistry
@@ -36,9 +39,33 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.payables",
     "app.modules.service_orders",
     "app.modules.services",
+    "app.modules.requisitions",
 )
 
 API_PREFIX = "/api/v1"
+
+
+def wire_project_directory(registry: ModuleRegistry) -> None:
+    """Join Material Master and Service Master to the projects module.
+
+    Each of them asks "does this project exist in this company?" through a port rather
+    than inventing a lookup, and refuses project work while nobody answers it. They cannot
+    import `projects` and `projects` cannot import them: they are optional modules and
+    `projects` is platform, which the module boundary forbids in both directions. The
+    composition root is the one place that may know about both, so it joins them here.
+
+    The answer is read under the caller's own row-level security, so it can only ever
+    confirm a project of the caller's own company.
+    """
+    from app.platform.projects.public import exists as project_exists
+
+    def check(db: Session, org_id: uuid.UUID, project_id: uuid.UUID) -> bool:
+        return project_exists(db, project_id)
+
+    for module_id in ("materials", "services"):
+        if module_id in registry.modules:
+            public = import_module(f"{registry.modules[module_id].package}.public")
+            public.register_project_directory(check)
 
 
 def build_registry(extra_packages: Sequence[str] = ()) -> ModuleRegistry:
@@ -56,6 +83,7 @@ def create_app(
     validate_for_environment(settings)  # refuses dev secrets / simulated providers in prod
     registry = build_registry(extra_packages)
     set_registry(registry)
+    wire_project_directory(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")
     app.state.registry = registry

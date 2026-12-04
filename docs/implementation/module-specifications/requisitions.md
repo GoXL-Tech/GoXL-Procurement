@@ -1,0 +1,69 @@
+# Module specification — `requisitions` (Material Requisitions)
+
+Owner: **Ayush** · Kind: optional (`requisitions.core`) · Depends on: `materials`
+(hard); `workflow`, `projects`, `relay` as platform · Consumers: RFQ management, the
+planner, analytics · Source: founder journey PDF p.21–22, screenshot 12 and 12a.
+
+## What it is
+
+The start of the buying flow. Someone on a project asks for a material, the company's
+approval ladder decides, and once approved it can go to RFQ. This module owns the request
+and nothing else: the approval is `workflow`'s, the material and its approved quantity are
+Material Master's, the project and its departments are `projects`'. Each is asked through
+its public interface; none of their tables is read.
+
+## Built
+
+| Area | What it does |
+|---|---|
+| One item per requisition | As the screen's table is laid out: requisition, material, quantity, required by, priority, estimated budget, status, department and raiser. |
+| Kinds | `material` (an item from Material Master, on a project line) and `small_store` (consumables, PPE, tools, stationery, which have no master record). |
+| The form | Project, requesting department, material, quantity, required-by date, store or location, priority (critical / urgent / normal), estimated rate, specification, remarks. The description and unit come from the material; the rate defaults to the project's CAPEX rate, then the tender rate. |
+| **The value picks the chain** | The estimated value is stored on the row when it is submitted and the engine bands on that, so a later price change cannot move an in-flight request to a different ladder. |
+| **Approved quantity is checked** | A material on a project has an approved quantity; what is already ordered, less what was cancelled, counts against it. Asking for more than is left is refused with the reason: extra quantity needs a scope change, not a requisition. Requisitions that are merely raised do not count — nothing is committed until an order exists. |
+| Numbering | `REQ-EPC001-0001`, unique per company and taken under an advisory lock, so two people submitting at once cannot collide. Not unique globally: two companies may both have `REQ-EPC001-0001`. |
+| Submitting | `workflow.public.start(ladder="requisition", ...)`. The engine skips steps for roles the raiser holds, and approves at once if every step is skipped. |
+| The decision comes back by event | The engine publishes `workflow.approval_decided`; the relay delivers it to this module's handler, which moves the requisition. Neither module calls the other. The handler is safe to run twice. |
+| Never out of date | The stored status is moved by the relay, and no worker runs the relay yet, so the detail endpoint also reads the engine live (`workflow.public.for_subject`). The screen therefore shows the truth even when the stored status is behind. |
+| Who sees what | `requisitions.view_all` sees every requisition of the company (procurement, finance, the CEO). Everyone else sees the requisitions of the projects they are on. A requisition you may not see answers **404, not 403**, so another project's requisitions cannot be probed. |
+| Only the raiser changes it | Submitting and withdrawing are the raiser's; a Super Admin cannot submit someone else's request. Approving is the approvals screen's business, not this one's. |
+
+## Endpoints (`/api/v1/requisitions`)
+
+```
+GET    /requisitions                  list (project, status, mine)   view / view_all
+POST   /requisitions                  raise one as a draft           requisitions.raise
+GET    /requisitions/{id}             detail + the live approval     view / view_all
+POST   /requisitions/{id}/submit      send for approval              raiser only
+POST   /requisitions/{id}/withdraw    take it back                   raiser only
+```
+
+Status: `draft` → `pending_approval` → `approved` / `rejected` / `clarification` /
+`withdrawn`. Later statuses of the reference screen (RFQ Issued, PO Issued, Delivered)
+belong to the modules that cause them and are not stored here.
+
+## Not built yet
+
+1. **The stock guard.** The screen requires a justification when existing stock already
+   covers the need, blocking for the mid-size and large presets and warning for simple and
+   small. Stock lives in Inventory & Assets, which is not built, so **nothing here pretends
+   to check it**. The company's `stock_guard` setting is already stored by `organisations`
+   and is read by nobody yet.
+2. **Service requisitions.** The screen offers Service / work as a third kind. It would
+   make Service Master a hard dependency of this module, so a customer who licensed
+   materials alone would be forced to license services too. That is a licensing decision,
+   not a technical one — see O-7.
+3. **Bulk upload (Excel).** Material Master's import framework exists and is the obvious
+   thing to reuse; not wired up.
+4. **Drawings and attachments.** `documents` is built; the form does not take files yet.
+5. **Reminders.** The Notification Center takes a registered event source per module; this
+   module registers none, so a requisition waiting for approval raises no reminder.
+
+## Questions
+
+| # | Question | Now |
+|---|---|---|
+| O-7 | Should service requisitions make Service Master a hard dependency of this module, or should the two be separable? | Material and small-store only. |
+| R-1 | Does an approved requisition expire if no RFQ follows? | No rule; it stays approved. |
+| R-2 | May a rejected requisition be re-raised, or must it be a new one? | A new one; the engine's own resubmit covers clarification. |
+| R-3 | Should the approved-quantity check count requisitions already approved but not yet ordered? | No — only what is ordered is committed. Worth confirming with the founder. |
