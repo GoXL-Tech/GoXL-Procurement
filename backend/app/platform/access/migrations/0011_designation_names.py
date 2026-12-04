@@ -7,8 +7,8 @@ contractor's "Engineer-in-charge" is a manufacturer's "Plant Engineer".
 
 Only the label moves. A row here never changes who may do what.
 
-Revision ID: acc_0010
-Revises: acc_0009
+Revision ID: acc_0011
+Revises: acc_0010
 Create Date: 2026-12-04
 """
 
@@ -16,8 +16,8 @@ from alembic import op
 
 from app.core.sql import TENANT, enable_rls, grant_app
 
-revision = "acc_0010"
-down_revision = "acc_0009"
+revision = "acc_0011"
+down_revision = "acc_0010"
 branch_labels = None
 depends_on = None
 
