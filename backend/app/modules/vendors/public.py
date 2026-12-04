@@ -25,6 +25,7 @@ __all__ = [
     "PartyRef",
     "PaymentAccount",
     "VendorRef",
+    "approved_companies",
     "companies_of_vendor",
     "eligible_vendors",
     "gstin_status",
@@ -153,6 +154,19 @@ def companies_of_vendor(db: Session) -> dict[uuid.UUID, str]:
             "SELECT org_id, buyer_name FROM buyer_vendor_relationships"
             " WHERE vendor_org_id = app_current_org()"
             " AND status NOT IN ('invited', 'applied')"
+        )
+    ).all()
+    return {r.org_id: r.buyer_name for r in rows}
+
+
+def approved_companies(db: Session) -> dict[uuid.UUID, str]:
+    """Vendor tenant context: the companies that have **approved** this vendor right now,
+    id -> company name. A suspended, blacklisted or not-yet-approved relationship is left
+    out, so the portal shows such a company's RFQs to nobody (R-103, R-205)."""
+    rows = db.execute(
+        text(
+            "SELECT org_id, buyer_name FROM buyer_vendor_relationships"
+            " WHERE vendor_org_id = app_current_org() AND status = 'approved'"
         )
     ).all()
     return {r.org_id: r.buyer_name for r in rows}
