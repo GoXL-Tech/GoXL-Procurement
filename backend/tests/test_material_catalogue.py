@@ -19,6 +19,8 @@ from sqlalchemy.orm import Session
 
 from app.core.db import owner_engine
 from app.core.principal import OrgKind
+from app.core.registry_state import get_registry
+from app.main import wire_project_directory
 from app.modules.materials import public, service
 from tests.access_harness import Acx, Buyer
 from tests.conftest import Org
@@ -50,7 +52,9 @@ def projects_available() -> Iterator[list[uuid.UUID]]:
 
     public.register_project_directory(check)
     yield known
-    public.unregister_project_directory()
+    # Put back whatever the application wires, instead of leaving the port empty for
+    # every later test in the session: the projects module now answers it for real.
+    wire_project_directory(get_registry())
 
 
 def get(acx: Acx, b: Buyer, path: str, **params: Any) -> Any:
@@ -294,8 +298,16 @@ def test_an_unknown_material_is_not_found(acx: Acx, buyer: Buyer) -> None:
 # -- a material on a project -------------------------------------------------------------
 
 
+@pytest.fixture
+def projects_missing() -> Iterator[None]:
+    """Nothing answers the project port, as before the projects module existed."""
+    public.unregister_project_directory()
+    yield
+    wire_project_directory(get_registry())
+
+
 def test_project_work_is_refused_while_the_projects_module_is_missing(
-    acx: Acx, buyer: Buyer
+    acx: Acx, buyer: Buyer, projects_missing: None
 ) -> None:
     """No project lookup is invented, and no unchecked project id is stored."""
     created = item(acx, buyer, "STL-020")
@@ -505,7 +517,9 @@ def test_every_change_is_written_to_the_history_log(
     assert line_change == {"before": None, "after": 500}
 
 
-def test_the_service_refuses_project_work_without_a_directory(acx: Acx, buyer: Buyer) -> None:
+def test_the_service_refuses_project_work_without_a_directory(
+    acx: Acx, buyer: Buyer, projects_missing: None
+) -> None:
     """The same refusal reaches a module that calls the service directly."""
     assert public.project_directory_available() is False
     with pytest.raises(service.ProjectsUnavailable, match="projects module"):

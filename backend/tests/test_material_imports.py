@@ -19,6 +19,8 @@ from sqlalchemy.orm import Session
 
 from app.core.db import tenant_session
 from app.core.principal import OrgKind, Principal
+from app.core.registry_state import get_registry
+from app.main import wire_project_directory
 from app.modules.materials import ledger, public, service
 from tests.access_harness import Acx, Buyer
 from tests.conftest import Org
@@ -44,7 +46,9 @@ def projects_available() -> Iterator[list[uuid.UUID]]:
 
     public.register_project_directory(check)
     yield known
-    public.unregister_project_directory()
+    # Put back whatever the application wires, instead of leaving the port empty for
+    # every later test in the session: the projects module now answers it for real.
+    wire_project_directory(get_registry())
 
 
 def actor(b: Buyer) -> Principal:
@@ -246,7 +250,17 @@ def test_uploads_are_listed_and_read_back(acx: Acx, buyer: Buyer) -> None:
     assert one.status_code == 200 and one.json()["filename"] == "materials.csv"
 
 
-def test_an_import_of_project_rates_needs_the_projects_module(acx: Acx, buyer: Buyer) -> None:
+@pytest.fixture
+def projects_missing() -> Iterator[None]:
+    """Nothing answers the project port, as before the projects module existed."""
+    public.unregister_project_directory()
+    yield
+    wire_project_directory(get_registry())
+
+
+def test_an_import_of_project_rates_needs_the_projects_module(
+    acx: Acx, buyer: Buyer, projects_missing: None
+) -> None:
     """The project safeguard is not bypassed by the upload path."""
     item(acx, buyer, "RATE-1")
     r = upload(
@@ -449,7 +463,7 @@ def test_a_bad_movement_is_refused(
                 )
 
 
-def test_quantities_need_the_project_check(acx: Acx, buyer: Buyer) -> None:
+def test_quantities_need_the_project_check(acx: Acx, buyer: Buyer, projects_missing: None) -> None:
     created = item(acx, buyer, "LED-5")
     r = acx.client.get(
         f"{API}/projects/{uuid.uuid4()}/items/{created['id']}/quantities", headers=buyer.admin
