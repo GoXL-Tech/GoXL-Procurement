@@ -37,7 +37,7 @@ depend on each other.
 | ~~Y4~~ | ~~`projects`~~ | ~~`projects` platform module.~~ **Done 30 Nov 2026**: projects, departments, teams, scoped visibility, events. Savitri's **Project Teams** is unblocked (she builds on `projects.public`). | — |
 | Y5 | `ai-gateway` | `ai_gateway` platform module (simulated provider labelled, refused in production) and the deterministic parsing library. | nothing |
 | ~~Y0~~ | ~~`relay`~~ | ~~Outbox relay and idempotent consumer framework.~~ **Done 30 Nov 2026.** | — |
-| Y6 | `capex` | CAPEX drafts, step 1, BOQ import; **Project & CAPEX Setup**. | Y4; Savitri's `materials` / `services` (O-3) |
+| ~~Y6~~ | ~~`capex`~~ | ~~CAPEX drafts, BOQ import, **Project & CAPEX Setup**.~~ **Done 4 Dec 2026**: all four steps and one atomic create. Tender reading waits on `ai_gateway`; the calendar and the Material Master write-back are open. | — |
 | Y7 | `tender-plan` | Tender documents and extraction review. **Tender & Project Plan**. | Y4, Y5, `documents` (built) |
 | ~~Y8~~ | ~~`requisitions`~~ | ~~**Material Requisitions**.~~ **Done 4 Dec 2026**: material and small-store requisitions, the approved-quantity check, approval through the engine and the decision back through the relay. Service requisitions open (O-7); the stock guard waits on Inventory & Assets. | — |
 | Y9 | `rfq` | **RFQ Management**, using `vendors.public.eligible_vendors` (ready). | Y4, Y8 |

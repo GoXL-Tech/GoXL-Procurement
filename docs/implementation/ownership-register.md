@@ -86,7 +86,7 @@ integration contracts; contract changes are agreed by the owners involved.
 
 | Module | Owner | Screens it serves |
 |---|---|---|
-| capex (project setup wizard, BOQ, CAPEX plan, allocations, calendar, tender extraction) | **Ayush** | Project & CAPEX Setup, Tender & Project Plan, Projects & Budget |
+| capex (project setup wizard, BOQ, CAPEX plan, allocations, calendar, tender extraction) | **Ayush** | Project & CAPEX Setup, Tender & Project Plan, Projects & Budget — **built 4 Dec 2026** (wizard, BOQ, plan, allocations; calendar and tender extraction open) |
 | requisitions (material, service, small store items) | **Ayush** | Material Requisitions — **built 4 Dec 2026**: all three kinds, bulk upload, attachments. Only the stock guard is left, and it waits on Inventory & Assets. |
 | rfq | **Ayush** | RFQ Management |
 | quotations (quote intake, comparison) | **Ayush** | AI Quotation Comparison |

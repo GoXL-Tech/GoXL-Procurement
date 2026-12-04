@@ -40,6 +40,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.service_orders",
     "app.modules.services",
     "app.modules.requisitions",
+    "app.modules.capex",
 )
 
 API_PREFIX = "/api/v1"
