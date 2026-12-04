@@ -15,9 +15,15 @@ owns_tables:
   - service_categories
   - service_items
   - service_project_lines
+  - service_imports
+  - service_quantity_ledger
 api_prefix: /services
 events_published:
   - services.item_created
   - services.item_updated
   - services.project_line_changed
+document_purposes:
+  - id: service_import
+    types: [xlsx, csv]
+    max_mb: 5
 docs: docs/implementation/module-specifications/services.md

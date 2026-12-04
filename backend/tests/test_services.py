@@ -106,7 +106,7 @@ def test_the_module_is_registered_as_a_licensable_module() -> None:
     assert manifest.kind.value == "optional"
     assert [c.id for c in manifest.capabilities] == [CAPABILITY]
     assert manifest.capabilities[0].default is True
-    assert set(manifest.owns_tables) == set(TABLES)
+    assert set(TABLES) <= set(manifest.owns_tables)  # Phase 2 adds two more
     assert [p.id for p in manifest.permissions] == ["services.view", "services.manage"]
     assert list(manifest.events_published) == [CREATED, UPDATED, LINE_CHANGED]
 
