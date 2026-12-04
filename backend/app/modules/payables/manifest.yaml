@@ -19,10 +19,14 @@ owns_tables:
   - payables_payments
   - bank_statements
   - bank_statement_lines
+  - payables_bills
 api_prefix: /payables
 events_published:
   - payables.payment_released
 document_purposes:
+  - id: bill_import
+    types: [xlsx, csv]
+    max_mb: 5
   - id: bank_statement
     types: [xlsx, csv]
     max_mb: 5
