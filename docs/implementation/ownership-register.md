@@ -95,7 +95,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | materials (Material Master) | **Savitri** (moved from Ayush, 26 Nov) | Material Master — backend complete 1 Dec 2026 (catalogue, endpoints, bulk upload, quantity ledger, price history, published events); event consumption waits on other modules |
 | services (Service Master) | **Savitri** (moved from Ayush, 26 Nov) | Service Master — Phase 2 built 4 Dec 2026 (bulk import and awarded-quantity ledger); Phase 1 built 2 Dec 2026 (catalogue tables and management endpoints) |
 | vendors (global profile, Layer A verification, Layer B relationships) | **Aarya** | Vendor Management |
-| vendor_portal | **Aarya** | Vendor Portal |
+| vendor_portal | **Aarya** | Vendor Portal — RFQ inbox, notices and dashboard boxes **built 4 Dec 2026** (quote form waits for quotations) |
 | delivery / grn | **Aarya** | Receive Material, delivery half of the shared screen |
 | invoices / gst | **Aarya** | GST Verification, invoices half of the shared screen |
 | payables (bills, party ledger, payments, TDS, retention), bank_reconciliation | **Aarya** | Bills & Payables, Party Ledger & Payments |

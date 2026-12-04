@@ -1,0 +1,13 @@
+id: vendor_portal
+name: Vendor Portal
+version: 0.1.0
+kind: optional
+depends_on: [vendors, rfq]
+capabilities:
+  - id: vendor_portal.core
+    name: The vendor's own portal (RFQ inbox, notices, dashboard)
+    default: true
+owns_tables: []
+api_prefix: /portal
+events_published: []
+docs: docs/implementation/module-specifications/vendor-portal.md

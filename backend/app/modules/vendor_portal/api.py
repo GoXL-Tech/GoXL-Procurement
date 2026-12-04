@@ -1,0 +1,47 @@
+"""Vendor Portal (screen 14): the vendor's RFQ inbox and dashboard boxes. Vendors only."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Query
+
+from app.core.errors import Forbidden
+from app.core.http import ContextDep, RequestContext
+from app.core.principal import OrgKind
+
+# Importing `events` here registers the relay handlers: the module registry imports `api`
+# at start-up, and nothing else would pull `events` in.
+from app.modules.vendor_portal import events as _events  # noqa: F401
+from app.modules.vendor_portal import service
+
+router = APIRouter(prefix="/portal", tags=["vendor portal"])
+
+
+def _vendor(ctx: ContextDep) -> RequestContext:
+    if ctx.principal.org_kind is not OrgKind.VENDOR:
+        raise Forbidden()
+    return ctx
+
+
+VendorCtx = Annotated[RequestContext, Depends(_vendor)]
+
+
+@router.get("/dashboard")
+def dashboard(ctx: VendorCtx) -> dict[str, Any]:
+    return service.dashboard(ctx.db)
+
+
+@router.get("/rfqs")
+def rfqs(
+    ctx: VendorCtx,
+    status: Annotated[Literal["open", "closed"] | None, Query()] = None,
+    company: Annotated[uuid.UUID | None, Query()] = None,
+) -> list[dict[str, Any]]:
+    return service.invitations(ctx.db, status=status, company_org_id=company)
+
+
+@router.get("/rfqs/{rfq_id}")
+def rfq(rfq_id: uuid.UUID, ctx: VendorCtx) -> dict[str, Any]:
+    return service.invitation(ctx.db, rfq_id)
