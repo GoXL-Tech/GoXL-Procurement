@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 
 from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind, Principal
+from app.core.registry_state import get_registry
+from app.main import wire_project_directory
 from app.modules.materials import public, service
 from tests.access_harness import Acx, Buyer
 from tests.conftest import Org
@@ -44,7 +46,7 @@ def projects_available() -> Iterator[list[uuid.UUID]]:
 
     public.register_project_directory(check)
     yield known
-    public.unregister_project_directory()
+    wire_project_directory(get_registry())
 
 
 def events(org_id: uuid.UUID, event_type: str | None = None) -> list[dict[str, Any]]:
