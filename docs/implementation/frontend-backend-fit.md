@@ -1,8 +1,10 @@
 # Prototype ↔ back end: fit check
 
-Status: 25 Nov 2026. Compares the front-end prototype
+Status: 5 Dec 2026 (screen table and the count below re-checked after Y10 `quotations`
+and Y11 `purchase_orders` merged; the sections on connecting the two and on the
+disagreements are unchanged from 25 Nov). Compares the front-end prototype
 (`frontend/prototype/meridian-procurement-suite.html`) with the back end as built on
-`main` plus branch `claude/aarya-vendor-team-and-applications`.
+`main` at `7084931`.
 
 ## Not connected yet (decision, Aarya, 25 Nov 2026)
 
@@ -45,29 +47,29 @@ screens, kept for whoever is free. This replaces the A / B workstream letters us
 | 1 | Sign in | Ayush | Partly | Login, logout, session and password reset exist. The prototype signs in with a **user ID**; ours uses email or phone. The list of demo accounts and passwords must be removed. |
 | 2 | Dashboard (Overview) | Ayush | Not built | Needs requisitions, RFQs, POs, invoices. |
 | 3 | CEO Summary (Overview) | Ayush | Not built | Read-only roll-up of other modules. |
-| 4 | Department Views (Overview) | Ayush | **Mostly** | Everything the screen shows that can be known is served: departments, heads and CAPEX shares (`GET /projects/{id}/departments`), the **CAPEX allocation in rupees** (`GET /capex/projects/{id}/plan`), requisition counts per department (`GET /requisitions/summary`) and one department's requisitions (`GET /requisitions?department_id=`). Three things are **blocked on modules nobody has built**: *committed so far* (purchase orders), *expected deliveries* (goods receipts) and *the project's stores* (now built by Aarya — `inventory.public.stores_of`, O-6 settled 5 Dec; not yet read here). They are left out rather than shown as zero. |
+| 4 | Department Views (Overview) | Ayush | **Mostly** | Everything the screen shows that can be known is served: departments, heads and CAPEX shares (`GET /projects/{id}/departments`), the **CAPEX allocation in rupees** (`GET /capex/projects/{id}/plan`), requisition counts per department (`GET /requisitions/summary`) and one department's requisitions (`GET /requisitions?department_id=`). Three things are still not shown: *committed so far* — `purchase_orders` landed 5 Dec, but it publishes no committed value per project or department, so a reader has to be added on either side; *expected deliveries* (goods receipts, not built); and *the project's stores* (built by Aarya — `inventory.public.stores_of`, O-6 settled 5 Dec; not yet read here). All three are left out rather than shown as zero. |
 | 5 | Tender & Project Plan (Plan & Request) | Ayush | Not built | `documents` storage exists for the tender files. |
 | 6 | AI Procurement Planner (Plan & Request) | Later | Not built | |
-| 7 | Projects & Budget (Plan & Request) | Ayush | **Mostly** | The project, its contract value, status and departments (`GET /projects`), **tender value, CAPEX budget and planned saving for every project** (`GET /capex/plans`), and requisition counts and values per project (`GET /requisitions/summary`). *Committed* and *actual* need purchase orders and invoices, which do not exist. The screen has no screenshot or written spec in the sources (evidence **N** in the inventory), so what else it shows is not known. |
+| 7 | Projects & Budget (Plan & Request) | Ayush | **Mostly** | The project, its contract value, status and departments (`GET /projects`), **tender value, CAPEX budget and planned saving for every project** (`GET /capex/plans`), and requisition counts and values per project (`GET /requisitions/summary`). *Committed* needs a per-project total from `purchase_orders` (the module exists since 5 Dec; this figure is not one of the things it publishes yet), and *actual* needs invoices, which do not exist. The screen has no screenshot or written spec in the sources (evidence **N** in the inventory), so what else it shows is not known. |
 | 8 | Material Master (Plan & Request) | Savitri | Not built | The 15 categories already match the vendor categories. |
 | 9 | Service Master (Plan & Request) | Savitri | Not built | The 12 service categories match. |
 | 10 | Material Requisitions (Plan & Request) | Ayush | **Ready** | Built 4 Dec: all three kinds (material, **service / work**, small store), the approved-quantity check, submit for approval, withdraw, the decision arriving back through the relay, **bulk CSV / Excel upload** (all or nothing, creates drafts) and **drawings and specifications**. Reminders come from `workflow`, which owns the approval. The only thing left is the **stock guard**, which needs Inventory & Assets — nobody has built it, and nothing here pretends to check stock. |
 | 11 | **Vendor Management** (Source) | Aarya | **Ready** | Table, filters, four count boxes, register vendor, documents, bank and status actions all exist. See the differences below. |
-| 12 | RFQ Management (Source) | Ayush | **Mostly** | Built 4 Dec: the requisition queue, the counts, creating an RFQ from an approved requisition with at least two **approved** vendors (re-checked at release), the founder's release rule (Manager releases, Officer hands over), deadlines, suggested vendors with a reason, chase and close. Missing: the **quotes themselves** (`quotations` + Vendor Portal, X2), **AI vendor ranking** (needs `ai_gateway` and performance data nobody stores), the **Final approval tab** (needs purchase orders) and delivering the invitation by e-mail (the portal inbox and notice are built: `vendor_portal`). |
-| 13 | AI Quotation Comparison (Source) | Ayush | Not built | |
+| 12 | RFQ Management (Source) | Ayush | **Mostly** | Built 4 Dec: the requisition queue, the counts, creating an RFQ from an approved requisition with at least two **approved** vendors (re-checked at release), the founder's release rule (Manager releases, Officer hands over), deadlines, suggested vendors with a reason, chase and close. The **quotes** (5 Dec, `quotations.public.quote_counts` feeds the queue's live count) and the **Final approval tab** (the award's `order` ladder, and the PO it raises) are now built. Missing: **AI vendor ranking** (needs `ai_gateway` and performance data nobody stores) and delivering the invitation by e-mail (the portal inbox and notice are built: `vendor_portal`). |
+| 13 | AI Quotation Comparison (Source) | Ayush | **Mostly** | Built 5 Dec (`quotations`): the vendor's one quote per RFQ through the portal, **BR-304** — nothing is visible to the buyer until the deadline passes — the comparative statement with the landed rate per unit (basic, freight, GST, discount, in whole paise), **BR-305** ranking L1, L2, L3 on the landed rate with ties broken as the rule says, **BR-306** flags (above the tolerance, incomplete, late), the award with a reason when it is not L1, and the `order` ladder through the relay. Two things are **absent rather than invented**: the **AI recommendation** (`recommendation: null` until `ai_gateway`, Y5) and **market reference rates** (a port is wired; no data source is chosen — D25). |
 | 14 | Market Rate Intelligence (Source) | Later | Not built | No data source chosen. |
 | 15 | Negotiation & Auction (Source) | Later | Not built | |
 | 16 | Approval Workflow (Approve & Buy) | Aarya | **Mostly** | The engine is built (30 Nov): inbox, summary, list, detail with steps and history, approve / reject / clarify, resubmit, withdraw, holds. It has nothing to approve yet until requisitions, POs and bills exist. |
 | 17 | Bulk Orders & Call-offs (Approve & Buy) | Aarya | Not built | |
-| 18 | Bills & Payables (Approve & Buy) | Aarya | **Mostly** | Built 4 Dec (`payables`): legacy bills and import, bills from service orders, request payment through the payment ladder, ageing, reminders. Bills from purchase invoices and the accrued liability wait for POs and goods receipts. |
+| 18 | Bills & Payables (Approve & Buy) | Aarya | **Mostly** | Built 4 Dec (`payables`): legacy bills and import, bills from service orders, request payment through the payment ladder, ageing, reminders. Bills from purchase invoices and the accrued liability wait for goods receipts; the PO side is now available (`purchase_orders.public.po_lines`). |
 | 19 | Service Orders (Approve & Buy) | Aarya | **Ready** | Built 3–4 Dec (`service_orders`): orders from Service Master lines, RA bills on certified quantity, certify / approve, invoice, payment, retention and closing. |
-| 20 | Party Ledger & Payments (Approve & Buy) | Aarya | **Mostly** | Built 1–2 Dec (`payables`): vendor ledger, opening balances, payments with UTR, bank statement matching, vendor statement. TDS, retention and payments against PO bills wait for purchase orders. |
+| 20 | Party Ledger & Payments (Approve & Buy) | Aarya | **Mostly** | Built 1–2 Dec (`payables`): vendor ledger, opening balances, payments with UTR, bank statement matching, vendor statement. TDS and retention are open; payments against PO bills are now unblocked (`purchase_orders.public.po_lines`, contract X5). |
 | 21 | GST Verification (Approve & Buy) | Aarya | **Partly** | Part 1 built 4 Dec: GSTR-2B upload, matching, holds and manual reconcile. Part 2 (vendor filing requests, GST portal sync) needs a GSP. This is GSTR-1, 3B and 2B reconciliation for invoices, different from our sign-up GSTIN / PAN check. |
-| 22 | Inventory & Assets (Approve & Buy) | Aarya | **Mostly** | Part 1 built 5 Dec (`inventory`): stores and sites, stock with issue / return / transfer / count and its ledger, fixed assets with the project's depreciation policy, reusable material, Overview, Reports and bulk upload (stock, assets, reusable). Missing: the **over-procurement check** (needs open requisitions from Material Requisitions), **site purchases**, and receipts from goods receipts (the door is ready). |
-| 23 | POs, Delivery & Invoices (Approve & Buy) | Ayush (POs) + Aarya | Not built | Purchase orders are Ayush's half; delivery, GRN and invoices are Aarya's half of the same screen. Aarya's half reads Ayush's purchase order. |
+| 22 | Inventory & Assets (Approve & Buy) | Aarya | **Mostly** | Part 1 built 5 Dec (`inventory`): stores and sites, stock with issue / return / transfer / count and its ledger, fixed assets with the project's depreciation policy, reusable material, Overview, Reports and bulk upload (stock, assets, reusable). Missing: the **over-procurement check** (needs open requisitions from Material Requisitions), **site purchases**, and receipts from goods receipts — which is Aarya's own next piece, and now unblocked, because it reads `purchase_orders.public.po_lines` (contract X5). |
+| 23 | POs, Delivery & Invoices (Approve & Buy) | Ayush (POs) + Aarya | **Partly** | **Ayush's half built 5 Dec** (`purchase_orders`): one PO per approved award, written by the relay when the `order` ladder approves and idempotent on the award, **BR-401** numbering `PO-<year>-<0001>`, terms copied from the quote that was approved and the delivery due date computed from them, the All / Open / Closed tabs and count boxes, the PO document view, and cancel with a reason. The vendor's side is live in the portal: its own orders, **BR-402** acknowledgement, and dispatch date with the LR or docket number. **Aarya's half — delivery, GRN and invoices — is not built**, so the screen's *received* column and the call-off link are served as `null` and named in `not_available` rather than shown as zero; `po_lines` (contract X5) is the door she reads. Three rules are open: whether a revised PO returns to the `order` ladder and from what value, who closes a PO and on what, and whether to hold a PO when a vendor is suspended between award and approval. Half of BR-402 — telling the buyer that the vendor acknowledged — is **not sent**, because a vendor session cannot notify into the buyer's organisation (the platform gap in `pr-sequence-and-branches.md`). |
 | 24 | Receive Material (Approve & Buy) | Aarya | Not built | |
 | 25 | Analytics & Reports (Insights) | Aarya | Partly | The audit log is recorded, but there is no endpoint yet to read it. Reports are not built. |
-| 26 | Past Data & Forecast (Insights) | Aarya | **Mostly** | Built 5 Dec (`reporting`): import (file or pasted, preview, skipped rows, guessed category, remove with reason), the Analysis tab figures and charts, the AI forecast (the prototype's own method). Missing: live purchase orders in the figures and the "Live-project BOQ balance" column (need purchase orders), and the AI assistant box. |
+| 26 | Past Data & Forecast (Insights) | Aarya | **Mostly** | Built 5 Dec (`reporting`): import (file or pasted, preview, skipped rows, guessed category, remove with reason), the Analysis tab figures and charts, the AI forecast (the prototype's own method). Missing: live purchase orders in the figures and the "Live-project BOQ balance" column — `purchase_orders` landed 5 Dec, so this is now a reader to add rather than a missing module — and the AI assistant box. |
 | 27 | Notification Center (Insights) | Savitri | Not built | The email / SMS port exists (simulated). |
 | 28 | AI Procurement Assistant (Insights) | Later | Not built | Uses Ayush's `ai_gateway`. Must never show a person what they are not allowed to see. |
 | 29 | Company Registration & Org Chart (Super Admin) | Ayush | **Ready** | Steps 1–2 (`/register/buyer`, size suggestion) and, since 4 Dec, **step 3 the org chart**: `GET/PUT /organisation/chart`, saved whole, names required, a manager must be in the chart, loops refused by the database, links kept across an edit. The prototype's list of several companies with "Activate" is a demo device; in the real system each company is its own workspace (ADR-0003). |
@@ -76,17 +78,28 @@ screens, kept for whoever is free. This replaces the A / B workstream letters us
 | 32 | Approval Workflow Setup (Super Admin) | Aarya | **Mostly** | Built 30 Nov: per-ladder amount bands and role chains, versioned rules with history, per-project override, and the four presets. |
 | 33 | Organisation Setup & Rules (Super Admin) | Ayush | **Ready** | Presets, minimum quotes, match tolerance, GST hold and the non-L1 reason already existed. Added 4 Dec: stock guard **"off"**, the **CAPEX-justification rule**, the company **switching its own modules on and off** (`/organisation/modules`, refused while something still depends on one) and **renaming designations** (`/access/designations`, label only — rights never move). Open: which modules each preset hides is a documented gap in the sources, so applying a preset does not switch modules. |
 | 34 | Users & Access Control (Super Admin) | Ayush | **Ready** | Built 30 Nov: the accounts list with roles and scopes, create a colleague with roles and scopes at once, and resend the set-password link. No password is chosen by the administrator and none is ever returned — the person sets their own through a single-use link, as the production note requires. Roles, per-person grants and denies, scopes and enable / disable already existed. **Which designations see what is still deny-by-default** (permission-gap register), which is a company-wide decision, not this screen's. |
-| 35 | **Vendor Portal** (Vendor side) | Aarya | Partly | Dashboard, profile, documents, bank, team, invitations and applications are ready. RFQ inbox, its notices and dashboard boxes built 4 Dec (`/portal`); the quote form waits for `quotations`. Quotations, negotiation, POs, invoices, service orders, statement and GST filing tabs wait for those modules. |
+| 35 | **Vendor Portal** (Vendor side) | Aarya | Partly | Dashboard, profile, documents, bank, team, invitations and applications are ready. RFQ inbox, its notices and dashboard boxes built 4 Dec (`/portal`). Built 5 Dec: the **quote form** and the vendor's list of its own quotes (`quotations`), and the vendor's **purchase orders** with acknowledge and dispatch (`purchase_orders`). Still waiting on their modules: negotiation, invoices, service orders, the statement and GST filing. The vendor is **not** told by e-mail that a quote or PO is waiting — the portal shows it, but the notice out of the buyer's organisation is part of the notification work. |
 
-**In numbers (30 Nov):** 35 screens. 1 ready, 8 partly or mostly (Organisation Setup, and
-Approval Workflow and its Setup since the engine landed), 26 not built yet. Of the 26: 9 are Ayush's, 8 are Aarya's, 4 are Savitri's,
-4 are in the later pool, and 1 is joint (Ayush builds purchase orders, Aarya builds
-delivery, GRN and invoices).
+**In numbers (5 Dec):** 35 screens. **6 ready** (Material Requisitions, Vendor
+Management, Service Orders, Company Registration & Org Chart, Organisation Setup & Rules,
+Users & Access Control), **17 partly or mostly**, **12 not built**. Of the 12 not built:
+3 are Ayush's (Dashboard, CEO Summary, Tender & Project Plan), 2 are Aarya's (Bulk Orders
+& Call-offs, Receive Material), 3 are Savitri's (Material Master, Service Master,
+Notification Center) and 4 are in the later pool. Nothing is wholly unstarted on the
+shared purchase-order screen any more: Ayush's half of it is built and Aarya's is not.
 
-Of the 6 partly built, **4 are Ayush's** (Sign in; Company Registration & Org Chart;
-Organisation Setup & Rules; Users & Access Control) — these are the screens closest to
-being finished, because the identity, organisations and access platform modules are
-already built.
+What is holding the 17 half-built screens, in order of how many it blocks:
+- **`ai_gateway`** (Y5, nobody has started it) — 3 screens: the AI quotation
+  recommendation, AI vendor ranking in RFQ, reading the tender in Project & CAPEX Setup.
+- **Aarya's delivery / GRN and invoices** — the received column on the PO screen,
+  expected deliveries on Department Views, *actual* on Projects & Budget, purchase
+  invoices in Bills & Payables, receipts in Inventory.
+- **Readers that are now only a small piece of work**, because the module they need
+  landed on 5 Dec: *committed* on Department Views and Projects & Budget, live POs in
+  Past Data & Forecast, and the project's stores on Department Views.
+- **Decisions, not code** — which modules each preset hides (Organisation Setup), the
+  designation defaults in the permission-gap register (Users & Access), and the three
+  open PO rules.
 
 ## Where the prototype and the back end disagree (decisions needed)
 
@@ -121,11 +134,11 @@ already built.
 ## Suggested order (back end only)
 
 1. **Decide** items 1, 2, 5 and 7 above.
-2. **Ayush:** finish what the built platform almost covers — list / create users for
-   Users & Access Control, and the org chart (wizard step 3) for Company Registration;
-   then `projects` (which also unblocks Savitri's Project Teams), CAPEX and the tender
-   plan, then requisitions (needs Aarya's approval engine), RFQ, quotation comparison and
-   purchase orders; Dashboard and CEO Summary last, because they read everyone's numbers.
+2. **Ayush:** users and access, the org chart, `projects`, CAPEX, requisitions, RFQ,
+   quotation comparison and purchase orders are **done** (5 Dec). What is left, in order:
+   **`ai_gateway`** (Y5 — three half-finished screens wait on it), then the **tender
+   plan** (Y7, which waits on it), then **Dashboard and CEO Summary** (Y12) last, because
+   they read everyone's numbers and two of their sources are Aarya's still to build.
 3. **Aarya:** the vendor fields (item 4), the contractor kind (item 1) and the approval
    engine are done. Next: delivery / GRN, invoices, GST verification, payables and ledger, service
    orders, bulk orders, inventory, and the reports that read from them.
