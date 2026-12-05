@@ -8,11 +8,14 @@ puts together what the screen shows, from three public interfaces:
 * `identity.public` - the person's name and whether their account is active.
 * `access.public` - the role codes a project role may be chosen from.
 
-Two rules the screen depends on are kept here, not re-invented:
+The screen itself is **Super Admin only** (`role-screen-access.md`); the endpoints hold
+that check. Two further rules are kept here, not re-invented:
 
-1. **A person sees only their own projects.** The project itself is read through
-   `require_visible`, so a project the viewer may not see answers 404, never 403, and the
-   company's project list cannot be probed.
+1. **The project is still read through `require_visible`**, so a project outside the
+   viewer's company answers 404, never 403, and nothing can be probed by trying ids. A
+   Super Admin sees every project of their own company, which is what screen 8 needs; an
+   employee's own access to their assigned projects is untouched and still lives in
+   `projects`.
 2. **Another project is listed only if the viewer may see it too.** The screen shows which
    other projects a team member belongs to; a project the viewer has no access to is left
    out silently, with no count and no hint that it exists.
