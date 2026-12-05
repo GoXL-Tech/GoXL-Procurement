@@ -1,0 +1,25 @@
+id: reporting
+name: Reporting (Past Data & Forecast, Analytics & Reports)
+version: 0.1.0
+kind: optional
+depends_on: []
+capabilities:
+  - id: reporting.insights
+    name: Past purchase data, its analysis and the purchase forecast
+    default: true
+permissions:
+  - id: reporting.view
+    description: See Past Data & Forecast (analysis and forecast)
+  - id: reporting.import
+    description: Import previous years' purchase data (Super Admin only by default)
+owns_tables:
+  - reporting_import_batches
+  - reporting_import_removals
+  - reporting_purchase_history
+api_prefix: /reporting
+document_purposes:
+  - id: purchase_history
+    types: [xlsx, csv]
+    max_mb: 5
+events_published: []
+docs: docs/implementation/module-specifications/reporting.md

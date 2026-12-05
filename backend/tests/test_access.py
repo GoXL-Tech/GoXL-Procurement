@@ -263,6 +263,11 @@ def test_deny_by_default(acx: Acx) -> None:
         ("procurement_manager", "payables.gst.view"),
         ("accounts_finance", "payables.gst.view"),
         ("ceo", "payables.gst.view"),
+        # Past Data & Forecast (acc_0012, prototype PERM "history"; import is Super Admin only)
+        *{
+            (r, "reporting.view")
+            for r in ("ceo", "procurement_manager", "procurement_officer", "accounts_finance")
+        },
         # Service Orders (acc_0009, prototype PERM "services", ACT svc_create / svc_cert /
         # svc_approve)
         *{
@@ -303,10 +308,16 @@ def test_deny_by_default(acx: Acx) -> None:
             "payables.manage",
             "payables.pay",
             "payables.view",
+            "reporting.view",
             "service_orders.view",
             "vendors.bank.view",
         ],
-        "ceo": ["payables.gst.view", "payables.view", "service_orders.view"],
+        "ceo": [
+            "payables.gst.view",
+            "payables.view",
+            "reporting.view",
+            "service_orders.view",
+        ],
         "engineer_in_charge": ["service_orders.certify", "service_orders.view"],
         "engineering_head": [
             "service_orders.approve",
@@ -317,6 +328,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "notifications.send",
             "payables.gst.view",
             "payables.view",
+            "reporting.view",
             "service_orders.certify",
             "service_orders.create",
             "service_orders.view",
@@ -325,6 +337,7 @@ def test_deny_by_default(acx: Acx) -> None:
         "procurement_officer": [
             "notifications.send",
             "payables.view",
+            "reporting.view",
             "service_orders.create",
             "service_orders.view",
             "vendors.view",
@@ -347,6 +360,7 @@ def test_deny_by_default(acx: Acx) -> None:
         "payables.manage",
         "payables.pay",
         "payables.view",
+        "reporting.view",
         "service_orders.approve",
         "service_orders.certify",
         "service_orders.create",
@@ -390,6 +404,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "organisations.configure",
         "payables.gst.view",
         "payables.view",
+        "reporting.view",
         "service_orders.certify",
         "service_orders.create",
         "service_orders.view",
@@ -399,6 +414,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "notifications.send",
         "payables.gst.view",
         "payables.view",
+        "reporting.view",
         "service_orders.certify",
         "service_orders.create",
         "service_orders.view",
@@ -425,6 +441,7 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "organisations.configure",
         "payables.gst.view",
         "payables.view",
+        "reporting.view",
         "service_orders.certify",
         "service_orders.create",
         "service_orders.view",
