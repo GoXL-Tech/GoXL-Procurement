@@ -3,7 +3,8 @@
 Prototype "Inventory & Assets" and "Department Views - Stores": a store belongs to a
 project and has a manager and a separate in-charge. Stock is held per store and item; every
 movement is an append-only ledger line and the item row keeps the balance and the weighted
-average rate. Assets and reusable lots keep their current state on the row and every change
+average rate. The project is checked by the module through projects.public (no
+foreign key, so this branch does not depend on the projects branch). Assets and reusable lots keep their current state on the row and every change
 in an append-only event table.
 
 Revision ID: inv_0001
@@ -18,7 +19,7 @@ from app.core.sql import TENANT, enable_rls, grant_app
 revision = "inv_0001"
 down_revision = None
 branch_labels = ("inventory",)
-depends_on = ("org_0001", "core_0001", "prj_0001")
+depends_on = ("org_0001", "core_0001")
 
 MUTABLE = (
     "inventory_stores",
@@ -35,7 +36,7 @@ def upgrade() -> None:
         CREATE TABLE inventory_stores (
           id uuid PRIMARY KEY,
           org_id uuid NOT NULL REFERENCES organisations (id),
-          project_id uuid NOT NULL REFERENCES projects (id),
+          project_id uuid NOT NULL,
           name varchar(120) NOT NULL CHECK (btrim(name) <> ''),
           kind varchar(40) NOT NULL,
           manager_user_id uuid,
@@ -61,7 +62,7 @@ def upgrade() -> None:
           min_qty numeric(18, 3) NOT NULL DEFAULT 0 CHECK (min_qty >= 0),
           qty numeric(18, 3) NOT NULL DEFAULT 0 CHECK (qty >= 0),
           last_moved_on date,
-          created_by uuid NOT NULL,
+          created_by uuid,
           created_at timestamptz NOT NULL DEFAULT now(),
           CONSTRAINT uq_inventory_stock_item UNIQUE (store_id, item_code)
         );
@@ -97,7 +98,7 @@ def upgrade() -> None:
           asset_no varchar(30) NOT NULL,
           name varchar(200) NOT NULL CHECK (btrim(name) <> ''),
           asset_class varchar(40) NOT NULL,
-          project_id uuid NOT NULL REFERENCES projects (id),
+          project_id uuid NOT NULL,
           store_id uuid REFERENCES inventory_stores (id),
           custodian varchar(120),
           purchase_date date NOT NULL,
@@ -142,7 +143,7 @@ def upgrade() -> None:
           unit_cost_paise bigint NOT NULL CHECK (unit_cost_paise > 0),
           max_uses integer NOT NULL CHECK (max_uses > 0),
           uses integer NOT NULL DEFAULT 0 CHECK (uses >= 0),
-          project_id uuid NOT NULL REFERENCES projects (id),
+          project_id uuid NOT NULL,
           store_id uuid REFERENCES inventory_stores (id),
           status varchar(20) NOT NULL DEFAULT 'in_use'
             CHECK (status IN ('in_use', 'idle', 'fully_amortised')),
