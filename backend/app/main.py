@@ -5,13 +5,15 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from importlib import import_module
+from typing import Any
 
 from fastapi import FastAPI
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings, validate_for_environment
+from app.core.errors import NotAvailable
 from app.core.modules import ModuleRegistry
-from app.core.principal import Authenticator
+from app.core.principal import Authenticator, Principal
 from app.core.registry_state import set_registry
 from app.integrations.messaging import Messaging, build_messaging
 
@@ -43,6 +45,8 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.requisitions",
     "app.modules.capex",
     "app.modules.rfq",
+    "app.modules.quotations",
+    "app.modules.purchase_orders",
     "app.modules.vendor_portal",
     "app.modules.reporting",
     "app.modules.inventory",
@@ -74,6 +78,50 @@ def wire_project_directory(registry: ModuleRegistry) -> None:
             public.register_project_directory(check)
 
 
+def wire_reference_rates(registry: ModuleRegistry) -> None:
+    """Join the comparative statement to the project's tender, CAPEX and market rates.
+
+    The statement shows those three beside each quote, and they live on Savitri's material
+    and service project lines. `quotations` must not read her tables, and neither module
+    may import the other, so the composition root joins them: it finds the project line the
+    RFQ's requisition came from and hands back that line's rates.
+
+    Where a company has neither Master licensed, or the requisition was raised without a
+    project line, the rates come back empty and the statement names them as not available.
+    It never shows a zero, which would read as a free item.
+    """
+    from app.modules.requisitions.public import get as get_requisition
+
+    def rates(db: Session, actor: Principal, rfq: dict[str, Any]) -> dict[str, int | None]:
+        try:
+            requisition = get_requisition(db, actor, uuid.UUID(str(rfq["requisition_id"])))
+        except NotAvailable:
+            return {}  # the requisition is gone or out of this person's reach: no rates
+        line_id = requisition.get("project_line_id")
+        if line_id is None:
+            return {}
+        module_id = "services" if requisition.get("kind") == "service" else "materials"
+        if module_id not in registry.modules:
+            return {}
+        public = import_module(f"{registry.modules[module_id].package}.public")
+        project_id = uuid.UUID(str(rfq["project_id"]))
+        for line in public.project_items(db, actor, project_id):
+            if str(line["id"]) == str(line_id):
+                return {
+                    "tender_rate_paise": line.get("tender_rate_paise"),
+                    "capex_rate_paise": line.get("capex_rate_paise"),
+                    # Market Rate Intelligence has no data source; Material Master's
+                    # benchmark rate is the only market figure anyone records.
+                    "market_rate_paise": line.get("benchmark_rate_paise"),
+                }
+        return {}
+
+    if "quotations" in registry.modules:
+        from app.modules.quotations.public import register_reference_rates
+
+        register_reference_rates(rates)
+
+
 def build_registry(extra_packages: Sequence[str] = ()) -> ModuleRegistry:
     return ModuleRegistry.from_packages([*PLATFORM_PACKAGES, *OPTIONAL_PACKAGES, *extra_packages])
 
@@ -90,6 +138,7 @@ def create_app(
     registry = build_registry(extra_packages)
     set_registry(registry)
     wire_project_directory(registry)
+    wire_reference_rates(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")
     app.state.registry = registry
