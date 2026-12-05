@@ -1,0 +1,396 @@
+"""Purchase orders: what the approved award turns into (screen 18, the POs tab).
+
+Every test here starts from a real award on a real quotation from a real approved vendor,
+and lets the approval engine and the relay raise the order, because the one rule this
+module must never get wrong is that *the approval* generates the purchase order (BR-401).
+Writing a PO directly in a test would prove nothing about the rule.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from typing import Any
+
+import pytest
+
+from app.core.db import tenant_session
+from app.core.principal import OrgKind
+from app.modules.purchase_orders import public, service
+from tests.access_harness import Acx
+from tests.conftest import Org
+from tests.test_quotations import Quoting
+from tests.test_rfq import API
+from tests.vendor_helpers import register, staff
+
+CAPS = (
+    "materials.catalogue",
+    "requisitions.core",
+    "rfq.core",
+    "quotations.core",
+    "purchase_orders.core",
+)
+
+
+class Ordered:
+    """One purchase order, raised the only way there is: two vendors quote, the buyer
+    awards L1, the `order` ladder approves, and the relay delivers the decision."""
+
+    def __init__(self, acx: Acx, *, approve: bool = True) -> None:
+        self.acx = acx
+        self.q = Quoting(acx)
+        self.h = self.q.h
+        self.ready = self.q.ready
+        acx.world.entitle(Org(self.ready.buyer.org_id, OrgKind.BUYER), *CAPS)
+        self.q.order_rule()
+        self.q.quote(self.q.vendor_a, basic_rate_paise=40_000, delivery_days=12, credit_days=45)
+        self.q.quote(self.q.vendor_b, basic_rate_paise=50_000)
+        self.award = self.q.award(self.q.rank(1)).json()
+        self.vendor = self.q.vendor_a
+        if approve:
+            self.q.decide(self.award["approval_id"])
+
+    def orders(self, **params: Any) -> Any:
+        return self.acx.client.get(f"{API}/purchase-orders", params=params, headers=self.h)
+
+    def only(self) -> dict[str, Any]:
+        rows = self.orders().json()
+        assert len(rows) == 1, rows
+        return dict(rows[0])
+
+    def counts(self) -> dict[str, Any]:
+        r = self.acx.client.get(f"{API}/purchase-orders/counts", headers=self.h)
+        assert r.status_code == 200, r.text
+        return dict(r.json())
+
+    def detail(self, po_id: str, headers: dict[str, str] | None = None) -> Any:
+        return self.acx.client.get(f"{API}/purchase-orders/{po_id}", headers=headers or self.h)
+
+    def cancel(self, po_id: str, headers: dict[str, str] | None = None, **body: Any) -> Any:
+        return self.acx.client.post(
+            f"{API}/purchase-orders/{po_id}/cancel", json=body, headers=headers or self.h
+        )
+
+    def vendor_orders(self, vendor: Any | None = None) -> Any:
+        return self.acx.client.get(
+            f"{API}/purchase-orders/vendor/mine", headers=(vendor or self.vendor).h
+        )
+
+    def acknowledge(self, po_id: str, vendor: Any | None = None) -> Any:
+        return self.acx.client.post(
+            f"{API}/purchase-orders/vendor/{po_id}/acknowledge",
+            json=None,
+            headers=(vendor or self.vendor).h,
+        )
+
+    def dispatch(self, po_id: str, vendor: Any | None = None, **body: Any) -> Any:
+        payload = {"dispatched_on": dt.date.today().isoformat(), "reference": "LR-99812"}
+        payload.update(body)
+        return self.acx.client.post(
+            f"{API}/purchase-orders/vendor/{po_id}/dispatch",
+            json=payload,
+            headers=(vendor or self.vendor).h,
+        )
+
+
+@pytest.fixture
+def po(acx: Acx) -> Ordered:
+    return Ordered(acx)
+
+
+# -- BR-401: the approval raises the order ----------------------------------------------------
+
+
+def test_the_approval_generates_the_purchase_order(po: Ordered) -> None:
+    order = po.only()
+
+    assert order["number"].startswith(f"PO-{dt.date.today().year}-")
+    assert order["version"] == 1
+    assert order["status"] == "issued"
+    assert order["approval_id"] == po.award["approval_id"]
+    assert order["award_id"] == po.award["id"]
+    assert order["vendor_org_id"] == str(po.vendor.org_id)
+
+
+def test_an_award_still_waiting_has_no_purchase_order(acx: Acx) -> None:
+    waiting = Ordered(acx, approve=False)
+
+    assert waiting.orders().json() == []
+
+
+def test_a_rejected_award_raises_no_purchase_order(acx: Acx) -> None:
+    rejected = Ordered(acx, approve=False)
+
+    rejected.q.decide(rejected.award["approval_id"], "reject", comment="over the budget")
+
+    assert rejected.orders().json() == []
+
+
+def test_nobody_can_type_a_purchase_order(po: Ordered) -> None:
+    """There is no create endpoint, because every figure already exists on the approved
+    quotation and a person entering them again is a chance to differ from it."""
+    r = po.acx.client.post(f"{API}/purchase-orders", json={}, headers=po.h)
+
+    assert r.status_code == 405, r.text
+
+
+def test_the_terms_are_copied_from_the_quotation_that_was_approved(po: Ordered) -> None:
+    order = po.detail(po.only()["id"]).json()
+
+    assert order["gst_bp"] == 1800
+    assert order["credit_days"] == 45
+    assert order["delivery_days"] == 12
+    assert order["basic_value_paise"] == 160_000_000  # 4000 bags at Rs 400.00
+    assert order["landed_value_paise"] == 160_000_000
+    assert order["gst_amount_paise"] == 28_800_000
+    assert order["total_paise"] == 188_800_000
+    assert order["delivery_due"] == (dt.date.today() + dt.timedelta(days=12)).isoformat()
+
+
+def test_the_line_names_the_item_the_requisition_asked_for(po: Ordered) -> None:
+    """Aarya's goods receipt moves stock against this, so the line has to carry the item
+    and the project line, not only a description."""
+    lines = po.detail(po.only()["id"]).json()["lines"]
+
+    assert len(lines) == 1, "an RFQ carries one item, so the order has one line"
+    line = lines[0]
+    assert line["line_ref"] == 1
+    assert line["item_kind"] == "material"
+    assert line["item_ref"] == po.ready.item_id
+    assert line["project_line_id"] is not None
+    assert line["description"] == "OPC 53 cement"
+    assert line["uom"] == "bag"
+    assert line["quantity"] == "4000.000"
+    assert line["basic_rate_paise"] == 40_000
+
+
+def test_a_second_delivery_of_the_same_decision_adds_nothing(po: Ordered) -> None:
+    """The relay may deliver twice. One order per award is a database constraint, and the
+    handler finds the order already there."""
+    first = po.only()["id"]
+
+    with tenant_session(org_id=po.ready.buyer.org_id, org_kind=OrgKind.BUYER) as db:
+        again = service.issue_from_approval(
+            db, org_id=po.ready.buyer.org_id, approval_id=uuid.UUID(po.award["approval_id"])
+        )
+
+    assert again == first
+    assert len(po.orders().json()) == 1
+
+
+def test_an_approval_that_is_not_an_award_raises_nothing(po: Ordered) -> None:
+    """Requisitions and bills use the same engine; only an award of ours makes an order."""
+    with tenant_session(org_id=po.ready.buyer.org_id, org_kind=OrgKind.BUYER) as db:
+        made = service.issue_from_approval(
+            db, org_id=po.ready.buyer.org_id, approval_id=uuid.uuid4()
+        )
+
+    assert made is None
+
+
+# -- the tab and its counts -------------------------------------------------------------------
+
+
+def test_the_counts_describe_the_live_orders(po: Ordered) -> None:
+    counts = po.counts()
+
+    assert counts["live"] == 1
+    assert counts["live_value_paise"] == 188_800_000, "including GST, as the screen says"
+    assert counts["awaiting_acknowledgement"] == 1
+    assert counts["overdue"] == 0
+
+
+def test_an_order_nobody_has_received_does_not_claim_a_zero(po: Ordered) -> None:
+    """Receipts are Aarya's goods receipt, which is not built. A 0 would read as
+    *nothing has arrived*, which is a different statement from *nobody is recording it*."""
+    order = po.only()
+
+    assert order["received_quantity"] is None
+    assert order["call_off_id"] is None
+    assert set(order["not_available"]) == {"received_quantity", "call_off_id"}
+
+
+def test_the_tabs_separate_live_orders_from_finished_ones(po: Ordered) -> None:
+    po_id = po.only()["id"]
+    assert len(po.orders(tab="open").json()) == 1
+    assert po.orders(tab="closed").json() == []
+
+    assert po.cancel(po_id, reason="the project was put on hold").status_code == 200
+
+    assert po.orders(tab="open").json() == []
+    assert len(po.orders(tab="closed").json()) == 1
+
+
+def test_another_companys_order_is_not_readable(po: Ordered, acx: Acx) -> None:
+    """404, not 403, so purchase-order identifiers cannot be probed."""
+    other = Ordered(acx)
+
+    r = po.detail(po.only()["id"], headers=other.h)
+
+    assert r.status_code == 404
+
+
+def test_someone_outside_the_project_does_not_see_its_orders(po: Ordered) -> None:
+    outsider = staff(po.acx, po.ready.buyer, "purchase_orders.view")
+
+    assert po.acx.client.get(f"{API}/purchase-orders", headers=outsider).json() == []
+    assert po.detail(po.only()["id"], headers=outsider).status_code == 404
+
+
+def test_the_document_carries_what_a_printed_order_needs(po: Ordered) -> None:
+    """No PDF is generated here: the front end renders the screen it already has."""
+    r = po.acx.client.get(f"{API}/purchase-orders/{po.only()['id']}/document", headers=po.h)
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["rfq_number"].startswith("RFQ-")
+    assert body["purchase_order"]["lines"][0]["description"] == "OPC 53 cement"
+    assert body["required_by"] is not None
+
+
+# -- cancelling -------------------------------------------------------------------------------
+
+
+def test_cancelling_needs_a_reason_and_keeps_it(po: Ordered) -> None:
+    po_id = po.only()["id"]
+
+    assert po.cancel(po_id).status_code == 422, "no reason at all"
+    blank = po.cancel(po_id, reason="   ")
+    assert blank.status_code == 409, "nor a reason made of spaces"
+
+    done = po.cancel(po_id, reason="the vendor's GST registration was cancelled")
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "cancelled"
+    assert done.json()["cancel_reason"].startswith("the vendor's GST")
+
+
+def test_cancelling_needs_the_right(po: Ordered) -> None:
+    viewer = staff(po.acx, po.ready.buyer, "purchase_orders.view_all")
+
+    r = po.cancel(po.only()["id"], headers=viewer, reason="not mine to cancel")
+
+    assert r.status_code == 403
+    assert po.detail(po.only()["id"], headers=viewer).status_code == 200, "reading is allowed"
+
+
+def test_a_cancelled_order_cannot_be_cancelled_again(po: Ordered) -> None:
+    po_id = po.only()["id"]
+    assert po.cancel(po_id, reason="project on hold").status_code == 200
+
+    again = po.cancel(po_id, reason="changed my mind")
+
+    assert again.status_code == 409
+    assert "cancelled" in again.text
+
+
+# -- the vendor's side ------------------------------------------------------------------------
+
+
+def test_a_vendor_sees_its_own_order_with_its_line(po: Ordered) -> None:
+    rows = po.vendor_orders()
+
+    assert rows.status_code == 200, rows.text
+    orders = rows.json()
+    assert len(orders) == 1
+    assert orders[0]["company_org_id"] == str(po.ready.buyer.org_id)
+    assert orders[0]["lines"][0]["quantity"] == "4000.000"
+
+
+def test_the_vendor_who_lost_sees_nothing(po: Ordered) -> None:
+    assert po.vendor_orders(po.q.vendor_b).json() == []
+
+
+def test_another_vendors_order_is_not_readable(po: Ordered, acx: Acx) -> None:
+    outsider = register(acx)
+
+    r = acx.client.get(f"{API}/purchase-orders/vendor/{po.only()['id']}", headers=outsider.h)
+
+    assert r.status_code == 404
+
+
+def test_a_buyer_cannot_acknowledge_on_the_vendors_behalf(po: Ordered) -> None:
+    r = po.acx.client.post(
+        f"{API}/purchase-orders/vendor/{po.only()['id']}/acknowledge", json=None, headers=po.h
+    )
+
+    assert r.status_code == 403
+
+
+def test_the_vendor_acknowledges_and_the_count_falls(po: Ordered) -> None:
+    """BR-402, the half that can be built: the confirmation is recorded and the company
+    sees it. The push notice to the buyer waits on a platform piece - see the spec."""
+    po_id = po.only()["id"]
+
+    done = po.acknowledge(po_id)
+
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "acknowledged"
+    assert done.json()["acknowledged_at"] is not None
+    assert po.counts()["awaiting_acknowledgement"] == 0
+    assert po.counts()["live"] == 1, "acknowledged is still a live order"
+
+
+def test_an_order_is_acknowledged_once(po: Ordered) -> None:
+    po_id = po.only()["id"]
+    assert po.acknowledge(po_id).status_code == 200
+
+    again = po.acknowledge(po_id)
+
+    assert again.status_code == 409
+    assert "acknowledged" in again.text
+
+
+def test_a_cancelled_order_cannot_be_acknowledged(po: Ordered) -> None:
+    po_id = po.only()["id"]
+    po.cancel(po_id, reason="raised against the wrong project")
+
+    r = po.acknowledge(po_id)
+
+    assert r.status_code == 409
+    assert po.vendor_orders().json()[0]["cancel_reason"] is not None, "the vendor sees why"
+
+
+def test_the_vendor_records_what_it_dispatched(po: Ordered) -> None:
+    po_id = po.only()["id"]
+    po.acknowledge(po_id)
+
+    done = po.dispatch(po_id, reference="LR-4471/A")
+
+    assert done.status_code == 200, done.text
+    assert done.json()["dispatch_reference"] == "LR-4471/A"
+    assert done.json()["dispatched_on"] == dt.date.today().isoformat()
+
+
+def test_a_dispatch_needs_a_docket_number_and_a_date_that_has_happened(po: Ordered) -> None:
+    po_id = po.only()["id"]
+
+    assert po.dispatch(po_id, reference="").status_code == 422
+    tomorrow = (dt.date.today() + dt.timedelta(days=1)).isoformat()
+    future = po.dispatch(po_id, dispatched_on=tomorrow)
+    assert future.status_code == 409
+    assert "future" in future.text
+
+
+# -- what Aarya's half reads ------------------------------------------------------------------
+
+
+def test_goods_receipt_can_read_the_order_lines(po: Ordered) -> None:
+    """Contract X5. The three-way match compares an invoice against these rates."""
+    po_id = po.only()["id"]
+
+    with tenant_session(org_id=po.ready.buyer.org_id, org_kind=OrgKind.BUYER) as db:
+        lines = public.po_lines(db, uuid.UUID(po_id))
+
+    assert len(lines) == 1
+    assert lines[0]["basic_rate_paise"] == 40_000
+    assert lines[0]["gst_bp"] == 1800
+    assert lines[0]["quantity"] == "4000.000"
+
+
+def test_a_company_without_the_licence_has_no_purchase_orders(acx: Acx) -> None:
+    """404, never 403: an unlicensed module does not disclose that it exists."""
+    unlicensed = Quoting(acx)  # licensed up to quotations, no purchase orders
+
+    r = acx.client.get(f"{API}/purchase-orders", headers=unlicensed.h)
+
+    assert r.status_code == 404
