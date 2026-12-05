@@ -5,6 +5,7 @@ must be able to ask which RFQs a vendor was invited to.
 
     CAPABILITY                        the licence this module needs
     get(db, actor, rfq_id)            one RFQ with its vendors
+    for_order(db, rfq_id)             what a purchase order copies from the RFQ
     listing(db, actor, ...)           the RFQs this person may see
     vendors_of(db, rfq_id)            who was invited
     invitations_for_vendor(db)        vendor context: the RFQs released to this vendor
@@ -12,7 +13,14 @@ must be able to ask which RFQs a vendor was invited to.
 
 from __future__ import annotations
 
-from app.modules.rfq.service import CAPABILITY, get, listing, vendors_of
+from app.modules.rfq.service import CAPABILITY, for_order, get, listing, vendors_of
 from app.modules.rfq.vendor_inbox import invitations_for_vendor
 
-__all__ = ["CAPABILITY", "get", "invitations_for_vendor", "listing", "vendors_of"]
+__all__ = [
+    "CAPABILITY",
+    "for_order",
+    "get",
+    "invitations_for_vendor",
+    "listing",
+    "vendors_of",
+]

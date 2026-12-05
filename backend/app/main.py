@@ -45,6 +45,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.capex",
     "app.modules.rfq",
     "app.modules.quotations",
+    "app.modules.purchase_orders",
     "app.modules.vendor_portal",
     "app.modules.reporting",
 )
