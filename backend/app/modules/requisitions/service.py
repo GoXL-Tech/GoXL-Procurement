@@ -117,6 +117,25 @@ def _row(db: Session, requisition_id: uuid.UUID) -> Any:
     return row
 
 
+def for_order(db: Session, requisition_id: uuid.UUID) -> dict[str, Any]:
+    """What a purchase order needs from the requisition behind the RFQ: which item was
+    asked for, so the order line names it and Aarya's goods receipt can move stock.
+
+    No `actor`, for the same reason as `rfq.public.for_order`: the caller is the relay
+    handler that raises the PO on final approval, and no person is in that transaction.
+    """
+    row = _row(db, requisition_id)
+    return {
+        "id": str(row.id),
+        "kind": row.kind,
+        "item_id": str(row.item_id) if row.item_id else None,
+        "project_line_id": str(row.project_line_id) if row.project_line_id else None,
+        "description": row.description,
+        "uom": row.uom,
+        "required_by": row.required_by,
+    }
+
+
 def sees_all(db: Session, actor: Principal) -> bool:
     """Who sees every requisition of the company.
 

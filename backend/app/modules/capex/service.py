@@ -7,7 +7,7 @@ no budget, or a budget with no departments, is not a state anyone should have to
 What this module owns is the *setting up*. The project itself belongs to `projects` and is
 created through its public interface, never by writing its tables.
 
-Money follows one documented rule, in `money.py` (BRG-Q2).
+Money follows one documented rule, in `app.core.money` (BRG-Q2).
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
+from app.core.money import split
 from app.core.principal import Principal
 from app.modules.capex import money
 from app.platform.audit.public import record
@@ -445,7 +446,7 @@ def create_everything(db: Session, actor: Principal, draft_id: uuid.UUID) -> dic
     created = project_departments(db, project.id)
     by_name = {d.name: d for d in created}
     ordered = [by_name[d["name"]] for d in departments]
-    amounts = money.split(figures["capex_budget_paise"], [d.capex_share_bp for d in ordered])
+    amounts = split(figures["capex_budget_paise"], [d.capex_share_bp for d in ordered])
     for department, amount in zip(ordered, amounts, strict=True):
         db.execute(
             text(

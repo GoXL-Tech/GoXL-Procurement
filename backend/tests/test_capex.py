@@ -111,7 +111,7 @@ def wizard(world: World) -> Wizard:
     return w
 
 
-# -- the money rule (BRG-Q2) --------------------------------------------------------------
+# -- CAPEX's own arithmetic (the rounding rule itself: tests/test_money.py) ------------------------
 
 
 def test_a_line_value_rounds_to_the_nearest_paisa() -> None:
@@ -119,22 +119,6 @@ def test_a_line_value_rounds_to_the_nearest_paisa() -> None:
     assert money.line_value_paise(Decimal("1200.333"), 18000) == 21605994
     # half goes up
     assert money.line_value_paise(Decimal("1.005"), 100) == 101
-
-
-def test_allocations_always_add_up_to_the_budget() -> None:
-    """Rounding each share on its own would leave the parts short of the whole; the
-    remainder goes to the largest share instead."""
-    for budget in (1, 7, 1000003, 999999999):
-        parts = money.split(budget, [3333, 3333, 3334])
-        assert sum(parts) == budget
-    parts = money.split(100, [3333, 3333, 3334])
-    assert sum(parts) == 100
-    assert parts[2] == max(parts), "the remainder goes to the largest share"
-
-
-def test_shares_that_do_not_total_one_hundred_percent_are_refused() -> None:
-    with pytest.raises(ValueError, match="100%"):
-        money.split(1000, [5000, 4000])
 
 
 # -- step 1 and 2 ---------------------------------------------------------------------------
