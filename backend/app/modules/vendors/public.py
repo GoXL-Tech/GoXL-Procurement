@@ -12,6 +12,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -30,6 +31,7 @@ __all__ = [
     "eligible_vendors",
     "gstin_status",
     "is_eligible",
+    "own_letterhead",
     "party_refs",
     "payment_account",
 ]
@@ -182,3 +184,20 @@ def gstin_status(db: Session, vendor_org_id: uuid.UUID) -> str | None:
         return None
     status = latest.get("gstin_status")
     return str(status).lower() if status else None
+
+
+def own_letterhead(db: Session) -> dict[str, Any]:
+    """Vendor tenant context: the signed-in vendor's own name, address, GSTIN, PAN and
+    contact, for documents it issues (the Vendor Portal's quotation PDF)."""
+    row = (
+        db.execute(
+            text(
+                "SELECT display_name AS name, address, city, state, gstin, pan,"
+                " contact_name, contact_email, contact_phone"
+                " FROM vendor_profiles WHERE org_id = app_current_org()"
+            )
+        )
+        .mappings()
+        .first()
+    )
+    return dict(row) if row else {}

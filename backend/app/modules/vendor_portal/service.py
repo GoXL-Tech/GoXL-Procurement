@@ -9,8 +9,9 @@ module's, the relationships are `vendors`'. It only decides what a signed-in ven
 * each RFQ labelled with its own company, so a vendor working for several companies never
   mixes them up (R-104); the other vendors invited are never shown.
 
-"My quotation" is unknown until the `quotations` module exists (contract X2, Ayush): it is
-None here, never a made-up "not submitted".
+"My quotation" comes from Ayush's `quotations` module (contract X2): this vendor's own
+quote on each RFQ, read through `quotations.public.quotes_for_vendor` (vendor context only).
+The quote form itself is the quotations module's (`POST /quotations/rfqs/{id}/quote`).
 """
 
 from __future__ import annotations
@@ -24,8 +25,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotAvailable
+from app.modules.quotations.public import quotes_for_vendor
 from app.modules.rfq.public import invitations_for_vendor
-from app.modules.vendors.public import approved_companies
+from app.modules.vendors.public import approved_companies, own_letterhead
 
 MODULE = "vendor_portal"
 CAPABILITY = "vendor_portal.core"
@@ -37,7 +39,26 @@ def today() -> dt.date:
     return dt.datetime.now(IST).date()
 
 
-def _view(row: dict[str, Any], company_name: str, on: dt.date) -> dict[str, Any]:
+def _my_quotes(db: Session) -> dict[uuid.UUID, dict[str, Any]]:
+    """This vendor's live (not withdrawn) quote on each RFQ, keyed by RFQ id."""
+    return {q["rfq_id"]: q for q in quotes_for_vendor(db) if q["status"] == "submitted"}
+
+
+def _summary(q: dict[str, Any]) -> dict[str, Any]:
+    """The "My quotation" cell: submitted, and at what rate (prototype `Submitted · rate`)."""
+    return {
+        "id": q["id"],
+        "status": q["status"],
+        "basic_rate_paise": q["basic_rate_paise"],
+        "landed_rate_paise": q["landed_rate_paise"],
+        "total_paise": q["total_paise"],
+        "submitted_at": q["submitted_at"],
+    }
+
+
+def _view(
+    row: dict[str, Any], company_name: str, on: dt.date, quote: dict[str, Any] | None
+) -> dict[str, Any]:
     deadline: dt.date = row["quotation_deadline"]
     accepting = row["status"] == "open" and deadline >= on
     quantity: Decimal = row["quantity"]
@@ -61,7 +82,9 @@ def _view(row: dict[str, Any], company_name: str, on: dt.date) -> dict[str, Any]
         "days_left": (deadline - on).days if accepting else None,
         "reminded_at": row["reminded_at"],
         "closed_at": row["closed_at"],
-        "my_quotation": None,  # the quotations module (Ayush, X2) is not built yet
+        # None = not submitted (prototype "Not submitted"); a quote is sealed (BR-304)
+        "my_quotation": _summary(quote) if quote else None,
+        "can_quote": accepting and quote is None,
     }
 
 
@@ -75,8 +98,9 @@ def invitations(
     accepting quotes), "closed" (closed, or open with the deadline gone)."""
     companies = approved_companies(db)
     on = today()
+    mine = _my_quotes(db)
     rows = [
-        _view(r, companies[r["company_org_id"]], on)
+        _view(r, companies[r["company_org_id"]], on, mine.get(r["id"]))
         for r in invitations_for_vendor(db)
         if r["company_org_id"] in companies
     ]
@@ -102,8 +126,10 @@ def dashboard(db: Session) -> dict[str, Any]:
     """The RFQ boxes of the vendor dashboard and its "Action required" list."""
     rows = invitations(db)
     accepting = [r for r in rows if r["accepting_quotes"]]
+    # Prototype: a "new RFQ invitation" is one still open that this vendor has not quoted.
+    pending = [r for r in accepting if r["my_quotation"] is None]
     actions = []
-    for r in sorted(accepting, key=lambda x: (x["quotation_deadline"], x["number"])):
+    for r in sorted(pending, key=lambda x: (x["quotation_deadline"], x["number"])):
         reminded = r["reminded_at"] is not None
         actions.append(
             {
@@ -116,11 +142,80 @@ def dashboard(db: Session) -> dict[str, Any]:
             }
         )
     return {
-        # Until quotations exist, every RFQ still accepting quotes is waiting for one.
-        "new_rfq_invitations": len(accepting),
+        "new_rfq_invitations": len(pending),
         "open_rfqs": sum(1 for r in rows if r["status"] == "open"),
         "closing_soon": sum(1 for r in accepting if r["days_left"] <= CLOSING_SOON_DAYS),
-        "quotations_submitted": None,  # needs the quotations module (X2)
+        # all time, on RFQs from companies that approve this vendor now
+        "quotations_submitted": sum(1 for r in rows if r["my_quotation"] is not None),
         "companies": len({r["company_org_id"] for r in rows}),
         "action_required": actions,
+    }
+
+
+def _payment_terms(advance_bp: int, credit_days: int) -> str:
+    """Prototype quotation document: "30% advance, balance 30 days from invoice"."""
+    advance = f"{Decimal(advance_bp) / 100:g}% advance, balance " if advance_bp else ""
+    return advance + (f"{credit_days} days from invoice" if credit_days else "against delivery")
+
+
+def quotations(db: Session) -> list[dict[str, Any]]:
+    """This vendor's quotes, newest first, each with its RFQ and company (only RFQs the
+    vendor may still see, as everywhere in the portal)."""
+    rfqs = {r["id"]: r for r in invitations(db)}
+    out = []
+    for q in quotes_for_vendor(db):
+        rfq = rfqs.get(q["rfq_id"])
+        if rfq is None:
+            continue
+        out.append(
+            {
+                **q,
+                "quantity": str(q["quantity"]),
+                "rfq_number": rfq["number"],
+                "company_org_id": rfq["company_org_id"],
+                "company_name": rfq["company_name"],
+                "description": rfq["description"],
+                "uom": rfq["uom"],
+                "rfq_status": rfq["status"],
+                "valid_till": (q["submitted_at"].astimezone(IST).date())
+                + dt.timedelta(days=int(q["validity_days"])),
+            }
+        )
+    return out
+
+
+def quotation_document(db: Session, quotation_id: uuid.UUID) -> dict[str, Any]:
+    """Everything the prototype's quotation PDF shows: the vendor's letterhead, the RFQ
+    reference, the line, freight, other charges, GST, total, delivery, payment terms,
+    technical compliance and make. Not this vendor's, or not visible: 404."""
+    q = next((x for x in quotations(db) if x["id"] == quotation_id), None)
+    if q is None:
+        raise NotAvailable()
+    basic = int(q["landed_value_paise"]) - int(q["freight_paise"]) - int(q["other_charges_paise"])
+    return {
+        "from": own_letterhead(db),
+        "to": {"company_org_id": q["company_org_id"], "company_name": q["company_name"]},
+        "reference": q["rfq_number"],
+        "date": q["submitted_at"].astimezone(IST).date(),
+        "validity_days": q["validity_days"],
+        "valid_till": q["valid_till"],
+        "subject": f"Offer against RFQ {q['rfq_number']} - {q['description']}",
+        "line": {
+            "description": q["description"],
+            "make_brand": q["make_brand"],
+            "quantity": q["quantity"],
+            "uom": q["uom"],
+            "rate_paise": q["basic_rate_paise"],
+            "amount_paise": basic,
+        },
+        "freight_paise": q["freight_paise"],
+        "other_charges_paise": q["other_charges_paise"],
+        "gst_bp": q["gst_bp"],
+        "gst_amount_paise": q["gst_amount_paise"],
+        "total_paise": q["total_paise"],
+        "delivery": f"{q['delivery_days']} days from PO date",
+        "payment_terms": _payment_terms(int(q["advance_bp"]), int(q["credit_days"])),
+        "technical_compliance": q["technical_compliance"],
+        "remarks": q["remarks"],
+        "status": q["status"],
     }

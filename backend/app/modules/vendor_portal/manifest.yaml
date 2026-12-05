@@ -2,10 +2,10 @@ id: vendor_portal
 name: Vendor Portal
 version: 0.1.0
 kind: optional
-depends_on: [vendors, rfq]
+depends_on: [vendors, rfq, quotations]
 capabilities:
   - id: vendor_portal.core
-    name: The vendor's own portal (RFQ inbox, notices, dashboard)
+    name: The vendor's own portal (RFQ inbox, quotations, notices, dashboard)
     default: true
 owns_tables: []
 api_prefix: /portal

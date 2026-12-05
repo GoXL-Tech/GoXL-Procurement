@@ -74,7 +74,7 @@ def test_the_vendor_sees_an_rfq_only_once_it_is_released(ready: Ready) -> None:
     assert (row["description"], row["quantity"], row["uom"]) == ("OPC 53 cement", "4000.000", "bag")
     assert row["company_org_id"] == str(ready.buyer.org_id) and row["company_name"]
     assert row["days_left"] == 10 and row["deadline_passed"] is False
-    assert row["my_quotation"] is None  # the quotations module is not built yet
+    assert row["my_quotation"] is None and row["can_quote"] is True  # not submitted yet
     assert "vendors" not in row  # never who else was invited
     detail = acx.client.get(f"{PORTAL}/rfqs/{rfq['id']}", headers=v.h)
     assert detail.status_code == 200 and detail.json()["id"] == rfq["id"]
@@ -92,7 +92,7 @@ def test_the_vendors_team_is_told_once_and_the_dashboard_counts_it(ready: Ready)
 
     d = acx.client.get(f"{PORTAL}/dashboard", headers=v.h).json()
     assert (d["new_rfq_invitations"], d["open_rfqs"], d["closing_soon"]) == (1, 1, 0)
-    assert d["quotations_submitted"] is None
+    assert d["quotations_submitted"] == 0
     [action] = d["action_required"]
     assert (action["kind"], action["rfq_id"]) == ("rfq_new", rfq["id"])
 
@@ -184,3 +184,81 @@ def test_a_vendor_of_two_companies_sees_each_labelled_and_separate(ready: Ready)
     assert len(alerts(acx, v.h)) == 2
     # The other company's own vendor sees only the RFQ it was sent.
     assert [r["id"] for r in inbox(acx, other.vendor.h)] == [second["id"]]
+
+
+# -- quotations (contract X2 with Ayush's quotations module) -------------------------------
+
+QUOTE: dict[str, Any] = {
+    "basic_rate_paise": 40000,
+    "gst_bp": 1800,
+    "freight_paise": 2_00_000_00,
+    "other_charges_paise": 0,
+    "delivery_days": 15,
+    "validity_days": 30,
+    "advance_bp": 1000,
+    "credit_days": 30,
+    "technical_compliance": "compliant",
+    "make_brand": "UltraTech",
+}
+
+
+def quote(ready: Ready, rfq_id: str) -> dict[str, Any]:
+    r = ready.acx.client.post(
+        f"{API}/quotations/rfqs/{rfq_id}/quote", json=QUOTE, headers=ready.vendor.h
+    )
+    assert r.status_code == 201, r.text
+    return dict(r.json())
+
+
+def test_a_submitted_quote_shows_in_the_inbox_and_the_dashboard(ready: Ready) -> None:
+    acx, v = ready.acx, ready.vendor
+    rfq = released(ready)
+    q = quote(ready, rfq["id"])
+    [row] = inbox(acx, v.h)
+    mine = row["my_quotation"]
+    assert (mine["id"], mine["status"], mine["basic_rate_paise"]) == (q["id"], "submitted", 40000)
+    assert row["can_quote"] is False  # sealed once placed (BR-304)
+    d = acx.client.get(f"{PORTAL}/dashboard", headers=v.h).json()
+    # Prototype: "New RFQ invitations" are open RFQs not yet quoted.
+    assert (d["new_rfq_invitations"], d["open_rfqs"], d["quotations_submitted"]) == (0, 1, 1)
+    assert d["action_required"] == []
+
+
+def test_the_vendors_quotations_and_the_quotation_document(ready: Ready) -> None:
+    acx, v = ready.acx, ready.vendor
+    rfq = released(ready)
+    q = quote(ready, rfq["id"])
+    [row] = acx.client.get(f"{PORTAL}/quotations", headers=v.h).json()
+    assert (row["id"], row["rfq_number"], row["description"]) == (
+        q["id"],
+        rfq["number"],
+        "OPC 53 cement",
+    )
+    assert row["company_name"] and row["quantity"] == "4000.000"
+    doc = acx.client.get(f"{PORTAL}/quotations/{q['id']}/document", headers=v.h)
+    assert doc.status_code == 200, doc.text
+    d = doc.json()
+    assert d["from"]["gstin"] and d["from"]["name"]
+    assert d["reference"] == rfq["number"] and d["subject"].startswith("Offer against RFQ")
+    # 4000 bags x Rs 400 + Rs 2,00,000 freight, GST 18 % on the landed value.
+    assert d["line"]["amount_paise"] == 4000 * 40000
+    landed = 4000 * 40000 + 2_00_000_00
+    assert (d["gst_amount_paise"], d["total_paise"]) == (landed * 18 // 100, landed * 118 // 100)
+    assert d["payment_terms"] == "10% advance, balance 30 days from invoice"
+    assert d["delivery"] == "15 days from PO date" and d["line"]["make_brand"] == "UltraTech"
+    # Another vendor, a buyer, or an unknown id: nothing.
+    stranger = register(acx)
+    other = acx.client.get(f"{PORTAL}/quotations/{q['id']}/document", headers=stranger.h)
+    assert other.status_code == 404
+    assert acx.client.get(f"{PORTAL}/quotations", headers=ready.h).status_code == 403
+    assert acx.client.get(f"{PORTAL}/quotations", headers=stranger.h).json() == []
+
+
+def test_a_suspended_vendors_quotes_leave_the_portal_with_the_company(ready: Ready) -> None:
+    acx, v = ready.acx, ready.vendor
+    rfq = released(ready)
+    quote(ready, rfq["id"])
+    code, _ = act(acx, ready.h, f"vendors/relationships/{relationship(ready)}/suspend", reason="x")
+    assert code == 200
+    assert acx.client.get(f"{PORTAL}/quotations", headers=v.h).json() == []
+    assert acx.client.get(f"{PORTAL}/dashboard", headers=v.h).json()["quotations_submitted"] == 0
