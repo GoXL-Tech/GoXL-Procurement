@@ -33,6 +33,12 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
   - Past Data & Forecast (acc_0012): CEO, Procurement Manager, Procurement Officer and
     Accounts / Finance can see it (`reporting.view`); importing past data stays with the
     Super Admin (`reporting.import`).
+  - Inventory & Assets (acc_0013): see — CEO, Procurement Manager and Officer, Project
+    Manager, Engineer-in-charge, Engineering Head, Accounts / Finance, Store Manager, Store
+    In-charge (`inventory.view`); move stock — Project Manager, Engineer-in-charge, Store
+    Manager (`inventory.stock.move`); edit assets — Project Manager, Store Manager
+    (`inventory.assets.manage`); setting up stores stays with the Super Admin. Store roles
+    act only for their own stores (BR-404).
   - History log, Approval Workflow Setup, notification rules: Super Admin only.
 
 ## Who sees every project (prototype "Create user" screen)

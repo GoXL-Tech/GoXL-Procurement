@@ -1,0 +1,33 @@
+id: inventory
+name: Inventory & Assets (stores, stock, assets, reusable material)
+version: 0.1.0
+kind: optional
+depends_on: [materials]
+capabilities:
+  - id: inventory.core
+    name: Stores and sites, stock, fixed assets with depreciation, reusable material
+    default: true
+permissions:
+  - id: inventory.view
+    description: See Inventory & Assets (only the stores of one's own projects, or one's own stores)
+  - id: inventory.stock.move
+    description: Add store items, issue, return, transfer and count stock (prototype "stock_move")
+  - id: inventory.assets.manage
+    description: Add, transfer and dispose assets and reusable material (prototype "asset_edit")
+  - id: inventory.stores.manage
+    description: Add stores and sites and name their manager and in-charge (Super Admin by default)
+owns_tables:
+  - inventory_stores
+  - inventory_stock_items
+  - inventory_stock_moves
+  - inventory_assets
+  - inventory_asset_events
+  - inventory_reusable_lots
+  - inventory_reusable_events
+api_prefix: /inventory
+document_purposes:
+  - id: inventory_upload
+    types: [xlsx, csv]
+    max_mb: 5
+events_published: []
+docs: docs/implementation/module-specifications/inventory.md

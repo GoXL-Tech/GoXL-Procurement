@@ -32,6 +32,7 @@ PLATFORM_PACKAGES: tuple[str, ...] = (
     "app.platform.notifications",
     "app.platform.relay",
     "app.platform.projects",
+    "app.platform.project_teams",
 )
 
 # Optional (licensable) modules are added here as they are built.
@@ -48,6 +49,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.purchase_orders",
     "app.modules.vendor_portal",
     "app.modules.reporting",
+    "app.modules.inventory",
 )
 
 API_PREFIX = "/api/v1"

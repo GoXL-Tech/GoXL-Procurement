@@ -67,7 +67,9 @@ module even though the Project Teams screen is Savitri's (O-2).
 vendors (`vendors`: vendor_profiles, vendor_documents, vendor_bank_accounts,
 vendor_verification_history, buyer_vendor_relationships, vendor_relationship_history,
 vendor_ratings), vendor_portal, grn, invoices, gst, payables, service_orders,
-bulk_orders, inventory, reporting (`reporting`: reporting_import_batches,
+bulk_orders, inventory (`inventory`: inventory_stores, inventory_stock_items,
+inventory_stock_moves, inventory_assets, inventory_asset_events, inventory_reusable_lots,
+inventory_reusable_events **built 5 Dec 2026, inv_0001**), reporting (`reporting`: reporting_import_batches,
 reporting_import_removals, reporting_purchase_history **built 5 Dec 2026, rep_0001**), and the `workflow` approval engine — specified by Aarya.
 
 ## Planned — later pool (no owner yet)

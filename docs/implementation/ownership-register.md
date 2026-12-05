@@ -101,7 +101,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | payables (bills, party ledger, payments, TDS, retention), bank_reconciliation | **Aarya** | Bills & Payables, Party Ledger & Payments |
 | service_orders | **Aarya** | Service Orders |
 | bulk_orders (call-offs) | **Aarya** | Bulk Orders & Call-offs |
-| inventory / assets | **Aarya** | Inventory & Assets |
+| inventory / assets (stores and sites, stock, fixed assets, reusable material) | **Aarya** | Inventory & Assets — part 1 **built 5 Dec 2026** (`inv_0001`): stores and sites, stock and movements, assets with depreciation, reusable material, overview, reports, bulk upload. Site purchases and the over-procurement check later. |
 | reporting (reports, past data, forecast) | **Aarya** | Analytics & Reports, Past Data & Forecast — Past Data & Forecast **built 5 Dec 2026** (Analytics & Reports later) |
 | negotiation | **later pool** (was Ayush) | Negotiation & Auction |
 | procurement_planner | **later pool** (was Aarya) | AI Procurement Planner |
@@ -116,7 +116,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | Approval engine | Aarya builds, Ayush uses | Requisitions, purchase orders, CAPEX and bills all go through it. |
 | RFQs to vendors | Ayush uses Aarya's vendors | RFQs go only to vendors the company has approved (`vendors.public.eligible_vendors`). |
 | Vendor Portal: RFQs and quotes | Aarya + Ayush | The vendor's RFQ inbox and quote form sit on Ayush's RFQ and quotation parts. |
-| Project Teams | Savitri + Ayush | Teams belong to projects, which Ayush builds. |
+| Project Teams | Savitri + Ayush | Teams belong to projects, which Ayush builds. **Screen read side built 5 Dec 2026** (`project_teams`, read-only on `projects.public`, no table and no migration) — `module-specifications/project-teams.md`. Sites and stores still blocked by O-6. |
 | Material & Service Masters | Savitri, used by all | Categories must match the 15 product and 12 service vendor categories. |
 | Notification Center | Savitri, used by all | Every screen sends its alerts here (in-app, email, SMS). |
 | Dashboards & reports | Ayush + Aarya | They read numbers from everyone's screens. |
@@ -153,4 +153,4 @@ manifests instead of the two hand-edited lists, removing the main merge-conflict
 | O-4 | The later pool has no owner and no date. Who picks a screen up, and on what signal? | Four screens have no plan. |
 | O-5 | Savitri's next 4 screens are "given when the first 4 are done". From which list? | Avoids a second re-split. |
 | O-7 | ~~Should **service requisitions** make Service Master a hard dependency of `requisitions`?~~ **Answered 4 Dec 2026: no.** The founder's form asks a service requisition for a work description, an SAC and a scope, never for a catalogue pick, so the two modules stay separable and nobody is forced to license both. Revisit only if the team wants catalogue services. | Settled. |
-| O-6 | Who owns **sites** and **stores**? Project Teams adds both (JM p.17-18) and `access` already has `site` and `store` scopes, but stock belongs to Aarya's Inventory & Assets and a site is referenced by requisitions and deliveries. | Project Teams cannot be finished without them, and nobody is building them. |
+| O-6 | ~~Who owns **sites** and **stores**?~~ **Answered 5 Dec 2026: Aarya**, in `inventory` (`inventory_stores`). The Super Admin adds them; naming a Store Manager / In-charge grants the `store` scope. Project Teams reads them through `inventory.public.stores_of(project_id)`. | Settled. |
