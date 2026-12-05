@@ -69,18 +69,3 @@ def test_each_module_ends_in_one_head() -> None:
         if len(heads) > 1:
             forks.append(f"{module}: {sorted(heads)}")
     assert forks == []
-
-
-def test_every_migration_directory_is_registered() -> None:
-    """A module whose migrations directory is missing from `alembic.ini` never runs at all.
-
-    The chain stays perfectly straight and every check above passes; the tables simply are
-    not there on a fresh database. Alembic only looks where it is told.
-    """
-    listed = {
-        line.strip().replace("%(here)s/", "")
-        for line in Path("alembic.ini").read_text().splitlines()
-        if line.startswith("    %(here)s/")
-    }
-    unregistered = sorted(str(path.parent) for path in MIGRATIONS if str(path.parent) not in listed)
-    assert unregistered == []

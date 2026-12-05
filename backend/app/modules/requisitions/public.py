@@ -4,7 +4,6 @@ RFQ management is the next consumer: a requisition may go to RFQ once it is appr
 
     CAPABILITY                     the licence this module needs
     get(db, actor, id)             one requisition, with its live approval
-    for_order(db, id)              what a purchase order line copies from it
     listing(db, actor, ...)        the requisitions this person may see
     approved_for_rfq(db, actor)    approved requisitions not yet sent to RFQ
 """
@@ -17,15 +16,9 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.principal import Principal
-from app.modules.requisitions.service import (
-    CAPABILITY,
-    for_order,
-    get,
-    listing,
-    summary,
-)
+from app.modules.requisitions.service import CAPABILITY, get, listing, summary
 
-__all__ = ["CAPABILITY", "approved_for_rfq", "for_order", "get", "listing", "summary"]
+__all__ = ["CAPABILITY", "approved_for_rfq", "get", "listing", "summary"]
 
 
 def approved_for_rfq(

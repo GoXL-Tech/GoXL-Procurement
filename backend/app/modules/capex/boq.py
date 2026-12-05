@@ -45,7 +45,7 @@ def _rate_to_paise(value: str) -> int:
         raise ValueError("rate is not a number") from exc
     if rupees < 0:
         raise ValueError("rate cannot be negative")
-    from app.core.money import to_paise
+    from app.modules.capex.money import to_paise
 
     return to_paise(rupees * 100)
 
