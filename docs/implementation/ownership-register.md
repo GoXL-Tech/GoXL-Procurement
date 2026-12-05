@@ -116,7 +116,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | Approval engine | Aarya builds, Ayush uses | Requisitions, purchase orders, CAPEX and bills all go through it. |
 | RFQs to vendors | Ayush uses Aarya's vendors | RFQs go only to vendors the company has approved (`vendors.public.eligible_vendors`). |
 | Vendor Portal: RFQs and quotes | Aarya + Ayush | The vendor's RFQ inbox and quote form sit on Ayush's RFQ and quotation parts. |
-| Project Teams | Savitri + Ayush | Teams belong to projects, which Ayush builds. |
+| Project Teams | Savitri + Ayush | Teams belong to projects, which Ayush builds. **Screen read side built 5 Dec 2026** (`project_teams`, read-only on `projects.public`, no table and no migration) — `module-specifications/project-teams.md`. Sites and stores still blocked by O-6. |
 | Material & Service Masters | Savitri, used by all | Categories must match the 15 product and 12 service vendor categories. |
 | Notification Center | Savitri, used by all | Every screen sends its alerts here (in-app, email, SMS). |
 | Dashboards & reports | Ayush + Aarya | They read numbers from everyone's screens. |
