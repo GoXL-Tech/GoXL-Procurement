@@ -1,4 +1,5 @@
-"""Vendor Portal (screen 14): the vendor's RFQ inbox and dashboard boxes. Vendors only."""
+"""Vendor Portal (screen 14): the vendor's RFQ inbox, its quotations and dashboard boxes.
+Vendors only."""
 
 from __future__ import annotations
 
@@ -45,3 +46,15 @@ def rfqs(
 @router.get("/rfqs/{rfq_id}")
 def rfq(rfq_id: uuid.UUID, ctx: VendorCtx) -> dict[str, Any]:
     return service.invitation(ctx.db, rfq_id)
+
+
+@router.get("/quotations")
+def quotations(ctx: VendorCtx) -> list[dict[str, Any]]:
+    """This vendor's quotes, newest first. Placing one: `POST /quotations/rfqs/{id}/quote`."""
+    return service.quotations(ctx.db)
+
+
+@router.get("/quotations/{quotation_id}/document")
+def quotation_document(quotation_id: uuid.UUID, ctx: VendorCtx) -> dict[str, Any]:
+    """What the quotation PDF shows (prototype "PDF" button)."""
+    return service.quotation_document(ctx.db, quotation_id)
