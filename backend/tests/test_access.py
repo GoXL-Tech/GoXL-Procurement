@@ -297,12 +297,34 @@ def test_deny_by_default(acx: Acx) -> None:
         },
         ("engineering_head", "service_orders.approve"),
         ("project_manager", "service_orders.approve"),
+        # Inventory & Assets (acc_0013, role-screen-access.md screen and action tables)
+        *{
+            (r, "inventory.view")
+            for r in (
+                "ceo",
+                "procurement_manager",
+                "procurement_officer",
+                "project_manager",
+                "engineer_in_charge",
+                "engineering_head",
+                "accounts_finance",
+                "store_manager",
+                "store_in_charge",
+            )
+        },
+        *{
+            (r, "inventory.stock.move")
+            for r in ("project_manager", "engineer_in_charge", "store_manager")
+        },
+        ("project_manager", "inventory.assets.manage"),
+        ("store_manager", "inventory.assets.manage"),
     }
     nobody, h = acx.member(b)
     assert acx.perms(b, nobody) == []
     roles = acx.client.get("/api/v1/access/roles", headers=b.admin).json()
     documented = {
         "accounts_finance": [
+            "inventory.view",
             "notifications.send",
             "payables.gst.view",
             "payables.manage",
@@ -313,18 +335,26 @@ def test_deny_by_default(acx: Acx) -> None:
             "vendors.bank.view",
         ],
         "ceo": [
+            "inventory.view",
             "payables.gst.view",
             "payables.view",
             "reporting.view",
             "service_orders.view",
         ],
-        "engineer_in_charge": ["service_orders.certify", "service_orders.view"],
+        "engineer_in_charge": [
+            "inventory.stock.move",
+            "inventory.view",
+            "service_orders.certify",
+            "service_orders.view",
+        ],
         "engineering_head": [
+            "inventory.view",
             "service_orders.approve",
             "service_orders.certify",
             "service_orders.view",
         ],
         "procurement_manager": [
+            "inventory.view",
             "notifications.send",
             "payables.gst.view",
             "payables.view",
@@ -335,6 +365,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "vendors.view",
         ],
         "procurement_officer": [
+            "inventory.view",
             "notifications.send",
             "payables.view",
             "reporting.view",
@@ -343,18 +374,26 @@ def test_deny_by_default(acx: Acx) -> None:
             "vendors.view",
         ],
         "project_manager": [
+            "inventory.assets.manage",
+            "inventory.stock.move",
+            "inventory.view",
             "notifications.send",
             "service_orders.approve",
             "service_orders.certify",
             "service_orders.create",
             "service_orders.view",
         ],
+        "store_in_charge": ["inventory.view"],
+        "store_manager": ["inventory.assets.manage", "inventory.stock.move", "inventory.view"],
     }
     for role in roles:
         if role["code"] != "super_admin":
             assert role["default_permissions"] == documented.get(role["code"], []), role["code"]
     everyone, _ = acx.member(b, *(r["code"] for r in roles if r["code"] != "super_admin"))
     assert acx.perms(b, everyone) == [
+        "inventory.assets.manage",
+        "inventory.stock.move",
+        "inventory.view",
         "notifications.send",
         "payables.gst.view",
         "payables.manage",
@@ -400,6 +439,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         == 204
     )
     assert acx.perms(a, pm_a) == [
+        "inventory.view",
         "notifications.send",
         "organisations.configure",
         "payables.gst.view",
@@ -411,6 +451,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "vendors.view",
     ]
     assert acx.perms(b, pm_b) == [
+        "inventory.view",
         "notifications.send",
         "payables.gst.view",
         "payables.view",
@@ -431,12 +472,16 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "roles/procurement_manager/permissions",
         {"grant": ["organisations.configure"]},
     )
-    assert acx.perms(b, store) == []
+    own = ["inventory.assets.manage", "inventory.stock.move", "inventory.view"]
+    assert acx.perms(b, store) == own
     assert (
         put(acx, b.admin, "roles/store_manager/inherits", {"inherits": ["procurement_manager"]})
         == 204
     )
     assert acx.perms(b, store) == [
+        "inventory.assets.manage",
+        "inventory.stock.move",
+        "inventory.view",
         "notifications.send",
         "organisations.configure",
         "payables.gst.view",
@@ -453,7 +498,7 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
     )
     assert put(acx, b.admin, "roles/ceo/inherits", {"inherits": ["super_admin"]}) == 403
     assert put(acx, b.admin, "roles/store_manager/inherits", {"inherits": []}) == 204
-    assert acx.perms(b, store) == []
+    assert acx.perms(b, store) == own
 
 
 # -- scopes -----------------------------------------------------------------------------------
@@ -505,13 +550,16 @@ def test_cannot_grant_or_assign_beyond_own_permissions(acx: Acx) -> None:
     manager, mh = acx.member(b)
     put(acx, b.admin, f"users/{manager}/overrides", {"grant": ["access.manage"]})
     target, _ = acx.member(b)
+    # A role brings its default rights, so the manager cannot hand out one they lack.
+    assert put(acx, mh, f"users/{target}/roles", {"roles": ["store_in_charge"]}) == 403
+    put(acx, b.admin, f"users/{manager}/overrides", {"grant": ["access.manage", "inventory.view"]})
     assert put(acx, mh, f"users/{target}/overrides", {"grant": ["organisations.configure"]}) == 403
     assert put(acx, mh, f"users/{target}/roles", {"roles": ["super_admin"]}) == 403
     assert put(acx, mh, "roles/ceo/permissions", {"grant": ["organisations.configure"]}) == 403
     assert put(acx, mh, f"users/{target}/overrides", {"grant": ["access.manage"]}) == 204
     assert (
         put(acx, mh, f"users/{target}/roles", {"roles": ["store_in_charge"]}) == 204
-    )  # a role with no default rights
+    )  # Store In-charge only sees Inventory, which the manager now holds
 
 
 def test_platform_only_and_unknown_permissions_refused(acx: Acx) -> None:
@@ -603,7 +651,10 @@ def test_every_permission_change_is_audited_with_before_and_after(acx: Acx) -> N
         "organisations.configure": "grant",
         "access.manage": "deny",
     }
-    assert events["access.role_defaults_changed"]["after"] == ["organisations.configure"]
+    assert events["access.role_defaults_changed"]["after"] == [
+        "inventory.view",
+        "organisations.configure",
+    ]
     assert events["access.inheritance_changed"]["after"] == ["store_in_charge"]
     assert events["access.scopes_changed"]["after"] == [["site", "None"]]
     with pytest.raises(DBAPIError):
@@ -620,5 +671,6 @@ def test_explanation_shows_sources(acx: Acx) -> None:
     put(acx, b.admin, f"users/{user}/overrides", {"deny": ["organisations.configure"]})
     e = acx.client.get(f"/api/v1/access/users/{user}/permissions", headers=b.admin).json()
     assert e["roles"] == ["store_in_charge"]
-    assert e["from_roles"] == {"store_in_charge": ["organisations.configure"]}
-    assert e["denied_overrides"] == ["organisations.configure"] and e["effective"] == []
+    assert e["from_roles"] == {"store_in_charge": ["inventory.view", "organisations.configure"]}
+    assert e["denied_overrides"] == ["organisations.configure"]
+    assert e["effective"] == ["inventory.view"]
