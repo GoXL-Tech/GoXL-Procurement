@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
-from app.modules.inventory import assets, stock, stores
+from app.modules.inventory import assets, reusable, stock, stores
 from app.platform.entitlements.public import requires
 from app.platform.projects.public import get as get_project
 
@@ -261,3 +261,57 @@ def transfer_asset(asset_id: uuid.UUID, body: AssetTransferIn, ctx: ManageAssets
 @router.post("/assets/{asset_id}/dispose")
 def dispose_asset(asset_id: uuid.UUID, body: DisposeIn, ctx: ManageAssets) -> dict[str, Any]:
     return assets.dispose(ctx.db, ctx.principal, asset_id, **body.model_dump())
+
+
+# -- reusable material ----------------------------------------------------------------------
+
+
+class LotIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    project_id: uuid.UUID
+    store_id: uuid.UUID | None = None
+    qty: Qty
+    uom: Annotated[str, Field(min_length=1, max_length=16)]
+    unit_cost_paise: Paise
+    max_uses: Annotated[int, Field(gt=0, le=10_000)]
+    hsn_code: Annotated[str, Field(max_length=12)] | None = None
+    vendor_name: Annotated[str, Field(max_length=200)] | None = None
+
+
+class CycleIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    cycles: Annotated[int, Field(ge=1, le=1000)] = 1
+    damaged_qty: Annotated[Decimal, Field(ge=0, max_digits=18, decimal_places=3)] = Decimal(0)
+
+
+class LotTransferIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    project_id: uuid.UUID
+    store_id: uuid.UUID | None = None
+    qty: Qty
+
+
+@router.get("/reusable")
+def list_lots(ctx: View, project_id: uuid.UUID | None = None) -> list[dict[str, Any]]:
+    return reusable.list_lots(ctx.db, ctx.principal, project_id=project_id)
+
+
+@router.post("/reusable", status_code=201)
+def add_lot(body: LotIn, ctx: ManageAssets) -> dict[str, Any]:
+    return reusable.add_lot(ctx.db, ctx.principal, **body.model_dump())
+
+
+@router.get("/reusable/{lot_id}")
+def get_lot(lot_id: uuid.UUID, ctx: View) -> dict[str, Any]:
+    return reusable.get_lot(ctx.db, ctx.principal, lot_id)
+
+
+@router.post("/reusable/{lot_id}/cycle")
+def record_cycle(lot_id: uuid.UUID, body: CycleIn, ctx: ManageAssets) -> dict[str, Any]:
+    return reusable.record_cycle(ctx.db, ctx.principal, lot_id, **body.model_dump())
+
+
+@router.post("/reusable/{lot_id}/transfer")
+def transfer_lot(lot_id: uuid.UUID, body: LotTransferIn, ctx: ManageAssets) -> dict[str, Any]:
+    return reusable.transfer(ctx.db, ctx.principal, lot_id, **body.model_dump())

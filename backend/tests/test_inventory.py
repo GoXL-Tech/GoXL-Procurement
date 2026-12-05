@@ -264,7 +264,7 @@ def test_issue_return_and_count_follow_the_prototype(site: Site) -> None:
     kinds = [m["kind"] for m in r.json()["recent_moves"]]
     assert kinds == ["adjust", "return", "issue", "opening"]
     ledger = site.get(site.manager, "stock-ledger", item_code="CEM-OPC53").json()
-    assert [(m["kind"], m["qty"], m["balance_after"]) for m in ledger][0] == (
+    assert (ledger[0]["kind"], ledger[0]["qty"], ledger[0]["balance_after"]) == (
         "adjust",
         "-2.000",
         "58.000",
@@ -368,7 +368,7 @@ def test_receipts_from_other_modules_count_once_and_the_stock_guard_reads_them(
     assert a.own_qty == Decimal(500) and a.uom == "Bag"
     [(store_id, name, spare)] = a.elsewhere
     assert (str(store_id), name, spare) == (halol, "Halol store", Decimal(300))
-    [row] = [x for x in site.get(site.b.admin, "stock", store_id=halol).json()]
+    [row] = site.get(site.b.admin, "stock", store_id=halol).json()
     assert (row["qty"], row["rate_paise"]) == ("300.000", 390_00)
 
 
@@ -494,3 +494,96 @@ def test_who_may_edit_assets(site: Site) -> None:
     # The asset with no site is not in the store manager's view; the PM sees both.
     assert len(site.get(pm, "assets").json()) == 1
     assert site.get(site.manager, "assets").json() == []
+
+
+# -- step 4: reusable material -----------------------------------------------------------
+
+
+def scaffolding(site: Site, h: dict[str, str] | None = None, **over: Any) -> Any:
+    body = {
+        "name": "Cuplock scaffolding sets (3 m)",
+        "project_id": site.pid,
+        "store_id": site.store,
+        "qty": "900",
+        "uom": "Set",
+        "unit_cost_paise": 6_400_00,
+        "max_uses": 60,
+        **over,
+    }
+    return site.post(h or site.manager, "reusable", body)
+
+
+def test_a_reuse_cycle_amortises_and_damage_is_written_off(site: Site) -> None:
+    r = scaffolding(site)
+    assert r.status_code == 201, r.text
+    lot = r.json()
+    assert lot["lot_no"].startswith("RM-EPC")
+    assert (lot["gross_paise"], lot["book_value_paise"], lot["cycles_left"]) == (
+        900 * 6_400_00,
+        900 * 6_400_00,
+        60,
+    )
+    # Per cycle: 6,400 x 95 % / 60 = Rs 101.33 a set.
+    assert lot["per_cycle_paise"] == "10133.33"
+    r = site.post(site.manager, f"reusable/{lot['id']}/cycle", {"cycles": 1, "damaged_qty": "10"})
+    c = r.json()
+    assert c["amortised_now_paise"] == 9_120_000  # 900 sets x Rs 101.33
+    assert c["written_off_paise"] == 6_298_667  # 10 x (6,400 - 101.33)
+    assert (c["qty"], c["uses"], c["cycles_left"]) == ("890.000", 1, 59)
+    assert c["book_value_paise"] == 560_581_333
+    too_many = site.post(site.manager, f"reusable/{lot['id']}/cycle", {"damaged_qty": "891"})
+    assert too_many.status_code == 409
+    # Using up every planned cycle marks the lot fully amortised.
+    done = site.post(site.manager, f"reusable/{lot['id']}/cycle", {"cycles": 59}).json()
+    assert (done["status"], done["book_value_paise"]) == (
+        "fully_amortised",
+        890 * 6_400_00 * 5 // 100,
+    )
+
+
+def test_a_transfer_carries_the_cycles_and_joins_a_matching_lot(site: Site) -> None:
+    acx, b = site.acx, site.b
+    lot = scaffolding(site).json()["id"]
+    site.post(site.manager, f"reusable/{lot}/cycle", {"cycles": 4})
+    other = project(acx, b)
+    over = site.post(b.admin, f"reusable/{lot}/transfer", {"project_id": other, "qty": "901"})
+    assert over.status_code == 409
+    same = site.post(
+        b.admin,
+        f"reusable/{lot}/transfer",
+        {"project_id": site.pid, "store_id": site.store, "qty": "1"},
+    )
+    assert same.status_code == 409
+    r = site.post(b.admin, f"reusable/{lot}/transfer", {"project_id": other, "qty": "300"})
+    assert r.status_code == 200, r.text
+    t = r.json()
+    assert t["from"]["qty"] == "600.000" and (t["to"]["qty"], t["to"]["uses"]) == ("300.000", 4)
+    # More cycles at the source, then a second transfer joins the lot already there.
+    site.post(site.manager, f"reusable/{lot}/cycle", {"cycles": 4})  # source now at 8
+    r = site.post(b.admin, f"reusable/{lot}/transfer", {"project_id": other, "qty": "100"})
+    joined = r.json()["to"]
+    assert joined["id"] == t["to"]["id"]
+    assert (joined["qty"], joined["uses"]) == ("400.000", 5)  # (4 x 300 + 8 x 100) / 400
+    # Moving everything leaves nothing behind in the list.
+    site.post(b.admin, f"reusable/{lot}/transfer", {"project_id": other, "qty": "500"})
+    assert [x["qty"] for x in site.get(b.admin, "reusable", project_id=site.pid).json()] == []
+    kinds = [e["kind"] for e in site.get(b.admin, f"reusable/{lot}").json()["history"]]
+    assert kinds == [
+        "transferred_out",
+        "transferred_out",
+        "cycle",
+        "transferred_out",
+        "cycle",
+        "added",
+    ]
+
+
+def test_who_may_handle_reusable_material(site: Site) -> None:
+    acx, b = site.acx, site.b
+    _, ceo = acx.member(b, "ceo")
+    assert scaffolding(site, ceo).status_code == 403
+    lot = scaffolding(site).json()["id"]
+    assert site.get(ceo, "reusable").status_code == 200
+    _, stranger = acx.member(b, "store_manager")
+    assert site.get(stranger, f"reusable/{lot}").status_code == 404
+    assert scaffolding(site, qty="0").status_code == 422
