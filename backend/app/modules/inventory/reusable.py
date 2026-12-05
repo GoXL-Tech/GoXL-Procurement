@@ -22,6 +22,7 @@ from app.core.errors import Conflict, NotAvailable
 from app.core.principal import Principal
 from app.modules.inventory import access
 from app.modules.inventory.assets import MANAGE, SALVAGE, _place, _visible, today
+from app.modules.inventory.stock import MOVE
 from app.platform.audit.public import record
 from app.platform.projects.public import get as get_project
 
@@ -267,7 +268,7 @@ def record_cycle(
 ) -> dict[str, Any]:
     """One re-deployment uses one of the planned cycles; damaged / lost pieces are written
     off at their remaining book value (prototype `reuseModal` "cycle")."""
-    access.require(actor, MANAGE)
+    access.require(actor, MOVE)
     row = _visible_row(db, actor, lot_id, lock=True)
     n = max(1, int(cycles))
     damaged = Decimal(str(damaged_qty or 0)).quantize(Q3, rounding=ROUND_HALF_UP)
@@ -317,7 +318,7 @@ def transfer(
     store_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """Cycles and book value move with the material (prototype `reuseModal` "transfer")."""
-    access.require(actor, MANAGE)
+    access.require(actor, MOVE)
     row = _visible_row(db, actor, lot_id, lock=True)
     project = _place(db, actor, project_id, store_id)
     n = Decimal(str(qty)).quantize(Q3, rounding=ROUND_HALF_UP)

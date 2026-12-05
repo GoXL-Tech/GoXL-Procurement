@@ -7,11 +7,11 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
-from app.modules.inventory import assets, reusable, stock, stores
+from app.modules.inventory import assets, bulk, overview, reusable, stock, stores
 from app.platform.entitlements.public import requires
 from app.platform.projects.public import get as get_project
 
@@ -308,10 +308,64 @@ def get_lot(lot_id: uuid.UUID, ctx: View) -> dict[str, Any]:
 
 
 @router.post("/reusable/{lot_id}/cycle")
-def record_cycle(lot_id: uuid.UUID, body: CycleIn, ctx: ManageAssets) -> dict[str, Any]:
+def record_cycle(lot_id: uuid.UUID, body: CycleIn, ctx: Move) -> dict[str, Any]:
     return reusable.record_cycle(ctx.db, ctx.principal, lot_id, **body.model_dump())
 
 
 @router.post("/reusable/{lot_id}/transfer")
-def transfer_lot(lot_id: uuid.UUID, body: LotTransferIn, ctx: ManageAssets) -> dict[str, Any]:
+def transfer_lot(lot_id: uuid.UUID, body: LotTransferIn, ctx: Move) -> dict[str, Any]:
     return reusable.transfer(ctx.db, ctx.principal, lot_id, **body.model_dump())
+
+
+# -- overview, reports, bulk upload ---------------------------------------------------------
+
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+
+@router.get("/overview")
+def get_overview(ctx: View, project_id: uuid.UUID | None = None) -> dict[str, Any]:
+    """Overview tab: the headline figures, by project, depreciation outlook, needs attention."""
+    return overview.summary(ctx.db, ctx.principal, project_id)
+
+
+@router.get("/reports")
+def report_list(ctx: View) -> dict[str, str]:
+    return overview.REPORTS
+
+
+@router.get("/reports/{kind}")
+def get_report(
+    kind: Literal["stock", "low", "ledger", "assets", "depsch", "reuse", "guard"],
+    ctx: View,
+    project_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    return overview.report(ctx.db, ctx.principal, kind, project_id)
+
+
+@router.get("/bulk/{kind}/template")
+def bulk_template(kind: Literal["stock", "assets", "reuse"], ctx: View) -> dict[str, str]:
+    """The sample CSV the screen offers for download."""
+    return {"filename": f"goxl-{kind}-template.csv", "csv": bulk.TEMPLATES[kind]}
+
+
+@router.post("/bulk/{kind}")
+async def bulk_upload(
+    kind: Literal["stock", "assets", "reuse"],
+    ctx: View,
+    file: Annotated[UploadFile, File()],
+    confirm: Annotated[bool, Form()] = False,
+) -> dict[str, Any]:
+    """Upload store items, assets or reusable lots (Excel or CSV). First without `confirm`
+    to see the preview; then with `confirm=true` to import the valid rows. Rejected rows
+    are listed with their reason."""
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "the file is larger than 5 MB")
+    return bulk.upload(
+        ctx.db,
+        ctx.principal,
+        kind=kind,
+        filename=file.filename or f"{kind}.csv",
+        data=data,
+        confirm=confirm,
+    )

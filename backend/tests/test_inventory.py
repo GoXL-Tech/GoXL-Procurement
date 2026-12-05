@@ -587,3 +587,168 @@ def test_who_may_handle_reusable_material(site: Site) -> None:
     _, stranger = acx.member(b, "store_manager")
     assert site.get(stranger, f"reusable/{lot}").status_code == 404
     assert scaffolding(site, qty="0").status_code == 422
+    # Recording a use-cycle is a stock movement (prototype: move-stock right), so the
+    # Engineer-in-charge may record one but may not add a lot; the CEO does neither.
+    eic_id, eic = acx.member(b, "engineer_in_charge")
+    site.assign(site.pid, eic_id, "engineer_in_charge")
+    assert scaffolding(site, eic).status_code == 403
+    assert site.post(eic, f"reusable/{lot}/cycle", {"cycles": 1}).status_code == 200
+    assert site.post(ceo, f"reusable/{lot}/cycle", {"cycles": 1}).status_code == 403
+
+
+# -- step 5: overview, reports, bulk upload ----------------------------------------------
+
+
+def code_of(site: Site, pid: str | None = None) -> str:
+    r = site.acx.client.get(f"{API}/projects/{pid or site.pid}", headers=site.b.admin)
+    return str(r.json()["code"])
+
+
+def test_the_overview_adds_up_stock_assets_and_reusable_material(site: Site) -> None:
+    add_cement(site)
+    site.post(
+        site.manager,
+        "stock",
+        {"store_id": site.store, "description": "Helmets", "rate_paise": 185_00, "min_qty": "60"},
+    )
+    a = crane(site).json()
+    lot = scaffolding(site).json()
+    o = site.get(site.manager, "overview").json()
+    k = o["kpis"]
+    assert k["stock_value_paise"] == 500 * 380_00
+    assert (k["store_lines"], k["low_or_out_of_stock"]) == (2, 1)
+    assert k["assets_gross_paise"] == a["cost_paise"]
+    assert k["assets_book_value_paise"] == a["book_value_paise"]
+    assert k["reusable_cost_paise"] == lot["gross_paise"] and k["reusable_lots"] == 1
+    assert k["possible_over_procurement"] is None  # waits for open requisitions
+    assert k["stock_movements_30d"] == 1  # the cement's opening stock
+    [row] = o["by_project"]
+    assert row["project_code"] == code_of(site)
+    [need] = o["needs_attention"]
+    assert need["description"] == "Helmets"
+    assert len(o["depreciation_outlook"]["years"]) == 6
+    # Another store's manager sees none of it.
+    _, stranger = site.acx.member(site.b, "store_manager")
+    assert site.get(stranger, "overview").json()["kpis"]["stock_value_paise"] == 0
+
+
+def test_reports_follow_the_prototype(site: Site) -> None:
+    add_cement(site)
+    site.post(
+        site.manager,
+        "stock",
+        {"store_id": site.store, "description": "Helmets", "rate_paise": 185_00, "min_qty": "60"},
+    )
+    crane(site)
+    scaffolding(site)
+    assert set(site.get(site.manager, "reports").json()) == {
+        "stock",
+        "low",
+        "ledger",
+        "assets",
+        "depsch",
+        "reuse",
+        "guard",
+    }
+    stock_rows = site.get(site.manager, "reports/stock").json()["rows"]
+    assert {r["days_since_move"] for r in stock_rows} == {0, None}
+    [low] = site.get(site.manager, "reports/low").json()["rows"]
+    # Re-order up to twice the minimum: 120 helmets at Rs 185.
+    assert (low["shortfall_qty"], low["reorder_value_paise"]) == ("120.000", 120 * 185_00)
+    assert len(site.get(site.manager, "reports/ledger").json()["rows"]) == 1
+    assert len(site.get(site.manager, "reports/assets").json()["rows"]) == 1
+    dep = site.get(site.manager, "reports/depsch").json()
+    assert dep["rows"][0]["policy"].startswith("EPC contract")
+    assert len(site.get(site.manager, "reports/reuse").json()["rows"]) == 1
+    guard = site.get(site.manager, "reports/guard").json()
+    assert guard["rows"] is None and "requisitions" in guard["note"].lower()
+    assert site.get(site.manager, "reports/other").status_code == 422
+
+
+def upload(site: Site, h: dict[str, str], kind: str, csv: str, confirm: bool = False) -> Any:
+    return site.acx.client.post(
+        f"{INV}/bulk/{kind}",
+        files={"file": (f"{kind}.csv", csv.encode(), "text/csv")},
+        data={"confirm": "true" if confirm else "false"},
+        headers=h,
+    )
+
+
+def test_bulk_upload_of_stock_checks_rows_then_imports_the_good_ones(site: Site) -> None:
+    add_cement(site)
+    code = code_of(site)
+    csv = (
+        "Project,Store,Item Code,Description,UoM,HSN,Rate,Min Level,Opening Qty\n"
+        f"{code},Main store,,Safety shoes,Pair,6403,640,20,60\n"
+        f"{code},,CEM-OPC53,OPC 53 cement,Bag,2523,400,,100\n"
+        f"{code},Nowhere,,Gloves,Pair,,50,,10\n"
+        "XYZ-1,Main store,,Gloves,Pair,,50,,10\n"
+        f"{code},Main store,,Rope,Mtr,,,,10\n"
+    )
+    r = upload(site, site.manager, "stock", csv)
+    assert r.status_code == 200, r.text
+    p = r.json()
+    assert (p["rows_read"], p["valid"], p["saved"]) == (5, 2, False), p
+    assert [x["row"] for x in p["rejected"]] == [4, 5, 6]
+    assert "Unknown site" in p["rejected"][0]["error"]
+    assert site.get(site.manager, "stock").json()[0]["qty"] == "500.000"  # nothing saved yet
+    r = upload(site, site.manager, "stock", csv, confirm=True)
+    assert r.status_code == 200, r.text
+    assert (r.json()["added"], r.json()["updated"]) == (1, 1)
+    items = {i["description"]: i for i in site.get(site.manager, "stock").json()}
+    assert items["Safety shoes"]["qty"] == "60.000"
+    assert items["Safety shoes"]["item_code"] == "CON-101"
+    assert items["OPC 53 cement"]["qty"] == "600.000"  # 500 + 100 uploaded
+    # The CEO may not upload stock; the Store In-charge neither.
+    _, ceo = site.acx.member(site.b, "ceo")
+    assert upload(site, ceo, "stock", csv).status_code == 403
+    assert upload(site, site.incharge, "stock", csv).status_code == 403
+
+
+def test_bulk_upload_of_assets_and_reusable_lots(site: Site) -> None:
+    code = code_of(site)
+    assets_csv = (
+        "Project,Site,Asset Name,Class,Purchase Date,Purchase Value,Custodian,Serial No,"
+        "HSN,Method\n"
+        f'{code},Main store,Plate compactor,Construction,10/05/2025,"1,85,000",Civil,PC-1,8430,\n'
+    )
+    assets_csv += (
+        f"{code},Main store,DG set,Plant & Machinery,2099-01-01,500000,,,,\n"
+        f"{code},Main store,Laptop,Computers & IT,2025-04-01,90000,,PC-1,,\n"
+        f"{code},Main store,Pump,Plant & Machinery,2025-04-01,90000,,,,XYZ\n"
+    )
+    r = upload(site, site.manager, "assets", assets_csv, confirm=True)
+    assert r.status_code == 200, r.text
+    res = r.json()
+    assert (res["added"], [x["error"] for x in res["rejected"]]) == (
+        1,
+        [
+            "Purchase date is in the future",
+            "Serial no. already in register",
+            "Method must be SLM or WDV",
+        ],
+    )
+    [a] = site.get(site.manager, "assets").json()
+    assert (a["asset_class"], a["cost_paise"], a["purchase_date"]) == (
+        "Construction Equipment",
+        1_85_000_00,
+        "2025-05-10",
+    )
+    reuse_csv = (
+        "Project,Site,Material,UoM,Quantity,Unit Cost,Planned Cycles,Cycles Used\n"
+        f"{code},Main store,Steel props,Nos,350,780,100,40\n"
+        f"{code},Main store,Shuttering,Sqm,100,900,10,12\n"
+    )
+    r = upload(site, site.manager, "reuse", reuse_csv, confirm=True)
+    assert r.json()["added"] == 1
+    assert r.json()["rejected"][0]["error"] == "Cycles used exceeds planned cycles"
+    [lot] = site.get(site.manager, "reusable").json()
+    assert (lot["uses"], lot["cycles_left"]) == (40, 60)
+    # Assets and reusable lots need the edit-assets right; an empty file is refused.
+    eic_id, eic = site.acx.member(site.b, "engineer_in_charge")
+    site.assign(site.pid, eic_id, "engineer_in_charge")
+    assert upload(site, eic, "assets", assets_csv).status_code == 403
+    bad = upload(site, site.manager, "reuse", "Project\n", confirm=True)
+    assert bad.status_code == 409
+    t = site.get(site.manager, "bulk/stock/template").json()
+    assert t["csv"].startswith("Project,Store,Item Code")
