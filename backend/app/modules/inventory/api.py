@@ -5,13 +5,13 @@ from __future__ import annotations
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
-from app.modules.inventory import stock, stores
+from app.modules.inventory import assets, stock, stores
 from app.platform.entitlements.public import requires
 from app.platform.projects.public import get as get_project
 
@@ -179,3 +179,85 @@ def stock_ledger(
         date_to=date_to,
         limit=limit,
     )
+
+
+# -- assets ---------------------------------------------------------------------------------
+
+ManageAssets = Annotated[RequestContext, Depends(requires(CAPABILITY, "inventory.assets.manage"))]
+Paise = Annotated[int, Field(gt=0, le=10**15)]
+
+
+class AssetIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    asset_class: Annotated[str, Field(max_length=40)]
+    project_id: uuid.UUID
+    store_id: uuid.UUID | None = None
+    purchase_date: date
+    cost_paise: Paise
+    custodian: Annotated[str, Field(max_length=120)] | None = None
+    vendor_name: Annotated[str, Field(max_length=200)] | None = None
+    serial_no: Annotated[str, Field(max_length=80)] | None = None
+    hsn_code: Annotated[str, Field(max_length=12)] | None = None
+    warranty_till: date | None = None
+    method: Literal["SLM", "WDV"] | None = None
+    life_years: Annotated[int, Field(ge=1, le=60)] | None = None
+
+
+class AssetStatusIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    status: Literal["in_use", "idle", "under_repair"]
+
+
+class AssetTransferIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    project_id: uuid.UUID
+    store_id: uuid.UUID | None = None
+    custodian: Annotated[str, Field(max_length=120)] | None = None
+
+
+class DisposeIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    disposed_on: date
+    sale_value_paise: Annotated[int, Field(ge=0, le=10**15)]
+
+
+@router.get("/asset-policies")
+def asset_policies(ctx: View) -> dict[str, Any]:
+    return assets.policies()
+
+
+@router.get("/assets")
+def list_assets(
+    ctx: View,
+    project_id: uuid.UUID | None = None,
+    status: Annotated[
+        str | None, Query(pattern="^(in_service|in_use|idle|under_repair|disposed)$")
+    ] = None,
+) -> list[dict[str, Any]]:
+    return assets.list_assets(ctx.db, ctx.principal, project_id=project_id, status=status)
+
+
+@router.post("/assets", status_code=201)
+def add_asset(body: AssetIn, ctx: ManageAssets) -> dict[str, Any]:
+    return assets.add_asset(ctx.db, ctx.principal, **body.model_dump())
+
+
+@router.get("/assets/{asset_id}")
+def get_asset(asset_id: uuid.UUID, ctx: View) -> dict[str, Any]:
+    return assets.get_asset(ctx.db, ctx.principal, asset_id)
+
+
+@router.post("/assets/{asset_id}/status")
+def asset_status(asset_id: uuid.UUID, body: AssetStatusIn, ctx: ManageAssets) -> dict[str, Any]:
+    return assets.set_status(ctx.db, ctx.principal, asset_id, body.status)
+
+
+@router.post("/assets/{asset_id}/transfer")
+def transfer_asset(asset_id: uuid.UUID, body: AssetTransferIn, ctx: ManageAssets) -> dict[str, Any]:
+    return assets.transfer(ctx.db, ctx.principal, asset_id, **body.model_dump())
+
+
+@router.post("/assets/{asset_id}/dispose")
+def dispose_asset(asset_id: uuid.UUID, body: DisposeIn, ctx: ManageAssets) -> dict[str, Any]:
+    return assets.dispose(ctx.db, ctx.principal, asset_id, **body.model_dump())

@@ -370,3 +370,127 @@ def test_receipts_from_other_modules_count_once_and_the_stock_guard_reads_them(
     assert (str(store_id), name, spare) == (halol, "Halol store", Decimal(300))
     [row] = [x for x in site.get(site.b.admin, "stock", store_id=halol).json()]
     assert (row["qty"], row["rate_paise"]) == ("300.000", 390_00)
+
+
+# -- step 3: assets and depreciation -----------------------------------------------------
+
+
+def crane(site: Site, h: dict[str, str] | None = None, **over: Any) -> Any:
+    from datetime import date, timedelta
+
+    body = {
+        "name": "Tower crane 8T, 40 m jib",
+        "asset_class": "Construction Equipment",
+        "project_id": site.pid,
+        "store_id": site.store,
+        "purchase_date": (date.today() - timedelta(days=730)).isoformat(),
+        "cost_paise": 1_85_00_000_00,
+        "vendor_name": "Crane Co",
+        "serial_no": f"SN{uuid.uuid4().hex[:6]}",
+        **over,
+    }
+    return site.post(h or site.manager, "assets", body)
+
+
+def test_an_asset_depreciates_by_the_projects_policy(site: Site) -> None:
+    r = crane(site)
+    assert r.status_code == 201, r.text
+    a = r.json()
+    assert a["asset_no"].startswith("AST-EPC") and a["asset_no"].endswith("-01")
+    # EPC: straight line, 9 years for construction equipment, 5 % residual.
+    assert (a["policy"], a["effective_method"], a["effective_life_years"]) == (
+        "EPC contract",
+        "SLM",
+        9,
+    )
+    assert a["rate_pct"] == round(95 / 9, 2)
+    yearly = 1_85_00_000_00 * 0.95 / 9
+    assert abs(a["accumulated_paise"] - yearly * 730 / 365.25) < 2
+    assert a["book_value_paise"] == 1_85_00_000_00 - a["accumulated_paise"]
+    assert (
+        a["schedule"][0]["opening_paise"] == 1_85_00_000_00 and a["history"][0]["kind"] == "added"
+    )
+    # An asset-specific method overrides the policy.
+    wdv = crane(site, method="WDV", life_years=10).json()
+    assert (wdv["effective_method"], wdv["override"]) == ("WDV", True)
+    dup = crane(site, serial_no=a["serial_no"])
+    assert dup.status_code == 409  # one serial number in the register
+    assert crane(site, purchase_date="2099-01-01").status_code == 409
+    assert crane(site, asset_class="Spaceship").status_code == 409
+    p = site.get(site.manager, "asset-policies").json()
+    assert p["by_business_model"]["manufacturing_capex"]["method"] == "WDV"
+
+
+def test_status_transfer_and_disposal_with_profit_or_loss(site: Site) -> None:
+    from datetime import date
+
+    a = crane(site).json()
+    r = site.post(site.manager, f"assets/{a['id']}/status", {"status": "idle"})
+    assert r.json()["status"] == "idle"
+    assert site.get(site.manager, "assets", status="idle").json()[0]["id"] == a["id"]
+    # Transfer to a manufacturing project: its WDV policy now applies, from the same date.
+    acx, b = site.acx, site.b
+    r = acx.client.post(
+        f"{API}/projects",
+        json={
+            "code": f"MFG-{uuid.uuid4().hex[:5]}",
+            "name": "Halol line",
+            "business_model": "manufacturing_capex",
+        },
+        headers=b.admin,
+    )
+    mfg = r.json()["id"]
+    same = site.post(
+        b.admin, f"assets/{a['id']}/transfer", {"project_id": site.pid, "store_id": site.store}
+    )
+    assert same.status_code == 409
+    r = site.post(
+        b.admin, f"assets/{a['id']}/transfer", {"project_id": mfg, "custodian": "Plant dept"}
+    )
+    assert r.status_code == 200, r.text
+    moved = r.json()
+    assert (moved["effective_method"], moved["effective_life_years"], moved["custodian"]) == (
+        "WDV",
+        15,
+        "Plant dept",
+    )
+    assert moved["purchase_date"] == a["purchase_date"]
+    # The store manager no longer sees it: it left their store.
+    assert site.get(site.manager, f"assets/{a['id']}").status_code == 404
+    # Dispose: profit or loss against the book value on that date.
+    bad = site.post(
+        b.admin, f"assets/{a['id']}/dispose", {"disposed_on": "2000-01-01", "sale_value_paise": 0}
+    )
+    assert bad.status_code == 409
+    r = site.post(
+        b.admin,
+        f"assets/{a['id']}/dispose",
+        {"disposed_on": date.today().isoformat(), "sale_value_paise": 1_00_00_000_00},
+    )
+    d = r.json()
+    assert d["status"] == "disposed"
+    assert d["profit_or_loss_paise"] == 1_00_00_000_00 - d["book_value_paise"]
+    again = site.post(b.admin, f"assets/{a['id']}/status", {"status": "in_use"})
+    assert again.status_code == 409
+    assert site.get(b.admin, "assets", status="in_service").json() == []
+    kinds = [e["kind"] for e in site.get(b.admin, f"assets/{a['id']}").json()["history"]]
+    assert kinds == ["disposed", "transferred", "status", "added"]
+
+
+def test_who_may_edit_assets(site: Site) -> None:
+    acx, b = site.acx, site.b
+    _, ceo = acx.member(b, "ceo")
+    assert crane(site, ceo).status_code == 403
+    eic_id, eic = acx.member(b, "engineer_in_charge")  # moves stock, not assets
+    site.assign(site.pid, eic_id, "engineer_in_charge")
+    assert crane(site, eic).status_code == 403
+    pm_id, pm = acx.member(b, "project_manager")
+    site.assign(site.pid, pm_id, "project_manager")
+    assert crane(site, pm, store_id=None).status_code == 201
+    # A store manager adds assets only to their own store.
+    assert crane(site, store_id=None).status_code == 409
+    yard = site.add_store("Yard")["id"]
+    assert crane(site, store_id=yard).status_code == 404
+    # The asset with no site is not in the store manager's view; the PM sees both.
+    assert len(site.get(pm, "assets").json()) == 1
+    assert site.get(site.manager, "assets").json() == []
