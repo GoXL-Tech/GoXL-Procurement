@@ -12,7 +12,7 @@ RA bills for service orders in the Vendor Portal), role-screen-access.md (rights
   standard rates.
 - Retention release: as in the prototype — after the order is completed and every bill paid
   (part 2).
-- The project link is optional and not checked until Ayush's projects module exists.
+- The project link is optional. Since 4 Dec it is checked against Ayush's projects module (see below).
 - Built in two parts.
 
 ## Part 1 — built (3 Dec 2026)
@@ -49,6 +49,13 @@ every bill is paid; the order closes) and the documents (BR-502, BR-506, ADR-000
 
 Payables gained `post_bill`, `reverse_bill` and `pay_bill` (pay_0003: payment kinds
 `against_bills` and `retention`, with the paying module's record).
+
+## Links to projects and Service Master — built (4 Dec 2026)
+| Area | What it does |
+|---|---|
+| Project | An order may name a project only if it is one of this company's (`projects.public.get`) and not closed; checked on create and on edit. |
+| Awarded quantity | On **release**, each line whose service is on the order's project is reported to Service Master's quantity ledger (`services.public.record_awarded_quantity`, kind `awarded`), once per order line (`service_order:<id>:line:<n>`), in the release's own transaction. This fills the prototype's "Awarded" column. A service not on the project's list, or an order with no project, counts nowhere. Drafts and cancelled orders never count: an order can be cancelled only before release. |
+| Cancelled quantity | Not reported yet: a released order cannot be cancelled or short-closed. When that is added, it reports kind `cancelled`. |
 
 ## Open questions for the client
 | # | Question | Now |
