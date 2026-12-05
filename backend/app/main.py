@@ -44,6 +44,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.rfq",
     "app.modules.vendor_portal",
     "app.modules.reporting",
+    "app.modules.inventory",
 )
 
 API_PREFIX = "/api/v1"
