@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import NamedTuple
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -22,7 +21,6 @@ __all__ = [
     "CompanyProfile",
     "InvalidIdentifier",
     "OrgStatus",
-    "SourcingRules",
     "activate",
     "create_registered_organisation",
     "find_buyer_by_gstin",
@@ -32,7 +30,6 @@ __all__ = [
     "gst_settings",
     "hidden_modules",
     "rule_preset",
-    "sourcing_rules",
     "suggest_company_size",
 ]
 
@@ -93,35 +90,6 @@ def gst_settings(db: Session, org_id: uuid.UUID) -> tuple[str | None, bool]:
         {"o": org_id},
     ).scalar()
     return (str(gstin) if gstin else None), (True if hold is None else bool(hold))
-
-
-class SourcingRules(NamedTuple):
-    """The two company rules that govern an award (BR-307, BR-308)."""
-
-    min_quotations: int
-    non_l1_reason_required: bool
-
-
-def sourcing_rules(db: Session, org_id: uuid.UUID) -> SourcingRules:
-    """How many quotations this company compares before an award, and whether awarding
-    anyone other than L1 needs a written reason. Own organisation.
-
-    A company with no settings row yet gets the documented defaults rather than an error,
-    so sourcing is never blocked by configuration that has not been touched.
-    """
-    row = db.execute(
-        text(
-            "SELECT min_quotations, non_l1_reason_required FROM organisation_settings"
-            " WHERE org_id = :o"
-        ),
-        {"o": org_id},
-    ).one_or_none()
-    if row is None:
-        return SourcingRules(min_quotations=2, non_l1_reason_required=True)
-    return SourcingRules(
-        min_quotations=int(row.min_quotations),
-        non_l1_reason_required=bool(row.non_l1_reason_required),
-    )
 
 
 def find_buyer_by_gstin(db: Session, gstin: str) -> tuple[uuid.UUID, str] | None:

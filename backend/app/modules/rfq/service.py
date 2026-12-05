@@ -90,29 +90,6 @@ def _row(db: Session, rfq_id: uuid.UUID) -> Any:
 # -- reading ----------------------------------------------------------------------------------
 
 
-def for_order(db: Session, rfq_id: uuid.UUID) -> dict[str, Any]:
-    """What a purchase order needs from the RFQ it was awarded against.
-
-    No `actor`, unlike `get`: the caller is the relay handler that raises the PO when the
-    approval engine decides, and there is no person in that transaction. Row-level
-    security still confines the read to the company whose tenant session it runs in, and
-    nothing here is narrowed by project, because a company-level fact is being copied onto
-    a contract rather than shown to somebody.
-    """
-    row = _row(db, rfq_id)
-    return {
-        "id": str(row.id),
-        "number": row.number,
-        "requisition_id": str(row.requisition_id),
-        "project_id": str(row.project_id),
-        "description": row.description,
-        "uom": row.uom,
-        "quantity": row.quantity,
-        "category": row.category,
-        "required_by": row.required_by,
-    }
-
-
 def sees_all(db: Session, actor: Principal) -> bool:
     return VIEW_ALL in actor.permissions or sees_every_project(db, actor)
 
