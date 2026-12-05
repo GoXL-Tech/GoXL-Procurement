@@ -102,7 +102,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | service_orders | **Aarya** | Service Orders |
 | bulk_orders (call-offs) | **Aarya** | Bulk Orders & Call-offs |
 | inventory / assets | **Aarya** | Inventory & Assets |
-| reporting (reports, past data, forecast) | **Aarya** | Analytics & Reports, Past Data & Forecast |
+| reporting (reports, past data, forecast) | **Aarya** | Analytics & Reports, Past Data & Forecast — Past Data & Forecast **built 5 Dec 2026** (Analytics & Reports later) |
 | negotiation | **later pool** (was Ayush) | Negotiation & Auction |
 | procurement_planner | **later pool** (was Aarya) | AI Procurement Planner |
 | market_rates | **later pool** (was Aarya) | Market Rate Intelligence |

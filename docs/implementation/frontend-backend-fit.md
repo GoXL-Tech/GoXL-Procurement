@@ -67,7 +67,7 @@ screens, kept for whoever is free. This replaces the A / B workstream letters us
 | 23 | POs, Delivery & Invoices (Approve & Buy) | Ayush (POs) + Aarya | Not built | Purchase orders are Ayush's half; delivery, GRN and invoices are Aarya's half of the same screen. Aarya's half reads Ayush's purchase order. |
 | 24 | Receive Material (Approve & Buy) | Aarya | Not built | |
 | 25 | Analytics & Reports (Insights) | Aarya | Partly | The audit log is recorded, but there is no endpoint yet to read it. Reports are not built. |
-| 26 | Past Data & Forecast (Insights) | Aarya | Not built | |
+| 26 | Past Data & Forecast (Insights) | Aarya | **Mostly** | Built 5 Dec (`reporting`): import (file or pasted, preview, skipped rows, guessed category, remove with reason), the Analysis tab figures and charts, the AI forecast (the prototype's own method). Missing: live purchase orders in the figures and the "Live-project BOQ balance" column (need purchase orders), and the AI assistant box. |
 | 27 | Notification Center (Insights) | Savitri | Not built | The email / SMS port exists (simulated). |
 | 28 | AI Procurement Assistant (Insights) | Later | Not built | Uses Ayush's `ai_gateway`. Must never show a person what they are not allowed to see. |
 | 29 | Company Registration & Org Chart (Super Admin) | Ayush | **Ready** | Steps 1–2 (`/register/buyer`, size suggestion) and, since 4 Dec, **step 3 the org chart**: `GET/PUT /organisation/chart`, saved whole, names required, a manager must be in the chart, loops refused by the database, links kept across an edit. The prototype's list of several companies with "Activate" is a demo device; in the real system each company is its own workspace (ADR-0003). |
