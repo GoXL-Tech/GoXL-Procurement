@@ -1,11 +1,11 @@
 # Module specification — `vendor_portal` (optional): Vendor Portal
 
-Owner: **Aarya** · Kind: optional (`vendor_portal.core`) · Depends on: `vendors`, `rfq`, `quotations` ·
+Owner: **Aarya** · Kind: optional (`vendor_portal.core`) · Depends on: `vendors`, `rfq`, `quotations`, `purchase_orders` ·
 Source: journey PDF screen 14, prototype Vendor Portal ("Dashboard", "RFQs & quotations"),
 traceability R-103, R-104, R-205, ownership register ("Vendor Portal: RFQs and quotes —
 Aarya + Ayush").
 
-The vendor's own screens. This module keeps **no tables**: RFQs are `rfq`'s and quotes are `quotations`' (Ayush),
+The vendor's own screens. This module keeps **no tables**: RFQs are `rfq`'s, quotes `quotations`' and orders `purchase_orders`' (Ayush),
 relationships are `vendors'`. It decides what a signed-in vendor may see and tells the
 vendor's team when something arrives. The profile, documents, bank, team and invitation
 tabs stay in `vendors`; service orders and the statement stay in their own modules.
@@ -30,11 +30,21 @@ tabs stay in `vendors`; service orders and the statement stay in their own modul
 | Quotation document | `GET /portal/quotations/{id}/document`: what the prototype's quotation PDF shows — the vendor's letterhead (name, address, GSTIN, PAN, contact; `vendors.public.own_letterhead`), RFQ reference, date, validity, line (material, make, quantity, unit, rate, amount), freight, other charges, GST, total, delivery ("N days from PO date"), payment terms ("10% advance, balance 30 days from invoice"), technical compliance. The screen renders it; no PDF is stored. |
 | Dashboard count | "Quotations submitted": the vendor's quotes on RFQs it can see (prototype "all time"). |
 
+## Built (7 Dec 2026): purchase orders (contracts X3, X4 with Ayush's `purchase_orders`)
+
+| Area | What it does |
+|---|---|
+| Purchase orders tab | `GET /portal/purchase-orders` (filter `status`: open / closed / cancelled), `GET /portal/purchase-orders/{id}`: the vendor's own orders, newest first — number, company, material, quantity, unit, value, payment terms, delivery due (and `overdue`), dispatch date and LR / docket number, status, lines. `received_quantity` is `null` until Receive Material (goods receipt) exists — never a made-up zero. Another vendor's order: 404. |
+| Which orders | Every order issued to the vendor, **even if the company later suspends it**: a PO is an issued contract, the goods are still owed and paid for. (RFQs and quotes leave the portal with the company; orders do not.) |
+| Acknowledge, dispatch | Ayush's vendor routes: `POST /purchase-orders/vendor/{id}/acknowledge` (BR-402) and `.../dispatch` (date, LR / docket no.). The portal says when each button applies, as the prototype: `can_acknowledge` (issued), `can_dispatch` ("Mark dispatched": acknowledged and not yet dispatched). |
+| Dashboard | "Awarded POs" (count and value, cancelled left out), "Deliveries scheduled" (open orders), and "Acknowledge PO-…" in Action required. |
+| Notice | On `purchase_orders.po_issued` every active user of the vendor's team gets "New purchase order … from …" (kind action, link to the order), once per order. |
+
 ## Waiting
 | Tab / action | Waits for |
 |---|---|
 | "Submit revised rate" (Negotiation tab) | `negotiation` (later pool) |
 | Reminder notice to the vendor | `rfq` publishing an `rfq.reminded` event; the inbox already shows when the company chased |
 | E-mail when "send via" is e-mail | the Notification Center's e-mail channel |
-| Purchase orders, dispatch, invoices | `purchase_orders` (X3, X4), `invoices` |
+| Received quantity on an order; invoices | goods receipt and `invoices` (Aarya, Receive Material and POs, Delivery & Invoices) |
 | GST filing tab | GST Verification part 2 |
