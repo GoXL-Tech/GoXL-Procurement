@@ -75,21 +75,24 @@ organisations get 404. Every change is written to the history log
 `services.item_created`, `services.item_updated` and `services.project_line_changed`,
 version 1, written to the core transactional outbox **in the same transaction** as the
 change. Nothing is published for an unchanged record or for work that was rolled back or
-refused. No consumer and no relay yet.
+refused. The shared event relay now exists; this phase itself did not install a consumer
+for these Service Master events.
 
 ### How a project reference is checked
 
-The `projects` module does not exist, so this module **neither invents a lookup nor stores
-an unchecked project id**. It offers a port (`services.public`):
+The `projects` module **now exists** (Ayush). Service Master still never invents a project
+lookup or stores an unchecked project id: its `services.public` directory port is
+registered from `app/main.py` by `wire_project_directory` on the current `main`:
 
 ```
 register_project_directory(check)      # check(db, org_id, project_id) -> bool
 project_directory_available()
 ```
 
-No directory registered → every project endpoint answers **503** and nothing is written.
-Registered but unknown → **422**. Known but the person has no project access → **403**
-(a Super Admin covers the whole company).
+On the current application this directory is wired, so the absence-of-directory safeguard
+is **not a normal blocker**. If the application is created without a directory,
+project endpoints still answer **503** without writing; unknown project → **422**;
+known project but no project access → **403** (Super Admin covers its own company).
 
 ### Open business rules, left open on purpose
 
@@ -153,8 +156,9 @@ Sheet columns (nothing else is read, and nothing is invented):
 Rates are given in paise, so no rupee conversion is invented. A service code must be in the
 sheet and is never generated (BRG-M1). A SAC code is only checked for digits, with no
 assumed length (BRG-M4). A sheet of `project_lines` needs a project and goes through the
-same project check as every other project endpoint, so it answers **503** while the
-`projects` module is absent — the import path does not bypass the safeguard.
+same project check as every other project endpoint. The `projects` module and
+`wire_project_directory` now exist, so normal project imports can be checked; **503**
+remains the safe fallback only when no directory is registered. Import never bypasses it.
 
 File safety: the uploaded file is kept through the `documents` platform under the declared
 `service_import` purpose (`xlsx`, `csv`, at most 5 MB). The reader is dependency-free and
@@ -183,10 +187,16 @@ another module reports, never from anything this module decides.
 - `GET /services/projects/{project_id}/items/{item_id}/quantities` (`services.view`) gives
   the totals and the movements behind them, after the usual project check.
 
-**Nothing fills it yet.** The Service Orders module is not built, and this phase invents no
-awards. The public interface below is the door it will use, and it is tested with made-up
-event ids so the counting, the once-per-event rule and the company isolation are proven
-before the first real award arrives.
+**Service Orders now fills awarded quantities in eligible cases.** Aarya's
+`service_orders` module calls `services.public.record_awarded_quantity` when an
+approved Service Order is **released**, inside that order's transaction; it also publishes
+`service_orders.quantity_ordered.v1`. An award counts only when the order has a
+project and its service is already a line on that project. Each released order line has
+a unique source event id, so retries do not double-count. Draft or cancelled-before-release
+orders do not award quantity. This is **direct public-interface integration**, not a
+Service Master consumer of the published event. The ledger's `cancelled` movement kind
+is supported, but reversal of released awards is not automatically implemented here.
+The existing isolated tests with synthetic event ids remain useful.
 
 ### Calculations
 
@@ -200,8 +210,10 @@ Only what the ledger itself supports is worked out:
 
 **Deliberately not worked out, and not offered anywhere:** balance to award, approved scope
 value and any remaining-budget figure. Each needs the approved quantity or a project rate,
-and which rate applies is still open (BRG-M6), as is where awards come from (BRG-O1). A
-test asserts that no such key appears in any reply, so the gap cannot be closed by accident.
+and which rate applies is still open (BRG-M6). Awards from released Service Orders are
+now recorded (one concrete part of BRG-O1); any broader reversal/cancellation rules
+remain open. A test asserts that no balance/scope key appears in a Service Master reply,
+so the calculation gap cannot be closed by accident.
 
 ### Public interface added
 
@@ -237,22 +249,23 @@ until another module says so; movements added up; the same event counted once; b
 refused; quantities needing the project check; a service not on the project; company
 isolation for movements; no balance-to-award figure offered; and the public interface.
 
-### Dependencies
+### Dependencies (verified on `main`, 7 Dec 2026)
 
-| What | State |
+| What | Module built? | Connected to Service Master? | Current state |
+|---|---|---|---|
+| `documents` platform | **yes** | **yes** | Uploaded import sheets are stored through Documents. |
+| `projects` (Ayush) | **yes** | **yes** | `app/main.py` wires `projects.public.exists` through `services.public.register_project_directory`. Project imports and reads now use the real directory, with the existing 503 safeguard if no directory is registered. |
+| `service_orders` (Aarya) | **yes** | **yes, for eligible released orders** | On release, Service Orders calls `record_awarded_quantity` directly for a service already mapped to that project. It publishes `service_orders.quantity_ordered.v1` as well; no separate Service Master event consumer is required for this current path. Reversal/cancellation of awarded quantity is not yet an automatic flow. |
+| `capex` (Ayush) | **yes** | **not yet** | CAPEX publishes `capex.plan_created.v1`, but it does not yet publish the proposed `capex.boq_confirmed.v1` service-line event. Automatic import/classification of BOQ service lines remains pending (BRG-M3). |
+
+### Remaining work
+
+| Area | State |
 |---|---|
-| `documents` platform | used, for the stored copy of each uploaded sheet |
-| `projects` module | absent — project imports and quantity reads answer 503 |
-| Service Orders module | not built — nothing fills the ledger yet (BRG-O1) |
-| CAPEX (`capex.boq_confirmed.v1`) | not consumed — Phase 3 |
-
-### Remaining phases
-
-| Phase | Contents |
-|---|---|
-| 3 | Consuming `capex.boq_confirmed.v1` for lines classified as service (needs CAPEX and BRG-M3) |
-| — | Balance to award and approved scope value, once BRG-M6 and BRG-O1 are decided |
-| — | Connecting the Service Orders module to `record_awarded_quantity` (BRG-O1, Aarya) |
+| Released Service Order awards | **Already connected** by Aarya through the public interface, for project-mapped service lines. |
+| CAPEX/BOQ Phase 3 | **Pending**: define service-versus-material classification (BRG-M3), publish a suitable confirmed-BOQ event or agreed public contract, and consume it without direct access to CAPEX tables. CAPEX itself is now built. |
+| Approved scope value and balance to award | **Pending founder rule** BRG-M6: which quantity/rate and how the balance is calculated. No figure should be invented. |
+| Award reversals / cancellation behavior | **Pending agreed business rule** for released Service Orders (remaining BRG-O1 scope). The ledger supports `cancelled` movements, but the current Service Orders cancellation route does not reverse released awards. |
 
 ## Model
 | Table | Key columns |
@@ -268,14 +281,18 @@ Derived, and **not** built: balance to award and approved scope value
 (= Σ approved qty × CAPEX rate) *(awaiting founder approval — BRG-M6, BRG-O1)*.
 
 ## Behaviour
-Same pattern as `materials`: manage items and project lines, import through `documents`,
-consume `capex.boq_confirmed.v1` for lines classified as service, consume award events
-(service orders module, Aarya — BRG-O1) for awarded quantities, publish item and
-project-line events. Separate module so a customer can license services without materials
-and vice versa.
+Current behavior: manage items and project lines, import through `documents`, validate
+projects through the registered `projects.public` directory, receive released Service Order
+awards through the `services.public` API, and publish item/project-line events.
+Still planned: consume properly classified confirmed-BOQ service lines from CAPEX once
+the event/contract and BRG-M3 are agreed. Separate module, so a customer can license
+services without materials and vice versa.
 
 ## Permissions
-`services.view`, `services.manage` — no documented defaults; gap register.
+`services.view`, `services.manage` — Super Admin holds both by default
+(ADR-0016, rule 5); defaults for other designations still follow the permission-gap register.
 
 ## Open items
-BRG-M1 (code scheme), BRG-M3 (classification), BRG-M4 (SAC validation), BRG-M6, BRG-O1.
+BRG-M1 (code scheme), BRG-M3 (classification), BRG-M4 (SAC validation), BRG-M6
+(balance/scope calculation), and the **remaining** BRG-O1 award reversal/cancellation
+decisions. Released-order award recording itself is implemented.
