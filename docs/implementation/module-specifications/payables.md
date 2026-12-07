@@ -62,6 +62,8 @@ the prototype's GST screen.
 | Rights | See: `payables.gst.view` (Procurement Manager, Accounts / Finance, CEO). Upload, hold, release, reconcile: `payables.pay`. |
 | GST portal sync | `POST /payables/gst/sync` answers "no GSP connected yet". GSTR-3B "tax paid by vendor" stays unknown until a GSP is chosen. |
 
+| Reminder (7 Dec) | A source for the Notification Center's **GST filing / ITC risk** (`gst_risk`, registered as `payables.gst`): one reminder per vendor whose **unpaid** invoices are value-mismatched, missing from GSTR-2B or under a cancelled / suspended GSTIN — "Dear …, N of your invoices (…) do not reflect in our GSTR-2B. Please file / pay GST and share the ARN so that ITC of Rs … can be claimed." To the vendor and Accounts / Finance, e-mail and in-app; high when more than Rs 1,00,000 is at risk (prototype). Invoices still in the vendor's GSTR-1 window or never checked are left out. Only for a company with Bills & Payables and Vendor Management. The vendor copy waits for a real e-mail provider, like every vendor reminder. |
+
 Part 2 (planned): ask the vendor to file / pay, the vendor's GST tab, proof upload and
 verification, and the GSP sync.
 

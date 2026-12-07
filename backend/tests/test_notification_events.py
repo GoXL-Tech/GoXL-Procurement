@@ -111,9 +111,10 @@ def test_no_source_means_nothing_to_remind(acx: Acx, buyer: Buyer) -> None:
     assert upcoming(acx, buyer.admin) == []
     body = acx.client.get(f"{EVENTS}/summary", headers=buyer.admin).json()
     assert body["total"] == 0
-    # "approval" reminders come from the approval engine; bill ones from payables.
+    # "approval" reminders come from the approval engine; bill and GST ones from payables;
+    # low stock from inventory.
     assert sorted(body["event_types_without_a_source"]) == sorted(
-        set(ALL_KINDS) - {"approval", "bill_due", "bill_overdue"}
+        set(ALL_KINDS) - {"approval", "bill_due", "bill_overdue", "gst_risk", "low_stock"}
     )
 
 

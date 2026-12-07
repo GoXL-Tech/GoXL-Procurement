@@ -752,3 +752,54 @@ def test_bulk_upload_of_assets_and_reusable_lots(site: Site) -> None:
     assert bad.status_code == 409
     t = site.get(site.manager, "bulk/stock/template").json()
     assert t["csv"].startswith("Project,Store,Item Code")
+
+
+def test_low_and_out_of_stock_lines_remind_their_store_manager_and_officers(site: Site) -> None:
+    from app.core.db import tenant_session
+    from app.core.principal import OrgKind
+    from app.modules.inventory.reminders import _reminders
+    from app.modules.inventory.stock import today
+    from app.platform.notifications.public import ScanContext
+
+    add_cement(site)  # 500 bags, minimum 100: fine
+    site.post(
+        site.manager,
+        "stock",
+        {"store_id": site.store, "description": "Helmets", "rate_paise": 185_00, "min_qty": "60"},
+    )  # nothing on hand: out of stock
+    site.post(
+        site.manager,
+        "stock",
+        {
+            "store_id": site.store,
+            "description": "Gloves",
+            "rate_paise": 50_00,
+            "min_qty": "100",
+            "opening_qty": "40",
+        },
+    )  # under minimum: low
+    yard = site.add_store("Yard")["id"]  # no Store Manager named
+    site.post(
+        site.b.admin,
+        "stock",
+        {"store_id": yard, "description": "Rope", "rate_paise": 10_00, "min_qty": "5"},
+    )
+    ctx = ScanContext(
+        org_id=site.b.org_id, today=today(), lead_days={}, kinds=frozenset({"low_stock"})
+    )
+    with tenant_session(org_id=site.b.org_id, org_kind=OrgKind.BUYER) as db:
+        got = {e.message.split(" at ")[0]: e for e in _reminders(db, ctx)}
+    assert set(got) == {"Helmets", "Gloves", "Rope"}
+    assert (got["Helmets"].priority, got["Gloves"].priority) == ("high", "medium")
+    assert "40 Nos on hand vs minimum 100" in got["Gloves"].message
+    assert "Raise a requisition or transfer" in got["Gloves"].message
+    assert {(r.kind, r.id) for r in got["Gloves"].recipients} == {
+        ("user", str(site.manager_id)),  # the store's own manager (BR-404)
+        ("role", "procurement_officer"),
+    }
+    assert ("role", "store_manager") in {(r.kind, r.id) for r in got["Rope"].recipients}
+    assert got["Gloves"].channels == ("inapp",)
+    # A closed store reminds nobody.
+    site.acx.client.patch(f"{INV}/stores/{yard}", json={"active": False}, headers=site.b.admin)
+    with tenant_session(org_id=site.b.org_id, org_kind=OrgKind.BUYER) as db:
+        assert "Rope" not in {e.message.split(" at ")[0] for e in _reminders(db, ctx)}
