@@ -17,6 +17,7 @@ import pytest
 from app.core.db import tenant_session
 from app.core.principal import OrgKind
 from app.modules.purchase_orders import public, service
+from app.platform.relay.public import drain
 from tests.access_harness import Acx
 from tests.conftest import Org
 from tests.test_quotations import Quoting
@@ -394,3 +395,79 @@ def test_a_company_without_the_licence_has_no_purchase_orders(acx: Acx) -> None:
     r = acx.client.get(f"{API}/purchase-orders", headers=unlicensed.h)
 
     assert r.status_code == 404
+
+
+# -- BR-402, second half: the buyer is notified -----------------------------------------------
+
+
+def _notices(po: Ordered, headers: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    r = po.acx.client.get(f"{API}/notifications", headers=headers or po.h)
+    assert r.status_code == 200, r.text
+    return [
+        i
+        for i in r.json()["items"]
+        if i["source_module"] == "purchase_orders" and i["event_type"] == "po_acknowledged"
+    ]
+
+
+def test_the_buyer_is_told_when_the_vendor_acknowledges(po: Ordered) -> None:
+    """The vendor's session writes the acknowledgement and publishes into the buying
+    company's stream; the relay delivers it in that company's context and this module
+    writes the notice. Driving it by hand would hide a break in that chain."""
+    order = po.only()
+    assert po.acknowledge(order["id"]).status_code == 200
+    assert _notices(po) == []  # nothing until the relay runs
+
+    drain()
+
+    notices = _notices(po)
+    assert len(notices) == 1
+    assert notices[0]["title"] == f"Purchase order {order['number']} acknowledged by the vendor"
+    assert notices[0]["kind"] == "info"
+    assert notices[0]["subject_type"] == "purchase_order"
+    assert notices[0]["subject_id"] == order["id"]
+    assert notices[0]["link_path"] == f"/purchase-orders/{order['id']}"
+
+
+def test_the_notice_goes_to_whoever_awarded_the_order(po: Ordered) -> None:
+    """BR-402 says the buyer is notified but names no person, so the notice goes to the
+    one the record already names. A colleague who had nothing to do with it is not told."""
+    bystander = staff(po.acx, po.ready.buyer, "purchase_orders.view", "purchase_orders.view_all")
+    po.acknowledge(po.only()["id"])
+
+    drain()
+
+    assert len(_notices(po)) == 1
+    assert _notices(po, bystander) == []
+
+
+def test_a_repeated_delivery_does_not_tell_the_buyer_twice(po: Ordered) -> None:
+    po.acknowledge(po.only()["id"])
+
+    drain()
+    drain()
+
+    assert len(_notices(po)) == 1
+
+
+def test_an_acknowledgement_that_changed_nothing_tells_nobody(po: Ordered) -> None:
+    """A second acknowledgement is refused, so there is no second event and no second
+    notice: the publish sits inside the same guard as the status change."""
+    po_id = po.only()["id"]
+    assert po.acknowledge(po_id).status_code == 200
+    again = po.acknowledge(po_id)
+
+    drain()
+
+    assert again.status_code == 409, again.text
+    assert len(_notices(po)) == 1
+
+
+def test_a_dispatch_on_its_own_tells_the_buyer_nothing(po: Ordered) -> None:
+    """Only the acknowledgement has a rule behind it (BR-402). Dispatch details are what
+    the vendor says it sent; no source asks for a notice, so none is invented."""
+    assert po.dispatch(po.only()["id"]).status_code == 200
+
+    drain()
+
+    assert _notices(po) == []

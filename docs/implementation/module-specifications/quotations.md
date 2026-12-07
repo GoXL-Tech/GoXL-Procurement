@@ -131,14 +131,24 @@ register_reference_rates(fn)      the port the composition root wires
 | Event | When | Who listens |
 |---|---|---|
 | `quotations.award_recorded.v1` | the buyer awards and sends for approval | reporting; Y11 for its queue |
+| `quotations.quote_submitted.v1` | a vendor submits its quote | nobody yet — see O-8 |
 
-**No event on submission, and that is a gap rather than a decision.** "A vendor has
-quoted" belongs to the *buying* company, and the outbox only accepts a row whose
-organisation is the writing session's own — a vendor cannot write one for the buyer.
-Publishing on another organisation's behalf needs its own entry point in `app.core`
-(a `SECURITY DEFINER` one, like the cross-tenant writes this module already uses), which
-is a platform decision and not something to improvise inside one module. Until it exists
-the buyer sees a new quote by opening the statement, and the notice waits.
+**The submission event is published by the SQL function, not by the service** (migration
+`quo_0002`). "A vendor has quoted" belongs to the *buying* company, and the outbox accepts
+only a row whose organisation is the writing session's own, so a vendor's session cannot
+write one. `quotation_submit` can, through `outbox_publish_on_behalf` — the one guarded
+way across, callable solely from inside a `SECURITY DEFINER` function (ADR-0018, core
+migration 0003) — and it publishes in the same transaction as the quotation, so the event
+exists if and only if the quote was saved.
+
+**The payload carries no commercial terms:** the RFQ, the quotation and the vendor, and
+nothing else. BR-304 seals a quotation until the deadline passes, and a consumer knows
+nothing about deadlines.
+
+**Nothing consumes it yet, on purpose.** Who should be told that a quote has arrived, and
+whether the vendor may be named before the deadline, is **O-8** in the ownership register.
+No source answers either, so no notice is invented; the buyer still sees a new quote by
+opening the statement, and the RFQ queue's live count already shows one arrived.
 
 Y11 does **not** listen for the award: a purchase order is raised when the `order` ladder
 approves it, so Y11 consumes `workflow.approval_decided.v1` and calls `approved_award`.

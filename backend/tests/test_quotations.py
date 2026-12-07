@@ -11,6 +11,7 @@ import uuid
 from typing import Any
 
 import pytest
+from sqlalchemy import text
 
 from app.core.db import tenant_session
 from app.core.principal import OrgKind
@@ -447,3 +448,63 @@ def test_the_rfq_queue_can_count_the_quotes(q: Quoting) -> None:
         counts = public.quote_counts(db, [uuid.UUID(q.rfq_id)])
 
     assert counts == {q.rfq_id: 2}
+
+
+# -- the submission reaches the buyer's event stream ------------------------------------------
+
+
+def _submitted_events(buyer_org: uuid.UUID) -> list[dict[str, Any]]:
+    with tenant_session(org_id=buyer_org, org_kind=OrgKind.BUYER) as db:
+        rows = db.execute(
+            text(
+                "SELECT event_version, payload FROM outbox_events"
+                " WHERE event_type = 'quotations.quote_submitted' ORDER BY id"
+            )
+        ).all()
+    return [{"version": r.event_version, **r.payload} for r in rows]
+
+
+def test_a_vendors_quote_is_published_in_the_buyers_stream(q: Quoting) -> None:
+    """The vendor's own session cannot write an event for the buying company; the SQL
+    function does it on its behalf (core migration 0003). Without this the fact reached
+    the buyer's tables and nothing downstream could ever react to it."""
+    made = q.quote(q.vendor_a)
+    assert made.status_code == 201, made.text
+
+    events = _submitted_events(q.ready.buyer.org_id)
+
+    assert len(events) == 1
+    assert events[0]["version"] == 1
+    assert events[0]["rfq_id"] == q.rfq_id
+    assert events[0]["quotation_id"] == made.json()["id"]
+    assert events[0]["vendor_org_id"] == str(q.vendor_a.org_id)
+
+
+def test_the_published_event_carries_no_commercial_terms(q: Quoting) -> None:
+    """BR-304 seals a quotation until the deadline. A consumer knows nothing about
+    deadlines, so the rate and the values are deliberately not in the payload."""
+    q.quote(q.vendor_a, basic_rate_paise=40_000)
+
+    payload = _submitted_events(q.ready.buyer.org_id)[0]
+
+    assert set(payload) == {"version", "rfq_id", "quotation_id", "vendor_org_id"}
+    assert "40000" not in str(payload)
+
+
+def test_each_vendors_quote_is_published_once(q: Quoting) -> None:
+    q.quote(q.vendor_a)
+    q.quote(q.vendor_b)
+
+    vendors = [e["vendor_org_id"] for e in _submitted_events(q.ready.buyer.org_id)]
+
+    assert sorted(vendors) == sorted([str(q.vendor_a.org_id), str(q.vendor_b.org_id)])
+
+
+def test_a_refused_quote_publishes_nothing(q: Quoting) -> None:
+    """One quote per vendor per RFQ. The second attempt is refused, and the stream must
+    not carry a fact that never happened."""
+    q.quote(q.vendor_a)
+    again = q.quote(q.vendor_a, basic_rate_paise=39_000)
+
+    assert again.status_code == 409, again.text
+    assert len(_submitted_events(q.ready.buyer.org_id)) == 1

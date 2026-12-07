@@ -3,6 +3,13 @@
 `publish` writes the event in the caller's transaction, so an event exists if and only if
 the change that caused it was committed. A relay that delivers events to consumers is a
 later work package; consumers must be idempotent (keyed by outbox id).
+
+This runs as the application role, so the outbox's INSERT policy accepts only an event
+whose organisation is the writing session's own. That is almost always right, and it is
+why a **vendor** session cannot publish for the buying company whose record it just
+changed. The one way across is the `outbox_publish_on_behalf` SQL function (core migration
+0003), which is callable only from inside a module's own `SECURITY DEFINER` function and
+never from here — see that migration for why the grant is left off.
 """
 
 from __future__ import annotations

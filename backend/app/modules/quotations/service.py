@@ -203,13 +203,14 @@ def submit(
         },
     )
 
-    # No event is published here, and this is a gap rather than a choice. The event would
-    # belong to the *buying* company, and the outbox only accepts a row whose org is the
-    # session's own - a vendor cannot write one for the buyer. Publishing on another
-    # organisation's behalf is a platform decision (it needs its own SECURITY DEFINER
-    # entry point in `app.core`), not something to improvise inside one module. Nothing
-    # consumes `quotations.quote_submitted` today; the buyer sees the quote on the
-    # statement. "A vendor has quoted" notices wait on that platform piece.
+    # `quotations.quote_submitted` is published by `quotation_submit` itself, not here: the
+    # event belongs to the *buying* company, and the outbox accepts only a row whose org is
+    # the session's own, so a vendor's session cannot write one. The SQL function can,
+    # through `outbox_publish_on_behalf` (core migration 0003), and it publishes in the same
+    # transaction as the quotation. Its payload carries no commercial terms - BR-304 seals
+    # those until the deadline, and a consumer knows nothing about deadlines.
+    # Nothing consumes the event yet: who should be told that a quote has arrived, and
+    # whether the vendor may be named before the deadline, is an open question (O-8).
 
     return {
         "id": str(quote_id),
