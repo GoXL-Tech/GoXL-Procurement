@@ -12,6 +12,11 @@ module's, the relationships are `vendors`'. It only decides what a signed-in ven
 "My quotation" comes from Ayush's `quotations` module (contract X2): this vendor's own
 quote on each RFQ, read through `quotations.public.quotes_for_vendor` (vendor context only).
 The quote form itself is the quotations module's (`POST /quotations/rfqs/{id}/quote`).
+
+Purchase orders come from Ayush's `purchase_orders` (contracts X3, X4) through
+`purchase_orders.public.for_vendor`; acknowledging and dispatching are that module's
+vendor routes. A purchase order is an issued contract, so it stays in the portal even if
+the company later suspends the vendor (the goods are still owed and paid for).
 """
 
 from __future__ import annotations
@@ -25,14 +30,17 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotAvailable
+from app.core.principal import Principal
+from app.modules.purchase_orders.public import for_vendor
 from app.modules.quotations.public import quotes_for_vendor
 from app.modules.rfq.public import invitations_for_vendor
-from app.modules.vendors.public import approved_companies, own_letterhead
+from app.modules.vendors.public import approved_companies, companies_of_vendor, own_letterhead
 
 MODULE = "vendor_portal"
 CAPABILITY = "vendor_portal.core"
 IST = ZoneInfo("Asia/Kolkata")
 CLOSING_SOON_DAYS = 2
+OPEN_PO = ("issued", "acknowledged")
 
 
 def today() -> dt.date:
@@ -122,9 +130,10 @@ def invitation(db: Session, rfq_id: uuid.UUID) -> dict[str, Any]:
     raise NotAvailable()
 
 
-def dashboard(db: Session) -> dict[str, Any]:
-    """The RFQ boxes of the vendor dashboard and its "Action required" list."""
+def dashboard(db: Session, principal: Principal) -> dict[str, Any]:
+    """The vendor dashboard's boxes and its "Action required" list (prototype)."""
     rows = invitations(db)
+    orders = purchase_orders(db, principal)
     accepting = [r for r in rows if r["accepting_quotes"]]
     # Prototype: a "new RFQ invitation" is one still open that this vendor has not quoted.
     pending = [r for r in accepting if r["my_quotation"] is None]
@@ -141,6 +150,18 @@ def dashboard(db: Session) -> dict[str, Any]:
                 "link_path": f"/portal/rfqs/{r['id']}",
             }
         )
+    for o in orders:
+        if o["can_acknowledge"]:
+            actions.append(
+                {
+                    "kind": "po_acknowledge",
+                    "title": f"Acknowledge {o['number']}",
+                    "detail": f"{o['company_name']} · value {o['total_paise'] / 100:,.2f}",
+                    "po_id": o["id"],
+                    "link_path": f"/portal/purchase-orders/{o['id']}",
+                }
+            )
+    live = [o for o in orders if o["status"] != "cancelled"]
     return {
         "new_rfq_invitations": len(pending),
         "open_rfqs": sum(1 for r in rows if r["status"] == "open"),
@@ -148,6 +169,10 @@ def dashboard(db: Session) -> dict[str, Any]:
         # all time, on RFQs from companies that approve this vendor now
         "quotations_submitted": sum(1 for r in rows if r["my_quotation"] is not None),
         "companies": len({r["company_org_id"] for r in rows}),
+        # prototype "Awarded POs" (count and value) and "Deliveries scheduled" (open POs)
+        "awarded_pos": len(live),
+        "awarded_value_paise": sum(int(o["total_paise"]) for o in live),
+        "deliveries_scheduled": sum(1 for o in live if o["status"] in OPEN_PO),
         "action_required": actions,
     }
 
@@ -219,3 +244,50 @@ def quotation_document(db: Session, quotation_id: uuid.UUID) -> dict[str, Any]:
         "remarks": q["remarks"],
         "status": q["status"],
     }
+
+
+# -- purchase orders (contracts X3, X4 with Ayush's purchase_orders) -----------------------
+
+
+def _order(o: dict[str, Any], companies: dict[uuid.UUID, str], on: dt.date) -> dict[str, Any]:
+    lines = o["lines"]
+    status = o["status"]
+    return {
+        **o,
+        "company_name": companies.get(o["company_org_id"]),
+        "description": lines[0]["description"] if lines else None,
+        "quantity": lines[0]["quantity"] if lines else None,
+        "uom": lines[0]["uom"] if lines else None,
+        "payment_terms": _payment_terms(int(o["advance_bp"]), int(o["credit_days"])),
+        "overdue": status in OPEN_PO and o["delivery_due"] is not None and o["delivery_due"] < on,
+        # Goods received come from the company's goods receipt (Receive Material), which is
+        # not built yet: unknown, never a made-up zero.
+        "received_quantity": None,
+        "can_acknowledge": status == "issued",
+        # prototype: "Mark dispatched" once acknowledged and not yet dispatched
+        "can_dispatch": status == "acknowledged" and o["dispatched_on"] is None,
+    }
+
+
+def purchase_orders(
+    db: Session, principal: Principal, *, status: str | None = None
+) -> list[dict[str, Any]]:
+    """The "Purchase orders" tab: this vendor's orders, newest first, each with its company.
+    `status`: "open" (issued or acknowledged), "closed", "cancelled"."""
+    companies = companies_of_vendor(db)
+    on = today()
+    rows = [_order(o, companies, on) for o in for_vendor(db, principal)]
+    rows.sort(key=lambda o: o["issued_at"], reverse=True)
+    if status == "open":
+        rows = [o for o in rows if o["status"] in OPEN_PO]
+    elif status is not None:
+        rows = [o for o in rows if o["status"] == status]
+    return rows
+
+
+def purchase_order(db: Session, principal: Principal, po_id: uuid.UUID) -> dict[str, Any]:
+    """One of this vendor's orders; anyone else's is 404."""
+    for o in purchase_orders(db, principal):
+        if o["id"] == po_id:
+            return o
+    raise NotAvailable()

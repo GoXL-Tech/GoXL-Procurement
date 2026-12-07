@@ -262,3 +262,74 @@ def test_a_suspended_vendors_quotes_leave_the_portal_with_the_company(ready: Rea
     assert code == 200
     assert acx.client.get(f"{PORTAL}/quotations", headers=v.h).json() == []
     assert acx.client.get(f"{PORTAL}/dashboard", headers=v.h).json()["quotations_submitted"] == 0
+
+
+# -- purchase orders (contracts X3, X4 with Ayush's purchase_orders) ------------------------
+
+
+def portal_orders(o: Any, vendor: Any | None = None, **params: Any) -> list[dict[str, Any]]:
+    r = o.acx.client.get(f"{PORTAL}/purchase-orders", params=params, headers=(vendor or o.vendor).h)
+    assert r.status_code == 200, r.text
+    return list(r.json())
+
+
+def test_the_purchase_orders_tab_and_the_dashboard(acx: Acx) -> None:
+    from tests.test_purchase_orders import Ordered
+
+    o = Ordered(acx)
+    drain()
+    [row] = portal_orders(o)
+    assert row["company_org_id"] == str(o.ready.buyer.org_id) and row["company_name"]
+    assert (row["description"], row["quantity"], row["uom"]) == ("OPC 53 cement", "4000.000", "bag")
+    assert row["payment_terms"] == "45 days from invoice"
+    assert row["received_quantity"] is None  # goods receipt is not built: unknown, not 0
+    assert (row["status"], row["can_acknowledge"], row["can_dispatch"]) == ("issued", True, False)
+    d = acx.client.get(f"{PORTAL}/dashboard", headers=o.vendor.h).json()
+    assert (d["awarded_pos"], d["awarded_value_paise"], d["deliveries_scheduled"]) == (
+        1,
+        row["total_paise"],
+        1,
+    )
+    [ack] = [a for a in d["action_required"] if a["kind"] == "po_acknowledge"]
+    assert ack["title"] == f"Acknowledge {row['number']}" and ack["po_id"] == row["id"]
+
+    # The vendor's team is told once that the order is waiting for them.
+    [notice] = [a for a in alerts(acx, o.vendor.h) if a["event_type"] == "po_issued"]
+    assert notice["title"] == f"New purchase order {row['number']} from {row['company_name']}"
+    assert notice["link_path"] == f"/portal/purchase-orders/{row['id']}"
+    drain()
+    assert len([a for a in alerts(acx, o.vendor.h) if a["event_type"] == "po_issued"]) == 1
+
+    # Acknowledge (Purchase Orders' route), then "Mark dispatched" becomes possible.
+    assert o.acknowledge(row["id"]).status_code == 200
+    row = acx.client.get(f"{PORTAL}/purchase-orders/{row['id']}", headers=o.vendor.h).json()
+    assert (row["status"], row["can_acknowledge"], row["can_dispatch"]) == (
+        "acknowledged",
+        False,
+        True,
+    )
+    d = acx.client.get(f"{PORTAL}/dashboard", headers=o.vendor.h).json()
+    assert not [a for a in d["action_required"] if a["kind"] == "po_acknowledge"]
+    assert o.dispatch(row["id"]).status_code == 200
+    [row] = portal_orders(o, status="open")
+    assert (row["dispatch_reference"], row["can_dispatch"]) == ("LR-99812", False)
+
+
+def test_only_the_vendors_own_orders_and_cancelled_ones_drop_out(acx: Acx) -> None:
+    from tests.test_purchase_orders import Ordered
+
+    o = Ordered(acx)
+    drain()
+    assert portal_orders(o, o.q.vendor_b) == []  # the vendor who lost
+    po_id = portal_orders(o)[0]["id"]
+    stranger = register(acx)
+    assert (
+        acx.client.get(f"{PORTAL}/purchase-orders/{po_id}", headers=stranger.h).status_code == 404
+    )
+    assert acx.client.get(f"{PORTAL}/purchase-orders", headers=o.h).status_code == 403
+    assert o.cancel(po_id, reason="Project on hold").status_code == 200
+    assert portal_orders(o, status="open") == []
+    [row] = portal_orders(o, status="cancelled")
+    assert row["can_acknowledge"] is False
+    d = acx.client.get(f"{PORTAL}/dashboard", headers=o.vendor.h).json()
+    assert (d["awarded_pos"], d["deliveries_scheduled"]) == (0, 0)
