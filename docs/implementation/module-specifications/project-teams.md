@@ -1,6 +1,7 @@
 # Module specification — `project_teams` (Project Teams screen, read side)
 
-Owner: **Savitri** · Kind: platform · Status: **built 5 Dec 2026**
+Owner: **Savitri** · Kind: platform · Status: **built 5 Dec 2026**, sites and stores added
+**7 Dec 2026**
 Source: founder journey PDF p.17–18, screen specification 8, screenshot 08.
 
 ## Purpose
@@ -23,6 +24,7 @@ person already exist in `projects` and are used as they are.
 | Project roles feed the approval engine | `assign` grants the `project` access scope in the same transaction |
 | Who is on a project (ids and roles) | `GET /projects/{id}/team`, `projects.public.team` |
 | Role codes a project role is checked against | `access.public.buyer_role_codes` |
+| Sites and stores, and naming their manager / in-charge | Aarya's `inventory` module (`inventory_stores`, O-6): `POST`/`PATCH /inventory/stores`, read here through `inventory.public.stores_of` |
 
 ## What this module adds
 
@@ -30,12 +32,47 @@ Read-only, and only what the screen shows and nothing else answered:
 
 | Endpoint | Permission | Gives |
 |---|---|---|
-| `GET /project-teams/{project_id}` | Super Admin | the project, and one entry per person with name, account status, every role they hold on this project, and their other projects |
+| `GET /project-teams/{project_id}` | Super Admin | the project; one entry per person with name, account status, every role they hold on this project, and their other projects; and the project's sites and stores |
 | `GET /project-teams/roles` | Super Admin | the role codes a person may be given, the same list assignment checks against |
 
-Composed from three public interfaces only: `projects.public` (`require_visible`, `team`,
-`projects_of`, `get`, `visible`), `identity.public` (`tenant_users`) and `access.public`
-(`buyer_role_codes`).
+Composed from three public interfaces and one port only: `projects.public`
+(`require_visible`, `team`, `projects_of`, `get`, `visible`), `identity.public`
+(`tenant_users`), `access.public` (`buyer_role_codes`) and the store directory port
+described below. No table, no migration, and nothing written.
+
+### Sites and stores (added 7 Dec 2026)
+
+O-6 is settled: **sites and stores are Aarya's**, in `inventory` (`inventory_stores`), and
+Project Teams reads them through `inventory.public.stores_of(db, project_id)`. The panel
+adds four fields beside the team:
+
+| Field | Meaning |
+|---|---|
+| `stores_available` | whether the stores could be read for this company at all |
+| `stores` | one entry per site or store: `id`, `name`, `kind`, `active`, ordered by name |
+| `stores_total` | how many there are |
+| `stores_active` | how many are still in use |
+
+`project_teams` is platform and `inventory` is optional, so neither may import the other
+(ADR-0010, rule 2) and a platform screen must not be made to need a licence somebody may
+not hold. So the screen asks through a **store directory port** (`directory.py`), and the
+composition root (`app/main.py`, `wire_project_stores`) registers one function when
+`inventory` is installed — the same shape as the project directory the two Masters use. The
+stores are read inside the caller's own transaction and under the caller's row-level
+security, so only the caller's own company is ever named.
+
+**Not available is not an error.** `stores_available` is `false`, with an empty list and
+zero counts, in three cases: the deployment has no Inventory module, the company is not
+licensed for `inventory.core`, or it has switched the module off. In all three the team
+panel still answers in full. A licensed project that simply has no store yet is
+`stores_available: true` with an empty list — a different thing, and the screen can say so.
+Nothing about the Inventory module is disclosed to a company that has not licensed it.
+
+**The manager and in-charge of a store are not shown.** The screen specification lists
+them, but `inventory.public.stores_of` returns `id`, `project_id`, `name`, `kind` and
+`active` only, and reading `inventory_stores` directly is forbidden by the module boundary.
+Adding them needs `stores_of` (or a second capability) to report them, which is Aarya's
+call on her own module — recorded as a gap, not worked around here.
 
 ### Rules kept
 
@@ -66,7 +103,7 @@ codebase uses, so a company that re-grants the role needs no change here. The pe
 the token is not consulted for this screen. Writing is untouched and stays on Ayush's
 `projects.team.manage`.
 
-## Tests — `backend/tests/test_project_teams.py` (19)
+## Tests — `backend/tests/test_project_teams.py` (27)
 
 The panel showing each person, their roles and status; one person with two roles appearing
 once; a disabled person shown as inactive and not counted as active; an empty team; no
@@ -82,9 +119,18 @@ offered role really accepted by the existing assignment endpoint; the role list 
 only; assignment and removal through the existing endpoints; and no write endpoint existing
 under `/project-teams`.
 
+For the sites and stores: a project's stores listed beside its team, ordered by name, with
+their kind and whether each is still in use, and the active count; a licensed project with
+no store yet reported as available and empty; a company without the `inventory.core`
+licence still getting its whole team, with the stores reported as not available and
+Inventory's own endpoints answering 404 to it; a licensed company that has switched
+Inventory off treated the same way; a deployment with no store directory registered at all
+answering in full; one company never seeing another's stores (its project is 404 and no
+store name appears); and no store write endpoint existing under `/project-teams`.
+
 ## Not in this module
 
-- **Sites and stores** (screen 8 also lists them, JM p.17–18). Ownership is still open —
-  **O-6** in the ownership register, and `projects.md` says the same. Nothing about sites
-  or stores is built or assumed here.
+- **Adding, changing or removing a site or store**, and naming its manager and in-charge.
+  All of that is Aarya's, in `inventory`; this screen only reads what is there. A site with
+  bulk allocations or call-offs that cannot be removed is her module's rule too.
 - Any change to `projects`: its tables, its endpoints and its decisions are untouched.

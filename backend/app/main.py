@@ -78,6 +78,40 @@ def wire_project_directory(registry: ModuleRegistry) -> None:
             public.register_project_directory(check)
 
 
+def wire_project_stores(registry: ModuleRegistry) -> None:
+    """Join the Project Teams screen to the stores and sites of the Inventory module.
+
+    Screen 8 lists a project's sites and stores beside its team, and those belong to
+    `inventory` (ownership question O-6). `project_teams` is platform and `inventory` is
+    optional, so neither may import the other; the composition root joins them, and the
+    screen asks through its store directory port.
+
+    Where `inventory` is not installed nothing is registered. Where it is, the licence is
+    checked for the company that is asking, and a company without it gets `None`, which the
+    screen reports as "stores not available" while still showing the team. The stores
+    themselves are read under the caller's own row-level security, so only the caller's own
+    company is ever named.
+    """
+    if "inventory" not in registry.modules or "project_teams" not in registry.modules:
+        return
+    from app.modules.inventory.public import CAPABILITY as INVENTORY
+    from app.modules.inventory.public import stores_of
+    from app.platform.entitlements.public import is_available
+    from app.platform.project_teams.public import register_store_directory
+
+    def stores(
+        db: Session, org_id: uuid.UUID, project_id: uuid.UUID
+    ) -> list[dict[str, Any]] | None:
+        if not is_available(db, org_id, INVENTORY):
+            return None
+        return [
+            {"id": store.id, "name": store.name, "kind": store.kind, "active": store.active}
+            for store in stores_of(db, project_id)
+        ]
+
+    register_store_directory(stores)
+
+
 def wire_reference_rates(registry: ModuleRegistry) -> None:
     """Join the comparative statement to the project's tender, CAPEX and market rates.
 
@@ -138,6 +172,7 @@ def create_app(
     registry = build_registry(extra_packages)
     set_registry(registry)
     wire_project_directory(registry)
+    wire_project_stores(registry)
     wire_reference_rates(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")

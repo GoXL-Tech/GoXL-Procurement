@@ -7,6 +7,9 @@ puts together what the screen shows, from three public interfaces:
 * `projects.public` - the project, who is on it, and which projects a person is on.
 * `identity.public` - the person's name and whether their account is active.
 * `access.public` - the role codes a project role may be chosen from.
+* the store directory port - the project's sites and stores, which belong to Aarya's
+  `inventory` module (see `directory.py`). Nothing about a store is stored or changed
+  here, and a company without the Inventory licence simply gets none.
 
 The screen itself is **Super Admin only** (`role-screen-access.md`); the endpoints hold
 that check. Two further rules are kept here, not re-invented:
@@ -19,6 +22,12 @@ that check. Two further rules are kept here, not re-invented:
 2. **Another project is listed only if the viewer may see it too.** The screen shows which
    other projects a team member belongs to; a project the viewer has no access to is left
    out silently, with no count and no hint that it exists.
+
+3. **Sites and stores are only read, and never required.** They come from `inventory`
+   through the port, under the caller's own row-level security. Where the module is not
+   installed, not licensed to this company or switched off, the panel still answers with
+   the team and says `stores_available: false` - it does not refuse, and it does not
+   report an empty list as "this project has no stores".
 
 Only the name and the account status are reported for a person. E-mail and telephone are
 deliberately not here: the screen does not ask for them, and a team list is readable by
@@ -35,6 +44,7 @@ from sqlalchemy.orm import Session
 from app.core.principal import Principal
 from app.platform.access.public import buyer_role_codes
 from app.platform.identity.public import tenant_users
+from app.platform.project_teams.directory import stores_of_project
 from app.platform.projects.public import (
     ProjectInfo,
     get,
@@ -87,6 +97,36 @@ def _other_projects(
     return sorted(others, key=lambda p: p["code"])
 
 
+def _store_view(row: dict[str, Any]) -> dict[str, Any]:
+    """Only what screen 8 lists: which store it is, its kind, and whether it is in use."""
+    return {
+        "id": str(row["id"]),
+        "name": row["name"],
+        "kind": row["kind"],
+        "active": bool(row["active"]),
+    }
+
+
+def _stores(db: Session, org_id: uuid.UUID, project_id: uuid.UUID) -> dict[str, Any]:
+    """The project's sites and stores, named by `inventory`, or nothing available.
+
+    `stores_available` is false only when they cannot be read at all - no Inventory module,
+    no licence for this company, or the module switched off. A licensed project that has
+    had no store added yet is available with an empty list, which is a different thing and
+    the screen can say so.
+    """
+    rows = stores_of_project(db, org_id, project_id)
+    if rows is None:
+        return {"stores_available": False, "stores": [], "stores_total": 0, "stores_active": 0}
+    listed = [_store_view(row) for row in rows]
+    return {
+        "stores_available": True,
+        "stores": listed,
+        "stores_total": len(listed),
+        "stores_active": sum(1 for s in listed if s["active"]),
+    }
+
+
 def screen(db: Session, principal: Principal, project_id: uuid.UUID) -> dict[str, Any]:
     """Everything the Project Teams panel shows for one project.
 
@@ -130,6 +170,7 @@ def screen(db: Session, principal: Principal, project_id: uuid.UUID) -> dict[str
         "members": listed,
         "members_total": len(listed),
         "members_active": sum(1 for m in listed if m["active"]),
+        **_stores(db, principal.org_id, project_id),
     }
 
 

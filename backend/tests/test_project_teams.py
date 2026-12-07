@@ -19,11 +19,20 @@ from sqlalchemy import text
 
 from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind, Principal
+from app.main import wire_project_stores
 from app.platform.project_teams import service
+from app.platform.project_teams.public import (
+    store_directory_available,
+    unregister_store_directory,
+)
+from tests.access_harness import Acx, Buyer
 from tests.conftest import Org, World
+from tests.test_service_order_links import project as make_project
+from tests.test_service_orders import licence
 
-TEAMS = "/api/v1/project-teams"
-PROJECTS = "/api/v1/projects"
+API = "/api/v1"
+TEAMS = f"{API}/project-teams"
+PROJECTS = f"{API}/projects"
 
 PROJECT = {
     "code": "EPC-001",
@@ -412,3 +421,141 @@ def test_the_screen_adds_no_write_endpoints_of_its_own(world: World) -> None:
         world.client.delete(f"{TEAMS}/{project['id']}/{member}", headers=admin),
     ):
         assert response.status_code in (404, 405)  # no such endpoint here
+
+
+# -- the project's sites and stores (read only, from Aarya's inventory module) ------------
+
+
+def _panel(acx: Acx, b: Buyer, project_id: str) -> dict[str, Any]:
+    response = acx.client.get(f"{TEAMS}/{project_id}", headers=b.admin)
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def _add_store(acx: Acx, b: Buyer, project_id: str, name: str, **over: Any) -> dict[str, Any]:
+    body = {"project_id": project_id, "name": name, "kind": "Site store", **over}
+    created = acx.client.post(f"{API}/inventory/stores", json=body, headers=b.admin)
+    assert created.status_code == 201, created.text
+    return dict(created.json())
+
+
+def test_a_projects_stores_are_listed_beside_its_team(acx: Acx) -> None:
+    """Requirement: screen 8 shows the project's sites and stores (JM p.17-18).
+
+    They are read through `inventory.public.stores_of`; nothing is created or copied here.
+    """
+    b = acx.buyer()
+    licence(b, "inventory.core", "materials.catalogue")
+    project_id = make_project(acx, b)
+    manager_id, _ = acx.member(b, "store_manager")
+    _add_store(acx, b, project_id, "Yard", kind="Yard / laydown")
+    _add_store(acx, b, project_id, "Main store", manager_user_id=str(manager_id))
+    closed = _add_store(acx, b, project_id, "Old shed")
+    shut = acx.client.patch(
+        f"{API}/inventory/stores/{closed['id']}", json={"active": False}, headers=b.admin
+    )
+    assert shut.status_code == 200, shut.text
+
+    body = _panel(acx, b, project_id)
+    assert body["stores_available"] is True
+    assert [(s["name"], s["kind"], s["active"]) for s in body["stores"]] == [
+        ("Main store", "Site store", True),
+        ("Old shed", "Site store", False),
+        ("Yard", "Yard / laydown", True),
+    ]
+    assert (body["stores_total"], body["stores_active"]) == (3, 2)
+    assert body["project"]["id"] == project_id
+    assert "members" in body  # the team is still there
+
+
+def test_a_project_with_no_store_yet_is_available_and_empty(acx: Acx) -> None:
+    """Licensed but nothing added yet: that is an empty list, not "not available"."""
+    b = acx.buyer()
+    licence(b, "inventory.core", "materials.catalogue")
+    body = _panel(acx, b, make_project(acx, b))
+    assert (body["stores_available"], body["stores"]) == (True, [])
+    assert (body["stores_total"], body["stores_active"]) == (0, 0)
+
+
+def test_a_company_without_the_inventory_licence_still_gets_its_team(acx: Acx) -> None:
+    """Requirement: a company that is not licensed for Inventory is handled safely.
+
+    The panel answers, says the stores cannot be read, and never pretends the project has
+    none. Nothing about the Inventory module is disclosed either way.
+    """
+    b = acx.buyer()
+    project_id = make_project(acx, b)
+    assert acx.client.post(
+        f"{API}/projects/{project_id}/team",
+        json={"user_id": str(acx.member(b)[0]), "project_role": "project_manager"},
+        headers=b.admin,
+    ).status_code in (200, 201, 204)
+
+    body = _panel(acx, b, project_id)
+    assert body["stores_available"] is False
+    assert (body["stores"], body["stores_total"], body["stores_active"]) == ([], 0, 0)
+    assert body["members_total"] == 1  # the team read is untouched
+    assert acx.client.get(f"{API}/inventory/stores", headers=b.admin).status_code == 404
+
+
+def test_switching_the_inventory_module_off_hides_the_stores(world: World, acx: Acx) -> None:
+    """A licensed company that has switched Inventory off is the same safe case."""
+    b = acx.buyer()
+    licence(b, "inventory.core", "materials.catalogue")
+    project_id = make_project(acx, b)
+    _add_store(acx, b, project_id, "Main store")
+    assert _panel(acx, b, project_id)["stores_available"] is True
+
+    world.switch_off(Org(b.org_id, OrgKind.BUYER), "inventory.core")
+    body = _panel(acx, b, project_id)
+    assert (body["stores_available"], body["stores"]) == (False, [])
+
+
+def test_without_the_inventory_module_the_panel_still_answers(world: World) -> None:
+    """A deployment without Inventory at all: no directory is registered, no error."""
+    org = world.org()
+    project_row = _create(world, org)
+    member = _user_row(org, "Satish Vernekar")
+    _assign(world, org, project_row["id"], member)
+    unregister_store_directory()
+    try:
+        assert store_directory_available() is False
+        body = _team(world, project_row["id"], _super_admin(world, org)).json()
+    finally:
+        wire_project_stores(world.client.app.state.registry)  # type: ignore[union-attr]
+    assert (body["stores_available"], body["stores"]) == (False, [])
+    assert [m["full_name"] for m in body["members"]] == ["Satish Vernekar"]
+    assert store_directory_available() is True
+
+
+def test_one_company_never_sees_another_companys_stores(acx: Acx) -> None:
+    """Company isolation, kept by the caller's own row-level security."""
+    first, second = acx.buyer(), acx.buyer()
+    for b in (first, second):
+        licence(b, "inventory.core", "materials.catalogue")
+    theirs = make_project(acx, first)
+    _add_store(acx, first, theirs, "Dahej yard")
+    mine = make_project(acx, second)
+    _add_store(acx, second, mine, "Halol store")
+
+    assert [s["name"] for s in _panel(acx, second, mine)["stores"]] == ["Halol store"]
+    refused = acx.client.get(f"{TEAMS}/{theirs}", headers=second.admin)
+    assert refused.status_code == 404, "another company's project is 404, never 403"
+    assert "Dahej yard" not in refused.text
+
+
+def test_the_stores_are_read_only_here(acx: Acx) -> None:
+    """Adding and changing a store stays in `inventory`; this screen only reads."""
+    b = acx.buyer()
+    licence(b, "inventory.core", "materials.catalogue")
+    project_id = make_project(acx, b)
+    for response in (
+        acx.client.post(
+            f"{TEAMS}/{project_id}/stores",
+            json={"name": "Sneaky store", "kind": "Site store"},
+            headers=b.admin,
+        ),
+        acx.client.delete(f"{TEAMS}/{project_id}/stores/{uuid.uuid4()}", headers=b.admin),
+    ):
+        assert response.status_code in (404, 405)  # no such endpoint here
+    assert _panel(acx, b, project_id)["stores"] == []
