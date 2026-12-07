@@ -389,6 +389,30 @@ def po_lines(db: Session, po_id: uuid.UUID) -> list[dict[str, Any]]:
     return _lines(db, po_id)
 
 
+def acknowledgement_notice(db: Session, po_id: uuid.UUID) -> dict[str, Any] | None:
+    """What BR-402's notice needs, read in the buying company's own tenant session.
+
+    No `actor`: the caller is this module's relay handler, where row-level security has
+    already confined the read to the company the event belongs to. Returns None when the
+    order is not there or is no longer acknowledged — a delivery can arrive after the
+    company has cancelled the order, and then there is nothing to announce.
+    """
+    row = db.execute(
+        text(
+            "SELECT number, awarded_by, delivery_due FROM purchase_orders"
+            " WHERE id = :p AND status = 'acknowledged'"
+        ),
+        {"p": po_id},
+    ).one_or_none()
+    if row is None:
+        return None
+    return {
+        "number": row.number,
+        "awarded_by": row.awarded_by,
+        "delivery_due": row.delivery_due,
+    }
+
+
 def cancel(db: Session, actor: Principal, po_id: uuid.UUID, *, reason: str) -> dict[str, Any]:
     """Withdraw a purchase order, with a reason that is kept.
 
@@ -477,13 +501,13 @@ def vendor_view(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, An
 def acknowledge(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any]:
     """Contract X4, BR-402: the vendor confirms the order.
 
-    The company's "awaiting acknowledgement" count falls and the timestamp is kept. What
-    is missing is the *push* notice to the buyer: an event belongs to the buying company,
-    and neither the outbox nor the Notification Center accepts a write for an organisation
-    other than the session's own. A vendor cannot write either for the buyer, and an
-    unguarded way to do so would let a vendor session forge events into a company's own
-    stream. That entry point is a platform decision; until it exists the acknowledgement is
-    recorded and visible, and nothing is faked.
+    The company's "awaiting acknowledgement" count falls, the timestamp is kept, and the
+    SQL function publishes `purchase_orders.po_acknowledged` into the **buying company's**
+    stream in the same transaction (migration 0002). The notice itself is written by this
+    module's own relay handler, which the relay runs in the buyer's context — a vendor
+    session never touches the buyer's notifications. The one guarded way an event can
+    cross tenants is `outbox_publish_on_behalf`, which only a `SECURITY DEFINER` function
+    may call; see core migration 0003 for why.
     """
     _vendor_or_refuse(actor)
     order = vendor_view(db, actor, po_id)

@@ -23,6 +23,7 @@ An ADR may be Accepted in principle with named sub-points still open.
 | 0015 | Workstream ownership and module split | Superseded in part by 0017 |
 | 0016 | Each company checks and approves its own vendors; Super Admin holds all rights | Accepted (founder, 25 Nov 2026) |
 | 0017 | Three-person split, by screen (Ayush, Aarya, Savitri) | Accepted (26 Nov 2026) |
+| 0018 | How a vendor's action reaches the buying company's event stream | Accepted (7 Dec 2026) |
 
 Source precedence: see `docs/founder-requirements/founder-direction.md` — founder brief
 v2.0, then the journey PDF, then the Screen Flow screenshots, then the earlier plan and

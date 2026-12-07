@@ -21,6 +21,8 @@ api_prefix: /purchase-orders
 events_published:
   - purchase_orders.po_issued
   - purchase_orders.po_cancelled
+  - purchase_orders.po_acknowledged
 events_consumed:
   - workflow.approval_decided
+  - purchase_orders.po_acknowledged
 docs: docs/implementation/module-specifications/purchase-orders.md

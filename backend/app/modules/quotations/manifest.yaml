@@ -20,4 +20,5 @@ owns_tables:
 api_prefix: /quotations
 events_published:
   - quotations.award_recorded
+  - quotations.quote_submitted
 docs: docs/implementation/module-specifications/quotations.md
