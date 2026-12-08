@@ -189,6 +189,8 @@ entry; AI never approves, awards, commits or pays (unchanged from ai-architectur
 - **No worker loop.** As above: the same deployment decision as the relay's `drain()`.
 
 ## Tests
+
+46 tests (33 for the gateway, 13 for the parsing library); the whole suite is 1044.
 `tests/test_ai_gateway.py` and `tests/test_parsing.py`: the catalogue names a capability and
 version and never a prompt; every capability's gate is a real capability of a real module
 (this test caught `payables.view`, which is a *permission*); nothing recommends a vendor and

@@ -14,8 +14,9 @@ Status: updated 5 Dec 2026 for the three-person screen split (ADR-0017,
 - **Modules built** (13): `capex`, `inventory`, `materials`, `payables`,
   **`purchase_orders`**, **`quotations`**, `reporting`, `requisitions`, `rfq`,
   `service_orders`, `services`, `vendor_portal`, `vendors`.
-- **Health on `main`:** 979 tests pass against a freshly built database; ruff and
-  `mypy --strict` clean over 170 source files; CI `check` green.
+- **Health:** 1044 tests pass against a freshly built database (979 on 5 Dec, plus the
+  cross-tenant event piece and Y5); ruff and `mypy --strict` clean over 179 source files;
+  CI `check` green.
 - **The event relay works end to end.** Consumers register with
   `@on(event_type, version=..., consumer=..., capability=...)`, and the
   approve → relay → settle chain is exercised by `requisitions`, `quotations` and
