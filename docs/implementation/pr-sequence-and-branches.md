@@ -3,14 +3,14 @@
 Status: updated 5 Dec 2026 for the three-person screen split (ADR-0017,
 `docs/implementation/team-task-split.pdf`). Owners are in `ownership-register.md`.
 
-## Current state (checked 5 Dec 2026)
+## Current state (checked 8 Dec 2026)
 
-- **`main` is current**, at `7084931` (PR #53, which carried Y10 and Y11). Branch from
-  `main`.
-- **Platform built** (14): core, organisations, audit, entitlements, jobs, identity,
+- **`main` is current**, at `53f548a` (PR #61, the cross-tenant event piece of 7 Dec).
+  Branch from `main`.
+- **Platform built** (15): core, organisations, audit, entitlements, jobs, identity,
   onboarding, access, documents, projects, project_teams, history, notifications,
-  **relay** and Aarya's **approval engine** (`workflow`: three ladders, amount bands,
-  inbox, presets, holds, events).
+  **relay**, **`ai_gateway`** (8 Dec) and Aarya's **approval engine** (`workflow`: three
+  ladders, amount bands, inbox, presets, holds, events).
 - **Modules built** (13): `capex`, `inventory`, `materials`, `payables`,
   **`purchase_orders`**, **`quotations`**, `reporting`, `requisitions`, `rfq`,
   `service_orders`, `services`, `vendor_portal`, `vendors`.
@@ -44,20 +44,26 @@ depend on each other.
 | ~~Y2~~ | ~~`org-chart`~~ | ~~Org chart (wizard step 3).~~ **Done 4 Dec 2026.** | — |
 | ~~Y3~~ | ~~`org-setup-gaps`~~ | ~~Stock guard "off", the CAPEX rule, modules on/off, renaming designations.~~ **Done 4 Dec 2026.** | — |
 | ~~Y4~~ | ~~`projects`~~ | ~~`projects` platform module.~~ **Done 30 Nov 2026**: projects, departments, teams, scoped visibility, events. Savitri's **Project Teams** is unblocked (she builds on `projects.public`). | — |
-| Y5 | `ai-gateway` | `ai_gateway` platform module (simulated provider labelled, refused in production) and the deterministic parsing library. **Now the only blocker left for three half-finished screens**: the AI quotation recommendation, AI vendor ranking in RFQ, and reading the tender in Project & CAPEX Setup. | nothing |
+| ~~Y5~~ | ~~`ai-gateway`~~ | ~~`ai_gateway` platform module and the deterministic parsing library.~~ **Done 8 Dec 2026**: the capability registry (five named, versioned capabilities, each gated on the *asking* module's licence), `submit` / `run` / `result` / `usage` with a provenance row per ask, schema validation of whatever a provider returns, append-only results, read-only endpoints, and the parsing library (`read_table` re-exported from `app.core.sheets`, plus PDF, .docx and sheet text with every fragment numbered). **No provider produces values**: `none` and `simulated` are the only adapters, the simulated one returns nothing unless `GOXL_AI_FIXTURES` is on, and production refuses both — choosing a paid provider is **D24** and needs approval. So the three half-finished screens are **unblocked in plumbing, not in output**: each consumer (capex tender reading, quotations comparison advice, rfq vendor matching) is its own piece of work with its own review-and-accept flow, and until D24 every one of them shows the manual path. What drives `run` in a deployment is the same open decision as the relay's `drain()`. Accuracy measurement against a labelled set is still M11. | — |
 | ~~Y0~~ | ~~`relay`~~ | ~~Outbox relay and idempotent consumer framework.~~ **Done 30 Nov 2026.** | — |
-| ~~Y6~~ | ~~`capex`~~ | ~~CAPEX drafts, BOQ import, **Project & CAPEX Setup**.~~ **Done 4 Dec 2026**: all four steps and one atomic create. Tender reading waits on `ai_gateway`; the calendar and the Material Master write-back are open. | — |
-| Y7 | `tender-plan` | Tender documents and extraction review. **Tender & Project Plan**. | Y4, Y5, `documents` (built) |
+| ~~Y6~~ | ~~`capex`~~ | ~~CAPEX drafts, BOQ import, **Project & CAPEX Setup**.~~ **Done 4 Dec 2026**: all four steps and one atomic create. Tender reading can now call `ai_gateway` (Y5, 8 Dec) but is not wired, because no provider is approved; the calendar and the Material Master write-back are open. | — |
+| Y7 | `tender-plan` | Tender documents and extraction review. **Tender & Project Plan**. Y5 is in, so this is unblocked — but the review flow is the point: the gateway suggests, this screen is where a person accepts, corrects or rejects each condition, and the accepted value is recorded here, not in the gateway. | Y4, ~~Y5~~, `documents` (built) |
 | ~~Y8~~ | ~~`requisitions`~~ | ~~**Material Requisitions**.~~ **Done 4 Dec 2026**: material and small-store requisitions, the approved-quantity check, approval through the engine and the decision back through the relay. Service requisitions open (O-7); the stock guard waits on Inventory & Assets. | — |
 | ~~Y9~~ | ~~`rfq`~~ | ~~**RFQ Management**.~~ **Done 4 Dec 2026**: queue, counts, create from an approved requisition, two-vendor rule, eligibility re-checked at release, the Manager/Officer release rule, chase and close. Quotes are Y10. | — |
-| ~~Y10~~ | ~~`quotations`~~ | ~~Quote intake and **AI Quotation Comparison**.~~ **Done 5 Dec 2026**: the vendor's quote through the portal, BR-304 sealing until the deadline, the landed-rate comparison and BR-305 ranking, BR-306 flags, the award with a non-L1 reason and the `order` ladder through the relay. The **AI recommendation is absent, not invented** — it waits on Y5; the comparison serves `recommendation: null`. `quotations.quote_submitted` is published from 7 Dec (ADR-0018), with no commercial terms in the payload; who should be told a quote arrived is **O-8**. | — |
+| ~~Y10~~ | ~~`quotations`~~ | ~~Quote intake and **AI Quotation Comparison**.~~ **Done 5 Dec 2026**: the vendor's quote through the portal, BR-304 sealing until the deadline, the landed-rate comparison and BR-305 ranking, BR-306 flags, the award with a non-L1 reason and the `order` ladder through the relay. The **AI recommendation is absent, not invented**: Y5 is in since 8 Dec, so the gateway exists, but no provider is approved (D24), so the comparison still serves `recommendation: null` rather than an empty box dressed as advice. `quotations.quote_submitted` is published from 7 Dec (ADR-0018), with no commercial terms in the payload; who should be told a quote arrived is **O-8**. | — |
 | ~~Y11~~ | ~~`purchase-orders`~~ | ~~Purchase orders — Ayush's half of the shared screen.~~ **Done 5 Dec 2026**: one PO per approved award, issued by the relay when the `order` ladder approves (idempotent on the award), BR-401 numbering `PO-<year>-<0001>`, copied terms and the delivery due date, the print view, cancel with a reason, and the vendor's list / acknowledge / dispatch through the portal. `received_quantity` and `call_off_id` are served as `null` and named in `not_available` — they are Aarya's half. Three rules are open (see the module spec): whether a revised PO returns to the `order` ladder and from what value, who closes a PO and on what, and whether to hold a PO when a vendor is suspended between award and approval. **BR-402's notice to the buyer was added 7 Dec** (ADR-0018). | — |
 | Y12 | `analytics` | **Dashboard** and **CEO Summary**. | most of the above — they read everyone's numbers |
 
-**Ayush's remaining work is Y5, Y7 and Y12.** Y5 has no blockers and should come first:
-it is what Y7 waits on, and three other screens are held half-finished by it. Y12 comes
-last, because it reads everyone's numbers — and two of its sources (delivery / GRN and
+**Ayush's remaining work is Y7 and Y12.** Y7 is unblocked now that Y5 is in, and it is
+where the AI gateway first meets a person: the extraction review. Y12 comes last,
+because it reads everyone's numbers — and two of its sources (delivery / GRN and
 invoices) are still Aarya's to build.
+
+Three screens now wait on a **decision, not on code**: the AI quotation recommendation,
+AI vendor ranking in RFQ and tender reading in Project & CAPEX Setup can all be wired to
+`ai_gateway.public`, but with no provider approved (D24) every one of them would show
+"enter the values by hand". Wiring them before that choice is made buys a code path
+nobody can see working.
 
 ### Aarya
 Vendor fields, the contractor kind, the **approval engine**, `payables`, `service_orders`,

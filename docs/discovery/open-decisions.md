@@ -29,7 +29,7 @@ becomes binding only when confirmed. "Before" = latest phase that can start with
 | D21 | Civil and manufacturer profile contents; per-project model | Supply list; organisation-level model, project overrides terminology only | ADR-0007 | Phase 2 |
 | D22 | GSTIN/PAN verification provider | Manual review + format check, marked "not verified" | ADR-0009 | Phase 1 deploy |
 | D23 | GSTR-2B source | File upload first; GSP feed later | ADR-0009 | Phase 7 |
-| D24 | LLM provider, data residency | — | ADR-0009 | Phase 3 |
+| D24 | LLM provider, data residency | **No provider** (`GOXL_AI_PROVIDER=none`): every AI capability answers "no extraction available" and the screen offers manual entry. Development uses `simulated`, which returns nothing unless fixtures are switched on; production refuses both. Set 8 Dec 2026 with `ai_gateway` (Y5) | ADR-0009 | Phase 3 |
 | D25 | Market-rate data source | Manual entry until chosen | ADR-0009 | Phase 5 |
 | D26 | Frontend: keep original framework, or controlled port if original is plain HTML | Depends on D01 | ADR-0011 | Frontend |
 | D29 | Can an RFQ exist without a requisition when Requisitions is not licensed? | Yes (direct RFQ by Procurement) | ADR-0010 | Phase 5 |

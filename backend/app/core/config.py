@@ -46,6 +46,14 @@ class Settings(BaseSettings):
     # GSTIN / PAN lookup (app/integrations/tax_identity.py): "simulated" (development only)
     # or "none" (no provider: offline checks plus manual review, D22 default).
     tax_identity_provider: str = "simulated"
+    # AI provider (app/integrations/ai.py): "simulated" (development only) or "none"
+    # (no provider: every capability answers "no extraction available", D24 default).
+    # No paid provider is integrated without the founder's approval.
+    ai_provider: str = "simulated"
+    # Whether the simulated AI provider may return its fixtures. Off by default, so a
+    # simulated result is empty rather than a realistic-looking invention. Production
+    # refuses it. Per installation, not per tenant: nothing records a demo tenant yet.
+    ai_fixtures: bool = False
 
     # File storage (app.platform.documents). "local" keeps files on this server's disk, for
     # development and test only; production needs an object store (S3-compatible adapter,
@@ -102,6 +110,12 @@ def validate_for_environment(settings: Settings) -> None:
         )
     if settings.storage_backend == "local":
         problems.append("GOXL_STORAGE_BACKEND is 'local'; production needs an object store")
+    if settings.ai_provider == "simulated":
+        problems.append(
+            "GOXL_AI_PROVIDER is 'simulated'; use 'none' (manual entry) or an approved provider"
+        )
+    if settings.ai_fixtures:
+        problems.append("GOXL_AI_FIXTURES is on; simulated AI examples must not reach production")
     if problems:
         raise ConfigurationError("unsafe production configuration: " + "; ".join(problems))
 

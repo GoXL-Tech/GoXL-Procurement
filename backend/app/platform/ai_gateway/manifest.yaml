@@ -1,0 +1,10 @@
+id: ai_gateway
+name: AI Gateway
+version: 0.1.0
+kind: platform
+depends_on: [organisations, audit, entitlements, documents]
+owns_tables:
+  - ai_requests
+  - ai_results
+api_prefix: /ai
+docs: docs/implementation/module-specifications/ai-gateway.md
