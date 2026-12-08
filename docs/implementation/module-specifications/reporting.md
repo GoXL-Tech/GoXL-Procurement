@@ -1,6 +1,6 @@
 # Module specification — `reporting` (optional): Past Data & Forecast
 
-Owner: **Aarya** · Kind: optional (`reporting.insights`) · Depends on: nothing (platform only) ·
+Owner: **Aarya** · Kind: optional (`reporting.insights`) · Depends on: purchase_orders, vendors ·
 Source: prototype screen "history" (tabs Analysis, AI forecast, Import data; `Hist.*`),
 role-screen-access.md rows "Past Data & Forecast" and "Import past data", ownership register
 ("reporting — Analytics & Reports, Past Data & Forecast").
@@ -15,7 +15,8 @@ role-screen-access.md rows "Past Data & Forecast" and "Import past data", owners
 | Lists | `GET /reporting/history/imports` (with removed / reason), `GET /reporting/history/lines` (latest imported lines), `GET /reporting/history/template` (CSV template). |
 | Analysis | `GET /reporting/history/analysis?year&category&project`: total value, lines, and — only for one category, since bags and tonnes cannot be added — quantity, weighted average / min / max rate; value and average price vs the previous year; monthly value by year (the prototype's three years plus any older imported year); spend by category, or one category's monthly average price; the category table with share, value YoY, average-price YoY and top vendor. |
 | AI forecast | `GET /reporting/forecast?category`: the prototype's `Hist.forecast` — last 24 complete months, seasonal index per month (min 0.4), straight-line trend on the de-seasonalised quantity, straight-line price trend on the last 18 monthly prices held between 0.85× and 1.2× of the latest price; the next 12 months. Per category: forecast quantity, average price, amount, vs last 12 months. "All categories" adds the categories' values (no quantity). Checked against the prototype's JavaScript on the same data: same totals. |
-| Live purchases | `reporting.public.register_purchase_source(module, fn)`: a module that records purchases (purchase orders) offers its lines; the analysis and forecast count them with the imported ones. This module never reads another module's tables. |
+| Purchase orders made in the suite (8 Dec 2026) | On `purchase_orders.po_issued` this module keeps its own copy of each order line (order date, description, unit, quantity, basic rate and value, vendor name, project code; category guessed from the description like an import) read through `purchase_orders.public.po_lines`. On `purchase_orders.po_cancelled` the order leaves every figure; its lines stay on record. One copy per order line, so a repeated delivery changes nothing. The copy is taken even while the screen is switched off, so switching it on later shows the orders already made. The analysis says where its lines come from (`lines_by_source`: `imported`, `purchase_orders`). |
+| Other live purchases | `reporting.public.register_purchase_source(module, fn)`: any other module that records purchases (e.g. service orders) can offer its lines; they are counted the same way. |
 | Rights (acc_0012) | `reporting.view`: CEO, Procurement Manager, Procurement Officer, Accounts / Finance (role-screen-access.md). `reporting.import`: Super Admin only ("Import past data"). |
 
 Money is in paise; dates are the Indian day.
@@ -23,12 +24,13 @@ Money is in paise; dates are the Indian day.
 ## Tables (`rep_0001`, all append-only, forced RLS on `org_id`)
 `reporting_import_batches` (file, sha256 unique per company, lines, skipped rows),
 `reporting_import_removals` (one per removed batch, reason), `reporting_purchase_history`
-(one row per imported line).
+(one row per imported line). `rep_0002`: `reporting_live_purchases` (one row per purchase
+order line, unique per order and line), `reporting_live_cancellations` (one per cancelled
+order, with the reason).
 
 ## Waiting
 | Part | Waits for |
 |---|---|
-| Live purchase orders in the figures | `purchase_orders` (Ayush) calling `register_purchase_source` |
-| "Live-project BOQ balance" column of the forecast | approved minus ordered quantity on live projects: purchase orders (always `null` until then) |
+| "Live-project BOQ balance" column of the forecast | approved minus ordered quantity on live projects (always `null` until then) |
 | AI assistant questions on the screen | `ai_gateway` / AI Procurement Assistant |
 | Analytics & Reports screen | built last, in this module |

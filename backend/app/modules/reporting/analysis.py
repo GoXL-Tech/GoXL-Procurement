@@ -163,6 +163,8 @@ def analysis(
         "filters": {"year": year, "category": category, "project": project},
         "categories": sorted({x.category for x in lines}),
         "lines_total": len(lines),
+        # Where the lines come from: "imported" (uploaded history) and "purchase_orders".
+        "lines_by_source": dict(Counter(x.source for x in lines)),
         "kpis": kpis,
         "monthly_value_by_year": monthly_by_year,
         "side_chart": side,
