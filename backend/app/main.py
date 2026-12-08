@@ -33,6 +33,7 @@ PLATFORM_PACKAGES: tuple[str, ...] = (
     "app.platform.relay",
     "app.platform.projects",
     "app.platform.project_teams",
+    "app.platform.ai_gateway",
 )
 
 # Optional (licensable) modules are added here as they are built.

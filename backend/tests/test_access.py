@@ -318,6 +318,21 @@ def test_deny_by_default(acx: Acx) -> None:
         },
         ("project_manager", "inventory.assets.manage"),
         ("store_manager", "inventory.assets.manage"),
+        # Tender & Project Plan (acc_0014, role-screen-access.md screen table). Review goes
+        # to the same roles on the founder's instruction: the action table has no row for it.
+        *{
+            (r, p)
+            for r in (
+                "ceo",
+                "procurement_manager",
+                "project_manager",
+                "engineer_in_charge",
+                "engineering_head",
+                "engineering_officer",
+                "department_head",
+            )
+            for p in ("capex.tender.view", "capex.tender.review")
+        },
     }
     nobody, h = acx.member(b)
     assert acx.perms(b, nobody) == []
@@ -335,25 +350,35 @@ def test_deny_by_default(acx: Acx) -> None:
             "vendors.bank.view",
         ],
         "ceo": [
+            "capex.tender.review",
+            "capex.tender.view",
             "inventory.view",
             "payables.gst.view",
             "payables.view",
             "reporting.view",
             "service_orders.view",
         ],
+        "department_head": ["capex.tender.review", "capex.tender.view"],
         "engineer_in_charge": [
+            "capex.tender.review",
+            "capex.tender.view",
             "inventory.stock.move",
             "inventory.view",
             "service_orders.certify",
             "service_orders.view",
         ],
         "engineering_head": [
+            "capex.tender.review",
+            "capex.tender.view",
             "inventory.view",
             "service_orders.approve",
             "service_orders.certify",
             "service_orders.view",
         ],
+        "engineering_officer": ["capex.tender.review", "capex.tender.view"],
         "procurement_manager": [
+            "capex.tender.review",
+            "capex.tender.view",
             "inventory.view",
             "notifications.send",
             "payables.gst.view",
@@ -374,6 +399,8 @@ def test_deny_by_default(acx: Acx) -> None:
             "vendors.view",
         ],
         "project_manager": [
+            "capex.tender.review",
+            "capex.tender.view",
             "inventory.assets.manage",
             "inventory.stock.move",
             "inventory.view",
@@ -391,6 +418,8 @@ def test_deny_by_default(acx: Acx) -> None:
             assert role["default_permissions"] == documented.get(role["code"], []), role["code"]
     everyone, _ = acx.member(b, *(r["code"] for r in roles if r["code"] != "super_admin"))
     assert acx.perms(b, everyone) == [
+        "capex.tender.review",
+        "capex.tender.view",
         "inventory.assets.manage",
         "inventory.stock.move",
         "inventory.view",
@@ -439,6 +468,8 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         == 204
     )
     assert acx.perms(a, pm_a) == [
+        "capex.tender.review",
+        "capex.tender.view",
         "inventory.view",
         "notifications.send",
         "organisations.configure",
@@ -451,6 +482,8 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "vendors.view",
     ]
     assert acx.perms(b, pm_b) == [
+        "capex.tender.review",
+        "capex.tender.view",
         "inventory.view",
         "notifications.send",
         "payables.gst.view",
@@ -479,6 +512,8 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         == 204
     )
     assert acx.perms(b, store) == [
+        "capex.tender.review",
+        "capex.tender.view",
         "inventory.assets.manage",
         "inventory.stock.move",
         "inventory.view",

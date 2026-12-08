@@ -1,8 +1,9 @@
 # Module specification — `capex` (Project & CAPEX Setup)
 
 Owner: **Ayush** · Kind: optional (`capex.setup`) · Depends on: `projects`, `documents`,
-`organisations` (all platform) · Consumers: Projects & Budget, Department Views ·
-Source: founder journey PDF p.14–17, screenshots 07a–07d.
+`organisations`, `ai_gateway` (all platform) · Consumers: Projects & Budget, Department
+Views · Source: founder journey PDF p.14–17, screenshots 07a–07d, and screen 5 (Tender &
+Project Plan) from 8 Dec 2026.
 
 ## What it is
 
@@ -54,11 +55,77 @@ GET    /projects/{id}/plan              the plan afterwards         capex.view
 GET/POST /drafts/{id}/documents         tender copy, BOQ file       capex.view / manage
 ```
 
+## Tender & Project Plan (screen 5, Y7, 8 Dec 2026)
+
+A second screen in the same module, and a different audience: eight roles see it, while the
+wizard above stays with the Super Admin. It is here rather than in a module of its own
+because the tender file's purpose, the file itself and the AI capability that reads it are
+already capex's — `tender.extract_conditions.v1` is gated on `capex.setup`, and
+`documents.public.read_bytes` serves only the owning module, so the gateway already reads
+those files *as capex*. A separate module would have split the register or forced the Y5
+capability's gate to change.
+
+| Table | What it holds |
+|---|---|
+| `capex_tender_documents` | which stored files are a project's tender pack, and who has read each one. The file stays in `documents`; this adds only what that module does not keep. |
+| `capex_tender_conditions` | one row per condition: the tender's own wording, where it came from (`ai` / `manual`), and what a person did with it (`risk`, `note`, `decision`). |
+
+```
+GET    /projects/{id}/tender                      counts, labels, what is absent  capex.tender.view
+GET    /projects/{id}/tender/documents            the pack                        capex.tender.view
+POST   /projects/{id}/tender/documents            store a file and register it    capex.tender.review
+POST   /projects/{id}/tender/documents/{d}/reviewed  "I have read this"           capex.tender.review
+GET    /projects/{id}/tender/conditions           the review table                capex.tender.view
+POST   /projects/{id}/tender/conditions           type a condition in             capex.tender.review
+PATCH  /projects/{id}/tender/conditions/{c}       rate, note, correct, decide     capex.tender.review
+DELETE /projects/{id}/tender/conditions/{c}       remove one typed by mistake     capex.tender.review
+POST   /projects/{id}/tender/extract              ask the gateway to read it      capex.tender.review
+```
+
+**The line between a suggestion and a decision is the whole screen.** `extract` submits and
+runs `tender.extract_conditions.v1` over the registered tender files and records whatever
+comes back as **pending** conditions. Nothing accepts one but a person. Correcting an AI
+wording keeps the model's own words in `ai_text`, so the gateway's record of what was
+suggested and this module's record of what was decided can still be compared — and an AI
+suggestion is **rejected, never deleted**, so the history keeps that a model said it and a
+person threw it out. A condition typed by hand is recorded as accepted by the person who
+typed it: they are the reviewer.
+
+`risk` is **empty until somebody rates it**. Nothing in this system computes the risk of a
+clause and no capability returns one; a default of "medium" on a penalty clause would be a
+fabricated assessment.
+
+With no provider configured — the state today, decision **D24** — `extract` produces
+nothing, says so in words a screen can show, and the conditions are typed in. That is the
+required behaviour, not a failure (AI hard rule 3). A second reading is refused while
+suggestions from the first are still waiting for a decision, so nothing silently replaces
+a suggestion nobody has looked at.
+
+Who may decide a clause is **open question O-10**: the screen's eight roles got
+`capex.tender.review` on the founder's instruction, because the prototype gates the comment
+box and "mark reviewed" by page access alone, but the role document's action table has no
+row for it.
+
+### What this screen does *not* show
+
+- **The procurement schedule.** The prototype's third tab is a bar chart of when each
+  category must be ordered. It needs a lead time per item and a release-RFQ-by date, and
+  **this system stores neither**: where lead times come from is **BRG-C1**, the release-by
+  formula is **BRG-C3**, both unanswered, and the schedule itself is screen 6 (AI
+  Procurement Planner, unowned). `overview` names it as absent rather than drawing a chart
+  out of invented numbers.
+- **"Why it matters" and "what to do about it"** per clause. The prototype writes both,
+  computed from the contract value. No capability returns either —
+  `tender.extract_conditions.v1` returns quoted wording and nothing else — so writing them
+  here would be this module inventing commercial advice. `note` is where a person writes
+  their own.
+
 ## Not built yet
 
-1. **Reading the tender.** The reference reads the tender copy and suggests the completion
-   period, LD, defect liability and EMD. That needs `ai_gateway`, which is not built. The
-   file is stored; nothing is extracted from it.
+1. ~~**Reading the tender.**~~ **Built 8 Dec 2026** (screen 5, above): the pack is
+   registered, `extract` asks the gateway, and whatever it says arrives as a pending
+   suggestion for a person to decide. No provider produces values yet (**D24**), so the
+   conditions are typed in and the screen says so.
 2. **The setup workbook** of step 1 — one file carrying Project, BOQ and Departments
    sheets. Only the BOQ sheet's columns are documented; the other two are an open gap
    (**BRG-P4**), and guessing a company's column names would be worse than asking.
@@ -82,3 +149,4 @@ GET/POST /drafts/{id}/documents         tender copy, BOQ file       capex.view /
 | C-1 | Who may revise a CAPEX budget after the project is live, and what happens to commitments already made against an allocation? | A plan is created once and not changed. |
 | C-2 | Should the BOQ become Material Master items automatically, or should somebody review them first? | It stays in `capex`; Material Master has no create interface for another module. |
 | C-3 | Is the target saving a percentage of the tender value, or a figure a person types? | A percentage, as the screen shows. |
+| C-4 | Who may settle a tender condition (**O-10**)? | The eight roles that see the screen, per the founder's instruction of 8 Dec 2026. |
