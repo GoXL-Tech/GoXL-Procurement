@@ -17,7 +17,7 @@ go to whoever is free.
 | # | Ayush | Aarya | Savitri | Later pool (whoever is free) |
 |---|---|---|---|---|
 | 1 | Sign in | Vendor Management | Material Master | AI Procurement Planner |
-| 2 | Users & Access Control | Vendor Portal | Service Master | Market Rate Intelligence |
+| 2 | Users & Access Control | Vendor Portal | Service Master | ~~Market Rate Intelligence~~ (moved to Aarya, 8 Dec 2026) |
 | 3 | Company Registration & Org Chart | Approval Workflow | Project Teams | Negotiation & Auction |
 | 4 | Organisation Setup & Rules | Approval Workflow Setup | Notification Center | AI Procurement Assistant |
 | 5 | Department Views | Receive Material | | |
@@ -30,6 +30,7 @@ go to whoever is free.
 | 12 | Dashboard | Analytics & Reports | | |
 | 13 | CEO Summary | Past Data & Forecast | | |
 | + | Purchase orders (Ayush's half of "POs, Delivery & Invoices") | Delivery, goods receipt and invoices (Aarya's half of the same screen) | | |
+| + | | Market Rate Intelligence (from the later pool, 8 Dec 2026: founder asked for official price movement and forecast) | | |
 
 **In words.** Ayush: sign-in, users and company setup, projects and the sourcing flow
 (requisitions, RFQs, quotation comparison), Dashboard and CEO Summary. Aarya: vendors and
@@ -45,7 +46,7 @@ both still have exactly 13.
 | Screen | Why it takes longer |
 |---|---|
 | AI Procurement Planner | AI that plans purchases from tenders and project plans. |
-| Market Rate Intelligence | Needs an outside price data source, and none has been chosen (D-pending). |
+| Market Rate Intelligence | **Taken by Aarya, 8 Dec 2026.** Source chosen: free and official only — the Office of the Economic Adviser's monthly WPI item index. Built 8 Dec. |
 | Negotiation & Auction | Live online bidding between vendors, with strict fairness rules. |
 | AI Procurement Assistant | An AI chat over all company data that must never show a person what they are not allowed to see. |
 
@@ -105,7 +106,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | reporting (reports, past data, forecast) | **Aarya** | Analytics & Reports, Past Data & Forecast — Past Data & Forecast **built 5 Dec 2026** (Analytics & Reports later) |
 | negotiation | **later pool** (was Ayush) | Negotiation & Auction |
 | procurement_planner | **later pool** (was Aarya) | AI Procurement Planner |
-| market_rates | **later pool** (was Aarya) | Market Rate Intelligence |
+| market_rates | **Aarya** (from the later pool, 8 Dec 2026) | Market Rate Intelligence — built 8 Dec 2026 |
 | procurement_assistant | **later pool** (was Ayush) | AI Procurement Assistant |
 
 ## 3. Work that needs teamwork

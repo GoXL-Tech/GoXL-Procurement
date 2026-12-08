@@ -34,6 +34,7 @@ flowchart LR
     invoices["invoices / gst"]
     payables["payables / ledger"]
     reporting["reports, past data, forecast"]
+    market_rates["market rate intelligence"]
   end
   subgraph SA["Savitri"]
     materials
@@ -42,7 +43,6 @@ flowchart LR
   subgraph LP["Later pool — no owner yet"]
     negotiation
     planner["AI procurement planner"]
-    market_rates["market rate intelligence"]
     assistant["AI procurement assistant"]
   end
 

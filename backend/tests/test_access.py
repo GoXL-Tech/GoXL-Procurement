@@ -234,6 +234,9 @@ def test_deny_by_default(acx: Acx) -> None:
     assert defaults == {
         ("platform_administrator", "organisations.manage"),
         ("platform_administrator", "entitlements.manage"),
+        ("platform_administrator", "market_rates.publish"),
+        ("procurement_manager", "market_rates.view"),
+        ("procurement_officer", "market_rates.view"),
         ("platform_administrator", "access.assign_initial_admin"),
         ("super_admin", "organisations.configure"),
         ("super_admin", "access.manage"),
@@ -355,6 +358,7 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "procurement_manager": [
             "inventory.view",
+            "market_rates.view",
             "notifications.send",
             "payables.gst.view",
             "payables.view",
@@ -366,6 +370,7 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "procurement_officer": [
             "inventory.view",
+            "market_rates.view",
             "notifications.send",
             "payables.view",
             "reporting.view",
@@ -394,6 +399,7 @@ def test_deny_by_default(acx: Acx) -> None:
         "inventory.assets.manage",
         "inventory.stock.move",
         "inventory.view",
+        "market_rates.view",
         "notifications.send",
         "payables.gst.view",
         "payables.manage",
@@ -440,6 +446,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
     )
     assert acx.perms(a, pm_a) == [
         "inventory.view",
+        "market_rates.view",
         "notifications.send",
         "organisations.configure",
         "payables.gst.view",
@@ -452,6 +459,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
     ]
     assert acx.perms(b, pm_b) == [
         "inventory.view",
+        "market_rates.view",
         "notifications.send",
         "payables.gst.view",
         "payables.view",
@@ -482,6 +490,7 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "inventory.assets.manage",
         "inventory.stock.move",
         "inventory.view",
+        "market_rates.view",
         "notifications.send",
         "organisations.configure",
         "payables.gst.view",
