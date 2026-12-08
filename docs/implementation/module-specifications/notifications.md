@@ -1,7 +1,9 @@
 # Module specification — `notifications` (platform: the Notification Center)
 
-Owner: Savitri · Consumers: every module that has to tell a person something (approvals,
-requisitions, bills, deliveries, vendors) · Sources: screen 29 "Notification Center",
+Owner: Savitri · Consumers today: `workflow` (approval alerts and the `approval` reminder
+source), `payables` (the `bill_due` / `bill_overdue` reminder source), `purchase_orders`
+(acknowledgement notice) and `vendor_portal` (RFQ and purchase-order notices written in the
+vendor's own company) · Sources: screen 29 "Notification Center",
 `docs/product/feature-catalogue.md` (`core.notifications`), requirement R-217
 (the right notice reaches the right person, once) and R-005 (no cross-tenant leak).
 
@@ -19,6 +21,21 @@ endpoints below.
 | My inbox | `GET /notifications` — my alerts, newest first, with `unread_only`, `limit` (1–50) and a `next` cursor (`before`, `before_id`) for the following page. The reply also carries my current unread count. |
 | Badge | `GET /notifications/summary` — `{"total", "unread"}` for the bell. |
 | Marking read | `POST /notifications/{id}/read` (someone else's alert answers 404; marking twice is allowed and changes nothing) and `POST /notifications/read-all` → `{"marked": n}`. |
+
+### Who already sends instant alerts (verified on `main`, 7 Dec 2026)
+
+Separate from the reminder pipeline of Phase 3: these are sent the moment something
+happens, inside the transaction that caused it.
+
+| Module | Alerts it writes |
+|---|---|
+| `workflow` | a step becomes current → everyone who can act on it (the company's Super Admins when nobody holds the role); approved, rejected, sent back or withdrawn → the raiser |
+| `purchase_orders` | the vendor acknowledged an order → the buyer (`po_acknowledged`) |
+| `vendor_portal` | written **in the vendor's own company**, to its active users: a new RFQ, an RFQ closed, and a new purchase order to acknowledge |
+
+So the inbox is in real use, and vendor users do receive in-app alerts in their own
+company. That is a different path from a `vendor` recipient of a buyer's **reminder**,
+which still cannot be delivered (Phase 3, Part B).
 
 ## Public interface
 
@@ -64,7 +81,10 @@ same partial index for unread only, and a unique partial index on
 The company's settings behind the Notification Center's **Rules tab** of the prototype
 (`frontend/prototype/meridian-procurement-suite.html`, `settings.remind`). Phase 2 **stores
 the settings only**: nothing scans bills, RFQs, deliveries or approvals, and nothing is sent
-by e-mail, SMS or WhatsApp.
+by e-mail, SMS or WhatsApp. Both are **still true of automatic sending today**: Phase 3
+added the pipeline and manual sending, but no scheduler runs and no provider is connected.
+What has changed since is only that two modules now offer events when somebody asks (see
+Phase 3).
 
 | Area | What it does |
 |---|---|
@@ -131,11 +151,19 @@ of this company), a `role` (everybody holding it, resolved with
 
 All ten event types of the prototype are supported by the pipeline and covered by tests
 (`bill_overdue`, `bill_due`, `rfq_deadline`, `delivery`, `approval`, `po_ack`,
-`bulk_expiry`, `invoice_issue`, `gst_risk`, `low_stock`). **No real source is registered
-yet**, because the modules that own that data are not built — see the dependency table
-below. Until then those event types simply return nothing, and
-`GET …/events/summary` lists them in `event_types_without_a_source` so the gap is visible
-rather than hidden.
+`bulk_expiry`, `invoice_issue`, `gst_risk`, `low_stock`).
+
+**Three of the ten now have a real source registered** (verified on `main`, 7 Dec 2026):
+
+| Event type | Registered by | Where |
+|---|---|---|
+| `bill_due`, `bill_overdue` | `payables` | `register_source("payables", ("bill_due", "bill_overdue"), …)` in `payables/bills.py`. It reads its own unpaid bills plus whatever other modules have offered through `payables.public.register_bill_source` (today Service Orders' RA bills), applies the company's `bill` lead time, and sends to the Accounts / Finance and Procurement Manager roles. |
+| `approval` | `workflow` | `register_source("workflow", ("approval",), …)` in `workflow/alerts.py`. A step still waiting after the company's `approval` lead time is offered to the people who can act on it, high priority once it has waited twice as long. |
+
+The other **seven return nothing**, because no module has registered a source for them yet
+— the data behind several of them does now exist (see the table below). While that is so,
+`GET …/events/summary` lists those seven in `event_types_without_a_source`, so the gap is
+visible rather than hidden.
 
 What the Notification Center does to every event it collects:
 
@@ -177,19 +205,30 @@ What the Notification Center does to every event it collects:
 
 Forced RLS on `org_id`. Vendor organisations get 403 on all Phase 3 routes.
 
-### Dependencies on modules that do not exist yet
+### Where each event type stands (verified on `main`, 7 Dec 2026)
 
-| Event type | Needs | Owner | Status |
-|---|---|---|---|
-| `bill_overdue`, `bill_due`, `invoice_issue` | bills / payables and invoices | Aarya | not built |
-| `rfq_deadline` | RFQs and quotations | Ayush | not built |
-| `delivery`, `po_ack` | purchase orders, delivery / GRN | Ayush + Aarya | not built |
-| `approval` | a **public list of pending approval steps**; `workflow.public` today offers only `start`, `resubmit`, `withdraw`, holds and `for_subject` | Aarya | **change request needed** — the engine's inbox is private, and this module must not read its tables |
-| `bulk_expiry` | bulk orders / call-offs | Aarya | not built |
-| `gst_risk` | GST verification | Aarya | not built |
-| `low_stock` | inventory | Aarya | not built |
-| project names on an event | `projects.public` | Ayush | not built (a source passes the project as text for now) |
-| vendor-facing delivery | a vendor-side inbox or a real e-mail / SMS provider, and a decision on cross-company delivery | Savitri + founder | open |
+Three things are deliberately told apart, because they are not the same thing:
+
+* **Module built** — the module that owns the data exists and keeps it.
+* **Source registered** — that module calls `register_source(...)`, so the event really
+  appears in Upcoming Events.
+* **Integration pending** — the data exists but nobody has written a source for it yet. The
+  Notification Center cannot do this itself: it must not read another module's tables, so
+  only the owning module can register the source.
+
+| Event type | Module built? | Source registered? | What is still needed | Owner |
+|---|---|---|---|---|
+| `bill_overdue`, `bill_due` | yes — `payables` (bills, party ledger, payments, bank statements) | **yes** | nothing | Aarya |
+| `approval` | yes — `workflow` (the approval engine) | **yes** | nothing. The earlier change request is **closed**: no public list of pending steps was needed, because the engine registers its own source and reads only its own tables. | Aarya |
+| `rfq_deadline` | yes — `rfq` (RFQ Management, built 4 Dec 2026). An RFQ stores a `quotation_deadline`, so the data is there. | no | a source in `rfq` that offers RFQs whose deadline falls inside the company's `rfq` lead time, and a decision on who is reminded (the raiser, the Procurement Manager, the invited vendors) | Ayush |
+| `po_ack` | yes — `purchase_orders`. An order carries `status` (`issued` / `acknowledged`), `acknowledged_at` and publishes `purchase_orders.po_acknowledged`, so an order waiting for acknowledgement is already known. | no | a source in `purchase_orders` that offers orders still `issued` after the lead time. Note the **instant** notice already works: `po_acknowledged` writes an in-app alert to the buyer, and `vendor_portal` writes "please acknowledge" into the vendor's own company when the order is issued. | Ayush |
+| `invoice_issue` (invoice mismatch) | **partly** — `payables` GST Verification part 1 checks each invoice against GSTR-2B and marks `value_mismatch`, `not_in_gstr2b`, `gstin_cancelled` / `gstin_suspended`, `awaiting_gstr1`, `reconciled_manual` (BR-505). Invoices arrive from the modules that own them through `register_gst_invoice_source` (today Service Orders' RA bills and payables' own bills). | no | a source in `payables` that offers the invoices in a bad state, and agreement on which of those states is worth a reminder | Aarya |
+| `gst_risk` (GST filing / ITC risk) | **partly** — same module: GSTR-2B upload and matching, ITC eligible against ITC at risk, and the payment hold a mismatch causes (BR-504, `payables.public.hold_reason`). "GST not paid by the vendor" (GSTR-3B) is **not** built: it needs a GST data provider, which is GST Verification part 2. | no | a source in `payables` over ITC at risk, and part 2 for anything that depends on GSTR-3B | Aarya |
+| `low_stock` | yes — `inventory` (stores and sites, stock and movements, built 5 Dec 2026). Each stock item carries a `min_qty` and the overview already works out the shortfall. | no | a source in `inventory` over items at or below their minimum, and a decision on who is reminded (the store manager and in-charge, the Procurement Manager) | Aarya |
+| `delivery` (delivery due) | **no** — delivery / goods receipt (GRN) is not built. `inventory.public.receive(...)` is the door waiting for it, and `payables` reports accrued liability as unknown for the same reason. | no | the Delivery & GRN module itself, then a source in it | Aarya |
+| `bulk_expiry` (bulk order validity) | **no** — Bulk Orders & Call-offs is not built. `purchase_orders` already reports `call_off_id` as not available for exactly this reason. | no | the Bulk Orders module itself, then a source in it | Aarya |
+| project names on an event | yes — `projects.public` exists (`get`, `visible`, `require_visible`) | n/a | a source that looks the name up. `payables` passes the project **id** as text today, and `workflow` passes none, so Upcoming Events shows no project name yet. | the owning module |
+| vendor-facing **reminder** delivery | — | — | still open: a `vendor` recipient of a buyer's reminder has no inbox inside the buyer's company, so it is recorded as `failed`, never as sent. Separately, `vendor_portal` **does** reach a vendor's team by writing the alert inside the vendor's own company — that path works and is not a substitute for a decision on cross-company reminder delivery. | Savitri + founder |
 
 ### Business rules that need approval (Phase 3)
 
@@ -254,7 +293,9 @@ else had to change.
 `not_delivered` reports the waiting and failed counts separately, for today and in total.
 **A reminder that is waiting for a provider, or that failed, is never added to `sent_today`
 or `total_sent`.** `channels` repeats what each channel really does, and
-`event_types_without_a_source` names the event types whose module is not built.
+`event_types_without_a_source` names the event types that no module offers yet — seven of
+the ten today, some of them because the module that owns the data has not registered a
+source, not because the module is missing.
 
 ### Who may see it
 
@@ -263,12 +304,20 @@ company's own history, and reading needs no `notifications.send`. Vendor organis
 403. Forced RLS on `org_id` keeps one company's history and counters out of another's
 answers, filters included.
 
-### Missing business-module integrations (unchanged from Phase 3)
+### Business-module integrations (corrected 7 Dec 2026)
 
-The counters are honest about an empty system: with no event source registered, "events
-needing a reminder" is 0 and `event_types_without_a_source` lists all ten. Bills, RFQs,
-purchase orders, deliveries, bulk orders, invoices, GST and stock still have no module, and
-the approval event still needs a public list of pending steps from Aarya's engine.
+The counters are honest about whatever is really registered. They are no longer zero by
+construction: a company with overdue bills or a waiting approval step now has real events
+to count, because `payables` and `workflow` register sources.
+`event_types_without_a_source` lists the remaining **seven** (`rfq_deadline`, `delivery`,
+`po_ack`, `bulk_expiry`, `invoice_issue`, `gst_risk`, `low_stock`), so the tile strip shows
+what is covered and what is not.
+
+Most of those seven are no longer waiting for a module: RFQs, purchase orders, inventory
+and GST Verification part 1 are built and hold the data. What is missing is the source
+registration in each owning module, which only that module can write. Delivery / GRN and
+Bulk Orders & Call-offs are the two that still have no module at all. See the table in
+Phase 3.
 
 ### Business rule that needs approval (Phase 4)
 
@@ -303,9 +352,10 @@ and one that fails if the counters ever go back to the database's own clock.
 
 | Gap | Note |
 |---|---|
-| Real event sources | The pipeline is ready and tested, but no module registers a source yet, so no real bill, RFQ, delivery, approval, PO, bulk order, invoice, GST or stock reminder can be found. See the dependency table in Phase 3. |
+| The remaining seven event sources | Two modules now register sources — `payables` (`bill_due`, `bill_overdue`) and `workflow` (`approval`). The other seven event types find nothing until the module that owns the data registers one: `rfq_deadline`, `po_ack`, `invoice_issue`, `gst_risk` and `low_stock` need only the registration (the data is built), while `delivery` and `bulk_expiry` need the Delivery / GRN and Bulk Orders modules first. See the table in Phase 3. Not this module's work: it must not read another module's tables. |
+| Project names in Upcoming Events | `projects.public` exists, but no source looks the name up: `payables` passes the project id as text and `workflow` passes none. |
 | Automatic scanning | Still nothing runs on a timer: a person presses send. `auto_scan` is only remembered. |
-| Email, SMS and WhatsApp delivery | In-app only. The channel choice is stored and every attempt is logged as `pending_provider`; nothing is sent. Sending out goes through `app.integrations.messaging` and the `jobs` module, with a `notification_deliveries` table (`docs/architecture/database-architecture.md`). |
+| Email, SMS and WhatsApp delivery | In-app only. The channel choice is stored and every attempt is logged as `pending_provider`; nothing is sent. `app.integrations.messaging` exists but has **only a simulated adapter** (no real provider is implemented, decision D07; a simulated provider is refused at production start-up) and no WhatsApp port at all, and the Notification Center does not use it yet. Sending out is planned through it and the `jobs` module (`docs/architecture/database-architecture.md`). |
 | Per-person preferences | `notification_preferences` (screen 68, Notification Configuration): which alerts a person wants, and by which channel. Phase 2 settings are company-wide. |
 | Listening to events instead of direct calls | Modules publish events (e.g. `workflow.approval_step_pending.v1`, `projects.members_changed.v1`); a subscriber would turn those into alerts so senders need no notification code at all. Phase 1 uses the direct call, which is simpler and already repeat-safe. |
 | Recipient groups by role or scope | Today the caller passes user ids (`notify_many`). Resolving "every Purchase Manager of project X" belongs with `access` scopes. |
