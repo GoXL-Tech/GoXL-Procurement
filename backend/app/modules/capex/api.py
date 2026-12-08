@@ -17,7 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.errors import Conflict, Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.capex import boq, service
+from app.modules.capex import boq, service, tender
+from app.platform.ai_gateway.public import InvalidRequest
 from app.platform.documents.public import InvalidDocument, list_for_subject, store
 from app.platform.entitlements.public import requires
 from app.platform.projects.public import require_visible
@@ -27,6 +28,8 @@ router = APIRouter(prefix="/capex", tags=["capex"])
 BusinessModel = Literal["epc", "civil_infrastructure", "manufacturing_capex", "other"]
 LineType = Literal["material", "service"]
 Purpose = Literal["tender", "boq", "other"]
+Risk = Literal["high", "medium", "low"]
+Decision = Literal["accepted", "corrected", "rejected"]
 MAX_UPLOAD = 20 * 1024 * 1024
 
 
@@ -48,8 +51,24 @@ def _manager(ctx: Annotated[RequestContext, Depends(_buyer)]) -> RequestContext:
     return ctx
 
 
+def _tender_viewer(ctx: Annotated[RequestContext, Depends(_buyer)]) -> RequestContext:
+    """Screen 5 is its own screen: eight roles see it, while the setup wizard behind
+    `capex.view` stays with the Super Admin (role-screen-access.md)."""
+    if not {"capex.tender.view", "capex.tender.review"} & set(ctx.principal.permissions):
+        raise Forbidden()
+    return ctx
+
+
+def _tender_reviewer(ctx: Annotated[RequestContext, Depends(_buyer)]) -> RequestContext:
+    if "capex.tender.review" not in ctx.principal.permissions:
+        raise Forbidden()
+    return ctx
+
+
 ViewerCtx = Annotated[RequestContext, Depends(_viewer)]
 ManagerCtx = Annotated[RequestContext, Depends(_manager)]
+TenderViewerCtx = Annotated[RequestContext, Depends(_tender_viewer)]
+TenderReviewerCtx = Annotated[RequestContext, Depends(_tender_reviewer)]
 Licensed = Depends(requires(service.CAPABILITY))
 
 
@@ -260,3 +279,129 @@ async def attach_document(
     except InvalidDocument as exc:
         raise Conflict(str(exc)) from exc
     return {"id": str(meta.id), "purpose": meta.purpose, "filename": meta.safe_filename}
+
+
+# -- screen 5: Tender & Project Plan -----------------------------------------------------------
+
+
+class ConditionIn(BaseModel):
+    """A condition typed in by a person — the ordinary path while no provider is configured."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str = Field(min_length=3, max_length=40)
+    quoted_text: str = Field(min_length=1, max_length=4000)
+    risk: Risk | None = None
+    note: str = Field(default="", max_length=2000)
+
+
+class DecisionIn(BaseModel):
+    """What a reviewer decided. Every field is optional: rating the risk, writing a note and
+    settling the clause are three separate acts a screen does one at a time."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    risk: Risk | None = None
+    note: str | None = Field(default=None, max_length=2000)
+    quoted_text: str | None = Field(default=None, min_length=1, max_length=4000)
+    decision: Decision | None = None
+
+
+@router.get("/projects/{project_id}/tender", dependencies=[Licensed])
+def tender_overview(project_id: uuid.UUID, ctx: TenderViewerCtx) -> dict[str, Any]:
+    """The counts, the labels the AI tab must carry, and what this screen cannot show."""
+    require_visible(ctx.db, ctx.principal, project_id)
+    return tender.overview(ctx.db, project_id)
+
+
+@router.get("/projects/{project_id}/tender/documents", dependencies=[Licensed])
+def tender_documents(project_id: uuid.UUID, ctx: TenderViewerCtx) -> list[dict[str, Any]]:
+    require_visible(ctx.db, ctx.principal, project_id)
+    return tender.documents(ctx.db, project_id)
+
+
+@router.post("/projects/{project_id}/tender/documents", status_code=201, dependencies=[Licensed])
+async def add_tender_document(
+    project_id: uuid.UUID,
+    ctx: TenderReviewerCtx,
+    purpose: Annotated[Purpose, Form()],
+    file: Annotated[UploadFile, File()],
+) -> dict[str, Any]:
+    """Store a file against the project and put it in the tender pack."""
+    require_visible(ctx.db, ctx.principal, project_id)
+    data = await file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise Conflict("the file is larger than 20 MB")
+    try:
+        meta = store(
+            ctx.db,
+            org_id=ctx.principal.org_id,
+            owner_module=service.MODULE,
+            purpose=purpose,
+            filename=file.filename or "attachment",
+            data=data,
+            subject=("capex_project", str(project_id)),
+            uploaded_by=ctx.principal.user_id,
+        )
+    except InvalidDocument as exc:
+        raise Conflict(str(exc)) from exc
+    return tender.register(ctx.db, ctx.principal, project_id, meta.id, purpose)
+
+
+@router.post(
+    "/projects/{project_id}/tender/documents/{document_id}/reviewed", dependencies=[Licensed]
+)
+def mark_tender_document_read(
+    project_id: uuid.UUID, document_id: uuid.UUID, ctx: TenderReviewerCtx
+) -> dict[str, Any]:
+    """A person says they have read this file. Only a person can say that."""
+    require_visible(ctx.db, ctx.principal, project_id)
+    return tender.mark_reviewed(ctx.db, ctx.principal, project_id, document_id)
+
+
+@router.get("/projects/{project_id}/tender/conditions", dependencies=[Licensed])
+def tender_conditions(project_id: uuid.UUID, ctx: TenderViewerCtx) -> list[dict[str, Any]]:
+    require_visible(ctx.db, ctx.principal, project_id)
+    return tender.conditions(ctx.db, project_id)
+
+
+@router.post("/projects/{project_id}/tender/conditions", status_code=201, dependencies=[Licensed])
+def add_tender_condition(
+    project_id: uuid.UUID, body: ConditionIn, ctx: TenderReviewerCtx
+) -> dict[str, Any]:
+    require_visible(ctx.db, ctx.principal, project_id)
+    return tender.add_condition(ctx.db, ctx.principal, project_id, body.model_dump())
+
+
+@router.patch("/projects/{project_id}/tender/conditions/{condition_id}", dependencies=[Licensed])
+def decide_tender_condition(
+    project_id: uuid.UUID, condition_id: uuid.UUID, body: DecisionIn, ctx: TenderReviewerCtx
+) -> dict[str, Any]:
+    require_visible(ctx.db, ctx.principal, project_id)
+    return tender.decide(
+        ctx.db, ctx.principal, project_id, condition_id, body.model_dump(exclude_unset=True)
+    )
+
+
+@router.delete(
+    "/projects/{project_id}/tender/conditions/{condition_id}",
+    status_code=204,
+    dependencies=[Licensed],
+)
+def remove_tender_condition(
+    project_id: uuid.UUID, condition_id: uuid.UUID, ctx: TenderReviewerCtx
+) -> None:
+    require_visible(ctx.db, ctx.principal, project_id)
+    tender.remove_condition(ctx.db, ctx.principal, project_id, condition_id)
+
+
+@router.post("/projects/{project_id}/tender/extract", dependencies=[Licensed])
+def extract_tender_conditions(project_id: uuid.UUID, ctx: TenderReviewerCtx) -> dict[str, Any]:
+    """Ask the AI gateway to read the tender files. Whatever comes back is a **pending**
+    suggestion for a person to decide; with no provider configured nothing comes back and
+    the answer says to enter the conditions by hand."""
+    require_visible(ctx.db, ctx.principal, project_id)
+    try:
+        return tender.extract(ctx.db, ctx.principal, project_id)
+    except InvalidRequest as exc:
+        raise Conflict(str(exc)) from exc

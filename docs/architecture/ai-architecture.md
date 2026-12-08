@@ -16,11 +16,44 @@ Plus the AI Procurement Assistant ("Ask AI"), unspecified in the reference (M5):
 answers from the user's own permitted data through read models.
 
 ## Gateway contract
-Modules call `ai_gateway.run(capability, inputs)`; they never import a provider SDK.
-The gateway provides provider adapters, model configuration per capability, versioned
-prompt templates, JSON-schema validated output, timeout and retry policy, cost and usage
-metering per organisation, provenance records (`ai_requests`, `ai_results`), confidence,
-source references, and a review record of human edits.
+Modules name a capability and a version; they never import a provider SDK. **Built 8 Dec
+2026** (Y5, `module-specifications/ai-gateway.md`):
+
+```python
+submit(db, *, capability, org_id, requested_by, inputs, document_ids=()) -> AiRequestRef
+run(db, request_id) -> AiResult | None      # the worker step, idempotent
+result(db, request_id) -> AiResult | None
+usage(db, org_id) -> dict
+```
+
+`submit` and `run` are separate because a provider call is a network call and no screen
+should wait on one inside a business transaction. What drives `run` in a deployment is open,
+and it is the same open question as the event relay's `drain()`.
+
+In place: provider adapters behind a port, schema-validated output (a provider that invents
+a key is a *rejected* result), cost and usage metering per organisation, provenance records
+(`ai_requests`, `ai_results`, append-only for the application role), per-field confidence and
+source references, and the entitlement gate — each capability is gated on the **asking**
+module's licence, since a platform module declares no capability of its own.
+
+Five of the seven capabilities in the table above are registered:
+`tender.extract_conditions.v1`, `quotation.extract.v1`, `invoice.extract.v1`,
+`rfq.match_vendors.v1` and `comparison.advise.v1`. `planner.scan.v1` and `gst.explain.v1`
+are not, and neither is the Assistant's.
+
+Not built, and each for a reason rather than an oversight:
+
+- **No prompt templates and no per-capability model configuration.** There is no provider to
+  write them for: D24 is open and no paid provider is integrated without approval. Only the
+  prompt *version* exists, recorded on every request so a result can be read back against
+  the wording that produced it.
+- **No timeout or retry policy.** Same reason; a retry budget is a property of the provider
+  that was chosen. `run` is idempotent, so a retry is safe when there is something to retry.
+- **No review record of human edits in the gateway.** This one is a deliberate split, not a
+  gap: the acceptance belongs on the consuming module's own record, against its own business
+  object, with the reviewer and the accepted value. The gateway keeps only what the model
+  said, so the two can be compared later — this is what it suggested, that is what a person
+  decided. Mixing them into one row would lose exactly that.
 
 ## Hard rules
 1. AI never approves vendors, awards, issues POs or other commitments, or releases payment.

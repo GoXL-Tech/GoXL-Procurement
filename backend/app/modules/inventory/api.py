@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
 from app.modules.inventory import assets, bulk, overview, reusable, stock, stores
+from app.modules.inventory import reminders as _reminders  # noqa: F401 - registers the source
 from app.platform.entitlements.public import requires
 from app.platform.projects.public import get as get_project
 

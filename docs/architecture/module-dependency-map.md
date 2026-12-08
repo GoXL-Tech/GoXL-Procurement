@@ -64,6 +64,7 @@ flowchart LR
   grn -->|hard| purchase_orders
   invoices -->|hard| purchase_orders & grn
   payables -->|hard| invoices
+  reporting -->|hard| purchase_orders
 ```
 
 ## Table form

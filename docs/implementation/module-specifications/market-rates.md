@@ -44,7 +44,7 @@ all 33 were checked against the official file of 15 Jul 2026.
 | Cards | `GET /market-rates?group=`: per material the latest index and month, provisional or not, change on the month, change over 12 months, 12-month low and high; the source, its publisher, link and the month it reaches. |
 | One material | `GET /market-rates/materials/{code}?year=`: the last 12 months, or January–December of `year`, with first, last, change, low, high, average; the years available. |
 | Forecast | Same response: the next 12 months. A straight line through the last 18 months, each month held between 85 % and 120 % of the latest figure — the price part of Past Data & Forecast's model (prototype `Hist.forecast`). A statistical model, not a language model. |
-| Rights (acc_0014) | `market_rates.view`: Procurement Manager, Procurement Officer (role-screen-access.md); Super Admin by rule. `market_rates.publish`: Platform Administrator. |
+| Rights (acc_0015) | `market_rates.view`: Procurement Manager, Procurement Officer (role-screen-access.md); Super Admin by rule. `market_rates.publish`: Platform Administrator. |
 | Business model | The general-contractor profile hides this screen (JM p.4, `organisation_business_models`); the capability itself is on by default. |
 
 ## Tables (`mkt_0001`, append-only, forced RLS: read by all, written by the platform)

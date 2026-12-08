@@ -12,11 +12,17 @@ permissions:
     description: See a project's CAPEX plan and its BOQ
   - id: capex.manage
     description: Run the setup wizard - draft a project, import a BOQ, create the plan (Super Admin)
+  - id: capex.tender.view
+    description: See a project's tender documents and the review of its conditions (screen 5)
+  - id: capex.tender.review
+    description: Add a tender document, mark it read, and decide a tender condition
 owns_tables:
   - capex_setup_drafts
   - capex_boq_lines
   - capex_plans
   - capex_allocations
+  - capex_tender_documents
+  - capex_tender_conditions
 api_prefix: /capex
 events_published:
   - capex.plan_created

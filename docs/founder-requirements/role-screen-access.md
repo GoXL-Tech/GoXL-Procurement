@@ -39,6 +39,13 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
     Manager (`inventory.stock.move`); edit assets — Project Manager, Store Manager
     (`inventory.assets.manage`); setting up stores stays with the Super Admin. Store roles
     act only for their own stores (BR-404).
+  - Tender & Project Plan (acc_0014): see - CEO, Procurement Manager, Project Manager,
+    Engineer-in-charge, Engineering Head, Engineering Officer, Department Head
+    (`capex.tender.view`), the eight ticks on that row; decide a condition and mark a
+    document read - **the same roles** (`capex.tender.review`), on the founder's
+    instruction of 8 Dec 2026, because the action table has no row for reviewing a tender
+    clause and the prototype gates it by page access alone (open question O-10). The setup
+    wizard's own `capex.view` / `capex.manage` stay Super Admin only.
   - History log, Approval Workflow Setup, notification rules: Super Admin only.
 
 ## Who sees every project (prototype "Create user" screen)

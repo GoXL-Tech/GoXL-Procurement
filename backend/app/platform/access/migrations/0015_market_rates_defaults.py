@@ -4,15 +4,15 @@ See the screen (`market_rates.view`): Procurement Manager and Procurement Office
 Admin has every permission by rule. Loading the official price files every company reads
 (`market_rates.publish`) is provider-level: the Platform Administrator (GoXL).
 
-Revision ID: acc_0014
-Revises: acc_0013
+Revision ID: acc_0015
+Revises: acc_0014
 Create Date: 2026-12-08
 """
 
 from alembic import op
 
-revision = "acc_0014"
-down_revision = "acc_0013"
+revision = "acc_0015"
+down_revision = "acc_0014"
 branch_labels = None
 depends_on = None
 
