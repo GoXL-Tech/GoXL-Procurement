@@ -65,7 +65,7 @@ Related registers: `permission-gap-register.md` (permissions), `docs/discovery/o
 |---|---|---|
 | BRG-C1 | Source of lead times (per item, per category, per supplier, user-entered) | Calendar row created only when the user enters a lead time |
 | BRG-C2 | Source of the need-by date (BOQ, schedule, user) | Same: only when entered |
-| BRG-C3 | Release-RFQ-by formula (screens show need date − lead time; buffers?) | Shown only when both inputs exist, computed as need-by − lead time, labelled as a plain subtraction — **confirm or replace** |
+| BRG-C3 | Release-RFQ-by formula (screens show need date − lead time; buffers?) | Shown only when both inputs exist, computed as need-by − lead time, labelled as a plain subtraction — **confirm or replace**. Nothing stores either input today, so the Tender & Project Plan screen's procurement chart (8 Dec) is served as absent rather than drawn. |
 | BRG-C4 | Calendar for services vs materials | Same rules for both until told otherwise |
 
 ## Tender extraction
@@ -75,3 +75,5 @@ Related registers: `permission-gap-register.md` (permissions), `docs/discovery/o
 | BRG-T1 | Fields beyond completion period, LD, defect liability, EMD (price variation is shown elsewhere) | Only the four named fields |
 | BRG-T2 | Units/format of each field (LD as % per week with cap? defect liability in months?) | Stored as text plus optional structured value the reviewer confirms |
 | BRG-T3 | AI provider (D24) and data-residency limits | Simulated provider only, labelled, refused in production |
+| BRG-T4 | Who may settle a tender condition — accept, correct or reject it (**O-10**) | From 8 Dec: the eight roles that see the screen, per the founder's instruction. The role document's action table has no row for it. |
+| BRG-T5 | Is a clause's risk rating a person's judgement, or should something compute it? | A person's: `risk` is empty until somebody sets it, and nothing produces one. The prototype's ratings are written into its demo data. |

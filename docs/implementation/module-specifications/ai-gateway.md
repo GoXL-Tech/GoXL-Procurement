@@ -3,8 +3,9 @@
 Owner: Ayush · Consumers: capex (tender extraction), quotations (quote extraction,
 comparison advice), rfq (vendor matching), invoices / gst (Aarya, invoice extraction and
 explanations), ai_assistant · Status: **built (Y5, Dec 2026)** — the module and the
-deterministic parsing library are in place and tested; **no consumer calls it yet**, and no
-provider produces values (see *What is deliberately absent* below).
+deterministic parsing library are in place and tested; **`capex` is the first consumer**
+(tender condition extraction, Y7, 8 Dec), and no provider produces values (see *What is
+deliberately absent* below).
 Founder approval 22 Nov 2026: provider-independent; deterministic parsing distinguished
 from AI suggestions; simulated results labelled, human-reviewed and refused in production;
 **no paid AI provider without approval**.
@@ -175,9 +176,12 @@ is still read when one of them is a scan. Failures and low confidence fall back 
 entry; AI never approves, awards, commits or pays (unchanged from ai-architecture.md).
 
 ## What is deliberately absent
-- **No consumer is wired.** Tender reading in `capex`, comparison advice and quote
-  extraction in `quotations`, vendor matching in `rfq`: each is the owning module's piece of
-  work, and each needs its own review-and-accept flow on its own records.
+- **Three of the four consumers are not wired.** Tender reading in `capex` went in on
+  8 Dec (Y7) and is the worked example: it records every suggestion as *pending*, keeps the
+  model's wording when a reviewer corrects it, and works with no provider at all. Comparison
+  advice and quote extraction in `quotations` and vendor matching in `rfq` are still each
+  the owning module's piece of work, and each needs its own review-and-accept flow on its
+  own records.
 - **No provider produces values**, so today every capability falls back to manual entry.
   That is D24, not a gap in this module.
 - **No golden-set evaluation.** Measuring extraction accuracy against a labelled set is
