@@ -1,0 +1,80 @@
+"""Market Rate Intelligence (prototype screen "market"): price movement of construction
+materials from free official sources, and its forecast.
+
+Companies read (`market_rates.view`); the Platform Administrator loads the official files
+everybody reads (`market_rates.publish`, provider level: companies get 404).
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field
+
+from app.core.http import RequestContext
+from app.modules.market_rates import service
+from app.modules.market_rates.basket import GROUPS
+from app.platform.entitlements.public import requires, requires_platform
+
+router = APIRouter(tags=["market_rates"])
+
+ViewCtx = Annotated[RequestContext, Depends(requires(service.CAPABILITY, "market_rates.view"))]
+PublishCtx = Annotated[RequestContext, Depends(requires_platform("market_rates.publish"))]
+MAX_FILE_BYTES = 10 * 1024 * 1024
+
+
+class Removal(BaseModel):
+    model_config = {"extra": "forbid"}
+    reason: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+@router.get("/market-rates")
+def overview(
+    ctx: ViewCtx, group: Annotated[str | None, Query(max_length=60)] = None
+) -> dict[str, Any]:
+    """One card per material: latest index, change on the month and over 12 months."""
+    if group is not None and group not in GROUPS:
+        raise HTTPException(422, "unknown group")
+    return service.overview(ctx.db, group=group)
+
+
+@router.get("/market-rates/materials/{code}")
+def material(
+    code: str,
+    ctx: ViewCtx,
+    year: Annotated[int | None, Query(ge=2012, le=2100)] = None,
+) -> dict[str, Any]:
+    """One material's twelve months (the last twelve, or January-December of `year`) and
+    the next twelve months' forecast."""
+    return service.material(ctx.db, code, year=year)
+
+
+@router.post("/platform/market-rates/wpi/import")
+async def import_wpi(
+    ctx: PublishCtx,
+    file: Annotated[UploadFile, File()],
+    confirm: Annotated[bool, Form()] = False,
+) -> dict[str, Any]:
+    """The Office of the Economic Adviser's monthly index file. Preview first
+    (confirm=false); confirm=true makes it what every company reads."""
+    data = await file.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(413, "the file is larger than 10 MB")
+    try:
+        return service.import_wpi(
+            ctx.db, ctx.principal, data=data, filename=file.filename or "wpi.xls", confirm=confirm
+        )
+    except service.InvalidFile as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/platform/market-rates/imports")
+def list_imports(ctx: PublishCtx) -> list[dict[str, Any]]:
+    return service.imports(ctx.db)
+
+
+@router.post("/platform/market-rates/imports/{import_id}/remove", status_code=204)
+def remove_import(import_id: uuid.UUID, body: Removal, ctx: PublishCtx) -> None:
+    service.remove_import(ctx.db, ctx.principal, import_id, body.reason)
