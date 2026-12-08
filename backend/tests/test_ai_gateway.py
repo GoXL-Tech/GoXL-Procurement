@@ -427,9 +427,7 @@ def test_a_document_of_another_module_is_not_read(world: World, stub: Stub) -> N
     assert call.documents == ()
 
 
-def test_a_scan_is_left_out_but_the_request_says_so(
-    world: World, refcap: Any, stub: Stub
-) -> None:
+def test_a_scan_is_left_out_but_the_request_says_so(world: World, refcap: Any, stub: Stub) -> None:
     """A pack of five files is still read when one is a scan - and the request records which
     file was not read, because an extraction made from four documents must not look like one
     made from five."""
