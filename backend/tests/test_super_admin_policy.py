@@ -66,8 +66,16 @@ def test_super_admin_appoints_another_super_admin(acx: Acx) -> None:
 def test_only_a_super_admin_can_appoint_or_remove_super_admins(acx: Acx) -> None:
     b = acx.buyer()
     manager, mh = acx.member(b)
-    # inventory.view: Store In-charge's default right, so the manager may hand that role out.
-    override(b.org_id, manager, "access.manage", "organisations.configure", "inventory.view")
+    # Store In-charge's default rights, so the manager may hand that role out.
+    override(
+        b.org_id,
+        manager,
+        "access.manage",
+        "organisations.configure",
+        "inventory.view",
+        "receiving.record",
+        "receiving.view",
+    )
     target, _ = acx.member(b)
     assert put(acx, mh, f"users/{target}/roles", {"roles": ["super_admin"]}) == 403
     assert put(acx, mh, f"users/{b.admin_id}/roles", {"roles": []}) == 403
