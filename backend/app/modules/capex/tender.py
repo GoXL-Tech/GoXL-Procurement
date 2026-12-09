@@ -540,3 +540,36 @@ def overview(db: Session, project_id: uuid.UUID) -> dict[str, Any]:
         },
         "not_available": list(NOT_AVAILABLE),
     }
+
+
+def risk_counts(db: Session) -> dict[str, dict[str, int]]:
+    """Per project: how many tender conditions a person has rated high, medium or low, how
+    many nobody has rated, and how many AI suggestions are still waiting for a decision.
+
+    This is what a roll-up screen may say about tender risk, and it is a count of **human
+    judgements**, not a score: `unrated` is a real state, and a project with nothing rated
+    is not a project with no risk.
+    """
+    rows = db.execute(
+        text(
+            "SELECT project_id,"
+            " count(*) FILTER (WHERE risk = 'high') AS high,"
+            " count(*) FILTER (WHERE risk = 'medium') AS medium,"
+            " count(*) FILTER (WHERE risk = 'low') AS low,"
+            " count(*) FILTER (WHERE risk IS NULL) AS unrated,"
+            " count(*) FILTER (WHERE decision = 'pending') AS pending,"
+            " count(*) AS total"
+            " FROM capex_tender_conditions GROUP BY project_id"
+        )
+    ).all()
+    return {
+        str(r.project_id): {
+            "high": int(r.high),
+            "medium": int(r.medium),
+            "low": int(r.low),
+            "unrated": int(r.unrated),
+            "pending": int(r.pending),
+            "total": int(r.total),
+        }
+        for r in rows
+    }

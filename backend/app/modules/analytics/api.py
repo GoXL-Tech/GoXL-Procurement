@@ -1,0 +1,60 @@
+"""Dashboard (screen 2) and CEO Summary (screen 3). Read-only: there is no write here.
+
+Both are roll-ups of other modules' records, so neither route may create or change
+anything, and no route takes a body. What a person sees is already narrowed twice over:
+by their permission, and by the project scope each owning module applies to its own rows -
+a Project Manager's dashboard counts only the projects they are on, because that is what
+`projects.listing`, `requisitions.summary` and the order readers give them.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Query
+
+from app.core.errors import Forbidden
+from app.core.http import ContextDep, RequestContext
+from app.core.principal import OrgKind
+from app.modules.analytics import service
+from app.platform.entitlements.public import requires
+
+router = APIRouter(prefix="/analytics", tags=["analytics"])
+
+View = Literal["management", "procurement", "engineering", "finance"]
+Licensed = Depends(requires(service.CAPABILITY))
+
+
+def _buyer(ctx: ContextDep) -> RequestContext:
+    """A vendor company has no roll-up of its customer's numbers."""
+    if ctx.principal.org_kind is not OrgKind.BUYER:
+        raise Forbidden()
+    return ctx
+
+
+def _dashboard_reader(ctx: Annotated[RequestContext, Depends(_buyer)]) -> RequestContext:
+    if "analytics.dashboard.view" not in ctx.principal.permissions:
+        raise Forbidden()
+    return ctx
+
+
+def _ceo_reader(ctx: Annotated[RequestContext, Depends(_buyer)]) -> RequestContext:
+    if "analytics.ceo_summary.view" not in ctx.principal.permissions:
+        raise Forbidden()
+    return ctx
+
+
+DashboardCtx = Annotated[RequestContext, Depends(_dashboard_reader)]
+CeoCtx = Annotated[RequestContext, Depends(_ceo_reader)]
+
+
+@router.get("/dashboard", dependencies=[Licensed])
+def dashboard(ctx: DashboardCtx, view: Annotated[View | None, Query()] = None) -> dict[str, Any]:
+    """The dashboard for this person's designation, or the one they ask for by name."""
+    return service.dashboard(ctx.db, ctx.principal, view=view)
+
+
+@router.get("/ceo-summary", dependencies=[Licensed])
+def ceo_summary(ctx: CeoCtx) -> dict[str, Any]:
+    """One page for the whole company: every project, every department, and what is absent."""
+    return service.ceo_summary(ctx.db, ctx.principal)

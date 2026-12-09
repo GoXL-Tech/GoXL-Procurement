@@ -49,7 +49,7 @@ plus `outbox_pending()` and `outbox_mark_published()` in `core` (core_0002), bec
 | requisitions | `requisitions` | materials, workflow, projects | **built 4 Dec 2026** — `requisitions` (one table); see `module-specifications/requisitions.md` |
 | rfq | `rfq` | requisitions, vendors | **built 4 Dec 2026** — rfqs, rfq_vendors |
 | quotations, purchase_orders | own branches | per dependency map | (later specs) |
-| analytics (Dashboard, CEO Summary) | `analytics` | reads other modules' public interfaces | (read-only; no tables of its own expected) |
+| analytics (Dashboard, CEO Summary) | `analytics` | reads other modules' public interfaces, through readers registered at start-up | **none** (built 9 Dec 2026; owns no tables, writes nothing) |
 
 ## Planned — Savitri
 

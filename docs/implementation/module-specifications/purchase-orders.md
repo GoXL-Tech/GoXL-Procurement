@@ -111,6 +111,19 @@ instead, that is the one line that changes.
 the vendor says it sent is not a receipt, and no source asks for an alert, so none is
 invented.
 
+## Committed value (X12, 9 Dec 2026)
+
+`committed` is what this company has committed through purchase orders, per project and
+per month. Committed means an order exists — `issued`, `acknowledged` or `closed`; a
+**cancelled** order commits nothing and is left out. It is deliberately not
+`counts()["live_value_paise"]`, which is only what is still open: a delivered and closed
+order is money this company committed, and a budget that forgot it would read as unspent.
+It is **not** money spent — that is goods receipt and invoices, neither of which exists.
+There is no per-department figure, because an order carries its project, not a
+department. The project scope is the listing's own, so a person sees only the projects
+they are on. Read by the Dashboard, the CEO Summary, Projects & Budget and Department
+Views.
+
 ## Gaps this module still cannot close by itself
 
 ## Tables
@@ -125,6 +138,7 @@ computed values the three-way match needs.
 CAPABILITY                            the licence this module needs
 listing(db, actor, ...)               the Purchase orders tab
 counts(db, actor)                     the four count boxes
+committed(db, actor)                  X12: committed value per project and per month
 get(db, actor, po_id)                 one PO with its lines
 print_view(db, actor, po_id)          everything a PO document needs
 po_lines(db, po_id)                   X5: what GRN and the three-way match read

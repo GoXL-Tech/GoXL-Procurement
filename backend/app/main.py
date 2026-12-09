@@ -53,6 +53,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.inventory",
     "app.modules.market_rates",
     "app.modules.receiving",
+    "app.modules.analytics",
 )
 
 API_PREFIX = "/api/v1"
@@ -159,6 +160,77 @@ def wire_reference_rates(registry: ModuleRegistry) -> None:
         register_reference_rates(rates)
 
 
+def wire_analytics(registry: ModuleRegistry) -> None:
+    """Give the roll-up its readers, one per installed module that owns a figure it shows.
+
+    This is here, and not inside `analytics`, on purpose. The Dashboard and the CEO Summary
+    draw on a dozen modules, and a module may not import another unless it declares it as a
+    hard dependency - which would make a licence for the dashboard a licence for everything
+    it can show. So the wiring happens once at start-up, from whatever this installation
+    actually has: each reader is that module's own public function, nothing more. A module
+    that is not installed registers nothing, its panels do not appear, and the screen's
+    `not_available` names it.
+    """
+    if "analytics" not in registry.modules:
+        return
+    from app.modules.analytics.public import register
+    from app.platform.organisations.public import sourcing_rules
+    from app.platform.projects.public import departments as project_departments
+    from app.platform.projects.public import listing as project_listing
+
+    def projects(db: Session, actor: Principal) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": str(p.id),
+                "code": p.code,
+                "name": p.name,
+                "business_model": p.business_model,
+                "status": p.status,
+                "contract_value_paise": p.contract_value_paise,
+                "duration_months": p.duration_months,
+                "start_date": p.start_date.isoformat() if p.start_date else None,
+            }
+            for p in project_listing(db, actor)
+        ]
+
+    register("projects", projects)
+    register("departments", project_departments)
+    register("sourcing_rules", sourcing_rules)
+
+    def public_of(module_id: str) -> Any:
+        if module_id not in registry.modules:
+            return None
+        return import_module(f"{registry.modules[module_id].package}.public")
+
+    capex = public_of("capex")
+    if capex is not None:
+        register("capex_plans", capex.plans)
+        register("tender_risk", capex.tender_risk_counts)
+
+    requisitions = public_of("requisitions")
+    if requisitions is not None:
+        register("requisitions", requisitions.summary)
+        register("awaiting_rfq", requisitions.approved_for_rfq)
+
+    rfq = public_of("rfq")
+    if rfq is not None:
+        register("rfqs", rfq.listing)
+
+    quotations = public_of("quotations")
+    if quotations is not None:
+        register("quote_counts", quotations.quote_counts)
+
+    orders = public_of("purchase_orders")
+    if orders is not None:
+        register("po_counts", orders.counts)
+        register("po_committed", orders.committed)
+        register("po_listing", orders.listing)
+
+    vendors = public_of("vendors")
+    if vendors is not None:
+        register("vendors", vendors.party_refs)
+
+
 def wire_receiving(registry: ModuleRegistry) -> None:
     """Join Receive Material to Service Orders (Service GRN) and to Bills & Payables (the
     bill of a site purchase goes to Accounts).
@@ -215,6 +287,7 @@ def create_app(
     wire_project_directory(registry)
     wire_project_stores(registry)
     wire_reference_rates(registry)
+    wire_analytics(registry)
     wire_receiving(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")

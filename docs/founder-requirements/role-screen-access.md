@@ -46,6 +46,14 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
     instruction of 8 Dec 2026, because the action table has no row for reviewing a tender
     clause and the prototype gates it by page access alone (open question O-10). The setup
     wizard's own `capex.view` / `capex.manage` stay Super Admin only.
+  - Dashboard and CEO Summary (acc_0017): the Dashboard goes to the **eight** designations
+    ticked on its row - Procurement Manager and Officer, Project Manager,
+    Engineer-in-charge, Engineering Head, Engineering Officer, Department Head, Accounts /
+    Finance (`analytics.dashboard.view`); the CEO Summary to the **CEO** alone
+    (`analytics.ceo_summary.view`). The matrix gives the CEO no Dashboard tick and the
+    other eight no CEO Summary tick, and the defaults say exactly that. Which of the four
+    dashboard views a person lands on is **not** a permission: it follows their
+    designation, and any of the four can be asked for by name.
   - History log, Approval Workflow Setup, notification rules: Super Admin only.
 
 ## Who sees every project (prototype "Create user" screen)

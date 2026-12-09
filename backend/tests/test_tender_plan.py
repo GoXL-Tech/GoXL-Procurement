@@ -520,3 +520,63 @@ def test_a_condition_of_another_project_cannot_be_patched_through_this_one(world
         headers=site.headers,
     )
     assert patched.status_code == 404
+
+
+# -- the count the roll-up reads (capex.public.tender_risk_counts) ---------------------------
+
+
+def _counts(site: Site) -> dict[str, dict[str, int]]:
+    from app.modules.capex.public import tender_risk_counts
+
+    with tenant_session(org_id=site.org.id, org_kind=OrgKind.BUYER) as db:
+        return tender_risk_counts(db)
+
+
+def test_a_project_with_no_conditions_has_no_count_at_all(site: Site) -> None:
+    """Not a row of zeros: a dashboard that read one would say "no condition is high risk"
+    about a tender nobody has looked at."""
+    assert _counts(site) == {}
+
+
+def test_the_count_is_of_the_ratings_people_gave(site: Site) -> None:
+    rated = site.add().json()["id"]
+    site.add(kind="price_variation", quoted_text="Rates are firm for the contract period.")
+    site.world.client.patch(
+        f"{site.base}/conditions/{rated}", json={"risk": "high"}, headers=site.headers
+    )
+
+    counts = _counts(site)[site.project_id]
+
+    assert counts["high"] == 1
+    assert counts["unrated"] == 1, "the condition nobody rated is counted as unrated"
+    assert counts["medium"] == counts["low"] == 0
+    assert counts["total"] == 2
+    assert counts["pending"] == 0, "a condition a person typed is already decided"
+
+
+def test_a_suggestion_nobody_has_decided_is_counted_as_waiting(site: Site) -> None:
+    ai.set_provider(
+        Stub(output={"conditions": [{"kind": "completion_period", "quoted_text": "18 months."}]})
+    )
+    try:
+        site.upload()
+        extracted = site.world.client.post(f"{site.base}/extract", headers=site.headers)
+    finally:
+        ai.set_provider(None)
+    assert extracted.status_code == 200, extracted.text
+
+    counts = _counts(site)[site.project_id]
+
+    assert counts["pending"] == 1
+    assert counts["unrated"] == 1, "nothing rates a clause but a person"
+
+
+def test_another_companys_conditions_are_not_in_this_companys_count(
+    world: World, site: Site
+) -> None:
+    other = Site(world)
+    other.add()
+    site.add()
+
+    assert set(_counts(site)) == {site.project_id}
+    assert set(_counts(other)) == {other.project_id}

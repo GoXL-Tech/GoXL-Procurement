@@ -1,0 +1,615 @@
+"""Dashboard (screen 2) and CEO Summary (screen 3): a read-only roll-up, and nothing else.
+
+This module writes nothing, owns no table and keeps no copy of anybody's numbers. Every
+figure is fetched, when the screen is asked for, from the module that owns it through that
+module's public interface (`sources.py`). Two consequences are deliberate:
+
+* **A number is either real or named as missing.** Where the owning module does not
+  publish a figure, or nobody has built the thing that would produce it, the panel is left
+  out and `not_available` says which figure and why (`sources.ABSENT`). No panel is filled
+  with a zero, an estimate or a figure of a different kind standing in for the one asked
+  for - a budget column showing zero committed reads as "nothing bought", which is a lie
+  when the truth is "goods receipts are not built".
+* **Committed is not spent.** `committed` is the value of purchase orders placed. What was
+  received and invoiced is not recorded anywhere, so "actual" is absent on every screen
+  here rather than quietly equal to committed.
+
+The four dashboards are the reference prototype's four, and so is the mapping from a
+person's designation to the one they land on (`ROLE_VIEW`, taken from its `viewOf`): the
+Super Admin and the Project Manager see the management dashboard, Procurement the
+procurement one, Engineering and a Department Head the engineering one, Accounts the
+finance one. A person may ask for another view by name, and gets it if their permission
+covers the screen - the mapping chooses a default, it does not fence anybody in.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.core.errors import Conflict, NotAvailable
+from app.core.principal import Principal
+from app.modules.analytics import sources
+from app.platform.access.public import SUPER_ADMIN, user_roles
+
+MODULE = "analytics"
+CAPABILITY = "analytics.dashboard"
+METHOD = "deterministic"
+
+MANAGEMENT = "management"
+PROCUREMENT = "procurement"
+ENGINEERING = "engineering"
+FINANCE = "finance"
+VIEWS = (MANAGEMENT, PROCUREMENT, ENGINEERING, FINANCE)
+
+# The reference prototype's own `viewOf` map, designation for designation.
+ROLE_VIEW = {
+    SUPER_ADMIN: MANAGEMENT,
+    "project_manager": MANAGEMENT,
+    "procurement_manager": PROCUREMENT,
+    "procurement_officer": PROCUREMENT,
+    "engineering_head": ENGINEERING,
+    "engineering_officer": ENGINEERING,
+    "engineer_in_charge": ENGINEERING,
+    "department_head": ENGINEERING,
+    "accounts_finance": FINANCE,
+}
+DEFAULT_VIEW = MANAGEMENT
+
+DELIVERY_SOON_DAYS = 10
+FULL_SHARE_BP = 10_000
+
+
+# -- reading the sources ----------------------------------------------------------------
+
+
+def _call(name: str, *args: Any, **kwargs: Any) -> Any:
+    """Read one source, or `None` if there is no figure to be had.
+
+    `None` covers both ways a figure can be missing, because to a read-only roll-up they
+    are the same thing: the module that owns it is not installed (nothing registered a
+    reader), or it is installed and this company has not licensed it, in which case the
+    owning module refuses the read with `NotAvailable`. Neither may take the whole screen
+    down with it, and neither becomes a zero: the panel is left out.
+    """
+    fn = sources.reader(name)
+    if fn is None:
+        return None
+    try:
+        return fn(*args, **kwargs)
+    except NotAvailable:
+        return None
+
+
+def _projects(db: Session, actor: Principal) -> list[dict[str, Any]]:
+    rows = _call("projects", db, actor)
+    return list(rows or ())
+
+
+def _elapsed_bp(project: dict[str, Any], today: dt.date) -> int | None:
+    """How much of the project's own duration has passed, in basis points.
+
+    A project with no start date or no duration has no elapsed figure - not 0%, which
+    would read as "it has not started".
+    """
+    start = project.get("start_date")
+    months = project.get("duration_months")
+    if not start or not months:
+        return None
+    start_date = dt.date.fromisoformat(str(start))
+    days = (today - start_date).days
+    total = int(months) * 30  # the duration is held in months; no calendar rule is recorded
+    if total <= 0:
+        return None
+    return max(0, min(FULL_SHARE_BP, round(days * FULL_SHARE_BP / total)))
+
+
+def _share_bp(part: int, whole: int) -> int | None:
+    return None if whole <= 0 else round(part * FULL_SHARE_BP / whole)
+
+
+def _in_scope(by_project: dict[str, Any], projects: list[dict[str, Any]]) -> dict[str, Any]:
+    """Keep only the rows of the projects this person may see. A source that is keyed by
+    project but does not take a principal (`capex.plans`, `capex.tender_risk_counts`) is
+    the whole company's; the scope is the listing the projects module gave."""
+    ids = {str(p["id"]) for p in projects}
+    return {pid: row for pid, row in by_project.items() if pid in ids}
+
+
+def _risk(db: Session, projects: list[dict[str, Any]]) -> dict[str, Any]:
+    return _in_scope(_call("tender_risk", db) or {}, projects)
+
+
+# -- the company's figures --------------------------------------------------------------
+
+
+def _money(db: Session, actor: Principal, projects: list[dict[str, Any]]) -> dict[str, Any]:
+    """Approved CAPEX and what has been committed against it, per project and in total.
+
+    `capex.plans` is every plan in the company, so it is narrowed here to the projects
+    this person is on - the scope `projects.listing` already applied. A roll-up must not
+    be the one screen that shows somebody a project they may not open.
+    """
+    plans = _in_scope({str(p["project_id"]): p for p in (_call("capex_plans", db) or ())}, projects)
+    committed = _call("po_committed", db, actor) or {}
+    per_project = {str(row["project_id"]): row for row in committed.get("projects", ()) if row}
+    return {
+        "plans": plans,
+        "committed": per_project,
+        "by_month": list(committed.get("by_month", ())),
+        "capex_total": sum(int(p["capex_budget_paise"]) for p in plans.values()),
+        "tender_total": sum(int(p["tender_value_paise"]) for p in plans.values()),
+        "planned_saving_total": sum(int(p["planned_saving_paise"]) for p in plans.values()),
+        "committed_total": int(committed.get("total_committed_paise", 0)) if committed else None,
+        "has_plans": bool(plans),
+        "has_committed": bool(committed),
+    }
+
+
+def _rfq_counts(db: Session, actor: Principal) -> dict[str, Any] | None:
+    rfqs = _call("rfqs", db, actor)
+    if rfqs is None:
+        return None
+    rfqs = list(rfqs)
+    open_rfqs = [r for r in rfqs if r.get("status") == "open"]
+    ready: int | None = None
+    quote_counts = _call("quote_counts", db, [uuid.UUID(str(r["id"])) for r in open_rfqs])
+    if quote_counts is not None:
+        rules = _call("sourcing_rules", db, actor.org_id)
+        # The company's own rule for how many quotations it compares, never a fixed 2.
+        minimum = int(getattr(rules, "min_quotations", 0) or 0) if rules is not None else None
+        if minimum:
+            ready = sum(1 for r in open_rfqs if int(quote_counts.get(str(r["id"]), 0)) >= minimum)
+    return {
+        "total": len(rfqs),
+        "open": len(open_rfqs),
+        "awarded": sum(1 for r in rfqs if r.get("status") == "awarded"),
+        "ready_to_compare": ready,
+        "min_quotations": minimum if quote_counts is not None else None,
+    }
+
+
+def _po_summary(db: Session, actor: Principal) -> dict[str, Any] | None:
+    counts = _call("po_counts", db, actor)
+    if counts is None:
+        return None
+    out = dict(counts)
+    orders = _call("po_listing", db, actor)
+    if orders is not None:
+        today = dt.date.today()
+        soon = today + dt.timedelta(days=DELIVERY_SOON_DAYS)
+        rows = [o for o in orders if o.get("status") in ("issued", "acknowledged")]
+        out["due_within_days"] = DELIVERY_SOON_DAYS
+        out["due_soon"] = sum(
+            1
+            for o in rows
+            if o.get("delivery_due")
+            and today <= dt.date.fromisoformat(str(o["delivery_due"])) <= soon
+        )
+        late: dict[str, int] = {}
+        for order in rows:
+            due = order.get("delivery_due")
+            if due and dt.date.fromisoformat(str(due)) < today:
+                late[str(order["project_id"])] = late.get(str(order["project_id"]), 0) + 1
+        out["late_by_project"] = late
+    return out
+
+
+def _requisition_summary(db: Session, actor: Principal) -> dict[str, Any] | None:
+    summary = _call("requisitions", db, actor)
+    if summary is None:
+        return None
+    projects = list(summary.get("projects", ()))
+    return {
+        "projects": projects,
+        "departments": list(summary.get("departments", ())),
+        "raised": sum(int(p["raised"]) for p in projects),
+        "awaiting_approval": sum(int(p["awaiting_approval"]) for p in projects),
+        "approved": sum(int(p["approved"]) for p in projects),
+        "rejected": sum(int(p["rejected"]) for p in projects),
+        "approved_value_paise": sum(int(p["approved_value_paise"]) for p in projects),
+    }
+
+
+def _awaiting_rfq(db: Session, actor: Principal) -> int | None:
+    rows = _call("awaiting_rfq", db, actor)
+    return None if rows is None else len(list(rows))
+
+
+def _vendor_counts(db: Session, actor: Principal) -> dict[str, int] | None:
+    refs = _call("vendors", db, actor.org_id)
+    if refs is None:
+        return None
+    statuses = [getattr(r, "status", None) for r in refs.values()]
+    return {
+        "registered": len(statuses),
+        "approved": sum(1 for s in statuses if s == "approved"),
+    }
+
+
+# -- the dashboard ----------------------------------------------------------------------
+
+
+def default_view(db: Session, actor: Principal) -> str:
+    """Which dashboard this person lands on, by the reference's own designation map. A
+    person holding several designations gets the first in `VIEWS` order, so a Procurement
+    Manager who is also an Engineer-in-charge is not quietly moved to engineering."""
+    roles = set(user_roles(db, actor.user_id))
+    mine = {ROLE_VIEW[r] for r in roles if r in ROLE_VIEW}
+    for view in VIEWS:
+        if view in mine:
+            return view
+    return DEFAULT_VIEW
+
+
+def dashboard(db: Session, actor: Principal, *, view: str | None = None) -> dict[str, Any]:
+    """One of the four dashboards. `view` defaults to this person's own."""
+    chosen = view or default_view(db, actor)
+    if chosen not in VIEWS:
+        raise Conflict(f"a dashboard view is one of {list(VIEWS)}")
+    projects = _projects(db, actor)
+    body: dict[str, Any] = {
+        "view": chosen,
+        "method": METHOD,
+        "generated_at": dt.datetime.now(dt.UTC).isoformat(),
+        "projects_in_scope": len(projects),
+        "sources_wired": list(sources.wired()),
+    }
+    builder = {
+        MANAGEMENT: _management,
+        PROCUREMENT: _procurement,
+        ENGINEERING: _engineering,
+        FINANCE: _finance,
+    }[chosen]
+    panels, absent = builder(db, actor, projects)
+    body["panels"] = panels
+    body["not_available"] = sources.absences(*absent)
+    return body
+
+
+def _management(
+    db: Session, actor: Principal, projects: list[dict[str, Any]]
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    money = _money(db, actor, projects)
+    pos = _po_summary(db, actor)
+    rfqs = _rfq_counts(db, actor)
+    panels: dict[str, Any] = {}
+    if money["has_plans"]:
+        panels["budget"] = {
+            "projects": len(money["plans"]),
+            "tender_value_paise": money["tender_total"],
+            "approved_capex_paise": money["capex_total"],
+            # The saving the plan was approved with - not a saving achieved on any award.
+            "planned_saving_paise": money["planned_saving_total"],
+        }
+    if money["has_committed"]:
+        panels["committed"] = {
+            "committed_paise": money["committed_total"],
+            "share_of_capex_bp": _share_bp(money["committed_total"] or 0, money["capex_total"]),
+            "by_month": money["by_month"],
+        }
+    if projects:
+        panels["by_project"] = _project_rows(db, actor, projects, money, pos)
+    if rfqs is not None:
+        panels["rfqs"] = rfqs
+    if pos is not None:
+        panels["purchase_orders"] = pos
+    return panels, (
+        "actual_spend",
+        "savings_achieved",
+        "pending_approvals",
+        "overdue_to_procure",
+        "cycle_time",
+        "vendor_performance",
+        "price_distribution",
+        "purchase_history",
+    )
+
+
+def _procurement(
+    db: Session, actor: Principal, projects: list[dict[str, Any]]
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    panels: dict[str, Any] = {}
+    awaiting = _awaiting_rfq(db, actor)
+    if awaiting is not None:
+        panels["requisitions_awaiting_rfq"] = awaiting
+    rfqs = _rfq_counts(db, actor)
+    if rfqs is not None:
+        panels["rfqs"] = rfqs
+    pos = _po_summary(db, actor)
+    if pos is not None:
+        panels["purchase_orders"] = pos
+    requisitions = _requisition_summary(db, actor)
+    if requisitions is not None:
+        panels["requisitions"] = requisitions
+    return panels, (
+        "negotiations",
+        "pending_approvals",
+        "savings_achieved",
+        "overdue_to_procure",
+        "price_distribution",
+        "cycle_time",
+    )
+
+
+def _engineering(
+    db: Session, actor: Principal, projects: list[dict[str, Any]]
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    panels: dict[str, Any] = {}
+    requisitions = _requisition_summary(db, actor)
+    if requisitions is not None:
+        panels["requisitions"] = requisitions
+    awaiting = _awaiting_rfq(db, actor)
+    if awaiting is not None:
+        panels["requisitions_awaiting_rfq"] = awaiting
+    pos = _po_summary(db, actor)
+    if pos is not None:
+        panels["deliveries"] = {
+            "live": pos.get("live"),
+            "overdue": pos.get("overdue"),
+            "due_soon": pos.get("due_soon"),
+            "due_within_days": pos.get("due_within_days"),
+        }
+    return panels, ("pending_approvals", "stock_on_hand", "overdue_to_procure")
+
+
+def _finance(
+    db: Session, actor: Principal, projects: list[dict[str, Any]]
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """Almost everything this dashboard shows in the reference is Aarya's half of the
+    system - invoice verification, the three-way match, what is ready to pay - and none of
+    it is built. What a finance reader can have today is the commitment side, so that is
+    what is served, and the rest is named."""
+    panels: dict[str, Any] = {}
+    money = _money(db, actor, projects)
+    if money["has_committed"]:
+        panels["committed"] = {
+            "committed_paise": money["committed_total"],
+            "share_of_capex_bp": _share_bp(money["committed_total"] or 0, money["capex_total"]),
+            "by_month": money["by_month"],
+        }
+    pos = _po_summary(db, actor)
+    if pos is not None:
+        panels["purchase_orders"] = pos
+    return panels, (
+        "invoices",
+        "pending_approvals",
+        "service_order_accrual",
+        "actual_spend",
+    )
+
+
+def _project_rows(
+    db: Session,
+    actor: Principal,
+    projects: list[dict[str, Any]],
+    money: dict[str, Any],
+    pos: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """One row per project: its plan, what is committed against it, how much of its own
+    time has passed, and the tender conditions a person has rated high."""
+    today = dt.date.today()
+    risk = _risk(db, projects)
+    late = (pos or {}).get("late_by_project", {})
+    rows = []
+    for project in projects:
+        pid = str(project["id"])
+        plan = money["plans"].get(pid)
+        committed = money["committed"].get(pid)
+        committed_paise = int(committed["committed_paise"]) if committed else 0
+        capex = int(plan["capex_budget_paise"]) if plan else 0
+        rows.append(
+            {
+                "project_id": pid,
+                "code": project.get("code"),
+                "name": project.get("name"),
+                "business_model": project.get("business_model"),
+                "status": project.get("status"),
+                "tender_value_paise": int(plan["tender_value_paise"]) if plan else None,
+                "approved_capex_paise": capex or None,
+                "planned_saving_paise": int(plan["planned_saving_paise"]) if plan else None,
+                "committed_paise": committed_paise if committed else None,
+                "orders": int(committed["orders"]) if committed else None,
+                "capex_used_bp": _share_bp(committed_paise, capex) if plan and committed else None,
+                "elapsed_bp": _elapsed_bp(project, today),
+                "late_orders": int(late.get(pid, 0)) if pos and "late_by_project" in pos else None,
+                "tender_conditions": risk.get(pid),
+            }
+        )
+    return rows
+
+
+# -- the CEO summary --------------------------------------------------------------------
+
+
+def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
+    """One page for the whole company. Read-only, and deliberately plain: it carries the
+    figures and the counts, and it names what it cannot carry."""
+    projects = _projects(db, actor)
+    money = _money(db, actor, projects)
+    pos = _po_summary(db, actor)
+    rfqs = _rfq_counts(db, actor)
+    requisitions = _requisition_summary(db, actor)
+    vendors = _vendor_counts(db, actor)
+    risk = _risk(db, projects)
+
+    headline: dict[str, Any] = {"projects": len(projects)}
+    if money["has_plans"]:
+        headline["approved_capex_paise"] = money["capex_total"]
+        headline["tender_value_paise"] = money["tender_total"]
+        headline["planned_saving_paise"] = money["planned_saving_total"]
+    if money["has_committed"]:
+        headline["committed_paise"] = money["committed_total"]
+        headline["committed_share_of_capex_bp"] = _share_bp(
+            money["committed_total"] or 0, money["capex_total"]
+        )
+    if pos is not None:
+        headline["live_orders"] = pos.get("live")
+        headline["orders_overdue"] = pos.get("overdue")
+    if rfqs is not None:
+        headline["open_rfqs"] = rfqs["open"]
+    if vendors is not None:
+        headline["vendors_registered"] = vendors["registered"]
+        headline["vendors_approved"] = vendors["approved"]
+    high_risk = sum(int(r.get("high", 0)) for r in risk.values())
+    pending_conditions = sum(int(r.get("pending", 0)) for r in risk.values())
+    if risk:
+        headline["tender_conditions_high_risk"] = high_risk
+        headline["tender_conditions_awaiting_decision"] = pending_conditions
+
+    return {
+        "method": METHOD,
+        "generated_at": dt.datetime.now(dt.UTC).isoformat(),
+        "headline": headline,
+        "summary": _summary_lines(headline, requisitions),
+        "projects": _project_rows(db, actor, projects, money, pos),
+        "departments": _department_rows(db, actor, projects, requisitions),
+        "not_available": sources.absences(
+            "actual_spend",
+            "savings_achieved",
+            "overdue_to_procure",
+            "pending_approvals",
+            "committed_by_department",
+            "project_health",
+            "invoices",
+            "vendor_performance",
+        ),
+    }
+
+
+def _summary_lines(
+    headline: dict[str, Any], requisitions: dict[str, Any] | None
+) -> list[dict[str, str]]:
+    """The reference shows this card as "AI summary (simulated)". There is nothing AI about
+    it: every sentence is read straight off the figures above, so it is labelled
+    `deterministic` and no provider is involved. A sentence whose figure is missing is not
+    written at all - a summary that says "0% committed" when nothing publishes committed
+    value would be a false statement about the company, not a blank panel.
+    """
+    lines: list[dict[str, str]] = []
+    projects = int(headline.get("projects", 0))
+    capex = headline.get("approved_capex_paise")
+    if projects and capex is not None:
+        sentence = f"{projects} project{'s' if projects != 1 else ''} with approved CAPEX of"
+        sentence += f" {_rupees(int(capex))}"
+        committed = headline.get("committed_paise")
+        share = headline.get("committed_share_of_capex_bp")
+        if committed is not None and share is not None:
+            sentence += (
+                f"; {_rupees(int(committed))} ({share / 100:.0f}%) is committed through"
+                " purchase orders."
+            )
+        else:
+            sentence += "."
+        lines.append({"text": sentence, "method": METHOD})
+    planned = headline.get("planned_saving_paise")
+    if planned is not None:
+        lines.append(
+            {
+                "text": (
+                    f"The approved plans carry a planned saving of {_rupees(int(planned))}"
+                    " against tender value. What has actually been saved on awards is not"
+                    " recorded."
+                ),
+                "method": METHOD,
+            }
+        )
+    if requisitions is not None and requisitions["raised"]:
+        lines.append(
+            {
+                "text": (
+                    f"{requisitions['raised']} requisitions have been raised,"
+                    f" {requisitions['awaiting_approval']} are waiting for approval and"
+                    f" {requisitions['approved']} are approved."
+                ),
+                "method": METHOD,
+            }
+        )
+    overdue = headline.get("orders_overdue")
+    if overdue is not None:
+        lines.append(
+            {
+                "text": (
+                    f"{overdue} purchase order{'s' if overdue != 1 else ''} are past their"
+                    " delivery date."
+                    if overdue
+                    else "No purchase order is past its delivery date."
+                ),
+                "method": METHOD,
+            }
+        )
+    high = headline.get("tender_conditions_high_risk")
+    if high is not None:
+        waiting = int(headline.get("tender_conditions_awaiting_decision", 0))
+        text = (
+            f"{high} tender condition{'s' if high != 1 else ''} have been rated high risk"
+            if high
+            else "No tender condition has been rated high risk"
+        )
+        if waiting:
+            text += f", and {waiting} extracted condition{'s' if waiting != 1 else ''} still"
+            text += " await a reviewer's decision"
+        lines.append({"text": text + ".", "method": METHOD})
+    return lines
+
+
+def _department_rows(
+    db: Session,
+    actor: Principal,
+    projects: list[dict[str, Any]],
+    requisitions: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """The department scorecard: what each department was allocated and what it has
+    raised. What a department has **committed** is absent - an order carries no department."""
+    departments = sources.reader("departments")
+    if departments is None:
+        return []
+    raised: dict[str, dict[str, Any]] = {}
+    for row in (requisitions or {}).get("departments", ()):
+        if row.get("department_id"):
+            raised[str(row["department_id"])] = row
+    plans = {str(p["project_id"]): p for p in (_call("capex_plans", db) or ())}
+    rows = []
+    for project in projects:
+        pid = str(project["id"])
+        plan = plans.get(pid)
+        capex = int(plan["capex_budget_paise"]) if plan else None
+        for dept in departments(db, uuid.UUID(pid)):
+            share_bp = int(getattr(dept, "capex_share_bp", 0) or 0)
+            mine = raised.get(str(getattr(dept, "id", "")), {})
+            rows.append(
+                {
+                    "project_id": pid,
+                    "project_code": project.get("code"),
+                    "department_id": str(getattr(dept, "id", "")),
+                    "name": getattr(dept, "name", None),
+                    "capex_share_bp": share_bp,
+                    "allocation_paise": (
+                        None if capex is None else round(capex * share_bp / FULL_SHARE_BP)
+                    ),
+                    "requisitions_raised": int(mine["raised"]) if mine else 0,
+                    "requisitions_awaiting_approval": (
+                        int(mine["awaiting_approval"]) if mine else 0
+                    ),
+                }
+            )
+    return rows
+
+
+def _rupees(paise: int) -> str:
+    """Whole rupees with Indian digit grouping, for a sentence a person reads."""
+    rupees = paise // 100
+    text = str(abs(rupees))
+    if len(text) > 3:
+        head, tail = text[:-3], text[-3:]
+        parts: list[str] = []
+        while len(head) > 2:
+            parts.insert(0, head[-2:])
+            head = head[:-2]
+        if head:
+            parts.insert(0, head)
+        text = ",".join([*parts, tail])
+    return ("-" if rupees < 0 else "") + "Rs " + text
