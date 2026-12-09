@@ -45,8 +45,8 @@ screens, kept for whoever is free. This replaces the A / B workstream letters us
 | # | Screen (menu group) | Owner | Back end | Notes |
 |---|---|---|---|---|
 | 1 | Sign in | Ayush | Partly | Login, logout, session and password reset exist. The prototype signs in with a **user ID**; ours uses email or phone. The list of demo accounts and passwords must be removed. |
-| 2 | Dashboard (Overview) | Ayush | Not built | Needs requisitions, RFQs, POs, invoices. |
-| 3 | CEO Summary (Overview) | Ayush | Not built | Read-only roll-up of other modules. |
+| 2 | Dashboard (Overview) | Ayush | Partly | Built 9 Dec (`analytics`, Y12): the prototype's **four views** (management, procurement, engineering, finance), the designation that lands on each taken from its own `viewOf` map, and any of the four servable by name. Real figures: approved CAPEX, tender value and planned saving per project (`capex`), **committed** value and its share of CAPEX with a monthly series (new `purchase_orders.committed`), RFQ counts against the company's own minimum quotations, purchase-order counts with overdue and due-within-10-days, requisitions by project and department, and tender conditions by the risk a person rated. Every figure is read live from the owning module's `public`; this module owns no table. What the prototype draws and this cannot is **named on the screen** with a reason, not zeroed: actual spend, savings achieved, cycle time against a target, vendor performance, approvals waiting (**O-11**), items overdue to procure (**BRG-C1 / BRG-C3**), stock totals, the L1/L2/L3 price distribution, previous years' purchases. |
+| 3 | CEO Summary (Overview) | Ayush | Partly | Built 9 Dec (`analytics`, Y12): headline figures, one row per project, the **department scorecard** (CAPEX share, allocation, requisitions raised) and the absences. The prototype's "AI summary (simulated)" card is served as **deterministic sentences** labelled `method: deterministic`, because its bullets are computed from the figures, not written by a model — and a sentence whose figure is missing is not written at all. Still absent for the same reasons as row 2, plus a red/amber/green project health mark, which no rule defines. |
 | 4 | Department Views (Overview) | Ayush | **Mostly** | Everything the screen shows that can be known is served: departments, heads and CAPEX shares (`GET /projects/{id}/departments`), the **CAPEX allocation in rupees** (`GET /capex/projects/{id}/plan`), requisition counts per department (`GET /requisitions/summary`) and one department's requisitions (`GET /requisitions?department_id=`). Three things are still not shown: *committed so far* — `purchase_orders` landed 5 Dec, but it publishes no committed value per project or department, so a reader has to be added on either side; *expected deliveries* (goods receipts, not built); and *the project's stores* (built by Aarya — `inventory.public.stores_of`, O-6 settled 5 Dec; not yet read here). All three are left out rather than shown as zero. |
 | 5 | Tender & Project Plan (Plan & Request) | Ayush | **Mostly** | Built 8 Dec inside `capex` (Y7). The documents tab is whole: the tender pack is registered per project (`GET/POST /capex/projects/{id}/tender/documents`) and a person marks each file read. The conditions tab is whole: `GET /capex/projects/{id}/tender/conditions`, type one in, rate the risk, write a note, correct the wording, accept / correct / reject — and `POST .../tender/extract` asks `ai_gateway`, recording whatever comes back as pending suggestions. With no provider approved (D24) a reading produces nothing and the screen says to type the conditions in. **The third tab — the procurement bar chart — is not built and is named in `not_available`**: no lead time or release-by date is stored anywhere (BRG-C1, BRG-C3 unanswered) and the schedule is screen 6. The prototype's per-clause "why it matters" and "suggested action" are also absent: no capability returns either, and the prototype computes them from the contract value. |
 | 6 | AI Procurement Planner (Plan & Request) | Later | Not built | |
@@ -80,15 +80,17 @@ screens, kept for whoever is free. This replaces the A / B workstream letters us
 | 34 | Users & Access Control (Super Admin) | Ayush | **Ready** | Built 30 Nov: the accounts list with roles and scopes, create a colleague with roles and scopes at once, and resend the set-password link. No password is chosen by the administrator and none is ever returned — the person sets their own through a single-use link, as the production note requires. Roles, per-person grants and denies, scopes and enable / disable already existed. **Which designations see what is still deny-by-default** (permission-gap register), which is a company-wide decision, not this screen's. |
 | 35 | **Vendor Portal** (Vendor side) | Aarya | Partly | Dashboard, profile, documents, bank, team, invitations and applications are ready. RFQ inbox, its notices and dashboard boxes built 4 Dec (`/portal`). Built 5 Dec: the **quote form** and the vendor's list of its own quotes (`quotations`), and the vendor's **purchase orders** with acknowledge and dispatch (`purchase_orders`). The portal's own screens now read them: "My quotation" on each RFQ, the **quotations submitted** count, new invitations counted only when not yet quoted, the vendor's quotations list and the **quotation document** (`/portal/quotations`, 5 Dec). Built 7 Dec: the portal's **purchase orders tab** (`/portal/purchase-orders`, with when acknowledge and "mark dispatched" apply), the dashboard's **Awarded POs** and **Deliveries scheduled**, "Acknowledge PO" in Action required, and a notice to the vendor's team when a PO is issued. Still waiting on their modules: negotiation, invoices, service orders, the statement and GST filing. The vendor is **not** told by e-mail that a quote or PO is waiting — the portal shows it, but the notice out of the buyer's organisation is part of the notification work. |
 
-**In numbers (5 Dec):** 35 screens. **6 ready** (Material Requisitions, Vendor
+**In numbers (9 Dec):** 35 screens. **6 ready** (Material Requisitions, Vendor
 Management, Service Orders, Company Registration & Org Chart, Organisation Setup & Rules,
-Users & Access Control), **17 partly or mostly**, **12 not built**. Of the 12 not built:
-3 are Ayush's (Dashboard, CEO Summary, Tender & Project Plan), 2 are Aarya's (Bulk Orders
-& Call-offs, Receive Material), 3 are Savitri's (Material Master, Service Master,
-Notification Center) and 4 are in the later pool. Nothing is wholly unstarted on the
-shared purchase-order screen any more: Ayush's half of it is built and Aarya's is not.
+Users & Access Control), **20 partly or mostly**, **9 not built**. The three that moved
+since 5 Dec are Ayush's last three — Tender & Project Plan (Y7, 8 Dec), Dashboard and CEO
+Summary (Y12, 9 Dec) — so **nothing on this list is waiting on Ayush**. Of the 9 not
+built, 2 are Aarya's (Bulk Orders & Call-offs, Receive Material), 3 are Savitri's
+(Material Master, Service Master, Notification Center) and 4 are in the later pool.
+Nothing is wholly unstarted on the shared purchase-order screen any more: Ayush's half of
+it is built and Aarya's is not.
 
-What is holding the 17 half-built screens, in order of how many it blocks:
+What is holding the 20 half-built screens, in order of how many it blocks:
 - **An approved AI provider — decision D24, not code** — 3 screens: the AI quotation
   recommendation, AI vendor ranking in RFQ, reading the tender in Project & CAPEX Setup.
   `ai_gateway` itself was built on 8 Dec, with all three capabilities registered, so each of
@@ -140,11 +142,11 @@ What is holding the 17 half-built screens, in order of how many it blocks:
 1. **Decide** items 1, 2, 5 and 7 above.
 2. **Ayush:** users and access, the org chart, `projects`, CAPEX, requisitions, RFQ,
    quotation comparison and purchase orders are **done** (5 Dec). What is left, in order:
-   `ai_gateway` is **done** too (Y5, 8 Dec). What is left, in order: the **tender plan**
-   (Y7 — the extraction review, which is where the gateway first meets a person), then
-   **Dashboard and CEO Summary** (Y12) last, because they read everyone's numbers and two
-   of their sources are Aarya's still to build. The three AI screens wait on **D24**, not
-   on Ayush.
+   `ai_gateway` (Y5, 8 Dec), the **tender plan** (Y7, 8 Dec) and the **Dashboard and CEO
+   Summary** (Y12, 9 Dec) are done too, which is the whole of Ayush's list. Y12 reads
+   everyone's numbers and names the ones nobody publishes yet, so each source Aarya or
+   Savitri finishes becomes a panel there with no change to the screens. The three AI
+   screens wait on **D24**, not on Ayush.
 3. **Aarya:** the vendor fields (item 4), the contractor kind (item 1) and the approval
    engine are done. Next: delivery / GRN, invoices, GST verification, payables and ledger, service
    orders, bulk orders, inventory, and the reports that read from them.

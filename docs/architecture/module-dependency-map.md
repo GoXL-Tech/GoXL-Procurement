@@ -83,6 +83,7 @@ flowchart LR
 | purchase_orders | vendors, materials | quotations (award), requisitions, services | workflow, documents |
 | vendors (B) | — | — | documents, access |
 | vendor_portal (B) | vendors | rfq, quotations, negotiation, purchase_orders, invoices, gst, payables | identity |
+| analytics | **none** | every module it can show a figure from, through readers registered at start-up (`wire_analytics`): projects, capex, requisitions, rfq, quotations, purchase_orders, vendors, organisations | projects, access, entitlements |
 
 Changes from ADR-0010's original grouping (founder decision 22 Nov):
 - `materials` and `services` are **separate modules** (Material Master, Service Master).
@@ -91,6 +92,12 @@ Changes from ADR-0010's original grouping (founder decision 22 Nov):
 - `projects` is a platform module (it was `core.projects` in the catalogue).
 - `documents` (shared base, built by Aarya) and `ai_gateway` (Ayush) are platform modules
   consumed by everyone.
+- `analytics` (built 9 Dec 2026) declares **no dependency at all**, and that is the point:
+  a module may import another only as a hard dependency, so a dashboard that imported its
+  dozen sources would make a dashboard licence a licence for everything it can show. Its
+  readers are registered at start-up from whatever the installation has; a module that is
+  absent or unlicensed simply takes its panel with it and the screen names the figure as
+  missing. It owns no tables.
 
 ## Cross-workstream integration points (contracts in `API-contracts/workstream-contracts.md`)
 1. RFQ → vendors: eligible vendors for categories (Layer A ∧ Layer B approved).

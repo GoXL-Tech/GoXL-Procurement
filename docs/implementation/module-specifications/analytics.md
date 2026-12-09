@@ -1,0 +1,169 @@
+# Module specification — `analytics` (Dashboard, CEO Summary)
+
+Owner: **Ayush** · Kind: optional (`analytics.dashboard`) · Depends on: **nothing** ·
+Owns no tables · Source: prototype screens 2 and 3
+(`frontend/prototype/meridian-procurement-suite.html`, the four dashboards of `viewOf` and
+the CEO Summary), `role-screen-access.md` rows 2 and 3 · Built **9 Dec 2026** (Y12).
+
+## What it is
+
+Two read-only screens: the **Dashboard** a person lands on when they sign in, and the
+**CEO Summary**, one page for the whole company. This module writes nothing, owns no
+table and keeps no copy of anybody's numbers. Every figure is fetched, when the screen is
+asked for, from the module that owns it, through that module's public interface.
+
+Two things follow from that, and both are deliberate.
+
+**A figure is either real or named as missing.** Where no module publishes a figure, or
+nobody has built the thing that would produce it, the panel is left out and
+`not_available` carries its id and the reason. Nothing is filled with a zero, an estimate
+or a figure of a different kind standing in: a budget column showing 0 committed reads as
+*nothing has been bought*, which is a false statement about the company when the truth is
+*goods receipts are not built*.
+
+**Committed is not spent.** `committed` is the value of purchase orders placed. What was
+received and invoiced is nowhere in this system, so "actual" is absent on every screen
+here rather than quietly equal to committed.
+
+## Why it depends on nothing
+
+Architecture rule 2 says a module may import another only through its `public` and only if
+it declares it as a hard dependency. A dashboard that read a dozen modules would therefore
+have to **hard-depend on a dozen modules** — and a licence for the dashboard would become
+a licence for everything it can show.
+
+So the readers are **registered at start-up** instead, by `app.main.wire_analytics`, from
+whatever the installation actually has (the same pattern as `wire_project_directory` and
+`wire_reference_rates`). Each reader is the owning module's own public function, nothing
+more. A module that is not installed registers nothing; a module that is installed but not
+licensed by this company refuses the read with `NotAvailable`. Both mean the same thing
+here: the panel is not drawn, the screen still answers 200, and `not_available` names it.
+
+`sources.READERS` is the whole list, and `register` refuses a name that is not on it — a
+typo would otherwise show as a permanently absent panel nobody could explain.
+
+| Reader | Owner | What it gives |
+|---|---|---|
+| `projects`, `departments`, `sourcing_rules` | platform | the projects this person may see, a project's departments and shares, the company's minimum quotations |
+| `capex_plans`, `tender_risk` | `capex` | tender value, approved CAPEX, planned saving; tender conditions by the risk a person set |
+| `requisitions`, `awaiting_rfq` | `requisitions` | counts and values per project and department; approved and not yet sent to RFQ |
+| `rfqs`, `quote_counts` | `rfq`, `quotations` | RFQs and their status; live quotes per RFQ |
+| `po_counts`, `po_committed`, `po_listing` | `purchase_orders` | the four count boxes, committed value per project and month, the orders themselves |
+| `vendors` | `vendors` | this company's vendors and their relationship status |
+
+Two of these were added for this module, each in its owner's module and each useful beyond
+this screen: `purchase_orders.public.committed` (per project and per month, which Projects
+& Budget and Department Views also needed) and `capex.public.tender_risk_counts`.
+
+`capex.plans` and `capex.tender_risk_counts` are keyed by project but take no principal, so
+they return the whole company. `analytics` narrows both to the projects
+`projects.listing` gave this person: a roll-up must not be the one screen that shows
+somebody a project they may not open.
+
+## The four dashboards
+
+The prototype has four, chosen by designation in its own `viewOf` map, and that map is
+copied designation for designation rather than invented here:
+
+| Designation | Lands on |
+|---|---|
+| Super Admin, Project Manager | `management` |
+| Procurement Manager, Procurement Officer | `procurement` |
+| Engineering Head, Engineering Officer, Engineer-in-charge, Department Head | `engineering` |
+| Accounts / Finance | `finance` |
+
+A person holding several designations gets the first in `management, procurement,
+engineering, finance` order, so a Procurement Manager who is also an Engineer-in-charge is
+not quietly moved to engineering. The map chooses a **default**, it does not fence anybody
+in: `?view=` serves any of the four to anyone whose permission covers the screen, because
+the view is not a permission and the figures inside it are scoped the same way whichever
+one is asked for.
+
+| View | Panels |
+|---|---|
+| `management` | budget (tender value, approved CAPEX, planned saving), committed and its share of CAPEX with a monthly series, one row per project, RFQ counts, purchase-order counts |
+| `procurement` | requisitions awaiting RFQ, RFQ counts against the company's own minimum, purchase orders, requisition counts and values |
+| `engineering` | requisitions by project and department, awaiting RFQ, deliveries (live, overdue, due within 10 days) |
+| `finance` | committed and its share of CAPEX, the monthly series, purchase orders |
+
+`ready_to_compare` counts RFQs that have reached **this company's** `min_quotations`
+(organisation settings), never a fixed 2. A project's `elapsed_bp` is how much of its own
+duration has passed; a project with no start date or no duration has **no** elapsed figure
+rather than 0%, which would read as "it has not started".
+
+## The CEO Summary
+
+The headline figures, the deterministic summary, one row per project, the department
+scorecard, and what is absent.
+
+The prototype shows the summary card as **"AI summary (simulated)"**, but there is nothing
+AI about it there either: every bullet is computed from the figures above it. So it is
+served as plain sentences read off the headline, labelled `method: "deterministic"` on the
+page and on every line, and no provider is involved. **A sentence whose figure is missing
+is not written at all** — a summary saying "0% committed" when nothing publishes committed
+value would be a false statement, not a blank panel.
+
+The department scorecard carries each department's CAPEX share, its allocation in paise
+and what it has raised. What a department has **committed** is absent: a purchase order
+carries its project, not a department.
+
+## What these screens cannot show, and why
+
+Every entry below is served to the screen with its reason (`sources.ABSENT`), so the
+person reading it knows the difference between a nil figure and an unbuilt one.
+
+| id | Why |
+|---|---|
+| `actual_spend` | Goods receipts and invoices are not built. Nothing here is money spent. |
+| `savings_achieved` | Only the *planned* saving is recorded. Comparing every awarded rate with its tender rate needs an aggregate `quotations` does not publish. |
+| `committed_by_department` | An order carries its project, not a department. |
+| `overdue_to_procure` | No lead time or need-by date exists anywhere: **BRG-C1** and **BRG-C3** are unanswered, and the schedule itself is screen 6. |
+| `cycle_time` | No target is recorded for any stage; the prototype carries fixed numbers in its own code, and copying them would be inventing this company's service levels. |
+| `vendor_performance` | Nothing records a vendor score or on-time percentage. |
+| `pending_approvals` | `workflow` owns it and publishes no summary — new open question **O-11**. |
+| `invoices`, `service_order_accrual` | Invoice registration, the three-way match and bill accrual are not built or not published. |
+| `negotiations`, `stock_on_hand`, `price_distribution`, `purchase_history` | No negotiation module; `inventory` publishes one item at a time; `quotations` publishes one comparison per RFQ; `reporting` publishes no series. |
+| `project_health` | No rule says what makes a project red, and a traffic light invented here would be read as the company's own judgement. |
+
+## Endpoints (`/api/v1/analytics`)
+
+```
+GET /dashboard[?view=management|procurement|engineering|finance]   analytics.dashboard.view
+GET /ceo-summary                                                   analytics.ceo_summary.view
+```
+
+Both need the `analytics.dashboard` licence; an unlicensed company gets **404**, not 403,
+so it cannot probe what it has not bought. There is no write route and no body anywhere in
+this module. A vendor company gets 403: it has no roll-up of its customer's numbers.
+
+Access (acc_0015, from `role-screen-access.md` rows 2 and 3): `analytics.dashboard.view`
+goes to the **eight** designations ticked on the Dashboard row — Procurement Manager and
+Officer, Project Manager, Engineer-in-charge, Engineering Head, Engineering Officer,
+Department Head, Accounts / Finance — and `analytics.ceo_summary.view` to the **CEO**. The
+founder's matrix gives the CEO no Dashboard tick and the other eight no CEO Summary tick,
+and that is exactly what the defaults say; a Super Admin holds both, as it holds every
+company-level permission.
+
+## Public interface
+
+```
+CAPABILITY                       the licence these screens need
+dashboard(db, actor, view=…)     one of the four dashboards
+ceo_summary(db, actor)           the CEO's page
+default_view(db, actor)          which dashboard this person lands on
+register(name, reader)           wiring, called only by app.main.wire_analytics
+```
+
+## Not built yet
+
+1. **Everything in the table above**, each waiting on its owner or on a decision.
+2. **A date filter.** The prototype's dashboards are "as of now"; no screen offers a
+   period, and the monthly series is the whole history this system has issued.
+3. **Per-department committed** — blocked on nothing being published, not on effort.
+
+## Questions
+
+| # | Question | Now |
+|---|---|---|
+| A-1 | Should the Dashboard be one screen whose panels follow a person's permissions, instead of four named views? | Four named views, as the prototype has them, on the founder's instruction of 9 Dec 2026. The permission check is still per panel's source, so a person sees only what their modules and project scope allow. |
+| A-2 | Should the CEO Summary's narrative be written by a model once a provider is approved (**D24**)? | Deterministic sentences, labelled as such. Nothing here would change but the label, and the figures would still be read off the records. |

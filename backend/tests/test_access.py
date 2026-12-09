@@ -333,12 +333,29 @@ def test_deny_by_default(acx: Acx) -> None:
             )
             for p in ("capex.tender.view", "capex.tender.review")
         },
+        # Dashboard and CEO Summary (acc_0015, role-screen-access.md screen table). The CEO
+        # has no Dashboard tick; the Super Admin needs no row.
+        *{
+            (r, "analytics.dashboard.view")
+            for r in (
+                "procurement_manager",
+                "procurement_officer",
+                "project_manager",
+                "engineer_in_charge",
+                "engineering_head",
+                "engineering_officer",
+                "department_head",
+                "accounts_finance",
+            )
+        },
+        ("ceo", "analytics.ceo_summary.view"),
     }
     nobody, h = acx.member(b)
     assert acx.perms(b, nobody) == []
     roles = acx.client.get("/api/v1/access/roles", headers=b.admin).json()
     documented = {
         "accounts_finance": [
+            "analytics.dashboard.view",
             "inventory.view",
             "notifications.send",
             "payables.gst.view",
@@ -350,6 +367,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "vendors.bank.view",
         ],
         "ceo": [
+            "analytics.ceo_summary.view",
             "capex.tender.review",
             "capex.tender.view",
             "inventory.view",
@@ -358,8 +376,13 @@ def test_deny_by_default(acx: Acx) -> None:
             "reporting.view",
             "service_orders.view",
         ],
-        "department_head": ["capex.tender.review", "capex.tender.view"],
+        "department_head": [
+            "analytics.dashboard.view",
+            "capex.tender.review",
+            "capex.tender.view",
+        ],
         "engineer_in_charge": [
+            "analytics.dashboard.view",
             "capex.tender.review",
             "capex.tender.view",
             "inventory.stock.move",
@@ -368,6 +391,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "service_orders.view",
         ],
         "engineering_head": [
+            "analytics.dashboard.view",
             "capex.tender.review",
             "capex.tender.view",
             "inventory.view",
@@ -375,8 +399,13 @@ def test_deny_by_default(acx: Acx) -> None:
             "service_orders.certify",
             "service_orders.view",
         ],
-        "engineering_officer": ["capex.tender.review", "capex.tender.view"],
+        "engineering_officer": [
+            "analytics.dashboard.view",
+            "capex.tender.review",
+            "capex.tender.view",
+        ],
         "procurement_manager": [
+            "analytics.dashboard.view",
             "capex.tender.review",
             "capex.tender.view",
             "inventory.view",
@@ -390,6 +419,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "vendors.view",
         ],
         "procurement_officer": [
+            "analytics.dashboard.view",
             "inventory.view",
             "notifications.send",
             "payables.view",
@@ -399,6 +429,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "vendors.view",
         ],
         "project_manager": [
+            "analytics.dashboard.view",
             "capex.tender.review",
             "capex.tender.view",
             "inventory.assets.manage",
@@ -418,6 +449,8 @@ def test_deny_by_default(acx: Acx) -> None:
             assert role["default_permissions"] == documented.get(role["code"], []), role["code"]
     everyone, _ = acx.member(b, *(r["code"] for r in roles if r["code"] != "super_admin"))
     assert acx.perms(b, everyone) == [
+        "analytics.ceo_summary.view",
+        "analytics.dashboard.view",
         "capex.tender.review",
         "capex.tender.view",
         "inventory.assets.manage",
@@ -468,6 +501,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         == 204
     )
     assert acx.perms(a, pm_a) == [
+        "analytics.dashboard.view",
         "capex.tender.review",
         "capex.tender.view",
         "inventory.view",
@@ -482,6 +516,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "vendors.view",
     ]
     assert acx.perms(b, pm_b) == [
+        "analytics.dashboard.view",
         "capex.tender.review",
         "capex.tender.view",
         "inventory.view",
@@ -512,6 +547,7 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         == 204
     )
     assert acx.perms(b, store) == [
+        "analytics.dashboard.view",
         "capex.tender.review",
         "capex.tender.view",
         "inventory.assets.manage",

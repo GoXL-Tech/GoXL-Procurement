@@ -13,9 +13,11 @@ import uuid
 from typing import Any
 
 import pytest
+from sqlalchemy import text
 
-from app.core.db import tenant_session
-from app.core.principal import OrgKind
+from app.core.db import owner_engine, tenant_session
+from app.core.errors import Forbidden
+from app.core.principal import OrgKind, Principal
 from app.modules.purchase_orders import public, service
 from app.platform.relay.public import drain
 from tests.access_harness import Acx
@@ -471,3 +473,119 @@ def test_a_dispatch_on_its_own_tells_the_buyer_nothing(po: Ordered) -> None:
     drain()
 
     assert _notices(po) == []
+
+
+# -- what the company has committed (the dashboard, Projects & Budget) ------------------------
+
+
+def _reader(po: Ordered) -> Principal:
+    """Somebody who may see every order of this company."""
+    return Principal(
+        user_id=po.ready.buyer.admin_id,
+        org_id=po.ready.buyer.org_id,
+        org_kind=OrgKind.BUYER,
+        permissions=frozenset({service.VIEW_ALL}),
+    )
+
+
+def _committed(po: Ordered) -> dict[str, Any]:
+    with tenant_session(org_id=po.ready.buyer.org_id, org_kind=OrgKind.BUYER) as db:
+        return public.committed(db, _reader(po))
+
+
+def test_the_committed_value_is_what_the_orders_carry(po: Ordered) -> None:
+    committed = _committed(po)
+
+    assert committed["total_committed_paise"] == 188_800_000, "the order's value, GST included"
+    assert committed["projects"] == [
+        {
+            "project_id": str(po.ready.project_id),
+            "orders": 1,
+            "committed_paise": 188_800_000,
+        }
+    ]
+    assert committed["by_month"] == [
+        {
+            "month": dt.date.today().strftime("%Y-%m"),
+            "orders": 1,
+            "committed_paise": 188_800_000,
+        }
+    ]
+
+
+def test_an_acknowledged_order_is_still_committed(po: Ordered) -> None:
+    assert po.acknowledge(po.only()["id"]).status_code == 200
+
+    assert _committed(po)["total_committed_paise"] == 188_800_000
+
+
+def test_a_finished_order_is_committed_money_even_though_it_is_not_live(po: Ordered) -> None:
+    """The figure a budget needs is not the live value: an order that has been delivered
+    and closed is money this company committed, and a budget that forgot it would read as
+    unspent. Nothing closes an order yet - goods receipt is not built - so the status is
+    set here directly, which is the one thing this test is not about.
+    """
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE purchase_orders SET status = 'closed' WHERE id = :id"),
+            {"id": uuid.UUID(po.only()["id"])},
+        )
+
+    assert po.counts()["live"] == 0, "a closed order is not live"
+    assert po.counts()["live_value_paise"] == 0
+    assert _committed(po)["total_committed_paise"] == 188_800_000
+
+
+def test_a_withdrawn_order_commits_nothing(po: Ordered) -> None:
+    assert po.cancel(po.only()["id"], reason="the project was put on hold").status_code == 200
+
+    committed = _committed(po)
+
+    assert committed["total_committed_paise"] == 0
+    assert committed["projects"] == []
+    assert committed["by_month"] == []
+
+
+def test_another_companys_orders_are_not_in_this_companys_committed_figure(
+    po: Ordered, acx: Acx
+) -> None:
+    other = Ordered(acx)
+
+    assert _committed(other)["total_committed_paise"] == 188_800_000
+    assert {row["project_id"] for row in _committed(po)["projects"]} == {str(po.ready.project_id)}
+
+
+def test_a_vendor_company_cannot_read_what_a_buyer_committed(po: Ordered) -> None:
+    actor = Principal(
+        user_id=uuid.uuid4(),
+        org_id=po.vendor.org_id,
+        org_kind=OrgKind.VENDOR,
+        permissions=frozenset({service.VIEW_ALL}),
+    )
+
+    with tenant_session(org_id=po.ready.buyer.org_id, org_kind=OrgKind.BUYER) as db:
+        with pytest.raises(Forbidden):
+            public.committed(db, actor)
+
+
+def test_somebody_outside_the_project_sees_none_of_its_commitment(po: Ordered) -> None:
+    """The same project scope the listing applies: a person on no project has no figure,
+    rather than the company's total."""
+    user_id = uuid.uuid4()
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (id, org_id, full_name, email, status)"
+                " VALUES (:id, :o, 'Outsider', :e, 'active')"
+            ),
+            {"id": user_id, "o": po.ready.buyer.org_id, "e": f"{user_id}@example.test"},
+        )
+    outsider = Principal(
+        user_id=user_id,
+        org_id=po.ready.buyer.org_id,
+        org_kind=OrgKind.BUYER,
+        permissions=frozenset({"purchase_orders.view"}),
+    )
+
+    with tenant_session(org_id=po.ready.buyer.org_id, org_kind=OrgKind.BUYER) as db:
+        assert public.committed(db, outsider)["total_committed_paise"] == 0

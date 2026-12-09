@@ -120,6 +120,22 @@ row for it.
   here would be this module inventing commercial advice. `note` is where a person writes
   their own.
 
+## Public interface
+
+```
+CAPABILITY                       the licence this module needs
+plan(db, project_id)             the plan and every allocation, in paise
+plan_or_none(db, project_id)     the same, or None
+plans(db)                        every project's plan in this company
+tender_risk_counts(db)           Y12: per project, how many tender conditions a person
+                                 rated high / medium / low, how many nobody rated, and
+                                 how many AI suggestions still await a decision
+```
+
+`tender_risk_counts` is a count of **human judgements**, not a score: nothing in this
+system computes the risk of a clause. A project with no conditions has no row at all,
+rather than a row of zeros that would read as "nothing here is risky".
+
 ## Not built yet
 
 1. ~~**Reading the tender.**~~ **Built 8 Dec 2026** (screen 5, above): the pack is

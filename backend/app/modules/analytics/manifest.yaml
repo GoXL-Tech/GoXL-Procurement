@@ -1,0 +1,22 @@
+id: analytics
+name: Dashboard and CEO Summary
+version: 0.1.0
+kind: optional
+# Deliberately empty. A roll-up must not force a company to license every module it can
+# show, so the readers are registered at start-up from whatever is installed
+# (app.main.wire_analytics); a module that is absent simply has no panel.
+depends_on: []
+capabilities:
+  - id: analytics.dashboard
+    name: Dashboard and CEO Summary (read-only roll-up of other modules)
+    default: true
+permissions:
+  - id: analytics.dashboard.view
+    description: See the Dashboard (the one matching their designation, or another by name)
+  - id: analytics.ceo_summary.view
+    description: See the CEO Summary - one page for the whole company (CEO, Super Admin)
+# None. This module stores nothing: it reads the owning modules when the screen is asked
+# for, so a figure here can never be staler than the record it summarises.
+owns_tables: []
+api_prefix: /analytics
+docs: docs/implementation/module-specifications/analytics.md

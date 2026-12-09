@@ -358,6 +358,63 @@ def counts(db: Session, actor: Principal) -> dict[str, Any]:
     }
 
 
+COMMITTED_STATUSES = ("issued", "acknowledged", "closed")
+
+
+def committed(db: Session, actor: Principal) -> dict[str, Any]:
+    """What this company has **committed** through purchase orders, per project and per month.
+
+    Committed means an order exists: `issued`, `acknowledged` or `closed`. A **cancelled**
+    order is left out, because a withdrawn order commits nothing. This is deliberately not
+    the same figure as `counts()["live_value_paise"]`, which is only what is still open -
+    a delivered and closed order is money committed, and a budget that forgot it would
+    read as unspent.
+
+    It is **not** money spent. What was actually received and invoiced is goods receipts
+    and invoices, neither of which exists; a caller that needs "actual" must say so is
+    missing rather than show this figure in its place.
+
+    There is no per-department figure here: a purchase order carries its project, not a
+    department, and this module may not read another module's tables to find one.
+    """
+    _buyer_or_refuse(actor)
+    where, params = _scope(db, actor)
+    params["statuses"] = list(COMMITTED_STATUSES)
+    rows = db.execute(
+        text(
+            "SELECT project_id, count(*) AS orders,"  # noqa: S608
+            " coalesce(sum(total_paise), 0) AS committed"
+            f" FROM purchase_orders WHERE status = ANY(:statuses){where}"
+            " GROUP BY project_id"
+        ),
+        params,
+    ).all()
+    months = db.execute(
+        text(
+            "SELECT to_char(date_trunc('month', issued_at), 'YYYY-MM') AS month,"  # noqa: S608
+            " count(*) AS orders, coalesce(sum(total_paise), 0) AS committed"
+            f" FROM purchase_orders WHERE status = ANY(:statuses){where}"
+            " GROUP BY 1 ORDER BY 1"
+        ),
+        params,
+    ).all()
+    return {
+        "projects": [
+            {
+                "project_id": str(r.project_id),
+                "orders": int(r.orders),
+                "committed_paise": int(r.committed),
+            }
+            for r in rows
+        ],
+        "by_month": [
+            {"month": r.month, "orders": int(r.orders), "committed_paise": int(r.committed)}
+            for r in months
+        ],
+        "total_committed_paise": sum(int(r.committed) for r in rows),
+    }
+
+
 def get(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any]:
     row = _po_or_refuse(db, actor, po_id)
     return _view(row, _lines(db, po_id))

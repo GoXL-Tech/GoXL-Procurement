@@ -3,6 +3,7 @@
     CAPABILITY                             the licence this module needs
     listing(db, actor, ...)                the Purchase orders tab (All / Open / Closed)
     counts(db, actor)                      the screen's count boxes
+    committed(db, actor)                   X12: committed value per project and month
     get(db, actor, po_id)                  one order with its lines
     print_view(db, actor, po_id)           everything a PO document needs
     po_lines(db, po_id)                    X5: what goods receipt and the match read
@@ -27,6 +28,7 @@ from app.modules.purchase_orders.service import (
     CAPABILITY,
     acknowledge,
     cancel,
+    committed,
     counts,
     for_vendor,
     get,
@@ -41,6 +43,7 @@ __all__ = [
     "CAPABILITY",
     "acknowledge",
     "cancel",
+    "committed",
     "counts",
     "for_vendor",
     "get",
