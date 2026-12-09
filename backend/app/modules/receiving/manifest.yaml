@@ -1,0 +1,28 @@
+id: receiving
+name: Receive Material (challans and goods receipts)
+version: 0.1.0
+kind: optional
+depends_on: [purchase_orders, inventory, materials, vendors]
+capabilities:
+  - id: receiving.core
+    name: Material challans, goods receipts (GRN) and the in-charge's confirmation
+    default: true
+permissions:
+  - id: receiving.view
+    description: See Receive Material (expected deliveries, challans, GRNs)
+  - id: receiving.record
+    description: Upload a challan and record a goods receipt (GRN)
+  - id: receiving.confirm
+    description: Confirm a goods receipt as the engineering in-charge
+owns_tables:
+  - receiving_challans
+  - receiving_grns
+  - receiving_confirmations
+api_prefix: /receiving
+document_purposes:
+  - id: challan
+    types: [pdf, png, jpeg]
+    max_mb: 10
+events_published:
+  - receiving.grn_recorded
+docs: docs/implementation/module-specifications/receiving.md

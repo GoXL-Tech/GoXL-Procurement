@@ -1,0 +1,60 @@
+# Module specification — `market_rates` (optional): Market Rate Intelligence
+
+Owner: **Aarya** (from the later pool, 8 Dec 2026) · Kind: optional
+(`market_rates.intelligence`) · Depends on: nothing (platform only) · Source: prototype
+screen "market" (`p-market`), role-screen-access.md row "Market Rate Intelligence",
+founder request of 8 Dec 2026 (relayed by Aarya): "the rate of the materials over the past
+year, from web sources, so people in the client company can see how prices rise and fall;
+free and official sources only".
+
+## Why two screens
+Past Data & Forecast (`reporting`) shows **the company's own purchases**: what it paid,
+imported history plus purchase orders made in the suite. Market Rate Intelligence shows
+**the market**: how prices move in the country, from an official public source. They are
+different numbers and are kept on different screens.
+
+## Source (free and official only)
+| Source | What it gives | Where |
+|---|---|---|
+| Wholesale Price Index, item-wise monthly index (base 2011-12 = 100) | Monthly price movement per item since April 2012 | Office of the Economic Adviser, DPIIT, Ministry of Commerce & Industry — https://eaindustry.nic.in/download_data_1112.asp, "Monthly Index Files — From APR-2012 Onwards" (.xls) |
+
+An index is **not a rupee rate**. 132.7 means 32.7 % above the 2011-12 average price. The
+screen shows movement (month on month, over 12 months, low and high), which is what the
+founder asked for. The latest two months are provisional and are revised in the next file;
+the screen marks them.
+
+No paid source (MCX / LME / SteelMint), and no copying from websites. Another free official
+source can be added in `basket.SOURCES` later.
+
+## Materials followed (`basket.py`)
+33 items grouped like Past Data & Forecast's categories: Cement (OPC, PPC, slag, white),
+Reinforcement Steel (mild steel long products, wire rods, bright bars), Structural Steel
+(angles/channels/sections, flats and sheets, steel structures, pipes and poles), Aluminium
+& Copper, Cables & Conductors, Piping & Fittings, Valves, Pumps, Transformers & Switchgear,
+Fuel & Lubricants (HSD, furnace oil, bitumen), Civil Materials (bricks, stone chips,
+concrete blocks, tiles, paint, plywood, sheet glass). Codes are the source's COMM_CODE;
+all 33 were checked against the official file of 15 Jul 2026.
+
+## Built (8 Dec 2026)
+| Area | What it does |
+|---|---|
+| Loading (GoXL only) | `POST /platform/market-rates/wpi/import` (`market_rates.publish`, Platform Administrator; companies get 404): the official .xls, or the same table as CSV. `confirm=false` previews (months, materials found and missing, latest figures) and saves nothing; `confirm=true` loads it. The same file twice: 409. Not the official layout: 422. |
+| One copy for everyone | The figures are public and the same for every company, so they are kept once (no `org_id`): every company may read, only the platform may write (forced RLS). Each new monthly file repeats the whole history with the provisional months revised, so the newest file still in force is what everyone reads. |
+| Wrong file | `POST /platform/market-rates/imports/{id}/remove` with a reason: the file before it is read again; nothing is deleted. `GET /platform/market-rates/imports` lists the files, which one is in use, and removals. |
+| Cards | `GET /market-rates?group=`: per material the latest index and month, provisional or not, change on the month, change over 12 months, 12-month low and high; the source, its publisher, link and the month it reaches. |
+| One material | `GET /market-rates/materials/{code}?year=`: the last 12 months, or January–December of `year`, with first, last, change, low, high, average; the years available. |
+| Forecast | Same response: the next 12 months. A straight line through the last 18 months, each month held between 85 % and 120 % of the latest figure — the price part of Past Data & Forecast's model (prototype `Hist.forecast`). A statistical model, not a language model. |
+| Rights (acc_0015) | `market_rates.view`: Procurement Manager, Procurement Officer (role-screen-access.md); Super Admin by rule. `market_rates.publish`: Platform Administrator. |
+| Business model | The general-contractor profile hides this screen (JM p.4, `organisation_business_models`); the capability itself is on by default. |
+
+## Tables (`mkt_0001`, append-only, forced RLS: read by all, written by the platform)
+`market_rate_imports` (source, file, sha256 unique per source, months covered, materials),
+`market_rate_import_removals` (one per removed file, reason), `market_rate_points` (one row
+per file, material and month).
+
+## Not built / waiting
+| Part | Why |
+|---|---|
+| Automatic monthly download | No scheduler yet (Notification Center says the same). Until then GoXL downloads the file and loads it, once a month, after the release around the 14th. |
+| "Source comparison" and "Vendor quotes vs market benchmark" panels | They compare rupee rates. A rupee benchmark from an index (last purchase rate × index now ÷ index then) needs the company's purchase history; to be agreed before building. |
+| CEO access | role-screen-access.md does not tick the CEO for this screen. Asked of the founder 8 Dec 2026; a Super Admin can grant it per company meanwhile. |

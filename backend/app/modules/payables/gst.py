@@ -42,9 +42,17 @@ from app.core.errors import Conflict, NotAvailable
 from app.core.principal import Principal
 from app.core.sheets import InvalidSheet, read_table
 from app.modules.payables.bank import parse_amount, parse_date
-from app.modules.payables.service import MODULE, InvalidPayment, _audit
+from app.modules.payables.service import CAPABILITY, MODULE, InvalidPayment, _audit
+from app.modules.vendors.public import CAPABILITY as VENDORS_CAPABILITY
 from app.modules.vendors.public import gstin_status, party_refs
 from app.platform.documents.public import InvalidDocument, store
+from app.platform.entitlements.public import is_available
+from app.platform.notifications.public import (
+    Recipient,
+    ReminderEvent,
+    ScanContext,
+    register_source,
+)
 from app.platform.organisations.public import gst_settings
 from app.platform.workflow import public as workflow
 
@@ -604,10 +612,23 @@ def invoice_rows(
     vendor_org_id: uuid.UUID | None = None,
     project_id: uuid.UUID | None = None,
 ) -> list[dict[str, Any]]:
+    return _rows(
+        db, actor.org_id, status=status, vendor_org_id=vendor_org_id, project_id=project_id
+    )
+
+
+def _rows(
+    db: Session,
+    org_id: uuid.UUID,
+    *,
+    status: str | None = None,
+    vendor_org_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
+) -> list[dict[str, Any]]:
     invoices = _invoices(db)
     checks = _checks(db)
-    refs = party_refs(db, actor.org_id, {i.vendor_org_id for i in invoices})
-    own_gstin, _ = gst_settings(db, actor.org_id)
+    refs = party_refs(db, org_id, {i.vendor_org_id for i in invoices})
+    own_gstin, _ = gst_settings(db, org_id)
     state = own_gstin[:2] if own_gstin else None
     rows = [
         _row(
@@ -682,3 +703,56 @@ def summary(db: Session, actor: Principal) -> dict[str, Any]:
         "by_vendor": sorted(vendors.values(), key=lambda v: -v["itc_at_risk_paise"]),
         "by_hsn": hsn,
     }
+
+
+# -- reminders (Notification Center "GST filing / ITC risk", prototype `gst_risk`) ----------
+
+
+RISK_HIGH_PAISE = 1_00_000_00  # prototype: more than Rs 1,00,000 of ITC at risk is "High"
+
+
+def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
+    """One reminder per vendor whose **unpaid** invoices are not in our GSTR-2B (or differ,
+    or the vendor's GSTIN is cancelled / suspended): to the vendor and to Accounts, asking
+    it to file / pay GST and share the ARN. Invoices still inside the vendor's GSTR-1 window
+    and invoices never checked (no GSTR-2B uploaded) are left out, as in the prototype."""
+    if "gst_risk" not in ctx.kinds:
+        return []
+    # A company without Bills & Payables or Vendor Management has no GST screen to chase.
+    if not all(is_available(db, ctx.org_id, c) for c in (CAPABILITY, VENDORS_CAPABILITY)):
+        return []
+    by_vendor: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for r in _rows(db, ctx.org_id):
+        if r["status"] in HOLDABLE and not r["paid"]:
+            by_vendor.setdefault(r["vendor_org_id"], []).append(r)
+    out = []
+    for vendor, rows in by_vendor.items():
+        name = rows[0]["vendor_name"] or "Vendor"
+        risk = sum(int(r["itc_at_risk_paise"]) for r in rows)
+        refs = ", ".join(r["invoice_no"] for r in rows[:3])
+        reasons = " / ".join(sorted({LABELS[r["status"]] for r in rows}))
+        out.append(
+            ReminderEvent(
+                kind="gst_risk",
+                key=f"gst_risk:{vendor}:{ctx.today.isoformat()}",
+                title=f"GST filing issue - {name}",
+                message=f"Dear {name}, {len(rows)} of your invoices ({refs}) do not reflect"
+                f" in our GSTR-2B ({reasons}). Please file / pay GST and share the ARN so"
+                f" that ITC of Rs {risk / 100:,.2f} can be claimed. Payments are on hold"
+                " until resolved.",
+                recipients=(
+                    Recipient("vendor", str(vendor), name),
+                    Recipient("role", "accounts_finance", "Accounts / Finance"),
+                ),
+                priority="high" if risk > RISK_HIGH_PAISE else "medium",
+                due_date=ctx.today,
+                project=str(rows[0]["project_id"]) if rows[0]["project_id"] else None,
+                reference=rows[0]["invoice_no"],
+                channels=("email", "inapp"),
+            )
+        )
+    return out
+
+
+# Its own source name: the bill reminders are registered as "payables" (bills.py).
+register_source(f"{MODULE}.gst", ("gst_risk",), _reminders)

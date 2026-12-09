@@ -79,8 +79,8 @@ Material Master, Service Master (categories must match the 15 product and 12 ser
 categories), Notification Center, and Project Teams once Ayush's `projects` module is in.
 
 ### Later pool (no owner yet)
-AI Procurement Planner, Market Rate Intelligence, Negotiation & Auction, AI Procurement
-Assistant.
+AI Procurement Planner, Negotiation & Auction, AI Procurement Assistant. (Market Rate
+Intelligence moved to Aarya on 8 Dec 2026.)
 
 ## Branches
 - **Naming:** `claude/<name>-<label>-<slug>`, e.g. `claude/ayush-y4-projects`,

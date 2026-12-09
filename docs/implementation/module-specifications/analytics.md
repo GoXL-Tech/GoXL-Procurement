@@ -114,14 +114,14 @@ person reading it knows the difference between a nil figure and an unbuilt one.
 
 | id | Why |
 |---|---|
-| `actual_spend` | Goods receipts and invoices are not built. Nothing here is money spent. |
+| `actual_spend` | `receiving` publishes accepted **quantity** per purchase-order line and no value, and invoices are not built. Nothing here is money spent. |
 | `savings_achieved` | Only the *planned* saving is recorded. Comparing every awarded rate with its tender rate needs an aggregate `quotations` does not publish. |
 | `committed_by_department` | An order carries its project, not a department. |
 | `overdue_to_procure` | No lead time or need-by date exists anywhere: **BRG-C1** and **BRG-C3** are unanswered, and the schedule itself is screen 6. |
 | `cycle_time` | No target is recorded for any stage; the prototype carries fixed numbers in its own code, and copying them would be inventing this company's service levels. |
 | `vendor_performance` | Nothing records a vendor score or on-time percentage. |
 | `pending_approvals` | `workflow` owns it and publishes no summary — new open question **O-11**. |
-| `invoices`, `service_order_accrual` | Invoice registration, the three-way match and bill accrual are not built or not published. |
+| `invoices`, `service_order_accrual` | Material receipts are recorded from 9 Dec, but the three-way match, invoice registration and bill accrual are not built or not published. |
 | `negotiations`, `stock_on_hand`, `price_distribution`, `purchase_history` | No negotiation module; `inventory` publishes one item at a time; `quotations` publishes one comparison per RFQ; `reporting` publishes no series. |
 | `project_health` | No rule says what makes a project red, and a traffic light invented here would be read as the company's own judgement. |
 
@@ -136,7 +136,7 @@ Both need the `analytics.dashboard` licence; an unlicensed company gets **404**,
 so it cannot probe what it has not bought. There is no write route and no body anywhere in
 this module. A vendor company gets 403: it has no roll-up of its customer's numbers.
 
-Access (acc_0015, from `role-screen-access.md` rows 2 and 3): `analytics.dashboard.view`
+Access (acc_0017, from `role-screen-access.md` rows 2 and 3): `analytics.dashboard.view`
 goes to the **eight** designations ticked on the Dashboard row — Procurement Manager and
 Officer, Project Manager, Engineer-in-charge, Engineering Head, Engineering Officer,
 Department Head, Accounts / Finance — and `analytics.ceo_summary.view` to the **CEO**. The

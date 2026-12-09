@@ -12,13 +12,18 @@ from typing import Any
 
 import pytest
 
+from app.core.principal import OrgKind
+from app.core.registry_state import get_registry
 from app.modules.reporting.history import today
 from app.modules.reporting.public import (
     PurchaseLine,
     register_purchase_source,
     unregister_purchase_source,
 )
+from app.platform.relay.public import drain
 from tests.access_harness import Acx, Buyer
+from tests.conftest import Org
+from tests.test_purchase_orders import Ordered
 from tests.test_service_orders import licence
 
 API = "/api/v1/reporting"
@@ -35,8 +40,9 @@ FILE = (
 
 
 def buyer(acx: Acx) -> Buyer:
+    """A company with Past Data & Forecast, and what it stands on (purchase orders)."""
     b = acx.buyer()
-    licence(b, "reporting.insights")
+    licence(b, *sorted(get_registry().closure({"reporting.insights"})))
     return b
 
 
@@ -226,3 +232,26 @@ def test_live_purchases_offered_by_another_module_are_counted(acx: Acx, live_sou
     a = analysis(acx, b.admin, year=CY)
     assert a["kpis"]["total_value_paise"] == 20_000_00
     assert [r["category"] for r in a["by_category"]] == ["Valves"]
+
+
+def test_purchase_orders_made_in_the_suite_are_counted_until_cancelled(acx: Acx) -> None:
+    """A purchase order issued in the suite joins the figures beside the imported history;
+    a repeated delivery counts it once; cancelling it takes it out again."""
+    po = Ordered(acx)
+    acx.world.entitle(Org(po.ready.buyer.org_id, OrgKind.BUYER), "reporting.insights")
+    drain()
+    drain()  # nothing new: the copy is taken once
+
+    a = analysis(acx, po.h, year=CY, category="Cement")
+    assert a["lines_by_source"] == {"purchase_orders": 1}
+    assert a["kpis"]["total_value_paise"] == 4000 * 40_000
+    assert a["kpis"]["qty"] == "4000.000" and a["kpis"]["uom"] == "bag"
+    assert a["kpis"]["avg_rate_paise"] == 40_000
+    [row] = a["by_category"]
+    assert row["top_vendor"] is not None and row["top_vendor"] != "-"
+
+    r = po.cancel(po.only()["id"], reason="ordered twice by mistake")
+    assert r.status_code == 200, r.text
+    drain()
+    a = analysis(acx, po.h, year=CY)
+    assert a["lines_total"] == 0 and a["kpis"]["total_value_paise"] == 0

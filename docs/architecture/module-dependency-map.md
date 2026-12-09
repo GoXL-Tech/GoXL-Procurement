@@ -30,10 +30,11 @@ flowchart LR
   subgraph AA["Aarya"]
     vendors
     vendor_portal
-    grn["delivery / grn"]
+    receiving["receive material — challans, GRN"]
     invoices["invoices / gst"]
     payables["payables / ledger"]
     reporting["reports, past data, forecast"]
+    market_rates["market rate intelligence"]
   end
   subgraph SA["Savitri"]
     materials
@@ -42,7 +43,6 @@ flowchart LR
   subgraph LP["Later pool — no owner yet"]
     negotiation
     planner["AI procurement planner"]
-    market_rates["market rate intelligence"]
     assistant["AI procurement assistant"]
   end
 
@@ -61,9 +61,10 @@ flowchart LR
   purchase_orders -.optional.-> quotations
   vendor_portal -->|hard| vendors
   vendor_portal -.optional.-> rfq & quotations & purchase_orders & invoices
-  grn -->|hard| purchase_orders
-  invoices -->|hard| purchase_orders & grn
+  receiving -->|hard| purchase_orders & inventory & materials & vendors
+  invoices -->|hard| purchase_orders & receiving
   payables -->|hard| invoices
+  reporting -->|hard| purchase_orders
 ```
 
 ## Table form
@@ -82,6 +83,7 @@ flowchart LR
 | negotiation | quotations | vendor_portal | workflow |
 | purchase_orders | vendors, materials | quotations (award), requisitions, services | workflow, documents |
 | vendors (B) | — | — | documents, access |
+| receiving (B) | purchase_orders, inventory, materials, vendors | — (publishes `receiving.grn_recorded` for invoices / the three-way match) | projects, documents, audit |
 | vendor_portal (B) | vendors | rfq, quotations, negotiation, purchase_orders, invoices, gst, payables | identity |
 | analytics | **none** | every module it can show a figure from, through readers registered at start-up (`wire_analytics`): projects, capex, requisitions, rfq, quotations, purchase_orders, vendors, organisations | projects, access, entitlements |
 

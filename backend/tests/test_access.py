@@ -234,6 +234,27 @@ def test_deny_by_default(acx: Acx) -> None:
     assert defaults == {
         ("platform_administrator", "organisations.manage"),
         ("platform_administrator", "entitlements.manage"),
+        ("platform_administrator", "market_rates.publish"),
+        ("procurement_manager", "market_rates.view"),
+        ("procurement_officer", "market_rates.view"),
+        ("procurement_manager", "receiving.view"),
+        ("procurement_manager", "receiving.record"),
+        ("procurement_officer", "receiving.view"),
+        ("procurement_officer", "receiving.record"),
+        ("project_manager", "receiving.view"),
+        ("project_manager", "receiving.confirm"),
+        ("engineer_in_charge", "receiving.view"),
+        ("engineer_in_charge", "receiving.record"),
+        ("engineer_in_charge", "receiving.confirm"),
+        ("engineering_head", "receiving.view"),
+        ("engineering_head", "receiving.record"),
+        ("engineering_head", "receiving.confirm"),
+        ("engineering_officer", "receiving.record"),
+        ("department_head", "receiving.record"),
+        ("store_manager", "receiving.view"),
+        ("store_manager", "receiving.record"),
+        ("store_in_charge", "receiving.view"),
+        ("store_in_charge", "receiving.record"),
         ("platform_administrator", "access.assign_initial_admin"),
         ("super_admin", "organisations.configure"),
         ("super_admin", "access.manage"),
@@ -333,7 +354,7 @@ def test_deny_by_default(acx: Acx) -> None:
             )
             for p in ("capex.tender.view", "capex.tender.review")
         },
-        # Dashboard and CEO Summary (acc_0015, role-screen-access.md screen table). The CEO
+        # Dashboard and CEO Summary (acc_0017, role-screen-access.md screen table). The CEO
         # has no Dashboard tick; the Super Admin needs no row.
         *{
             (r, "analytics.dashboard.view")
@@ -380,6 +401,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "analytics.dashboard.view",
             "capex.tender.review",
             "capex.tender.view",
+            "receiving.record",
         ],
         "engineer_in_charge": [
             "analytics.dashboard.view",
@@ -387,6 +409,9 @@ def test_deny_by_default(acx: Acx) -> None:
             "capex.tender.view",
             "inventory.stock.move",
             "inventory.view",
+            "receiving.confirm",
+            "receiving.record",
+            "receiving.view",
             "service_orders.certify",
             "service_orders.view",
         ],
@@ -395,6 +420,9 @@ def test_deny_by_default(acx: Acx) -> None:
             "capex.tender.review",
             "capex.tender.view",
             "inventory.view",
+            "receiving.confirm",
+            "receiving.record",
+            "receiving.view",
             "service_orders.approve",
             "service_orders.certify",
             "service_orders.view",
@@ -403,15 +431,19 @@ def test_deny_by_default(acx: Acx) -> None:
             "analytics.dashboard.view",
             "capex.tender.review",
             "capex.tender.view",
+            "receiving.record",
         ],
         "procurement_manager": [
             "analytics.dashboard.view",
             "capex.tender.review",
             "capex.tender.view",
             "inventory.view",
+            "market_rates.view",
             "notifications.send",
             "payables.gst.view",
             "payables.view",
+            "receiving.record",
+            "receiving.view",
             "reporting.view",
             "service_orders.certify",
             "service_orders.create",
@@ -421,8 +453,11 @@ def test_deny_by_default(acx: Acx) -> None:
         "procurement_officer": [
             "analytics.dashboard.view",
             "inventory.view",
+            "market_rates.view",
             "notifications.send",
             "payables.view",
+            "receiving.record",
+            "receiving.view",
             "reporting.view",
             "service_orders.create",
             "service_orders.view",
@@ -436,13 +471,25 @@ def test_deny_by_default(acx: Acx) -> None:
             "inventory.stock.move",
             "inventory.view",
             "notifications.send",
+            "receiving.confirm",
+            "receiving.view",
             "service_orders.approve",
             "service_orders.certify",
             "service_orders.create",
             "service_orders.view",
         ],
-        "store_in_charge": ["inventory.view"],
-        "store_manager": ["inventory.assets.manage", "inventory.stock.move", "inventory.view"],
+        "store_in_charge": [
+            "inventory.view",
+            "receiving.record",
+            "receiving.view",
+        ],
+        "store_manager": [
+            "inventory.assets.manage",
+            "inventory.stock.move",
+            "inventory.view",
+            "receiving.record",
+            "receiving.view",
+        ],
     }
     for role in roles:
         if role["code"] != "super_admin":
@@ -456,11 +503,15 @@ def test_deny_by_default(acx: Acx) -> None:
         "inventory.assets.manage",
         "inventory.stock.move",
         "inventory.view",
+        "market_rates.view",
         "notifications.send",
         "payables.gst.view",
         "payables.manage",
         "payables.pay",
         "payables.view",
+        "receiving.confirm",
+        "receiving.record",
+        "receiving.view",
         "reporting.view",
         "service_orders.approve",
         "service_orders.certify",
@@ -505,10 +556,13 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "capex.tender.review",
         "capex.tender.view",
         "inventory.view",
+        "market_rates.view",
         "notifications.send",
         "organisations.configure",
         "payables.gst.view",
         "payables.view",
+        "receiving.record",
+        "receiving.view",
         "reporting.view",
         "service_orders.certify",
         "service_orders.create",
@@ -520,9 +574,12 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "capex.tender.review",
         "capex.tender.view",
         "inventory.view",
+        "market_rates.view",
         "notifications.send",
         "payables.gst.view",
         "payables.view",
+        "receiving.record",
+        "receiving.view",
         "reporting.view",
         "service_orders.certify",
         "service_orders.create",
@@ -540,7 +597,13 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "roles/procurement_manager/permissions",
         {"grant": ["organisations.configure"]},
     )
-    own = ["inventory.assets.manage", "inventory.stock.move", "inventory.view"]
+    own = [
+        "inventory.assets.manage",
+        "inventory.stock.move",
+        "inventory.view",
+        "receiving.record",
+        "receiving.view",
+    ]
     assert acx.perms(b, store) == own
     assert (
         put(acx, b.admin, "roles/store_manager/inherits", {"inherits": ["procurement_manager"]})
@@ -553,10 +616,13 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "inventory.assets.manage",
         "inventory.stock.move",
         "inventory.view",
+        "market_rates.view",
         "notifications.send",
         "organisations.configure",
         "payables.gst.view",
         "payables.view",
+        "receiving.record",
+        "receiving.view",
         "reporting.view",
         "service_orders.certify",
         "service_orders.create",
@@ -623,14 +689,19 @@ def test_cannot_grant_or_assign_beyond_own_permissions(acx: Acx) -> None:
     target, _ = acx.member(b)
     # A role brings its default rights, so the manager cannot hand out one they lack.
     assert put(acx, mh, f"users/{target}/roles", {"roles": ["store_in_charge"]}) == 403
-    put(acx, b.admin, f"users/{manager}/overrides", {"grant": ["access.manage", "inventory.view"]})
+    put(
+        acx,
+        b.admin,
+        f"users/{manager}/overrides",
+        {"grant": ["access.manage", "inventory.view", "receiving.record", "receiving.view"]},
+    )
     assert put(acx, mh, f"users/{target}/overrides", {"grant": ["organisations.configure"]}) == 403
     assert put(acx, mh, f"users/{target}/roles", {"roles": ["super_admin"]}) == 403
     assert put(acx, mh, "roles/ceo/permissions", {"grant": ["organisations.configure"]}) == 403
     assert put(acx, mh, f"users/{target}/overrides", {"grant": ["access.manage"]}) == 204
     assert (
         put(acx, mh, f"users/{target}/roles", {"roles": ["store_in_charge"]}) == 204
-    )  # Store In-charge only sees Inventory, which the manager now holds
+    )  # Store In-charge only sees Inventory and Receive Material, which the manager now holds
 
 
 def test_platform_only_and_unknown_permissions_refused(acx: Acx) -> None:
@@ -725,6 +796,8 @@ def test_every_permission_change_is_audited_with_before_and_after(acx: Acx) -> N
     assert events["access.role_defaults_changed"]["after"] == [
         "inventory.view",
         "organisations.configure",
+        "receiving.record",
+        "receiving.view",
     ]
     assert events["access.inheritance_changed"]["after"] == ["store_in_charge"]
     assert events["access.scopes_changed"]["after"] == [["site", "None"]]
@@ -742,6 +815,13 @@ def test_explanation_shows_sources(acx: Acx) -> None:
     put(acx, b.admin, f"users/{user}/overrides", {"deny": ["organisations.configure"]})
     e = acx.client.get(f"/api/v1/access/users/{user}/permissions", headers=b.admin).json()
     assert e["roles"] == ["store_in_charge"]
-    assert e["from_roles"] == {"store_in_charge": ["inventory.view", "organisations.configure"]}
+    assert e["from_roles"] == {
+        "store_in_charge": [
+            "inventory.view",
+            "organisations.configure",
+            "receiving.record",
+            "receiving.view",
+        ]
+    }
     assert e["denied_overrides"] == ["organisations.configure"]
-    assert e["effective"] == ["inventory.view"]
+    assert e["effective"] == ["inventory.view", "receiving.record", "receiving.view"]

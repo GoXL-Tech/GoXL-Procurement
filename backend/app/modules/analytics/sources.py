@@ -71,8 +71,10 @@ def wired() -> tuple[str, ...]:
 
 ABSENT: dict[str, str] = {
     "actual_spend": (
-        "What was actually received and invoiced. Goods receipts and invoices are not"
-        " built, so no figure here is money spent - 'committed' is an order placed."
+        "What was actually received and invoiced, in money. `receiving` records material"
+        " receipts but publishes accepted **quantity** per purchase-order line and no"
+        " value, and invoices are not built, so nothing here is money spent -"
+        " 'committed' is an order placed."
     ),
     "savings_achieved": (
         "Saving achieved against tender rates. Only the **planned** saving is recorded,"
@@ -106,7 +108,8 @@ ABSENT: dict[str, str] = {
     ),
     "invoices": (
         "Invoices to verify, three-way-match failures and what is ready for payment."
-        " Goods receipt, the match and invoice registration are not built."
+        " Material receipts are recorded from 9 Dec, but the three-way match and invoice"
+        " registration are not built, so none of these figures exists yet."
     ),
     "service_order_accrual": (
         "Service orders, bills and what is accrued but unpaid. `service_orders`"

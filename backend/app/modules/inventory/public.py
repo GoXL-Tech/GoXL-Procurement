@@ -10,14 +10,27 @@
             source_module, source_event_id, ...)
                                         stock in from a goods receipt or site purchase, once
                                         per event (BR-405); False when already counted
+    visible_store_ids(db, principal)    the stores this person may act for (None: every
+                                        store); store roles only their own (BR-404)
+    store_limited(db, principal)        is this person limited to their own stores?
 
 All run in the caller's transaction and tenant context.
 """
 
 from __future__ import annotations
 
+from app.modules.inventory.access import store_limited, visible_store_ids
 from app.modules.inventory.api import CAPABILITY
 from app.modules.inventory.ports import Availability, StoreInfo, availability, stores_of
 from app.modules.inventory.stock import receive
 
-__all__ = ["CAPABILITY", "Availability", "StoreInfo", "availability", "receive", "stores_of"]
+__all__ = [
+    "CAPABILITY",
+    "Availability",
+    "StoreInfo",
+    "availability",
+    "receive",
+    "store_limited",
+    "stores_of",
+    "visible_store_ids",
+]

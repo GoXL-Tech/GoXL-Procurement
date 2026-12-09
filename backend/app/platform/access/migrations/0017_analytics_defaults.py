@@ -14,15 +14,15 @@ designation, by the reference prototype's own map, and anybody holding the Dashb
 permission may ask for another view by name. That is a reading of the same company's
 numbers they can already see, narrowed by each owning module's project scope.
 
-Revision ID: acc_0015
-Revises: acc_0014
+Revision ID: acc_0017
+Revises: acc_0016
 Create Date: 2026-12-09
 """
 
 from alembic import op
 
-revision = "acc_0015"
-down_revision = "acc_0014"
+revision = "acc_0017"
+down_revision = "acc_0016"
 branch_labels = None
 depends_on = None
 

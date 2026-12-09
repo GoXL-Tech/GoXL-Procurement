@@ -205,3 +205,48 @@ def test_upload_rules_sync_and_rights(acx: Acx) -> None:
     assert upload(acx, pm, [f"{v.gstin},A,01-01-2026,1,1,,"]).status_code == 403
     _, officer = acx.member(b, "procurement_officer")
     assert acx.client.get(f"{API}/summary", headers=officer).status_code == 403
+
+
+def test_unpaid_invoices_missing_from_gstr2b_remind_the_vendor_and_accounts(acx: Acx) -> None:
+    import datetime as dt
+
+    from app.core.db import tenant_session
+    from app.core.principal import OrgKind
+    from app.modules.payables.gst import _reminders
+    from app.platform.notifications.public import ScanContext
+
+    b, v, _, accounts = setup(acx)
+    three_bills(acx, accounts, v)
+    bill(acx, accounts, v, "INV-NEW", invoice=0, due=30, amount=118_000_00)  # GSTR-1 not due
+    d = (TODAY.replace(day=1)).strftime("%d-%m-%Y")
+    upload(
+        acx,
+        accounts,
+        [f"{v.gstin},INV-OK,{d},100000,18000,,", f"{v.gstin},INV-DIFF,{d},100000,,8000,8000"],
+    )
+
+    def scan(today: dt.date) -> list[Any]:
+        ctx = ScanContext(org_id=b.org_id, today=today, lead_days={}, kinds=frozenset({"gst_risk"}))
+        with tenant_session(org_id=b.org_id, org_kind=OrgKind.BUYER) as db:
+            return list(_reminders(db, ctx))
+
+    [e] = scan(TODAY)
+    # One per vendor: the mismatch and the missing invoice; not the matched one, not the
+    # one still inside the vendor's GSTR-1 window.
+    assert e.kind == "gst_risk" and e.title.startswith("GST filing issue - ")
+    assert "2 of your invoices" in e.message and "INV-NEW" not in e.message
+    assert "Rs 36,000.00" in e.message  # ITC at risk: 2 x Rs 18,000
+    assert {(r.kind, r.id) for r in e.recipients} == {
+        ("vendor", str(v.org_id)),
+        ("role", "accounts_finance"),
+    }
+    assert (e.priority, e.channels) == ("medium", ("email", "inapp"))
+    # Nothing when the company has switched GST risk reminders off.
+    ctx = ScanContext(org_id=b.org_id, today=TODAY, lead_days={}, kinds=frozenset())
+    with tenant_session(org_id=b.org_id, org_kind=OrgKind.BUYER) as db:
+        assert list(_reminders(db, ctx)) == []
+    upcoming = acx.client.get(
+        "/api/v1/notifications/events", params={"kind": "gst_risk"}, headers=b.admin
+    )
+    assert upcoming.status_code == 200, upcoming.text
+    assert [x["kind"] for x in upcoming.json()] == ["gst_risk"]

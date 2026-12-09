@@ -46,7 +46,7 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
     instruction of 8 Dec 2026, because the action table has no row for reviewing a tender
     clause and the prototype gates it by page access alone (open question O-10). The setup
     wizard's own `capex.view` / `capex.manage` stay Super Admin only.
-  - Dashboard and CEO Summary (acc_0015): the Dashboard goes to the **eight** designations
+  - Dashboard and CEO Summary (acc_0017): the Dashboard goes to the **eight** designations
     ticked on its row - Procurement Manager and Officer, Project Manager,
     Engineer-in-charge, Engineering Head, Engineering Officer, Department Head, Accounts /
     Finance (`analytics.dashboard.view`); the CEO Summary to the **CEO** alone
