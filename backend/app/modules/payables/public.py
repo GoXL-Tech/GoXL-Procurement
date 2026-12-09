@@ -10,6 +10,9 @@
              project_id, purpose, source, approval_request_id) -> payment
     register_bill_source(module, source) / PendingBill
                                                   a module's unpaid bills for Bills & Payables
+    add_site_purchase_bill(db, actor, *, vendor_org_id, invoice_no, invoice_date,
+              amount_paise, description, gst_rate_bp, project_id, note, hsn_sac)
+                                                  a site purchase's bill for Accounts (BR-406)
     register_gst_invoice_source(module, source) / GstInvoice
                                                   a module's invoices for GST Verification
     hold_reason(db, module, subject_type, subject_id) -> str | None
@@ -21,7 +24,7 @@ payment to the vendor's bank account verified by this company (never sends money
 
 from __future__ import annotations
 
-from app.modules.payables.bills import PendingBill, register_bill_source
+from app.modules.payables.bills import PendingBill, add_site_purchase_bill, register_bill_source
 from app.modules.payables.gst import GstInvoice, hold_reason, register_gst_invoice_source
 from app.modules.payables.service import (
     CAPABILITY,
@@ -38,6 +41,7 @@ __all__ = [
     "GstInvoice",
     "InvalidPayment",
     "PendingBill",
+    "add_site_purchase_bill",
     "hold_reason",
     "pay_bill",
     "post_bill",
