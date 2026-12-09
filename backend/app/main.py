@@ -231,6 +231,44 @@ def wire_analytics(registry: ModuleRegistry) -> None:
         register("vendors", vendors.party_refs)
 
 
+def wire_receiving(registry: ModuleRegistry) -> None:
+    """Join Receive Material to Service Orders (Service GRN) and to Bills & Payables (the
+    bill of a site purchase goes to Accounts).
+
+    All three are optional modules and Receive Material must not require the other two, so
+    none may import another; the composition root joins them through Receive Material's
+    ports. Each answer checks the asking company's licence: a company without Service
+    Orders sees the Service GRN tab as not available, and one without Bills & Payables
+    cannot send a site purchase's bill (it is refused, not lost).
+    """
+    if "receiving" not in registry.modules:
+        return
+    from app.modules.receiving.ports import register_bill_desk, register_service_orders
+    from app.platform.entitlements.public import is_available
+
+    if "service_orders" in registry.modules:
+        from app.modules.service_orders.public import CAPABILITY as SERVICE_ORDERS
+        from app.modules.service_orders.public import orders_for_receipt
+
+        def orders(db: Session, org_id: uuid.UUID) -> list[dict[str, Any]] | None:
+            if not is_available(db, org_id, SERVICE_ORDERS):
+                return None
+            return orders_for_receipt(db)
+
+        register_service_orders(orders)
+
+    if "payables" in registry.modules:
+        from app.modules.payables.public import CAPABILITY as PAYABLES
+        from app.modules.payables.public import add_site_purchase_bill
+
+        def desk(db: Session, actor: Principal, **bill: Any) -> dict[str, Any] | None:
+            if not is_available(db, actor.org_id, PAYABLES):
+                return None
+            return add_site_purchase_bill(db, actor, **bill)
+
+        register_bill_desk(desk)
+
+
 def build_registry(extra_packages: Sequence[str] = ()) -> ModuleRegistry:
     return ModuleRegistry.from_packages([*PLATFORM_PACKAGES, *OPTIONAL_PACKAGES, *extra_packages])
 
@@ -250,6 +288,7 @@ def create_app(
     wire_project_stores(registry)
     wire_reference_rates(registry)
     wire_analytics(registry)
+    wire_receiving(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")
     app.state.registry = registry

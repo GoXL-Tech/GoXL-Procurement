@@ -875,3 +875,49 @@ def summary(db: Session) -> dict[str, int]:
         "bills_in_invoice_or_finance": sum(o["bills_in_finance"] for o in orders),
         "value_paid_paise": sum(o["paid_paise"] for o in orders),
     }
+
+
+# -- for Receive Material (Service GRN) --------------------------------------------------------
+
+RECEIPT_STATUSES = ("acknowledged", "in_progress")
+
+
+def _receipt_view(db: Session, order: Any, status: str) -> dict[str, Any]:
+    return {
+        "id": order.id,
+        "order_no": order.order_no,
+        "title": order.title,
+        "vendor_org_id": order.vendor_org_id,
+        "project_id": order.project_id,
+        "site": order.site,
+        "status": status,
+        "lines": [
+            {
+                "id": line["id"],
+                "line_no": line["line_no"],
+                "service_code": line["service_code"],
+                "title": line["title"],
+                "unit": line["unit"],
+                "qty": line["qty"],
+                "rate_paise": line["rate_paise"],
+            }
+            for line in _lines(db, order.id)
+        ],
+    }
+
+
+def orders_for_receipt(db: Session) -> list[dict[str, Any]]:
+    """Orders the vendor has acknowledged and that are not completed: the work that can be
+    received at site (prototype: Service GRN tab, "acknowledged by contractor")."""
+    out = []
+    for oid in db.scalars(
+        text(
+            "SELECT id FROM service_orders WHERE status IN ('acknowledged', 'in_progress')"
+            " ORDER BY created_at DESC LIMIT 500"
+        )
+    ):
+        order = _order(db, oid)
+        status = _sync(db, order)
+        if status in RECEIPT_STATUSES:
+            out.append(_receipt_view(db, order, status))
+    return out
