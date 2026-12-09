@@ -10,6 +10,8 @@
              project_id, purpose, source, approval_request_id) -> payment
     register_bill_source(module, source) / PendingBill
                                                   a module's unpaid bills for Bills & Payables
+    register_accrual_source(module, source) / Accrual
+                                                  delivered but not yet invoiced (screen 21)
     add_site_purchase_bill(db, actor, *, vendor_org_id, invoice_no, invoice_date,
               amount_paise, description, gst_rate_bp, project_id, note, hsn_sac)
                                                   a site purchase's bill for Accounts (BR-406)
@@ -24,7 +26,13 @@ payment to the vendor's bank account verified by this company (never sends money
 
 from __future__ import annotations
 
-from app.modules.payables.bills import PendingBill, add_site_purchase_bill, register_bill_source
+from app.modules.payables.bills import (
+    Accrual,
+    PendingBill,
+    add_site_purchase_bill,
+    register_accrual_source,
+    register_bill_source,
+)
 from app.modules.payables.gst import GstInvoice, hold_reason, register_gst_invoice_source
 from app.modules.payables.service import (
     CAPABILITY,
@@ -38,6 +46,7 @@ from app.modules.payables.service import (
 __all__ = [
     "CAPABILITY",
     "MODES",
+    "Accrual",
     "GstInvoice",
     "InvalidPayment",
     "PendingBill",
@@ -45,6 +54,7 @@ __all__ = [
     "hold_reason",
     "pay_bill",
     "post_bill",
+    "register_accrual_source",
     "register_bill_source",
     "register_gst_invoice_source",
     "reverse_bill",

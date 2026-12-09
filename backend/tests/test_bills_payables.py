@@ -102,7 +102,8 @@ def test_the_screens_figures_ageing_project_and_vendor_totals(acx: Acx) -> None:
         "31_60_days_late": 3 * LAKH,
         "over_60_days_late": 4 * LAKH,
     }
-    assert s["accrued_liability_paise"] is None  # needs purchase orders and receipts
+    # No purchase orders in this company: nothing delivered and not invoiced.
+    assert (s["accrued_liability_paise"], s["undelivered_commitments_paise"]) == (0, 0)
     assert s["by_vendor"][0]["share_pct"] == 100.0
     assert s["by_project"]["none"]["overdue_paise"] == 9 * LAKH
     rows = get(acx, accounts, "bills/pending").json()

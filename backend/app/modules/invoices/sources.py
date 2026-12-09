@@ -7,10 +7,11 @@ from __future__ import annotations
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.modules.invoices.service import MODULE, SUBJECT
+from app.modules.invoices.service import MODULE, SUBJECT, accrual
 from app.modules.payables.public import (
     GstInvoice,
     PendingBill,
+    register_accrual_source,
     register_bill_source,
     register_gst_invoice_source,
 )
@@ -81,3 +82,4 @@ def _gst_invoices(db: Session) -> list[GstInvoice]:
 
 register_bill_source(MODULE, _pending_bills)
 register_gst_invoice_source(MODULE, _gst_invoices)
+register_accrual_source(MODULE, accrual)

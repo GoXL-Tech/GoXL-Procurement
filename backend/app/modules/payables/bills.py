@@ -87,6 +87,29 @@ def unregister_bill_source(module: str) -> None:
     _sources.pop(module, None)
 
 
+@dataclass(frozen=True)
+class Accrual:
+    """Goods received but not yet invoiced (accrued liability), and what is still to be
+    delivered on live orders (undelivered commitments), both incl. GST."""
+
+    accrued_paise: int
+    undelivered_paise: int
+
+
+# (db, org_id, project_id or None) -> Accrual
+AccrualSource = Callable[[Session, uuid.UUID, uuid.UUID | None], Accrual]
+_accrual_sources: dict[str, AccrualSource] = {}
+
+
+def register_accrual_source(module: str, source: AccrualSource) -> None:
+    """Called once by a module that knows what was received against orders."""
+    _accrual_sources[module] = source
+
+
+def unregister_accrual_source(module: str) -> None:
+    _accrual_sources.pop(module, None)
+
+
 # -- legacy bills ----------------------------------------------------------------------------
 
 BILL_COLUMNS = (
@@ -672,6 +695,7 @@ def summary(db: Session, actor: Principal, project_id: uuid.UUID | None = None) 
         )
         v["outstanding_paise"] += x["amount_paise"]
     grand = total(rows)
+    accruals = [src(db, actor.org_id, project_id) for src in list(_accrual_sources.values())]
     vendor_list = sorted(vendors.values(), key=lambda v: -v["outstanding_paise"])
     for v in vendor_list:
         v["share_pct"] = round(v["outstanding_paise"] * 100 / grand, 1) if grand else 0
@@ -682,9 +706,12 @@ def summary(db: Session, actor: Principal, project_id: uuid.UUID | None = None) 
         "overdue_bills": len(over),
         "due_7_days_paise": total(soon),
         "due_7_days_bills": len(soon),
-        # Delivered but not yet invoiced needs goods receipts against purchase orders,
-        # which are not built yet: shown as unknown, never as zero.
-        "accrued_liability_paise": None,
+        # Delivered but not yet invoiced, from the module that matches goods receipts
+        # with invoices; unknown (never zero) when no such module is installed.
+        "accrued_liability_paise": (sum(a.accrued_paise for a in accruals) if accruals else None),
+        "undelivered_commitments_paise": (
+            sum(a.undelivered_paise for a in accruals) if accruals else None
+        ),
         "ageing_paise": {
             "not_yet_due": total([x for x in rows if x["days_overdue"] <= 0]),
             "1_30_days_late": total([x for x in rows if 0 < x["days_overdue"] <= 30]),
