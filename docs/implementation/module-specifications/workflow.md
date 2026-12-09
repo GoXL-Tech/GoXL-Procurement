@@ -36,7 +36,17 @@ resubmit(db, actor, request_id, *, comment=None, amount_paise=None)
 withdraw(db, actor, request_id, *, reason=None)
 set_hold(db, actor, request_id, *, owner_module, reason) / release_hold(...)
 for_subject(db, *, owner_module, subject_type, subject_id)
+approvals_summary(db, actor)   # O-11, added 9 Dec 2026
+waiting_for(db, actor)         # O-11, added 9 Dec 2026
 ```
+
+**Approvals summary (O-11, 9 Dec 2026)** — for the Dashboard and the CEO Summary
+("Pending approvals: N, ₹X in the chain", prototype). Read-only, no new tables.
+
+| Function | Returns |
+|---|---|
+| `approvals_summary(db, actor)` | Open approvals (pending or waiting for clarification), **scoped as the inbox is**: with `workflow.view_all` the whole company (`scope: "company"`), otherwise the open requests this person raised, acted on or can act on now (`scope: "mine"`). `open`, `open_value_paise`, `pending` / `clarification` with their values, `on_hold` (open with a hold such as GST, BR-504), `by_ladder` (requisition / order / payment: count and value), `oldest_open_at`, and `waiting_for_me` with its value. A vendor gets zeros with `scope: "none"`. |
+| `waiting_for(db, actor)` | `count`, `value_paise` and `oldest_at` of this person's "My approvals" inbox — including the steps only a Super Admin can approve because nobody else holds the role. |
 
 ## Data (forced RLS on every table: a company sees only its own approvals)
 

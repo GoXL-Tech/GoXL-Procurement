@@ -697,3 +697,67 @@ def summary(db: Session, principal: Principal) -> dict[str, int]:
         .one()
     )
     return {**{k: int(v) for k, v in row.items()}, "waiting_for_me": len(inbox(db, principal))}
+
+
+def approvals_summary(db: Session, principal: Principal) -> dict[str, Any]:
+    """O-11: the approvals still open, counted and valued, scoped as the inbox is.
+
+    With `workflow.view_all`, the whole company. Otherwise the open requests this person
+    may see: the ones they raised, acted on, or can act on now. Open = pending or waiting
+    for clarification; `on_hold` counts open ones with a hold (GST and the like, which
+    block approval). `waiting_for_me` is the person's own inbox. Amounts in paise."""
+    empty: dict[str, Any] = {
+        "scope": "none",
+        "open": 0,
+        "open_value_paise": 0,
+        "pending": 0,
+        "pending_value_paise": 0,
+        "clarification": 0,
+        "clarification_value_paise": 0,
+        "on_hold": 0,
+        "oldest_open_at": None,
+        "by_ladder": {},
+        "waiting_for_me": 0,
+        "waiting_for_me_value_paise": 0,
+    }
+    if principal.org_kind is not OrgKind.BUYER:
+        return empty
+    rows = db.execute(
+        text(
+            f"SELECT {REQUEST_COLUMNS} FROM approval_requests"  # noqa: S608 - fixed columns
+            " WHERE status IN ('pending', 'clarification') ORDER BY created_at"
+        )
+    ).all()
+    everything = VIEW_ALL in principal.permissions
+    seen = [r for r in rows if everything or _visible(db, principal, r)]
+    out = dict(empty)
+    out["scope"] = "company" if everything else "mine"
+    by_ladder: dict[str, dict[str, int]] = {}
+    for r in seen:
+        amount = int(r.amount_paise or 0)
+        out["open"] += 1
+        out["open_value_paise"] += amount
+        out[r.status] += 1
+        out[f"{r.status}_value_paise"] += amount
+        if r.hold_reason:
+            out["on_hold"] += 1
+        lad = by_ladder.setdefault(r.ladder, {"open": 0, "open_value_paise": 0})
+        lad["open"] += 1
+        lad["open_value_paise"] += amount
+    out["by_ladder"] = by_ladder
+    out["oldest_open_at"] = seen[0].created_at.isoformat() if seen else None
+    mine = waiting_for(db, principal)
+    out["waiting_for_me"] = mine["count"]
+    out["waiting_for_me_value_paise"] = mine["value_paise"]
+    return out
+
+
+def waiting_for(db: Session, principal: Principal) -> dict[str, Any]:
+    """O-11: how many approvals wait for this one person, and what they are worth (the
+    "My approvals" inbox, including what only a Super Admin can approve)."""
+    items = inbox(db, principal)
+    return {
+        "count": len(items),
+        "value_paise": sum(int(i["amount_paise"] or 0) for i in items),
+        "oldest_at": items[0]["created_at"].isoformat() if items else None,
+    }

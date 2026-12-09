@@ -7,6 +7,9 @@
     set_hold(db, actor, request_id, *, owner_module, reason)   # blocks approval
     release_hold(db, actor, request_id, *, owner_module)
     for_subject(db, *, owner_module, subject_type, subject_id) -> latest request or None
+    approvals_summary(db, actor) -> open approvals counted and valued (by state, by ladder,
+                                    on hold), scoped as the inbox is, plus "waiting for me"
+    waiting_for(db, actor)       -> {"count", "value_paise", "oldest_at"} for one person
 
 Ladders: "requisition", "order", "payment". Amounts in paise. The owning module listens to
 `workflow.approval_decided.v1` (outcome: approved, rejected, clarification_requested,
@@ -18,21 +21,25 @@ from __future__ import annotations
 from app.platform.workflow.rules import LADDERS
 from app.platform.workflow.service import (
     InvalidRequest,
+    approvals_summary,
     for_subject,
     release_hold,
     resubmit,
     set_hold,
     start,
+    waiting_for,
     withdraw,
 )
 
 __all__ = [
     "LADDERS",
     "InvalidRequest",
+    "approvals_summary",
     "for_subject",
     "release_hold",
     "resubmit",
     "set_hold",
     "start",
+    "waiting_for",
     "withdraw",
 ]
