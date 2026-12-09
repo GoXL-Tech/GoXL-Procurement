@@ -14,6 +14,7 @@ owns_tables:
   - approval_requests
   - approval_steps
   - approval_actions
+  - approval_settings
 api_prefix: /approvals
 events_published:
   - workflow.approval_step_pending

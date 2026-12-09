@@ -349,10 +349,53 @@ def apply_preset(db: Session, actor: Principal, preset: str) -> list[dict[str, A
     if preset not in PRESETS:
         raise InvalidRules(f"preset must be one of {', '.join(PRESETS)}")
     model = business_model(db, actor.org_id)
-    return [
+    views = [
         set_rules(db, actor, ladder, preset_bands(preset, ladder, model), preset=preset)
         for ladder in LADDERS
     ]
+    if not requisition_approval_on(db, actor.org_id):
+        set_requisition_approval(db, actor, on=True)
+    return views
+
+
+# -- the requisition approval switch --------------------------------------------------------
+
+
+def requisition_approval_on(db: Session, org_id: uuid.UUID) -> bool:
+    """ "Require approval before procurement acts" (on unless the company switched it off)."""
+    on = db.scalar(
+        text("SELECT requisition_approval FROM approval_settings WHERE org_id = :o"),
+        {"o": org_id},
+    )
+    return True if on is None else bool(on)
+
+
+def settings_view(db: Session, org_id: uuid.UUID) -> dict[str, Any]:
+    return {"requisition_approval": requisition_approval_on(db, org_id)}
+
+
+def set_requisition_approval(db: Session, actor: Principal, *, on: bool) -> dict[str, Any]:
+    """Switch requisition approval on or off for the company. Requests already in progress
+    keep their chain; only requisitions sent from now on are affected."""
+    db.execute(
+        text(
+            "INSERT INTO approval_settings (org_id, requisition_approval, changed_by)"
+            " VALUES (:o, :on, :u) ON CONFLICT (org_id) DO UPDATE SET"
+            " requisition_approval = :on, changed_by = :u, changed_at = now()"
+        ),
+        {"o": actor.org_id, "on": on, "u": actor.user_id},
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="workflow.requisition_approval_switched",
+        actor_user_id=actor.user_id,
+        actor_org_id=actor.org_id,
+        subject_type="approval_settings",
+        subject_id=str(actor.org_id),
+        data={"requisition_approval": on},
+    )
+    return settings_view(db, actor.org_id)
 
 
 def presets_view(model: str | None = None) -> list[dict[str, Any]]:
