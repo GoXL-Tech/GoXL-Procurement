@@ -97,7 +97,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | services (Service Master) | **Savitri** (moved from Ayush, 26 Nov) | Service Master — Phase 2 built 4 Dec 2026 (bulk import and awarded-quantity ledger); Phase 1 built 2 Dec 2026 (catalogue tables and management endpoints) |
 | vendors (global profile, Layer A verification, Layer B relationships) | **Aarya** | Vendor Management |
 | vendor_portal | **Aarya** | Vendor Portal — RFQ inbox, notices and dashboard boxes **built 4 Dec 2026** (quote form waits for quotations) |
-| delivery / grn | **Aarya** | Receive Material, delivery half of the shared screen |
+| receiving (delivery / grn) | **Aarya** | Receive Material, delivery half of the shared screen — part 1 **built 8 Dec 2026** (`rcv_0001`): expected deliveries, challans, material GRN, stock, in-charge confirmation. Service GRN and site purchases are part 2. |
 | invoices / gst | **Aarya** | GST Verification, invoices half of the shared screen |
 | payables (bills, party ledger, payments, TDS, retention), bank_reconciliation | **Aarya** | Bills & Payables, Party Ledger & Payments |
 | service_orders | **Aarya** | Service Orders |
