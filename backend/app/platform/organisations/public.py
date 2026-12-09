@@ -24,6 +24,7 @@ __all__ = [
     "OrgStatus",
     "SourcingRules",
     "activate",
+    "business_model",
     "create_registered_organisation",
     "find_buyer_by_gstin",
     "get_kind",
@@ -144,6 +145,15 @@ def hidden_modules(db: Session, org_id: uuid.UUID) -> set[str]:
         {"o": org_id},
     ).scalar()
     return set(rows or [])
+
+
+def business_model(db: Session, org_id: uuid.UUID) -> str | None:
+    """The company's business type (epc, civil, manufacturer, general_contractor), or None.
+    Own organisation."""
+    value = db.scalar(
+        text("SELECT business_model FROM organisation_settings WHERE org_id = :o"), {"o": org_id}
+    )
+    return str(value) if value is not None else None
 
 
 def rule_preset(db: Session, org_id: uuid.UUID) -> str | None:

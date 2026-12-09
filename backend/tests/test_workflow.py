@@ -492,3 +492,43 @@ def test_vendor_users_have_no_approvals(acx: Acx) -> None:
 
     v = register(acx)
     assert acx.client.get(f"{API}/approvals/inbox", headers=v.h).status_code == 403
+
+
+def _manufacturer(b: Buyer) -> None:
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO organisation_settings (org_id, business_model)"
+                " VALUES (:o, 'manufacturer')"
+                " ON CONFLICT (org_id) DO UPDATE SET business_model = 'manufacturer'"
+            ),
+            {"o": b.org_id},
+        )
+
+
+def test_a_manufacturer_has_the_engineering_head_in_the_simple_requisition_chain(
+    acx: Acx,
+) -> None:
+    """approval-matrix.md: Simple, requisition - Project Manager (Engineering Head in a
+    manufacturer). Nothing else changes."""
+    b = acx.buyer()
+    _manufacturer(b)
+    by = {x["ladder"]: x for x in acx.client.get(f"{API}/approvals/rules", headers=b.admin).json()}
+    assert [x["steps"] for x in by["requisition"]["bands"]] == [["engineering_head"]]
+    assert by["order"]["bands"][0]["steps"] == ["procurement_manager"]
+    presets = acx.client.get(f"{API}/approvals/presets", headers=b.admin).json()
+    simple = next(p for p in presets if p["preset"] == "simple")
+    assert simple["ladders"]["requisition"][0]["steps"] == ["engineering_head"]
+    mid = next(p for p in presets if p["preset"] == "mid_size")
+    assert mid["ladders"]["requisition"][0]["steps"] == ["procurement_manager", "accounts_finance"]
+    # Applying Simple again keeps the manufacturer's chain.
+    r = acx.client.post(f"{API}/approvals/presets/simple", headers=b.admin)
+    assert r.status_code == 200, r.text
+    req = next(x for x in r.json() if x["ladder"] == "requisition")
+    assert req["bands"][0]["steps"] == ["engineering_head"]
+    # An EPC company keeps the Project Manager.
+    other = acx.buyer()
+    by = {
+        x["ladder"]: x for x in acx.client.get(f"{API}/approvals/rules", headers=other.admin).json()
+    }
+    assert [x["steps"] for x in by["requisition"]["bands"]] == [["project_manager"]]
