@@ -1,4 +1,4 @@
-# Module specification — `receiving`: Receive Material (challans and GRN)
+# Module specification — `receiving`: Receive Material (challans, GRN, service GRN, site purchases)
 
 Owner: **Aarya** · Kind: core (`receiving.core`, on by default) · Depends on:
 `purchase_orders`, `inventory`, `materials`, `vendors` · Source: prototype screen
@@ -15,7 +15,12 @@ Material" and "Record a goods receipt".
 3. **Record GRN** against one challan: quantity received, quantity rejected, quality
    inspection (passed / passed with remarks / rejected), received-on date, remarks.
    Accepted = received − rejected.
-4. **Confirm receipt.** The engineering in-charge confirms the GRN.
+4. **Service GRN.** The work executed and accepted at site against a service order the
+   contractor has acknowledged, per line, with the measurement reference.
+5. **Site purchase.** A small purchase (up to ₹50,000 with GST) bought at site without a
+   PO: challan and vendor bill together; the bill goes straight to Accounts.
+6. **Confirm receipt.** The engineering in-charge confirms each GRN, service GRN and site
+   purchase.
 
 ## Built — part 1 (8 Dec 2026)
 | Area | What it does |
@@ -45,10 +50,35 @@ Material" and "Record a goods receipt".
 accepted = received − rejected checked by the database), `receiving_confirmations` (one per
 GRN).
 
-## Not built yet — part 2
+## Built — part 2 (9 Dec 2026)
+| Area | What it does |
+|---|---|
+| Service GRN tab | `GET /receiving/service-orders`: service orders the contractor has acknowledged (acknowledged or in progress), each line with ordered, accepted till now and balance, the share of the order's value accepted, and the number of service GRNs. `available: false` when the company does not have Service Orders. |
+| Record service GRN | `POST /receiving/service-orders/{id}/service-grns` (form): `lines` = JSON of order line id → quantity accepted in this entry (at least one, each at most the line's balance), date (not in the future), measurement / work-done reference, work area, contractor's representative, remarks, up to 5 files (measurement sheet, photos). Number `SGRN-<year>-<0001>`. Publishes `receiving.service_grn_recorded` (v1). `GET /receiving/service-grns`, `GET /receiving/service-grns/{id}`, `POST …/confirm`. |
+| Site purchases (**BR-406**) | `POST /receiving/site-purchases` (form): project, the person's own store, department, approved vendor, challan number and date, material (free text, or picked from Material Master), quantity, unit, taxable value, GST % (0 / 5 / 12 / 18 / 28), bill number and date, challan and invoice files (up to 5 each). Total with GST above ₹50,000: refused, raise a requisition instead. The same challan of the same vendor: 409. Number `SPC-<year>-<0001>`. `GET /receiving/site-purchases`, `GET …/{id}`, `POST …/{id}/confirm`. |
+| Bill to Accounts | The bill is posted to **Bills & Payables** as an ordinary bill (source `site`, `pay_0006`): on the party ledger, in the pending bills list, due 15 days after the bill date (prototype), paid through the payment approval ladder and Pay & UTR. The same bill number of the same vendor: 409. No bill number yet: system number `SPB-<0001>` and "bill awaited", as in the prototype. A company without Bills & Payables cannot record site purchases (422, nothing saved). |
+| Stock | Picked from Material Master: stock goes up at the store once, at the taxable value per unit. Free-text material (consumables used at once): recorded without stock — the prototype adds no stock for site purchases. |
+| In-charge queue | `GET /receiving/confirmations` (`receiving.confirm`): material GRNs, service GRNs and site purchases not yet confirmed, newest first. |
+| Count boxes | `GET /receiving/summary` now adds material / service GRNs recorded, site purchases, and the in-charge's whole queue. |
+| How it joins other modules | Service Orders and Bills & Payables are optional modules, so Receive Material reaches them through ports joined in `app/main.py` (`wire_receiving`), each checking the company's licence. |
+
+## Decisions taken in part 2
+- **Site purchases only from approved vendors** (Aarya, 9 Dec 2026). The prototype also
+  lets a walk-in shop be typed in, but Accounts can pay only an approved vendor with a
+  verified bank account; a walk-in shop is added as a vendor first.
+- Service GRN and RA bills are separate, as in the prototype: the service GRN records work
+  accepted at site; the contractor's RA bill is certified on the Service Orders screen.
+- Confirmation is not routed by department yet (the prototype routes to the in-charge of
+  the requisition's department); any person with `receiving.confirm` on the project may
+  confirm. The department is recorded on site purchases.
+
+## Tables (`rcv_0002`, append-only, forced RLS per company)
+`receiving_service_grns` and `receiving_service_grn_lines`, `receiving_site_purchases`
+(total ≤ ₹50,000 checked by the database; one challan number per vendor),
+`receiving_receipt_confirmations` (service GRN and site purchase), `receiving_attachments`.
+
+## Still open
 | Part | Notes |
 |---|---|
-| Service GRN tab | GRN against service orders (work done, certified quantity). |
-| Site purchases (≤ ₹50,000, **BR-406**) | Small local purchases at site; the bill goes to Accounts. |
 | PO "received" column | The purchase-order screen can now read `receiving.public.received_by_order` or listen to `receiving.grn_recorded` (Ayush's module). |
 | Over-receipt tolerance | Waiting for a business rule. |

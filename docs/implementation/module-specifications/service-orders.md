@@ -57,6 +57,11 @@ Payables gained `post_bill`, `reverse_bill` and `pay_bill` (pay_0003: payment ki
 | Awarded quantity | On **release**, each line whose service is on the order's project is reported to Service Master's quantity ledger (`services.public.record_awarded_quantity`, kind `awarded`), once per order line (`service_order:<id>:line:<n>`), in the release's own transaction. This fills the prototype's "Awarded" column. A service not on the project's list, or an order with no project, counts nowhere. Drafts and cancelled orders never count: an order can be cancelled only before release. |
 | Cancelled quantity | Not reported yet: a released order cannot be cancelled or short-closed. When that is added, it reports kind `cancelled`. |
 
+## Receive Material — Service GRN (9 Dec 2026)
+`service_orders.public.orders_for_receipt(db)` gives Receive Material the orders whose work
+can be received at site (acknowledged or in progress) with their lines, joined through
+`app/main.py`. The service GRN is recorded there; it does not change RA billing.
+
 ## Open questions for the client
 | # | Question | Now |
 |---|---|---|

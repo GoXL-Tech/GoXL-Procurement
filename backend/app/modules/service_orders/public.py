@@ -4,10 +4,13 @@ CAPABILITY
 Event `service_orders.quantity_ordered.v1` (one per line when an order is released):
 order_id, order_no, project_id, item_id (Service Master), qty, rate_paise — for the
 Service Master's "awarded / balance to award" (its phase 3).
+
+orders_for_receipt(db) -> list of acknowledged / in-progress orders with their lines, for
+Receive Material's Service GRN (read in the caller's own company).
 """
 
 from __future__ import annotations
 
-from app.modules.service_orders.service import CAPABILITY
+from app.modules.service_orders.service import CAPABILITY, orders_for_receipt
 
-__all__ = ["CAPABILITY"]
+__all__ = ["CAPABILITY", "orders_for_receipt"]
