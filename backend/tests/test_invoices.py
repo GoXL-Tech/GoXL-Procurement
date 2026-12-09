@@ -253,3 +253,31 @@ def test_who_may_see_and_act(acx: Acx, bill: Billing) -> None:
     assert r.status_code == 404
     # A company user cannot use the vendor's door.
     assert acx.client.get(f"{INV}/me", headers=bill.accounts).status_code == 403
+
+
+def test_delivered_not_yet_invoiced_in_bills_and_payables(acx: Acx, bill: Billing) -> None:
+    """Screen 21, "Delivered, not yet invoiced" (accrued liability) and the undelivered
+    commitments under it: 1000 of 4000 bags received, valued at their share of the order
+    total (incl. freight and GST), less what the vendor invoiced."""
+    po = acx.client.get(f"{API}/purchase-orders/{bill.po_id}", headers=bill.b.admin)
+    assert po.status_code == 200, po.text
+    total = po.json()["total_paise"]
+    project = po.json()["project_id"]
+
+    def box(**q: Any) -> tuple[int, int]:
+        r = acx.client.get(f"{API}/payables/bills/summary", params=q, headers=bill.accounts)
+        assert r.status_code == 200, r.text
+        return r.json()["accrued_liability_paise"], r.json()["undelivered_commitments_paise"]
+
+    assert box() == (round(total / 4), round(total * 3 / 4))
+    assert box(project_id=project) == box()
+    # Invoiced 500 bags (Rs 2,36,000): only the rest of the delivered value is accrued.
+    assert bill.record().status_code == 201
+    assert box()[0] == round(total / 4) - 23_600_000
+    # Another project's figures do not include this order.
+    other = acx.client.get(
+        f"{API}/payables/bills/summary",
+        params={"project_id": "00000000-0000-0000-0000-000000000001"},
+        headers=bill.accounts,
+    ).json()
+    assert other["accrued_liability_paise"] == 0

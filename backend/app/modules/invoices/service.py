@@ -38,7 +38,13 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.principal import OrgKind, Principal
-from app.modules.payables.public import hold_reason, pay_bill, post_bill, reverse_bill
+from app.modules.payables.public import (
+    Accrual,
+    hold_reason,
+    pay_bill,
+    post_bill,
+    reverse_bill,
+)
 from app.modules.purchase_orders.public import listing as po_listing
 from app.modules.purchase_orders.public import po_lines
 from app.modules.receiving.public import received_by_order
@@ -992,3 +998,52 @@ def for_vendor(db: Session) -> list[dict[str, Any]]:
                 item[k] = v.isoformat()
         out.append(item)
     return out
+
+
+def accrual(db: Session, org_id: uuid.UUID, project_id: uuid.UUID | None = None) -> Accrual:
+    """Bills & Payables' box "Delivered, not yet invoiced" (prototype): per order, the
+    value of the quantity accepted at GRN less what the vendor has invoiced (any invoice not
+    returned), never below zero; and what is still to be delivered on live orders.
+
+    The value of a quantity is its share of the order's total incl. freight and GST: each
+    line weighs by its basic value, so freight and GST fall where the order put them.
+    """
+    orders = po_listing(db, _company(org_id), tab="all", project_id=project_id)
+    if not orders:
+        return Accrual(0, 0)
+    ids = [o["id"] for o in orders]
+    received = received_by_order(db, ids)
+    invoiced: dict[str, Any] = dict(
+        db.execute(
+            text(
+                "SELECT po_id::text, sum(total_paise) FROM purchase_invoices"
+                " WHERE status <> 'returned' AND po_id = ANY(CAST(:ids AS uuid[]))"
+                " GROUP BY po_id"
+            ),
+            {"ids": ids},
+        ).all()
+    )
+    accrued = undelivered = Decimal(0)
+    for o in orders:
+        basic = Decimal(o["basic_value_paise"] or 0)
+        if basic <= 0:
+            continue
+        got = left = Decimal(0)
+        for line in po_lines(db, uuid.UUID(o["id"])):
+            qty = Decimal(line["quantity"])
+            if qty <= 0:
+                continue
+            took = min(qty, Decimal(received.get(f"{o['id']}:{line['line_ref']}", 0)))
+            weight = Decimal(line["basic_value_paise"]) / qty
+            got += weight * took
+            left += weight * (qty - took)
+        total = Decimal(o["total_paise"])
+        delivered = total * got / basic
+        accrued += max(Decimal(0), delivered - Decimal(int(invoiced.get(o["id"], 0) or 0)))
+        if o["status"] in ("issued", "acknowledged"):
+            undelivered += total * left / basic
+    return Accrual(_paise(accrued), _paise(undelivered))
+
+
+def _paise(x: Decimal) -> int:
+    return int(x.quantize(Decimal(1), rounding=ROUND_HALF_UP))
