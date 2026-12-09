@@ -31,6 +31,7 @@ __all__ = [
     "get_status",
     "gst_settings",
     "hidden_modules",
+    "match_tolerance_bp",
     "rule_preset",
     "sourcing_rules",
     "suggest_company_size",
@@ -152,6 +153,23 @@ def rule_preset(db: Session, org_id: uuid.UUID) -> str | None:
         text("SELECT rule_preset FROM organisation_settings WHERE org_id = :o"), {"o": org_id}
     )
     return str(value) if value is not None else None
+
+
+DEFAULT_MATCH_TOLERANCE_BP = 200  # the "Simple flow" preset's 2 % (prototype default)
+
+
+def match_tolerance_bp(db: Session, org_id: uuid.UUID) -> int:
+    """The company's three-way match rate tolerance in basis points (BR-501): its own
+    setting, else its rule preset's, else 2 %. Own organisation."""
+    value = db.scalar(
+        text(
+            "SELECT coalesce(s.match_tolerance_bp, p.match_tolerance_bp)"
+            " FROM organisation_settings s LEFT JOIN rule_presets p ON p.code = s.rule_preset"
+            " WHERE s.org_id = :o"
+        ),
+        {"o": org_id},
+    )
+    return int(value) if value is not None else DEFAULT_MATCH_TOLERANCE_BP
 
 
 def create_registered_organisation(db: Session, *, kind: str, profile: CompanyProfile) -> uuid.UUID:

@@ -1,0 +1,22 @@
+"""Public interface of purchase invoices (every module may use it).
+
+    CAPABILITY                            the licence this module needs
+    summary(db, actor)                    "Invoices to action" (with mismatches) for the
+                                          PO screen's count box
+    invoiced_by_order(db, po_ids=None)    invoiced quantity per purchase order line,
+                                          {"<po_id>:<line_ref>": "qty"} (own company)
+    invoiced_spend(db)                    verified purchase invoices per project and month
+                                          (incl. GST, taxable, paid), own company
+
+Events (v1): `invoices.invoice_submitted`, `invoices.mismatch_found` (three-way match
+failed: invoice, PO, vendor, project, amount, issues), `invoices.invoice_verified`,
+`invoices.invoice_paid`.
+
+Bills & Payables and GST Verification receive the invoices through their registries.
+"""
+
+from __future__ import annotations
+
+from app.modules.invoices.service import CAPABILITY, invoiced_by_order, invoiced_spend, summary
+
+__all__ = ["CAPABILITY", "invoiced_by_order", "invoiced_spend", "summary"]

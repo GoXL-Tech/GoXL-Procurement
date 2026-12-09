@@ -1,0 +1,28 @@
+id: invoices
+name: Purchase invoices and the three-way match
+version: 0.1.0
+kind: optional
+depends_on: [purchase_orders, receiving, payables, vendors]
+capabilities:
+  - id: invoices.core
+    name: Vendor invoices against purchase orders, three-way match, payment approval and payment
+    default: true
+permissions:
+  - id: invoices.view
+    description: See the Invoices & 3-way match tab (invoices, match result, status)
+  - id: invoices.verify
+    description: Record a vendor invoice on its behalf, run the three-way match, override a mismatch with a comment and return an invoice (Accounts / Finance)
+owns_tables:
+  - purchase_invoices
+  - purchase_invoice_lines
+api_prefix: /invoices
+document_purposes:
+  - id: vendor_invoice
+    types: [pdf, png, jpeg]
+    max_mb: 10
+events_published:
+  - invoices.invoice_submitted
+  - invoices.mismatch_found
+  - invoices.invoice_verified
+  - invoices.invoice_paid
+docs: docs/implementation/module-specifications/invoices.md
