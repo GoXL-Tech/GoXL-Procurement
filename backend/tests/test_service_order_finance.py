@@ -171,3 +171,46 @@ def test_retention_waits_for_every_bill_and_rights_follow_the_role_table(acx: Ac
         headers=team["officer"],
     )
     assert o2_bill.status_code == 409  # a completed order takes no more bills
+
+
+def party(acx: Acx, b: Buyer, v: Vendor) -> dict[str, Any]:
+    rows = acx.client.get(f"{API}/payables/parties", headers=b.admin).json()
+    return dict(next(x for x in rows if x["vendor_org_id"] == str(v.org_id)))
+
+
+def test_party_summary_shows_billed_paid_tds_and_retention_held(acx: Acx) -> None:
+    """Screen 22, party-wise summary (prototype): Billed, Paid, TDS, Advance, Balance payable
+    "incl. retention", and the export with Retention held."""
+    b, v, team, o, bill = ready_bill(acx)
+    acc = team["accounts"]
+    assert invoice(acx, v, o, bill).status_code == 200
+    r = post(acx, acc, f"/ra-bills/{bill}/verify")
+    p = party(acx, b, v)
+    assert (p["billed_paise"], p["paid_paise"], p["tds_paise"]) == (2_124_000, 0, 36_000)
+    assert (p["retention_held_paise"], p["payable_paise"]) == (90_000, 2_088_000)
+    approve_all(acx, b, r.json()["finance_request_id"])
+    post(acx, acc, f"/ra-bills/{bill}/pay", paid_on=TODAY, mode="neft")  # no UTR yet
+    p = party(acx, b, v)
+    assert (p["paid_paise"], p["payable_paise"], p["retention_held_paise"]) == (
+        1_998_000,
+        90_000,
+        90_000,
+    )
+    assert p["payments_without_utr"] == 1 and p["last_payment_on"] == TODAY
+    s = acx.client.get(f"{API}/payables/summary", headers=acc).json()
+    assert (s["tds_paise"], s["retention_held_paise"]) == (36_000, 90_000)
+    csv = acx.client.get(f"{API}/payables/parties.csv", headers=acc)
+    assert csv.status_code == 200
+    head, row = csv.text.splitlines()[:2]
+    assert head.startswith("Party,Vendor code,Billed (Rs),Paid (Rs),TDS (Rs),Advance (Rs)")
+    assert row.endswith(",21240.00,19980.00,360.00,0.00,900.00,900.00," + TODAY)
+    # Released: no longer held, shown as paid.
+    assert post(acx, team["officer"], f"/{o['id']}/complete").status_code == 200
+    r = post(acx, acc, f"/{o['id']}/retention/request")
+    approve_all(acx, b, r.json()["retention_request_id"])
+    assert (
+        post(acx, acc, f"/{o['id']}/retention/release", paid_on=TODAY, mode="neft", utr="R-2")
+    ).status_code == 200
+    p = party(acx, b, v)
+    assert (p["retention_held_paise"], p["retention_released_paise"]) == (0, 90_000)
+    assert (p["paid_paise"], p["payable_paise"]) == (2_088_000, 0)

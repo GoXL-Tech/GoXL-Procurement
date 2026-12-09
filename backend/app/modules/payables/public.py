@@ -17,6 +17,7 @@
                                                   a site purchase's bill for Accounts (BR-406)
     register_gst_invoice_source(module, source) / GstInvoice
                                                   a module's invoices for GST Verification
+    register_retention_source(module, source)    retention held per vendor (party summary)
     hold_reason(db, module, subject_type, subject_id) -> str | None
                                                   GST hold blocks payment approval (BR-504)
 
@@ -40,6 +41,7 @@ from app.modules.payables.service import (
     InvalidPayment,
     pay_bill,
     post_bill,
+    register_retention_source,
     reverse_bill,
 )
 
@@ -57,5 +59,6 @@ __all__ = [
     "register_accrual_source",
     "register_bill_source",
     "register_gst_invoice_source",
+    "register_retention_source",
     "reverse_bill",
 ]

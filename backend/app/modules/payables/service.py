@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import io
 import uuid
+from collections.abc import Callable
 from datetime import date
 from typing import Any
 
@@ -70,6 +71,8 @@ def _audit(db: Session, actor: Principal, action: str, sid: Any, **data: Any) ->
         subject_type = "bank_statement_line"
     elif action.startswith("ledger_exported"):
         subject_type = "vendor"
+    elif action.startswith("parties_exported"):
+        subject_type = "party_summary"
     else:
         subject_type = "ledger_entry"
     record(
@@ -607,15 +610,66 @@ def party_ledger(
     }
 
 
+# Retention held back from a vendor's bills and not yet released, per vendor. It stays inside
+# the payable balance (post_bill), so it is told by the module that keeps it.
+RetentionSource = Callable[[Session], dict[uuid.UUID, int]]
+_retention_sources: dict[str, RetentionSource] = {}
+
+
+def register_retention_source(module: str, source: RetentionSource) -> None:
+    """Called once by a module that holds back retention (at import time)."""
+    _retention_sources[module] = source
+
+
+def unregister_retention_source(module: str) -> None:
+    _retention_sources.pop(module, None)
+
+
+def retention_held(db: Session) -> dict[uuid.UUID, int]:
+    out: dict[uuid.UUID, int] = {}
+    for source in list(_retention_sources.values()):
+        for vendor, paise in source(db).items():
+            out[vendor] = out.get(vendor, 0) + int(paise)
+    return out
+
+
 def parties(db: Session, actor: Principal) -> list[dict[str, Any]]:
-    """Party-wise summary: one line per vendor with ledger entries."""
+    """Party-wise summary (screen 22): billed, paid, TDS, advance, balance payable (incl.
+    retention held), last payment and payments without UTR, one line per vendor.
+
+    Billed, paid, TDS and advance count live entries only: a reversed entry and its
+    reversal both drop out, so a corrected mistake shows in neither column."""
     rows = db.execute(
         text(
-            "SELECT vendor_org_id, sum(credit_paise) AS credits, sum(debit_paise) AS debits,"
-            " max(entry_date) FILTER (WHERE entry_type IN ('payment', 'advance_payment'))"
-            " AS last_payment FROM ledger_entries GROUP BY vendor_org_id"
+            "WITH live AS (SELECT * FROM ledger_entries e WHERE e.reverses_entry_id IS NULL"
+            " AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reverses_entry_id = e.id))"
+            " SELECT a.vendor_org_id, a.credits, a.debits, a.last_payment,"
+            " coalesce(l.billed, 0) AS billed, coalesce(l.paid, 0) AS paid,"
+            " coalesce(l.tds, 0) AS tds, coalesce(l.advance, 0) AS advance,"
+            " coalesce(l.retention_paid, 0) AS retention_paid"
+            " FROM (SELECT vendor_org_id, sum(credit_paise) AS credits,"
+            " sum(debit_paise) AS debits, max(entry_date) FILTER (WHERE entry_type IN"
+            " ('payment', 'advance_payment', 'retention_released')) AS last_payment"
+            " FROM ledger_entries GROUP BY vendor_org_id) a"
+            " LEFT JOIN (SELECT vendor_org_id, sum(credit_paise) AS billed,"
+            " sum(debit_paise) FILTER (WHERE entry_type IN ('payment', 'advance_payment',"
+            " 'retention_released')) AS paid,"
+            " sum(debit_paise) FILTER (WHERE entry_type = 'tds') AS tds,"
+            " sum(debit_paise) FILTER (WHERE entry_type = 'advance_payment') AS advance,"
+            " sum(debit_paise) FILTER (WHERE entry_type = 'retention_released')"
+            " AS retention_paid FROM live GROUP BY vendor_org_id) l"
+            " ON l.vendor_org_id = a.vendor_org_id"
         )
     ).all()
+    no_utr: dict[uuid.UUID, int] = dict(
+        db.execute(
+            text(
+                "SELECT vendor_org_id, count(*) FROM payables_payments"
+                " WHERE status = 'released' AND utr IS NULL GROUP BY vendor_org_id"
+            )
+        ).all()
+    )
+    held = retention_held(db)
     refs = party_refs(db, actor.org_id, [r.vendor_org_id for r in rows])
     out = []
     for r in rows:
@@ -629,12 +683,55 @@ def parties(db: Session, actor: Principal) -> list[dict[str, Any]]:
                 "relationship_status": ref.status if ref else None,
                 "credits_paise": int(r.credits),
                 "debits_paise": int(r.debits),
+                "billed_paise": int(r.billed),
+                "paid_paise": int(r.paid),
+                "tds_paise": int(r.tds),
+                "advance_payments_paise": int(r.advance),
+                "retention_released_paise": int(r.retention_paid),
+                "retention_held_paise": held.get(r.vendor_org_id, 0),
                 "payable_paise": max(balance, 0),
                 "advance_paise": max(-balance, 0),
                 "last_payment_on": r.last_payment,
+                "payments_without_utr": int(no_utr.get(r.vendor_org_id, 0)),
             }
         )
     return sorted(out, key=lambda p: (p["vendor_name"] or "").lower())
+
+
+def parties_csv(db: Session, actor: Principal) -> str:
+    """The party-wise summary as a spreadsheet (prototype "Export")."""
+    rows = parties(db, actor)
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(
+        [
+            "Party",
+            "Vendor code",
+            "Billed (Rs)",
+            "Paid (Rs)",
+            "TDS (Rs)",
+            "Advance (Rs)",
+            "Balance payable (Rs)",
+            "Retention held (Rs)",
+            "Last payment",
+        ]
+    )
+    for p in sorted(rows, key=lambda x: -(x["payable_paise"] - x["advance_paise"])):
+        w.writerow(
+            [
+                _safe(p["vendor_name"]),
+                _safe(p["vendor_code"]),
+                rupees_plain(p["billed_paise"]),
+                rupees_plain(p["paid_paise"]),
+                rupees_plain(p["tds_paise"]),
+                rupees_plain(p["advance_payments_paise"]),
+                rupees_plain(p["payable_paise"] - p["advance_paise"]),
+                rupees_plain(p["retention_held_paise"]),
+                p["last_payment_on"].isoformat() if p["last_payment_on"] else "",
+            ]
+        )
+    _audit(db, actor, "parties_exported", actor.org_id, rows=len(rows))
+    return out.getvalue()
 
 
 def summary(db: Session, actor: Principal) -> dict[str, int]:
@@ -656,6 +753,8 @@ def summary(db: Session, actor: Principal) -> dict[str, int]:
         **bank_counts(db),
         "total_payable_paise": sum(p["payable_paise"] for p in lines),
         "advances_paise": sum(p["advance_paise"] for p in lines),
+        "tds_paise": sum(p["tds_paise"] for p in lines),
+        "retention_held_paise": sum(p["retention_held_paise"] for p in lines),
         "payments_recorded": int(counts.recorded),
         "payments_without_utr": int(counts.without_utr),
         "awaiting_approval": int(counts.awaiting_approval),
