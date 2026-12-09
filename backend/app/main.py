@@ -287,8 +287,8 @@ def create_app(
     wire_project_directory(registry)
     wire_project_stores(registry)
     wire_reference_rates(registry)
-    wire_receiving(registry)
     wire_analytics(registry)
+    wire_receiving(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")
     app.state.registry = registry
