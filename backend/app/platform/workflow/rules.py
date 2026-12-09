@@ -17,7 +17,7 @@ from app.core.errors import Conflict, NotAvailable
 from app.core.principal import Principal
 from app.platform.access.public import buyer_role_codes
 from app.platform.audit.public import record
-from app.platform.organisations.public import rule_preset
+from app.platform.organisations.public import business_model, rule_preset
 
 LADDERS = ("requisition", "order", "payment")
 MAX_BANDS = 8
@@ -87,6 +87,21 @@ PRESETS: dict[str, dict[str, tuple[Band, ...]]] = {
         "payment": PAYMENT,
     },
 }
+
+
+MANUFACTURER = "manufacturer"
+
+
+def preset_bands(preset: str, ladder: str, model: str | None = None) -> list[Band]:
+    """A preset's bands for one ladder, for this company's business type.
+
+    In a manufacturer the Engineering Head replaces the Project Manager in the Simple
+    requisition chain (approval-matrix.md; business-model-variations.md, JM p.2, p.4,
+    p.5). Every other ladder and preset is the same for every business type."""
+    bands = list(PRESETS[preset][ladder])
+    if model == MANUFACTURER and preset == "simple" and ladder == "requisition":
+        bands = [Band(b.up_to_paise, tuple(EH if r == PRJ else r for r in b.steps)) for b in bands]
+    return bands
 
 
 def validate(db: Session, ladder: str, bands: list[Band]) -> list[Band]:
@@ -217,7 +232,7 @@ def company_default(db: Session, org_id: uuid.UUID, ladder: str) -> uuid.UUID:
         org_id=org_id,
         ladder=ladder,
         project_id=None,
-        bands=list(PRESETS[preset][ladder]),
+        bands=preset_bands(preset, ladder, business_model(db, org_id)),
         preset=preset,
         same_person_many_steps=False,
         actor=None,
@@ -333,22 +348,24 @@ def apply_preset(db: Session, actor: Principal, preset: str) -> list[dict[str, A
     """Set the company rule of all three ladders to a reference preset."""
     if preset not in PRESETS:
         raise InvalidRules(f"preset must be one of {', '.join(PRESETS)}")
+    model = business_model(db, actor.org_id)
     return [
-        set_rules(db, actor, ladder, list(PRESETS[preset][ladder]), preset=preset)
+        set_rules(db, actor, ladder, preset_bands(preset, ladder, model), preset=preset)
         for ladder in LADDERS
     ]
 
 
-def presets_view() -> list[dict[str, Any]]:
+def presets_view(model: str | None = None) -> list[dict[str, Any]]:
+    """The reference presets as this company's business type would get them."""
     return [
         {
             "preset": name,
             "ladders": {
                 ladder: [
                     {"band_no": n, "up_to_paise": b.up_to_paise, "steps": list(b.steps)}
-                    for n, b in enumerate(bands, start=1)
+                    for n, b in enumerate(preset_bands(name, ladder, model), start=1)
                 ]
-                for ladder, bands in ladders.items()
+                for ladder in ladders
             },
         }
         for name, ladders in PRESETS.items()

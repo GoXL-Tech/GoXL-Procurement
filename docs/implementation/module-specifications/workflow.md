@@ -70,8 +70,13 @@ waiting_for(db, actor)         # O-11, added 9 Dec 2026
 ## Not built yet
 1. "The raiser's own manager approves" steps — need the org chart (Ayush).
 2. Out-of-office / passing approvals to someone else (D19) — later.
-3. Simple preset, manufacturer: Engineering Head instead of Project Manager on the
-   requisition ladder — the company sets it in Setup for now.
+3. ~~Simple preset, manufacturer: Engineering Head instead of Project Manager on the
+   requisition ladder.~~ **Built 9 Dec 2026:** a company whose business type is
+   `manufacturer` gets the Engineering Head in the Simple requisition chain — in its
+   default rule, when it applies the Simple preset, and in `GET /approvals/presets`
+   (approval-matrix.md; business-model-variations.md, JM p.2, p.4, p.5). Every other
+   ladder and preset is the same for every business type. Rules already saved are not
+   changed: a company that switches to manufacturer applies the Simple preset again.
 
 ## Questions for the client (current behaviour in brackets)
 

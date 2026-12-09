@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
+from app.platform.organisations.public import business_model
 from app.platform.workflow import rules, service
 
 router = APIRouter(tags=["approvals"])
@@ -84,7 +85,9 @@ def get_all_rules(
 
 @router.get("/approvals/presets")
 def presets(ctx: BuyerCtx) -> list[dict[str, Any]]:
-    return rules.presets_view()
+    """The reference presets, as this company's business type gets them (a manufacturer's
+    Simple requisition chain has the Engineering Head)."""
+    return rules.presets_view(business_model(ctx.db, ctx.principal.org_id))
 
 
 @router.get("/approvals/{request_id}")
