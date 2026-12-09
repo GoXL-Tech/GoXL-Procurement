@@ -90,6 +90,12 @@ def presets(ctx: BuyerCtx) -> list[dict[str, Any]]:
     return rules.presets_view(business_model(ctx.db, ctx.principal.org_id))
 
 
+@router.get("/approvals/settings")
+def get_settings(ctx: BuyerCtx) -> dict[str, Any]:
+    """Whether requisitions need approval before procurement acts (on by default)."""
+    return rules.settings_view(ctx.db, ctx.principal.org_id)
+
+
 @router.get("/approvals/{request_id}")
 def get_request(request_id: uuid.UUID, ctx: BuyerCtx) -> dict[str, Any]:
     return service.get(ctx.db, ctx.principal, request_id)
@@ -126,6 +132,18 @@ def put_rules(ladder: Ladder, body: RulesIn, ctx: SetupCtx) -> dict[str, Any]:
         )
     except rules.InvalidRules as exc:
         raise _invalid(exc) from exc
+
+
+class SettingsIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    requisition_approval: bool
+
+
+@router.put("/approvals/settings")
+def put_settings(body: SettingsIn, ctx: SetupCtx) -> dict[str, Any]:
+    """Switch "Require approval before procurement acts" on or off. Off: a requisition sent
+    from now on goes straight to procurement. Applying a preset switches it back on."""
+    return rules.set_requisition_approval(ctx.db, ctx.principal, on=body.requisition_approval)
 
 
 @router.get("/approvals/rules/{ladder}/history")

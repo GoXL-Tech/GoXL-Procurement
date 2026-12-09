@@ -138,8 +138,10 @@ def _build_round(db: Session, req: Any, round_: int) -> None:
     raiser's own roles, then move to the first step."""
     band = rules.band_for(rules.bands_of(db, req.policy_id), req.amount_paise)
     raiser_roles = user_roles(db, req.raised_by)
+    off = req.ladder == "requisition" and not rules.requisition_approval_on(db, req.org_id)
     for n, role in enumerate(band.steps, start=1):
-        skipped = role in raiser_roles
+        skipped = off or role in raiser_roles
+        why = "approval_off" if off else "raiser_role"
         db.execute(
             text(
                 "INSERT INTO approval_steps (org_id, request_id, round, step_no, role,"
@@ -154,7 +156,7 @@ def _build_round(db: Session, req: Any, round_: int) -> None:
                 "role": role,
                 "ps": role in rules.PROJECT_ROLES,
                 "st": "skipped" if skipped else "waiting",
-                "why": "raiser_role" if skipped else None,
+                "why": why if skipped else None,
             },
         )
     _advance(db, req.org_id, req.id, round_, actor=None)

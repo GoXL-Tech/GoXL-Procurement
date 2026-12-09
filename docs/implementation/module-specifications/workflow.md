@@ -24,6 +24,7 @@ interface and listen to its events.
 | Holds | The owning module can put a request on hold (e.g. an invoice on GST hold or a 3-way mismatch blocks payment approval) and release it. Approve is refused while on hold. |
 | Inbox and lists | `GET /approvals/inbox` (waiting for me), `GET /approvals/summary` (in progress, waiting for me, approved, value in approval), `GET /approvals` (all — `workflow.view_all`; or `mine=true`), `GET /approvals/{id}` (steps, full history, the rule used, and whether you can act). |
 | Setup screen | `GET /approvals/rules` (everyone: who will approve), `PUT /approvals/rules/{ladder}`, `GET …/history`, `DELETE /approvals/rules/{ladder}/projects/{id}`, `GET /approvals/presets` — changes need `workflow.setup` (Super Admin). |
+| Requisition approval switch (9 Dec 2026) | Prototype, Approval Workflow Setup, requisition tab: "Require approval before procurement acts". `GET /approvals/settings` (everyone) → `{"requisition_approval": true}`; `PUT /approvals/settings` (`workflow.setup`, Super Admin) switches it. Off: a requisition sent from then on is approved at once — every step `skipped` with the reason `approval_off`, and `workflow.approval_decided` = approved goes out as usual, so the requisitions module needs no change and the requisition goes straight to procurement. Requests already in progress keep their chain. Only the requisition ladder has the switch (award and payment always need approval). Applying a preset switches it back on (prototype). On by default; kept in `approval_settings`, one row per company. |
 | Alerts (Notification Center) | Instant in-app alerts through `notifications.public`: "Waiting for your approval" to everyone who can act on the new current step ("Nobody can approve this step" to the Super Admins when nobody holds the role); "approved", "rejected" (with the reason) and "a question about your request" to the raiser. Nobody is alerted about their own action. Reminders: an approval still waiting after the company's "approval age" lead time (default 2 days) is offered to the Notification Center as an `approval` reminder, high priority after twice that; the company's reminder rules decide whether and how it is sent. |
 | Events | `workflow.approval_step_pending.v1` (new current step: role, eligible approvers, `no_approver`) for notifications; `workflow.approval_decided.v1` (approved, rejected, clarification_requested, withdrawn) for the owning module. |
 
@@ -57,6 +58,7 @@ waiting_for(db, actor)         # O-11, added 9 Dec 2026
 | approval_requests | one request per record | status, round, current step, hold |
 | approval_steps | the chain of each round | status and who acted |
 | approval_actions | everything that happened, with person, time, comment | never |
+| approval_settings | the requisition approval switch, one row per company (no row = on) | the switch, who and when |
 
 ## How the owning modules will use it
 

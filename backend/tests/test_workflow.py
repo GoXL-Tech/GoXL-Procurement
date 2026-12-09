@@ -532,3 +532,43 @@ def test_a_manufacturer_has_the_engineering_head_in_the_simple_requisition_chain
         x["ladder"]: x for x in acx.client.get(f"{API}/approvals/rules", headers=other.admin).json()
     }
     assert [x["steps"] for x in by["requisition"]["bands"]] == [["project_manager"]]
+
+
+def test_requisition_approval_can_be_switched_off_for_new_requisitions(acx: Acx) -> None:
+    """Prototype, Approval Workflow Setup, requisition tab: "Require approval before
+    procurement acts". Off: requisitions go straight to procurement. Requests already in
+    progress keep their chain; other ladders are not affected; a preset switches it on."""
+    t = team(acx)
+    b = t["b"]
+    raiser, officer = t["procurement_officer"]
+    r = acx.client.get(f"{API}/approvals/settings", headers=officer)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"requisition_approval": True}
+    # Only the Super Admin switches it.
+    off = {"requisition_approval": False}
+    assert acx.client.put(f"{API}/approvals/settings", json=off, headers=officer).status_code == 403
+    old = start(b, raiser, "requisition", 2 * LAKH)
+    assert old["status"] == "pending"
+    r = acx.client.put(f"{API}/approvals/settings", json=off, headers=b.admin)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"requisition_approval": False}
+    new = start(b, raiser, "requisition", 2 * LAKH)
+    assert new["status"] == "approved"
+    assert {(s["status"], s["skip_reason"]) for s in new["steps"]} == {("skipped", "approval_off")}
+    decided = [e for e in events(b.org_id, "workflow.approval_decided")]
+    assert decided[-1]["request_id"] == str(new["id"])
+    assert decided[-1]["outcome"] == "approved"
+    # The request already in progress still waits; orders still need approval.
+    assert get(acx, b.admin, str(old["id"])).json()["status"] == "pending"
+    assert start(b, raiser, "order", 2 * LAKH)["status"] == "pending"
+    # Applying a preset switches it back on.
+    assert acx.client.post(f"{API}/approvals/presets/mid_size", headers=b.admin).status_code == 200
+    assert acx.client.get(f"{API}/approvals/settings", headers=b.admin).json() == {
+        "requisition_approval": True
+    }
+    assert start(b, raiser, "requisition", 2 * LAKH)["status"] == "pending"
+    # Another company is not affected.
+    other = acx.buyer()
+    assert acx.client.get(f"{API}/approvals/settings", headers=other.admin).json() == {
+        "requisition_approval": True
+    }
