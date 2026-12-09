@@ -1,8 +1,9 @@
-"""Receive Material (prototype screen "receiving"): expected deliveries, challans, GRNs and
-the in-charge's confirmation."""
+"""Receive Material (prototype screen "receiving"): expected deliveries, challans, GRNs,
+service GRNs, site purchases and the in-charge's confirmation."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Callable
 from datetime import date
@@ -12,7 +13,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
-from app.modules.receiving import service
+from app.modules.receiving import queue, service, service_grn, site_purchases
+from app.modules.receiving.files import MAX_FILES
 from app.platform.entitlements.public import requires
 
 router = APIRouter(prefix="/receiving", tags=["receiving"])
@@ -44,7 +46,9 @@ def _guard(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 @router.get("/summary")
 def summary(ctx: Ctx) -> dict[str, Any]:
-    return service.summary(ctx.db, ctx.principal)
+    """The count boxes: deliveries, overdue, challans awaiting GRN, GRNs (material and
+    service), site purchases and, for the in-charge, what awaits confirmation."""
+    return queue.summary(ctx.db, ctx.principal)
 
 
 @router.get("/deliveries")
@@ -134,3 +138,154 @@ def grn(grn_id: uuid.UUID, ctx: Ctx) -> dict[str, Any]:
 @router.post("/grns/{grn_id}/confirm")
 def confirm(grn_id: uuid.UUID, body: ConfirmIn, ctx: Ctx) -> dict[str, Any]:
     return service.confirm(ctx.db, ctx.principal, grn_id, remarks=body.remarks)
+
+
+# -- part 2: service GRN, site purchases, the in-charge's queue -------------------------------
+
+
+async def _files(files: list[UploadFile] | None) -> list[tuple[str, bytes]]:
+    out = []
+    for f in files or []:
+        if not f.filename:
+            continue
+        data = await f.read(MAX_FILE_BYTES + 1)
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(413, "a file is larger than 10 MB")
+        out.append((f.filename, data))
+    if len(out) > MAX_FILES:
+        raise HTTPException(422, f"attach at most {MAX_FILES} files")
+    return out
+
+
+@router.get("/service-orders")
+def service_orders(ctx: Ctx) -> dict[str, Any]:
+    """Tab "Service GRN": service orders awaiting work receipt (acknowledged by the
+    contractor). `available` is false when the company does not have Service Orders."""
+    return service_grn.orders(ctx.db, ctx.principal)
+
+
+@router.post("/service-orders/{order_id}/service-grns", status_code=201)
+async def record_service_grn(
+    order_id: uuid.UUID,
+    ctx: Ctx,
+    lines: Annotated[str, Form(max_length=20000)],
+    received_on: Annotated[date | None, Form()] = None,
+    measurement_ref: Annotated[str | None, Form(max_length=100)] = None,
+    work_area: Annotated[str | None, Form(max_length=200)] = None,
+    contractor_rep: Annotated[str | None, Form(max_length=120)] = None,
+    remarks: Annotated[str | None, Form(max_length=1000)] = None,
+    files: Annotated[list[UploadFile] | None, File()] = None,
+) -> dict[str, Any]:
+    """Record the work executed and accepted at site. `lines` is a JSON object of order
+    line id -> quantity accepted in this entry; each at most the line's balance."""
+    try:
+        raw = json.loads(lines)
+        qty = {uuid.UUID(str(k)): v for k, v in dict(raw).items()}
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, "lines must be an object of order line id to quantity") from exc
+    upload = await _files(files)
+    return _guard(
+        lambda: service_grn.record_service_grn(
+            ctx.db,
+            ctx.principal,
+            order_id,
+            lines=qty,
+            received_on=received_on,
+            measurement_ref=measurement_ref,
+            work_area=work_area,
+            contractor_rep=contractor_rep,
+            remarks=remarks,
+            files=upload,
+        )
+    )
+
+
+@router.get("/service-grns")
+def service_grns(ctx: Ctx, awaiting_confirmation: bool = False) -> list[dict[str, Any]]:
+    return service_grn.service_grns(
+        ctx.db, ctx.principal, awaiting_confirmation=awaiting_confirmation
+    )
+
+
+@router.get("/service-grns/{grn_id}")
+def get_service_grn(grn_id: uuid.UUID, ctx: Ctx) -> dict[str, Any]:
+    return service_grn.service_grn(ctx.db, ctx.principal, grn_id)
+
+
+@router.post("/service-grns/{grn_id}/confirm")
+def confirm_service_grn(grn_id: uuid.UUID, body: ConfirmIn, ctx: Ctx) -> dict[str, Any]:
+    return service_grn.confirm(ctx.db, ctx.principal, grn_id, remarks=body.remarks)
+
+
+@router.post("/site-purchases", status_code=201)
+async def record_site_purchase(
+    ctx: Ctx,
+    project_id: Annotated[uuid.UUID, Form()],
+    store_id: Annotated[uuid.UUID, Form()],
+    vendor_org_id: Annotated[uuid.UUID, Form()],
+    challan_no: Annotated[str, Form(max_length=60)],
+    challan_date: Annotated[date, Form()],
+    qty: Annotated[str, Form(max_length=30)],
+    taxable_paise: Annotated[int, Form(gt=0)],
+    gst_bp: Annotated[int, Form()] = 1800,
+    description: Annotated[str | None, Form(max_length=300)] = None,
+    uom: Annotated[str | None, Form(max_length=16)] = None,
+    material_item_id: Annotated[uuid.UUID | None, Form()] = None,
+    department: Annotated[str | None, Form(max_length=80)] = None,
+    bill_no: Annotated[str | None, Form(max_length=40)] = None,
+    bill_date: Annotated[date | None, Form()] = None,
+    challan_files: Annotated[list[UploadFile] | None, File()] = None,
+    invoice_files: Annotated[list[UploadFile] | None, File()] = None,
+) -> dict[str, Any]:
+    """Record a site challan and the vendor's bill together (up to Rs 50,000 with GST,
+    BR-406). The bill goes to Bills & Payables for Accounts; leave `bill_no` blank while the
+    bill is awaited."""
+    challans = await _files(challan_files)
+    invoices = await _files(invoice_files)
+    return _guard(
+        lambda: site_purchases.record_site_purchase(
+            ctx.db,
+            ctx.principal,
+            project_id=project_id,
+            store_id=store_id,
+            vendor_org_id=vendor_org_id,
+            challan_no=challan_no,
+            challan_date=challan_date,
+            description=description,
+            qty=qty,
+            uom=uom,
+            taxable_paise=taxable_paise,
+            gst_bp=gst_bp,
+            bill_no=bill_no,
+            bill_date=bill_date,
+            department=department,
+            material_item_id=material_item_id,
+            challan_files=challans,
+            invoice_files=invoices,
+        )
+    )
+
+
+@router.get("/site-purchases")
+def list_site_purchases(ctx: Ctx, awaiting_confirmation: bool = False) -> list[dict[str, Any]]:
+    return site_purchases.site_purchases(
+        ctx.db, ctx.principal, awaiting_confirmation=awaiting_confirmation
+    )
+
+
+@router.get("/site-purchases/{purchase_id}")
+def get_site_purchase(purchase_id: uuid.UUID, ctx: Ctx) -> dict[str, Any]:
+    return site_purchases.site_purchase(ctx.db, ctx.principal, purchase_id)
+
+
+@router.post("/site-purchases/{purchase_id}/confirm")
+def confirm_site_purchase(purchase_id: uuid.UUID, body: ConfirmIn, ctx: Ctx) -> dict[str, Any]:
+    return site_purchases.confirm(ctx.db, ctx.principal, purchase_id, remarks=body.remarks)
+
+
+@router.get("/confirmations")
+def confirmations(ctx: Ctx) -> list[dict[str, Any]]:
+    """Tab "For in-charge confirmation": material GRNs, service GRNs and site purchases
+    not yet confirmed (receiving.confirm)."""
+    service._require(ctx.principal, service.CONFIRM)
+    return queue.confirmations(ctx.db, ctx.principal)

@@ -253,6 +253,63 @@ def add_bill(
     return bill_view(db, bill_id)
 
 
+SITE_PURCHASE_CREDIT_DAYS = 15  # prototype: a site bill falls due 15 days after its date
+
+
+def add_site_purchase_bill(
+    db: Session,
+    actor: Principal,
+    *,
+    vendor_org_id: uuid.UUID,
+    invoice_no: str,
+    invoice_date: date,
+    amount_paise: int,
+    description: str,
+    gst_rate_bp: int,
+    project_id: uuid.UUID | None,
+    note: str | None = None,
+    hsn_sac: str | None = None,
+) -> dict[str, Any]:
+    """A site purchase's bill, sent by Receive Material (BR-406): an ordinary bill for
+    Accounts, due 15 days after its date. The caller has already checked that the person
+    may record site purchases; the same invoice number of the same vendor is refused."""
+    refs = party_refs(db, actor.org_id, [vendor_org_id])
+    due_date = invoice_date + timedelta(days=SITE_PURCHASE_CREDIT_DAYS)
+    clean = _check(
+        actor,
+        refs,
+        vendor_org_id,
+        invoice_no,
+        invoice_date,
+        due_date,
+        amount_paise,
+        description,
+        hsn_sac,
+    )
+    bill_id = _insert(
+        db,
+        actor,
+        vendor_org_id=vendor_org_id,
+        invoice_date=invoice_date,
+        due_date=due_date,
+        amount_paise=amount_paise,
+        project_id=project_id,
+        note=note,
+        source="site",
+        clean=clean,
+        gst_rate_bp=gst_rate_bp,
+    )
+    _audit(
+        db,
+        actor,
+        "bill_from_site_purchase",
+        bill_id,
+        invoice_no=clean["invoice_no"],
+        amount_paise=amount_paise,
+    )
+    return bill_view(db, bill_id)
+
+
 IMPORT_COLUMNS = {
     "invoice_no": ("invoice_no", "invoice_number", "bill_no", "invoice"),
     "vendor_gstin": ("vendor_gstin", "gstin", "supplier_gstin"),
