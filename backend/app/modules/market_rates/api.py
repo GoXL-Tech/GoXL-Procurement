@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
-from app.modules.market_rates import service
+from app.modules.market_rates import benchmarks, service
 from app.modules.market_rates.basket import GROUPS
 from app.platform.entitlements.public import requires, requires_platform
 
@@ -49,6 +49,19 @@ def material(
     """One material's twelve months (the last twelve, or January-December of `year`) and
     the next twelve months' forecast."""
     return service.material(ctx.db, code, year=year)
+
+
+@router.get("/market-rates/benchmarks")
+def vendor_quotes(ctx: ViewCtx) -> dict[str, Any]:
+    """ "Vendor quotes vs market benchmark": per material line, the benchmark typed into
+    Material Master, the last purchase and the best open quote, and how far it is above."""
+    return benchmarks.vendor_quotes(ctx.db, ctx.principal)
+
+
+@router.get("/market-rates/benchmarks/{project_line_id}")
+def source_comparison(project_line_id: uuid.UUID, ctx: ViewCtx) -> dict[str, Any]:
+    """ "Source comparison": one material line's rates side by side."""
+    return benchmarks.source_comparison(ctx.db, ctx.principal, project_line_id)
 
 
 @router.post("/platform/market-rates/wpi/import")
