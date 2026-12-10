@@ -219,9 +219,17 @@ def test_opening_balance_once_per_vendor_and_corrected_by_reversal(acx: Acx) -> 
             "relationship_status": "approved",
             "credits_paise": 9 * LAKH,
             "debits_paise": 6 * LAKH,
+            # Live entries only: the reversed entry and its reversal are left out.
+            "billed_paise": 4 * LAKH,
+            "paid_paise": 1 * LAKH,
+            "tds_paise": 0,
+            "advance_payments_paise": 1 * LAKH,
+            "retention_released_paise": 0,
+            "retention_held_paise": 0,
             "payable_paise": 3 * LAKH,
             "advance_paise": 0,
             "last_payment_on": TODAY.isoformat(),
+            "payments_without_utr": 0,
         }
     ]
     s = get(acx, accounts, "summary").json()

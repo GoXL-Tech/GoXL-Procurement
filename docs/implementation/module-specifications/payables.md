@@ -13,7 +13,7 @@ Owner: Aarya · Sources: journey PDF screen 22 (JM p.32–33), BR-506 to BR-510,
 | Release | `POST /payables/payments/{id}/release` by Accounts once approved (BR-506): date, mode (NEFT, RTGS, IMPS, UPI, cheque, demand draft), UTR if known. Pays only to the vendor's primary bank account **verified by this company**; otherwise the payment is held. The bank name, IFSC and last 4 digits are kept, never the full number. Writes the ledger debit and publishes `payables.payment_released.v1`. Nothing is sent to a bank (ADR-0008). |
 | UTR | Added at release or later (`…/utr`); a UTR is used once per company (any case). Payments without a UTR are counted and listed (BR-508). |
 | Cancel / reverse | Cancel before release (the approval is withdrawn). A released payment that did not go through (bounced cheque) is reversed with a reason: the ledger gets a reversing line and the payment shows "reversed". |
-| Screens | `GET /payables/summary` (total payable, advances, payments recorded, without UTR, awaiting approval, ready to release), `GET /payables/parties` (party-wise summary), `GET /payables/parties/{vendor}/ledger` (dates, project filter, brought-forward balance), `…/ledger.csv` (formula-safe export, recorded), `GET /payables/payments`. |
+| Screens | `GET /payables/summary` (total payable, advances, payments recorded, without UTR, awaiting approval, ready to release), `GET /payables/parties` (party-wise summary), `GET /payables/parties.csv` (its export, recorded), `GET /payables/parties/{vendor}/ledger` (dates, project filter, brought-forward balance), `…/ledger.csv` (formula-safe export, recorded), `GET /payables/payments`. |
 | Vendor: My statement | `GET /payables/me/statements` (each company and what it owes the vendor) and `…/{company}` (the lines). Read through a database function that returns only the vendor's own lines, without internal notes or projects (BR-510). |
 | Rights | `payables.view`: Procurement Manager and Officer, Accounts, CEO. `payables.pay`: Accounts. `payables.manage` (opening balances, reversals): Accounts. Super Admin: everything. Licensable capability `payables.ledger`. |
 | Privacy | Forced RLS: a company sees only its own ledger; a vendor only its own statement. Every action is in the history log. |
@@ -68,13 +68,26 @@ the prototype's GST screen.
 Part 2 (planned): ask the vendor to file / pay, the vendor's GST tab, proof upload and
 verification, and the GSP sync.
 
-## Later (needs bills from purchase orders)
-Payments against specific bills, TDS, retention held / released, debit and credit notes,
-ageing, and payments against RA bills and retention (screen 22 payment register).
+## TDS and retention in the Party Ledger — built (9 Dec 2026), screen 22
+Follows the prototype's Party Ledger & Payments screen. TDS and retention are deducted where
+the prototype deducts them: on contractors' RA bills, at the rates set on each service order
+(`tds_bp`, `retention_bp`, editable per order — "indicative defaults" in the prototype).
+Purchase invoices for material carry no TDS or retention, as in the prototype.
+
+| Area | What it does |
+|---|---|
+| Ledger lines | A verified bill posts its gross (work + GST) as owed and the TDS as a separate debit line ("TDS deducted on …"). Retention is not a line: it stays inside the balance until it is released, and the release is a payment line "Retention released" (prototype). |
+| Party-wise summary | `GET /payables/parties` now also gives, per vendor: **billed**, **paid** (payments, advances and retention released), **TDS**, **advance** (advance / on-account payments), **retention held** (inside the balance payable — "incl. retention"), retention released, and how many payments have no UTR. Billed, paid, TDS and advance count live entries only: a reversed entry and its reversal both drop out. |
+| Retention held | Told by the module that holds it back, through `register_retention_source` (payables never reads its tables): service orders give the retention on RA bills already in the ledger, on orders whose retention is not yet released. |
+| Count boxes | `GET /payables/summary` adds total TDS and total retention held. |
+| Export | `GET /payables/parties.csv`: Party, Vendor code, Billed, Paid, TDS, Advance, Balance payable, Retention held, Last payment (the prototype's export columns), largest balance first, formula-safe, recorded in the audit log. |
+
+## Later
+Debit and credit notes.
 
 ## Open questions
 | # | Question | Now |
 |---|---|---|
-| L1 | TDS rates / sections, retention percentage and release rules (screen-specifications gap) | Not built (needs bills) |
+| L1 | TDS sections, and TDS / retention on anything other than contractors' RA bills (e.g. TDS on purchase of goods, Section 194Q); retention release rules beyond "after completion" (screen-specifications gap) | As the prototype: TDS and retention % set per service order, deducted on RA bills, retention released after the order is completed and every bill paid. Material invoices have none. |
 | L2 | Can the Super Admin / CEO release payments, or only Accounts? (client question) | Accounts and the Super Admin |
 | G1 | Which GSP (GST data provider), and API credentials? Company GSTIN(s) to check? Monthly or quarterly (QRMP) filing? | GSTR-2B by upload until then |

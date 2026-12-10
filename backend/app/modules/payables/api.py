@@ -93,6 +93,19 @@ def parties(ctx: ViewCtx) -> list[dict[str, Any]]:
     return service.parties(ctx.db, ctx.principal)
 
 
+@router.get("/payables/parties.csv")
+def parties_csv(ctx: ViewCtx) -> Response:
+    """Party-wise summary export: billed, paid, TDS, advance, balance, retention held."""
+    return Response(
+        content=service.parties_csv(ctx.db, ctx.principal),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="party-summary.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @router.get("/payables/parties/{vendor_org_id}/ledger")
 def ledger(
     vendor_org_id: uuid.UUID,
