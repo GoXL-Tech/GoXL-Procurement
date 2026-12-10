@@ -19,7 +19,8 @@ Status of one invoice (prototype order):
   not_checked        - no GSTR-2B uploaded yet
   reconciled_manual  - marked reconciled by hand with a reason (BR-505)
 ITC eligible = tax of matched + reconciled; everything else is ITC at risk.
-"GST not paid by vendor" (GSTR-3B) needs a GST data provider (GSP): part 2.
+"GST not paid by vendor" (GSTR-3B) needs a GST data provider (GSP); vendors' filing proofs
+and the vendor compliance tab are in gst_proofs.py (part 2).
 """
 
 from __future__ import annotations
@@ -565,6 +566,12 @@ def hold_reason(
 # -- the screen ------------------------------------------------------------------------------
 
 
+def reminder_key(vendor_org_id: uuid.UUID | str, on: date | None = None) -> str:
+    """The key of a vendor's GST reminder in the Notification Center today (`_reminders`):
+    "Ask vendor to file / pay GST" sends it (`POST /notifications/events/send`)."""
+    return f"gst_risk:{vendor_org_id}:{(on or datetime.now(IST).date()).isoformat()}"
+
+
 def _row(inv: GstInvoice, check: Any, ref: Any, company_state: str | None) -> dict[str, Any]:
     status = check.status if check else "not_checked"
     ok = status in OK
@@ -601,6 +608,10 @@ def _row(inv: GstInvoice, check: Any, ref: Any, company_state: str | None) -> di
         "hold_reason": check.hold_reason if check else None,
         "manual_note": check.manual_note if check else None,
         "checked_at": check.checked_at if check else None,
+        # Only unpaid problem invoices are in the vendor's GST reminder.
+        "reminder_key": (
+            reminder_key(inv.vendor_org_id) if status in HOLDABLE and not inv.paid else None
+        ),
     }
 
 
@@ -700,6 +711,10 @@ def summary(db: Session, actor: Principal) -> dict[str, Any]:
         "payments_on_gst_hold": sum(1 for r in rows if r["on_hold"]) if rule_on else 0,
         "gst_hold_rule_on": rule_on,
         "gstr2b_uploaded": bool(db.scalar(text("SELECT EXISTS (SELECT 1 FROM gstr2b_lines)"))),
+        "proofs_to_verify": int(
+            db.scalar(text("SELECT count(*) FROM gst_filing_proofs WHERE status = 'submitted'"))
+            or 0
+        ),
         "by_vendor": sorted(vendors.values(), key=lambda v: -v["itc_at_risk_paise"]),
         "by_hsn": hsn,
     }

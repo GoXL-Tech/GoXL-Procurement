@@ -9,12 +9,13 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 
+from app.core.db import set_tenant_context
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.payables import bank, bills, gst, service
+from app.modules.payables import bank, bills, gst, gst_proofs, service
 from app.modules.vendors.public import companies_of_vendor
-from app.platform.entitlements.public import requires
+from app.platform.entitlements.public import ensure_available, requires
 
 router = APIRouter(tags=["payables"])
 
@@ -458,6 +459,27 @@ def run_reconciliation(ctx: PayCtx) -> dict[str, int]:
     return gst.reconcile(ctx.db, ctx.principal)
 
 
+@router.get("/payables/gst/vendors")
+def gst_vendors(ctx: GstViewCtx) -> list[dict[str, Any]]:
+    """Vendor GST compliance: GSTIN status, the last three return months (GSTR-1 from our
+    GSTR-2B, GSTR-3B from a verified proof), the proof uploaded, invoices and ITC at risk.
+    `reminder_key` is what "Ask vendor to file / pay GST" sends through
+    `POST /notifications/events/send`."""
+    return gst_proofs.vendor_compliance(ctx.db, ctx.principal)
+
+
+@router.post("/payables/gst/proofs/{proof_id}/verify")
+def verify_gst_proof(proof_id: uuid.UUID, ctx: PayCtx) -> dict[str, Any]:
+    """Accept a vendor's ARN / challan: that month's invoices missing from GSTR-2B are
+    reconciled and their GST hold lifted."""
+    return _run(gst_proofs.verify_proof, ctx.db, ctx.principal, proof_id)
+
+
+@router.post("/payables/gst/proofs/{proof_id}/reject")
+def reject_gst_proof(proof_id: uuid.UUID, body: ReasonIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(gst_proofs.reject_proof, ctx.db, ctx.principal, proof_id, body.reason)
+
+
 @router.post("/payables/gst/sync")
 def sync_gst_portal(ctx: PayCtx) -> dict[str, str]:
     """Sync GST portal: needs a GST data provider (GSP), which is not connected yet."""
@@ -547,3 +569,61 @@ def my_statement(company_org_id: uuid.UUID, ctx: VendorCtx) -> dict[str, Any]:
         "lines": lines,
         "balance_paise": lines[-1]["balance_paise"] if lines else 0,
     }
+
+
+# -- vendor side: My GST (Vendor Portal) -------------------------------------------------------
+
+
+class ProofIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    return_month: Annotated[str, Field(pattern=r"^\d{4}-\d{2}$")]
+    arn: Annotated[str, Field(min_length=10, max_length=24)]
+    note: Annotated[str | None, Field(default=None, max_length=500)] = None
+
+
+def _in_company(ctx: RequestContext, company_org_id: uuid.UUID, fn: Any) -> dict[str, Any]:
+    """Run `fn` inside the company's records (the vendor's own rows only), then return to
+    the vendor's own."""
+    if company_org_id not in companies_of_vendor(ctx.db):
+        raise HTTPException(404, "Not found")
+    set_tenant_context(
+        ctx.db, org_id=company_org_id, org_kind=OrgKind.BUYER, user_id=ctx.principal.user_id
+    )
+    try:
+        ensure_available(ctx.db, company_org_id, service.CAPABILITY)
+        return _run(fn)
+    finally:
+        set_tenant_context(
+            ctx.db,
+            org_id=ctx.principal.org_id,
+            org_kind=OrgKind.VENDOR,
+            user_id=ctx.principal.user_id,
+        )
+
+
+@router.get("/payables/me/gst/{company_org_id}")
+def my_gst(company_org_id: uuid.UUID, ctx: VendorCtx) -> dict[str, Any]:
+    """The vendor's GST tab for one company: return months with GSTR-1 / GSTR-3B and the
+    proof, and its invoices not reconciled with the company's GSTR-2B."""
+    vendor = ctx.principal.org_id
+    return _in_company(
+        ctx, company_org_id, lambda: gst_proofs.for_vendor(ctx.db, company_org_id, vendor)
+    )
+
+
+@router.post("/payables/me/gst/{company_org_id}/proofs", status_code=201)
+def submit_gst_proof(company_org_id: uuid.UUID, body: ProofIn, ctx: VendorCtx) -> dict[str, Any]:
+    """Upload the filing acknowledgement (ARN) or challan (CPIN) for a return month."""
+    return _in_company(
+        ctx,
+        company_org_id,
+        lambda: gst_proofs.submit_proof(
+            ctx.db,
+            company_org_id=company_org_id,
+            vendor_org_id=ctx.principal.org_id,
+            user_id=ctx.principal.user_id,
+            return_month=body.return_month,
+            arn=body.arn,
+            note=body.note,
+        ),
+    )
