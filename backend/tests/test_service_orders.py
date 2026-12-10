@@ -38,10 +38,18 @@ def service_item(acx: Acx, b: Buyer, code: str, unit: str = "sqm") -> str:
     return str(r.json()["id"])
 
 
-def setup(acx: Acx) -> tuple[Buyer, Vendor, dict[str, Any]]:
-    """A company with an approved vendor, two services, and its staff."""
+def setup(acx: Acx, *, standards: bool = True) -> tuple[Buyer, Vendor, dict[str, Any]]:
+    """A company with an approved vendor, two services, and its staff; with `standards`,
+    its standard TDS (2%, 194C company) and retention (5%) are set (founder, S1 / S2)."""
     b, v, _ = approved_relationship(acx)
     licence(b, "services.catalogue", "payables.ledger", "service_orders.orders")
+    if standards:
+        r = acx.client.put(
+            f"{API}/service-orders/standards",
+            json={"tds_section": "194C_company", "retention_bp": 500},
+            headers=b.admin,
+        )
+        assert r.status_code == 200, r.text
     team = {
         "items": [service_item(acx, b, "SRV-SHUT"), service_item(acx, b, "SRV-PAINT")],
         "officer": acx.member(b, "procurement_officer")[1],
@@ -309,3 +317,61 @@ def test_vendors_see_only_their_own_orders(acx: Acx) -> None:
 def test_unlicensed_company_does_not_see_the_module(acx: Acx) -> None:
     b, _, _ = approved_relationship(acx)
     assert acx.client.get(f"{API}/service-orders", headers=b.admin).status_code == 404
+
+
+# -- founder, S1 / S2: the company's standard TDS and retention ----------------------------
+
+
+def test_no_order_is_released_before_the_company_sets_its_standard_tds_and_retention(
+    acx: Acx,
+) -> None:
+    b, v, team = setup(acx, standards=False)
+    got = acx.client.get(f"{API}/service-orders/standards", headers=team["officer"]).json()
+    assert got["set"] is False and [c["code"] for c in got["tds_choices"]] == [
+        "194C_individual",
+        "194C_company",
+        "194J",
+        "none",
+    ]
+    body = order_body(v, team["items"])
+    del body["tds_bp"], body["retention_bp"]
+    o = post(acx, team["officer"], "", **body).json()
+    assert (o["tds_section"], o["tds_bp"], o["retention_bp"]) == ("none", 0, 0)
+    sub = post(acx, team["officer"], f"/{o['id']}/submit").json()
+    approve_all(acx, b, sub["approval_request_id"])
+    r = post(acx, team["officer"], f"/{o['id']}/release")
+    assert r.status_code == 409 and "standard TDS and retention" in r.json()["detail"]
+
+    # Only the Super Admin sets it (by default); the order form can still choose.
+    std = {"tds_section": "194J", "retention_bp": 1000}
+    assert (
+        acx.client.put(
+            f"{API}/service-orders/standards", json=std, headers=team["officer"]
+        ).status_code
+        == 403
+    )
+    bad = {"tds_section": "194Q", "retention_bp": 500}
+    assert (
+        acx.client.put(f"{API}/service-orders/standards", json=bad, headers=b.admin).status_code
+        == 422
+    )
+    r = acx.client.put(f"{API}/service-orders/standards", json=std, headers=b.admin)
+    assert r.status_code == 200 and (r.json()["tds_bp"], r.json()["retention_bp"]) == (1000, 1000)
+    assert post(acx, team["officer"], f"/{o['id']}/release").json()["status"] == "released"
+
+    # A new order takes the standard; it may pick another TDS choice for itself.
+    o2 = post(acx, team["officer"], "", **body).json()
+    assert (o2["tds_section"], o2["tds_bp"], o2["retention_bp"]) == ("194J", 1000, 1000)
+    o3 = post(acx, team["officer"], "", **{**body, "tds_section": "194C_individual"}).json()
+    assert (o3["tds_section"], o3["tds_bp"]) == ("194C_individual", 100)
+    clash = post(acx, team["officer"], "", **{**body, "tds_section": "194J", "tds_bp": 200})
+    assert clash.status_code == 422
+    with owner_engine().connect() as conn:
+        actions = conn.scalars(
+            text(
+                "SELECT action FROM audit_events WHERE org_id = :o"
+                " AND action = 'service_orders.standards_set'"
+            ),
+            {"o": b.org_id},
+        ).all()
+    assert len(actions) == 1

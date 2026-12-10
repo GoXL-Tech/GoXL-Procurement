@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
+from app.modules.service_orders import standards
 from app.modules.services.public import get_item, project_line_id, record_awarded_quantity
 from app.modules.vendors.public import party_refs
 from app.platform.audit.public import record
@@ -94,7 +95,7 @@ def _audit(
 
 ORDER_COLUMNS = (
     "id, org_id, order_no, vendor_org_id, project_id, site, title, scope, gst_bp, tds_bp,"
-    " retention_bp, pay_days, start_date, end_date, terms, value_paise, status,"
+    " tds_section, retention_bp, pay_days, start_date, end_date, terms, value_paise, status,"
     " approval_request_id, created_by, created_at, released_by, released_at,"
     " acknowledged_by, acknowledged_at, completed_by, completed_at, updated_at,"
     " retention_paise, retention_request_id, retention_payment_id, retention_released_at,"
@@ -180,6 +181,21 @@ def _write_lines(
     return total
 
 
+def _tds(fields: dict[str, Any]) -> None:
+    """TDS is one of the prototype's choices (S1): the choice sets the rate; a rate given
+    alone sets the choice that has it (none if no choice has that rate)."""
+    section = fields.get("tds_section")
+    if section is not None:
+        if section not in standards.TDS_CHOICES:
+            raise InvalidOrder(f"unknown TDS choice {section!r}")
+        rate = standards.TDS_CHOICES[section][0]
+        if fields.get("tds_bp") not in (None, rate):
+            raise InvalidOrder(f"TDS choice {section} is {rate / 100:g}%")
+        fields["tds_bp"] = rate
+    elif fields.get("tds_bp") is not None:
+        fields["tds_section"] = standards.section_for(fields["tds_bp"])
+
+
 def _check_terms(fields: dict[str, Any]) -> None:
     for key, top in (("gst_bp", 2800), ("tds_bp", 3000), ("retention_bp", 2500)):
         if key in fields and not 0 <= int(fields[key]) <= top:
@@ -214,6 +230,12 @@ def create_order(
         raise NotAvailable()
     if ref.status != "approved":
         raise Conflict("service orders can be given only to vendors your company has approved")
+    std = standards.get(db)
+    if std and fields.get("tds_bp") is None and fields.get("tds_section") is None:
+        fields["tds_section"] = std["tds_section"]
+    if std and fields.get("retention_bp") is None:
+        fields["retention_bp"] = std["retention_bp"]
+    _tds(fields)
     _check_terms(fields)
     _check_project(db, fields.get("project_id"))
     checked = _check_lines(db, lines)
@@ -230,9 +252,9 @@ def create_order(
     db.execute(
         text(
             "INSERT INTO service_orders (id, org_id, order_no, vendor_org_id, project_id, site,"
-            " title, scope, gst_bp, tds_bp, retention_bp, pay_days, start_date, end_date, terms,"
-            " created_by) VALUES (:id, :o, :no, :v, :p, :site, :title, :scope, :gst, :tds, :ret,"
-            " :days, :sd, :ed, :terms, :u)"
+            " title, scope, gst_bp, tds_bp, tds_section, retention_bp, pay_days, start_date,"
+            " end_date, terms, created_by) VALUES (:id, :o, :no, :v, :p, :site, :title, :scope,"
+            " :gst, :tds, :sec, :ret, :days, :sd, :ed, :terms, :u)"
         ),
         {
             "id": order_id,
@@ -244,8 +266,9 @@ def create_order(
             "title": fields["title"].strip(),
             "scope": fields.get("scope"),
             "gst": fields.get("gst_bp", 1800),
-            "tds": fields.get("tds_bp", 0),
-            "ret": fields.get("retention_bp", 0),
+            "tds": fields.get("tds_bp") or 0,
+            "sec": fields.get("tds_section") if fields.get("tds_bp") is not None else "none",
+            "ret": fields.get("retention_bp") or 0,
             "days": fields.get("pay_days", 30),
             "sd": fields.get("start_date"),
             "ed": fields.get("end_date"),
@@ -278,6 +301,7 @@ EDITABLE = (
     "project_id",
     "gst_bp",
     "tds_bp",
+    "tds_section",
     "retention_bp",
     "pay_days",
     "start_date",
@@ -296,6 +320,8 @@ def update_draft(
     unknown = set(changes) - set(EDITABLE)
     if unknown:
         raise InvalidOrder(f"fields not editable: {sorted(unknown)}")
+    if "tds_section" in changes or "tds_bp" in changes:
+        _tds(changes)
     _check_terms({**order._asdict(), **changes})
     if "project_id" in changes:
         _check_project(db, changes["project_id"])
@@ -393,6 +419,12 @@ def release(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[str, Any
     status = _sync(db, order)
     if status != "approved":
         raise Conflict(f"only an approved order can be released (this one is {status})")
+    std = standards.get(db)
+    if std is None:
+        # Founder, S1 / S2: the company sets its standard TDS and retention first.
+        raise Conflict("set the company's standard TDS and retention before releasing orders")
+    if order.tds_section is None:
+        raise Conflict("choose this order's TDS (section and rate) before releasing it")
     db.execute(
         text(
             "UPDATE service_orders SET status = 'released', released_by = :u,"

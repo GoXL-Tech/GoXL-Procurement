@@ -17,7 +17,7 @@ from app.core.errors import Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
 from app.modules.payables.public import InvalidPayment
-from app.modules.service_orders import finance, service
+from app.modules.service_orders import finance, service, standards
 from app.modules.vendors.public import companies_of_vendor
 from app.platform.entitlements.public import requires
 
@@ -56,6 +56,7 @@ class OrderFields(BaseModel):
     project_id: uuid.UUID | None = None
     gst_bp: Annotated[int | None, Field(default=None, ge=0, le=2800)] = None
     tds_bp: Annotated[int | None, Field(default=None, ge=0, le=3000)] = None
+    tds_section: Literal["194C_individual", "194C_company", "194J", "none"] | None = None
     retention_bp: Annotated[int | None, Field(default=None, ge=0, le=2500)] = None
     pay_days: Annotated[int | None, Field(default=None, ge=0, le=365)] = None
     start_date: date | None = None
@@ -123,6 +124,30 @@ def create(body: OrderIn, ctx: CreateCtx) -> dict[str, Any]:
     """A draft service order directly to an approved vendor."""
     data = _clean(body)
     return _run(service.create_order, ctx.db, ctx.principal, **data)
+
+
+# -- the company's standard TDS and retention (founder, S1 / S2) ----------------------------
+
+StandardsCtx = Annotated[RequestContext, Depends(requires(CAP, "service_orders.standards"))]
+
+
+class StandardsIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    tds_section: Literal["194C_individual", "194C_company", "194J", "none"]
+    retention_bp: Annotated[int, Field(ge=0, le=2500)]
+
+
+@router.get("/service-orders/standards")
+def get_standards(ctx: ViewCtx) -> dict[str, Any]:
+    """The company's standard TDS and retention, and the TDS choices."""
+    return standards.view(ctx.db)
+
+
+@router.put("/service-orders/standards")
+def put_standards(body: StandardsIn, ctx: StandardsCtx) -> dict[str, Any]:
+    return standards.put(
+        ctx.db, ctx.principal, tds_section=body.tds_section, retention_bp=body.retention_bp
+    )
 
 
 @router.get("/service-orders/{order_id}")
