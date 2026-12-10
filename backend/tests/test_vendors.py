@@ -23,12 +23,14 @@ from tests.vendor_helpers import (
     approved_relationship,
     buyer,
     check,
+    checker,
     ensure_docs,
     invite,
     register,
     review_doc,
     staff,
     ticket,
+    upload_doc,
     vendor_form,
 )
 
@@ -203,7 +205,8 @@ def test_full_two_step_flow_and_eligibility(acx: Acx, buyer_db: Any) -> None:
     code, body = act(acx, b.admin, f"vendors/relationships/{rid}/check/mark_checked")
     assert code == 409 and body["detail"].endswith("pan card")
     assert review_doc(acx, b.admin, rid, docs["pan_card"]) == 200
-    assert act(acx, b.admin, f"vendors/relationships/{rid}/check/mark_checked", reason="ok") == (
+    pm = checker(acx, b)  # V6: the Procurement Manager checks by default
+    assert act(acx, pm, f"vendors/relationships/{rid}/check/mark_checked", reason="ok") == (
         200,
         {"status": "pending_approval"},
     )
@@ -304,7 +307,7 @@ def test_each_company_decides_for_itself(acx: Acx, buyer_db: Any) -> None:
     # b1's document acceptance does not count for b2.
     code, body = act(acx, b2.admin, f"vendors/relationships/{rel2}/check/mark_checked")
     assert code == 409 and "gst certificate" in body["detail"]
-    assert check(acx, b2.admin, b2, v, rel2) == 200
+    assert check(acx, checker(acx, b2), b2, v, rel2) == 200
     assert act(acx, b2.admin, f"vendors/relationships/{rel2}/approve")[0] == 200
     assert is_eligible(db2, b2.org_id, v.org_id)
     # Suspension by one company affects only that company.
@@ -450,3 +453,91 @@ def test_super_admin_holds_every_company_permission(acx: Acx) -> None:
         "organisations.configure",
     } <= perms
     assert not any(p.endswith(("organisations.manage", "entitlements.manage")) for p in perms)
+
+
+# -- founder decisions, 10 Dec 2026 --------------------------------------------------------
+
+
+def test_procurement_manager_checks_and_never_the_same_person_approves(acx: Acx) -> None:
+    """V6: the Procurement Manager checks new vendors by default. V12: the checker and
+    the approver are always different people - the Super Admin included."""
+    b = buyer(acx)
+    v = register(acx)
+    rel = accept_invitation(acx, b, v)
+    path = f"vendors/relationships/{rel}"
+    _, pm = acx.member(b, "procurement_manager")
+    assert check(acx, pm, b, v, rel) == 200
+    assert act(acx, pm, f"{path}/approve")[0] == 403  # no approval right by default
+    v2 = register(acx)
+    rel2 = accept_invitation(acx, b, v2)
+    for doc in ensure_docs(acx, v2).values():
+        assert review_doc(acx, b.admin, rel2, doc) == 200
+    assert act(acx, b.admin, f"vendors/relationships/{rel2}/check/mark_checked")[0] == 200
+    # the Super Admin checked it ...
+    code, body = act(acx, b.admin, f"vendors/relationships/{rel2}/approve")
+    assert code == 409 and "checked this vendor" in body["detail"]  # ... so cannot approve
+    assert act(acx, b.admin, f"{path}/approve") == (200, {"status": "approved"})
+
+
+def test_only_super_admin_takes_a_vendor_off_the_blacklist_with_a_justification(
+    acx: Acx,
+) -> None:
+    """V13."""
+    b, v, rel = approved_relationship(acx)
+    path = f"vendors/relationships/{rel}"
+    assert act(acx, b.admin, f"{path}/blacklist", reason="fake GST invoices")[0] == 200
+    approver = staff(acx, b, "vendors.view", "vendors.relationship.approve")
+    reason = "Blacklisted by mistake: wrong vendor picked"
+    assert act(acx, approver, f"{path}/remove_blacklist", reason=reason)[0] == 403
+    assert act(acx, b.admin, f"{path}/remove_blacklist")[0] == 409  # justification needed
+    assert act(acx, b.admin, f"{path}/remove_blacklist", reason="mistake")[0] == 409  # too short
+    assert act(acx, b.admin, f"{path}/remove_blacklist", reason=reason) == (
+        200,
+        {"status": "inactive"},
+    )
+    assert act(acx, b.admin, f"{path}/remove_blacklist", reason=reason)[0] == 409  # not blacklisted
+    detail = acx.client.get(f"{API}/{path}", headers=b.admin).json()
+    assert (detail["history"][-1]["to_status"], detail["history"][-1]["reason"]) == (
+        "inactive",
+        reason,
+    )
+    # The company can invite it again; it goes through both steps afresh.
+    assert invite(acx, b, v)["status"] == "invited"
+
+
+def test_certificates_expiring_within_a_month_are_flagged_at_two_levels(acx: Acx) -> None:
+    """V10: the vendor's own team and the company's chosen managers."""
+    import datetime as dt
+
+    from app.modules.vendors import expiry
+
+    b, v, rel = approved_relationship(acx)
+    today = expiry._today()
+    soon = upload_doc(
+        acx, v, "certificate", title="ISO 9001", valid_until=today + dt.timedelta(days=20)
+    ).json()
+    upload_doc(acx, v, "certificate", title="Far off", valid_until=today + dt.timedelta(days=90))
+    mine = acx.client.get(f"{API}/vendors/me/expiring-documents", headers=v.h).json()
+    assert [(d["id"], d["days_left"], d["name"]) for d in mine] == [
+        (soon["id"], 20, "Certificate: ISO 9001")
+    ]
+    theirs = acx.client.get(f"{API}/vendors/expiring-documents", headers=b.admin).json()
+    assert [(d["id"], d["relationship_id"]) for d in theirs] == [(soon["id"], rel)]
+    other = buyer(acx)  # a company that does not work with the vendor sees nothing
+    assert acx.client.get(f"{API}/vendors/expiring-documents", headers=other.admin).json() == []
+
+    # Who at the company is alerted: the Procurement Manager unless the company chooses.
+    url = f"{API}/vendors/alert-settings"
+    got = acx.client.get(url, headers=b.admin).json()
+    assert (got["alert_days"], got["roles"], got["users"]) == (30, ["procurement_manager"], [])
+    head, _ = acx.member(b, "ceo")
+    r = acx.client.put(url, json={"roles": ["ceo", "nobody"]}, headers=b.admin)
+    assert r.status_code == 409
+    assert acx.client.put(url, json={}, headers=b.admin).status_code == 409
+    r = acx.client.put(
+        url, json={"roles": ["procurement_manager", "ceo"], "users": [str(head)]}, headers=b.admin
+    )
+    assert r.status_code == 200, r.text
+    assert (r.json()["roles"], r.json()["users"]) == (["ceo", "procurement_manager"], [str(head)])
+    viewer = staff(acx, b, "vendors.view")
+    assert acx.client.put(url, json={"roles": ["ceo"]}, headers=viewer).status_code == 403

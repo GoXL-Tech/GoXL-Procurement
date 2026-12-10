@@ -268,6 +268,7 @@ def test_deny_by_default(acx: Acx) -> None:
         ("vendor_admin", "vendors.team.manage"),  # several users per vendor company
         # role-screen-access.md (prototype PERM, adopted 30 Nov 2026): Vendor Management
         ("procurement_manager", "vendors.view"),
+        ("procurement_manager", "vendors.relationship.check"),  # founder V6, 10 Dec 2026
         ("procurement_officer", "vendors.view"),
         ("procurement_manager", "notifications.send"),
         ("procurement_officer", "notifications.send"),
@@ -514,6 +515,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "service_orders.certify",
             "service_orders.create",
             "service_orders.view",
+            "vendors.relationship.check",
             "vendors.view",
         ],
         "procurement_officer": [
@@ -599,6 +601,7 @@ def test_deny_by_default(acx: Acx) -> None:
         "service_orders.create",
         "service_orders.view",
         "vendors.bank.view",
+        "vendors.relationship.check",
         "vendors.view",
     ]
     assert acx.client.get("/api/v1/access/roles", headers=h).status_code == 403
@@ -654,6 +657,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "service_orders.certify",
         "service_orders.create",
         "service_orders.view",
+        "vendors.relationship.check",
         "vendors.view",
     ]
     assert acx.perms(b, pm_b) == [
@@ -677,6 +681,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "service_orders.certify",
         "service_orders.create",
         "service_orders.view",
+        "vendors.relationship.check",
         "vendors.view",
     ]
 
@@ -727,6 +732,7 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "service_orders.certify",
         "service_orders.create",
         "service_orders.view",
+        "vendors.relationship.check",
         "vendors.view",
     ]
     assert (

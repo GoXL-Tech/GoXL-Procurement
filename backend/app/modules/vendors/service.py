@@ -34,11 +34,11 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.db import set_tenant_context, tenant_session
-from app.core.errors import Conflict, NotAvailable
+from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.principal import OrgKind, Principal
 from app.modules.vendors import compliance, tax_check
-from app.platform.access.public import assign_vendor_registrant
+from app.platform.access.public import SUPER_ADMIN, assign_vendor_registrant, user_roles
 from app.platform.audit.public import record
 from app.platform.identity.public import (
     consume_signup_ticket,
@@ -559,6 +559,7 @@ REASON_REQUIRED = {
     "deactivate",
     "blacklist",
     "decline_application",
+    "remove_blacklist",
 }
 
 
@@ -1120,7 +1121,10 @@ APPROVE_ACTIONS = {
         {"invited", "pending_check", "pending_approval", "info_requested", "approved", "suspended"},
         "inactive",
     ),
-    # Final for this company: a blacklisted vendor cannot be reinstated or invited again.
+    # A blacklisted vendor cannot be reinstated or invited again; only the Super Admin
+    # can take it off the blacklist, with a justification (founder, V13): it becomes
+    # inactive, and the company invites it again and checks and approves it afresh.
+    "remove_blacklist": ({"blacklisted"}, "inactive"),
     "blacklist": (
         {
             "invited",
@@ -1152,9 +1156,15 @@ def decide(
     allowed_from, to = table[action]
     if action in REASON_REQUIRED and not (reason and reason.strip()):
         raise Conflict("a reason is required")
+    if action == "remove_blacklist":
+        if SUPER_ADMIN not in user_roles(db, actor.user_id):
+            raise Forbidden("only the Super Admin can take a vendor off the blacklist")
+        if len((reason or "").strip()) < 10:
+            raise Conflict("give a justification (at least 10 characters)")
     row = db.execute(
         text(
-            "SELECT status, vendor_org_id FROM buyer_vendor_relationships WHERE id = :id FOR UPDATE"
+            "SELECT status, vendor_org_id, checked_by FROM buyer_vendor_relationships"
+            " WHERE id = :id FOR UPDATE"
         ),
         {"id": relationship_id},
     ).first()
@@ -1162,6 +1172,9 @@ def decide(
         raise NotAvailable()
     if row.status not in allowed_from:
         raise Conflict(f"cannot {action.replace('_', ' ')} a vendor that is {row.status}")
+    if action == "approve" and row.checked_by is not None and row.checked_by == actor.user_id:
+        # Founder, V12: step 1 and step 2 are always done by two different people.
+        raise Conflict("the person who checked this vendor cannot also approve it")
     if action == "mark_checked":
         problem = tax_check.blocking_problem(db, row.vendor_org_id)
         if problem:
