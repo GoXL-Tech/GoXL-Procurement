@@ -25,6 +25,7 @@ owns_tables:
   - gstr2b_uploads
   - gstr2b_lines
   - gst_invoice_checks
+  - gst_filing_proofs
 api_prefix: /payables
 events_published:
   - payables.payment_released

@@ -65,8 +65,20 @@ the prototype's GST screen.
 
 | Reminder (7 Dec) | A source for the Notification Center's **GST filing / ITC risk** (`gst_risk`, registered as `payables.gst`): one reminder per vendor whose **unpaid** invoices are value-mismatched, missing from GSTR-2B or under a cancelled / suspended GSTIN — "Dear …, N of your invoices (…) do not reflect in our GSTR-2B. Please file / pay GST and share the ARN so that ITC of Rs … can be claimed." To the vendor and Accounts / Finance, e-mail and in-app; high when more than Rs 1,00,000 is at risk (prototype). Invoices still in the vendor's GSTR-1 window or never checked are left out. Only for a company with Bills & Payables and Vendor Management. The vendor copy waits for a real e-mail provider, like every vendor reminder. |
 
-Part 2 (planned): ask the vendor to file / pay, the vendor's GST tab, proof upload and
-verification, and the GSP sync.
+## GST Verification part 2 — built (10 Dec 2026), screen 20 and the Vendor Portal's GST tab
+Follows screen-specifications.md §20 ("Ask vendor to file or pay GST", "Verify the proof a
+vendor uploads", the Vendor GST compliance tab) and the prototype.
+
+| Area | What it does |
+|---|---|
+| Vendor GST compliance | `GET /payables/gst/vendors`: per vendor with invoices — GSTIN, GSTIN status, the last three return months (plus any older month still holding a problem) with **GSTR-1** (`filed` when one of the month's invoices is in our GSTR-2B, `not_filed` when one is missing after the 11th of the next month, `due` before that, unknown otherwise), **GSTR-3B** (`paid` only from a verified proof — otherwise unknown until a GSP is connected), the proof, invoices, ITC at risk, proofs to verify. |
+| Ask vendor to file / pay GST | Not a second message: every unpaid problem invoice and every vendor to chase carries `reminder_key`, the key of the vendor's GST reminder in the Notification Center; the button sends it with `POST /notifications/events/send` (`notifications.send`), so the wording, channels, the company's rules and the Sent Log stay in one place. |
+| Vendor's GST tab | `GET /payables/me/gst/{company}`: the vendor's GSTIN, the return months with GSTR-1 / GSTR-3B / proof and whether it can upload, and its invoices not reconciled (number, date, month, taxable, tax, status, on hold — never the company's notes). `POST /payables/me/gst/{company}/proofs`: the ARN or challan CPIN (10–20 letters and digits, spaces ignored) for a month in which it billed the company; one live proof per month. Only companies the vendor works with. |
+| Verify / reject | `POST /payables/gst/proofs/{id}/verify` (`payables.pay`): the vendor counts as filed and paid for that month, and its invoices of the month missing from GSTR-2B (or awaiting / not checked) are **reconciled manually with the ARN as proof** (BR-505), which lifts their GST hold (BR-504). A value mismatch or a cancelled GSTIN is not cleared by a proof. `…/reject` needs a reason; the vendor can then upload another. All recorded in the audit log. |
+| Count box | `GET /payables/gst/summary` adds `proofs_to_verify`. |
+| Data | `gst_filing_proofs` (`pay_0007`), forced RLS on the company; the vendor writes it while working inside the company's records. |
+
+Still needs a GSP (G1): the GST portal sync and GSTR-3B "tax paid" without a proof.
 
 ## TDS and retention in the Party Ledger — built (9 Dec 2026), screen 22
 Follows the prototype's Party Ledger & Payments screen. TDS and retention are deducted where

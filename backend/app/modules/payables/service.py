@@ -71,6 +71,8 @@ def _audit(db: Session, actor: Principal, action: str, sid: Any, **data: Any) ->
         subject_type = "bank_statement_line"
     elif action.startswith("ledger_exported"):
         subject_type = "vendor"
+    elif action.startswith("gst_proof"):
+        subject_type = "gst_filing_proof"
     elif action.startswith("parties_exported"):
         subject_type = "party_summary"
     else:

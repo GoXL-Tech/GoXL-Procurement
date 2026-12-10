@@ -250,3 +250,115 @@ def test_unpaid_invoices_missing_from_gstr2b_remind_the_vendor_and_accounts(acx:
     )
     assert upcoming.status_code == 200, upcoming.text
     assert [x["kind"] for x in upcoming.json()] == ["gst_risk"]
+
+
+def test_vendor_files_proof_and_finance_verifies_it(acx: Acx) -> None:
+    """Part 2 (prototype): the Vendor GST compliance tab, "Ask vendor to file / pay GST"
+    (the Notification Center's send of the GST reminder), the vendor's ARN upload on its GST
+    tab, and Finance verifying it: the month's missing invoices are reconciled and the GST
+    hold lifted; a value mismatch is not."""
+    import datetime as dt
+
+    b, v, _, accounts = setup(acx)
+    three_bills(acx, accounts, v)  # dated 60 days ago
+    month = (TODAY - dt.timedelta(days=60)).strftime("%Y-%m")
+    d = (TODAY.replace(day=1)).strftime("%d-%m-%Y")
+    upload(
+        acx,
+        accounts,
+        [f"{v.gstin},INV-OK,{d},100000,18000,,", f"{v.gstin},INV-DIFF,{d},100000,,8000,8000"],
+    )
+    got = rows(acx, accounts)
+    key = f"gst_risk:{v.org_id}:{TODAY.isoformat()}"
+    assert got["INV-MISSING"]["reminder_key"] == key and got["INV-OK"]["reminder_key"] is None
+
+    r = acx.client.get(f"{API}/vendors", headers=accounts)
+    assert r.status_code == 200, r.text
+    [line] = r.json()
+    assert (line["reminder_key"], line["itc_at_risk_paise"], line["invoices"]) == (
+        key,
+        36_000_00,
+        3,
+    )
+    assert len(line["months"]) == 3
+    m = next(x for x in line["months"] if x["return_month"] == month)
+    # Some of the month's invoices are in our GSTR-2B: the vendor filed GSTR-1.
+    assert (m["gstr1"], m["gstr3b"], m["problems"], m["proof"]) == ("filed", None, 2, None)
+
+    # Ask vendor to file / pay GST: the Notification Center sends the reminder.
+    sent = acx.client.post(
+        "/api/v1/notifications/events/send", json={"keys": [key]}, headers=b.admin
+    )
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["sent"] + sent.json()["pending_provider"] > 0
+
+    # The vendor's GST tab.
+    mine = acx.client.get(f"/api/v1/payables/me/gst/{b.org_id}", headers=v.h)
+    assert mine.status_code == 200, mine.text
+    assert sorted(x["invoice_no"] for x in mine.json()["invoices_not_reconciled"]) == [
+        "INV-DIFF",
+        "INV-MISSING",
+    ]
+    assert "hold_reason" not in mine.json()["invoices_not_reconciled"][0]
+    vm = next(x for x in mine.json()["months"] if x["return_month"] == month)
+    assert vm["can_upload"] is True
+
+    def submit(**body: Any) -> Any:
+        return acx.client.post(
+            f"/api/v1/payables/me/gst/{b.org_id}/proofs",
+            json={"return_month": month, "arn": "AA2410261234567", **body},
+            headers=v.h,
+        )
+
+    assert submit(arn="AA-24/10").status_code == 422
+    assert submit(return_month="2020-01").status_code == 422  # no invoice that month
+    first = submit(arn="aa 2410 2612 34567")
+    assert first.status_code == 201, first.text
+    assert (first.json()["arn"], first.json()["status"]) == ("AA2410261234567", "submitted")
+    assert submit().status_code == 409  # one live proof per month
+    assert acx.client.get(f"{API}/summary", headers=accounts).json()["proofs_to_verify"] == 1
+    assert acx.client.get(f"{API}/vendors", headers=accounts).json()[0]["proofs_to_verify"] == 1
+
+    # Rights: the vendor cannot verify; only payables.pay holders can.
+    pid = first.json()["id"]
+    # (a vendor gets 404: the company screen does not exist for it)
+    assert acx.client.post(f"{API}/proofs/{pid}/verify", headers=v.h).status_code == 404
+    _, pm = acx.member(b, "procurement_manager")
+    assert acx.client.post(f"{API}/proofs/{pid}/verify", headers=pm).status_code == 403
+
+    # Rejected with a reason; the vendor uploads another.
+    bad = acx.client.post(f"{API}/proofs/{pid}/reject", json={"reason": " "}, headers=accounts)
+    assert bad.status_code == 422
+    r = acx.client.post(
+        f"{API}/proofs/{pid}/reject", json={"reason": "ARN is for another GSTIN"}, headers=accounts
+    )
+    assert r.status_code == 200 and r.json()["status"] == "rejected"
+    second = submit(arn="AA2410269999999")
+    assert second.status_code == 201
+
+    r = acx.client.post(f"{API}/proofs/{second.json()['id']}/verify", headers=accounts)
+    assert r.status_code == 200, r.text
+    assert r.json()["invoices_reconciled"] == ["INV-MISSING"]
+    assert (
+        acx.client.post(f"{API}/proofs/{second.json()['id']}/verify", headers=accounts).status_code
+        == 409
+    )
+    got = rows(acx, accounts)
+    assert (got["INV-MISSING"]["status"], got["INV-MISSING"]["on_hold"]) == (
+        "reconciled_manual",
+        False,
+    )
+    assert "AA2410269999999" in got["INV-MISSING"]["manual_note"]
+    assert got["INV-DIFF"]["status"] == "value_mismatch"  # a different tax is not fixed by it
+    m = next(x for x in acx.client.get(f"{API}/vendors", headers=accounts).json()[0]["months"]
+             if x["return_month"] == month)  # fmt: skip
+    assert (m["gstr1"], m["gstr3b"], m["proof"]["status"]) == ("filed", "paid", "verified")
+    vm = next(
+        x
+        for x in acx.client.get(f"/api/v1/payables/me/gst/{b.org_id}", headers=v.h).json()["months"]
+        if x["return_month"] == month
+    )
+    assert vm["can_upload"] is False and vm["proof"]["status"] == "verified"
+    # Not a company the vendor works with.
+    other = acx.buyer()
+    assert acx.client.get(f"/api/v1/payables/me/gst/{other.org_id}", headers=v.h).status_code == 404
