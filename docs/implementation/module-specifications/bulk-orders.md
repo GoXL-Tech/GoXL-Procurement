@@ -1,0 +1,41 @@
+# Module specification — `bulk_orders` (optional): Bulk Orders & Site Call-offs
+
+Owner: **Aarya** · Kind: optional (`bulk_orders.core`) · Depends on: `vendors`, `materials`
+(sites are read from Inventory through a reader, purchase orders through events) ·
+Source: prototype screen "Bulk Orders & Site Call-offs" (`p-bulk`, `Calc.bulkStats`,
+`Calc.release`), role-screen-access.md row "Bulk Orders & Call-offs", business rules
+BR-007 and BR-407, traceability R-216 (`/api/v1/bulk-orders`), ownership register
+("bulk_orders (call-offs) — Aarya").
+
+A bulk order buys **one material from one vendor** in a large quantity at a volume rate (a
+multi-site rate contract), valid till a date. Procurement assigns its quantity to sites; the
+site teams **call off** what they need, when they need it, and each call-off becomes a
+purchase order at the bulk rate. The vendor bills only what was called off.
+
+## Built (10 Dec 2026): part 1
+
+| Area | What it does |
+|---|---|
+| Tables | `bulk_orders` (number `BPO-YYYY-NNNN`, material copied from Material Master, vendor, quantity, bulk rate, CAPEX reference rate, GST, freight per unit, advance %, credit days, valid till, call-off notice days, minimum call-off, terms, status, closed balance), `bulk_allocations` (project, site or store, the project's Material Master line, quantity), `bulk_call_offs` (number `CO-YYYY-NNNN`, site, quantity, need-by, department, remarks, value ex-GST with freight, GST, the PO once issued). Row-level security on all three. |
+| Place a bulk order | `POST /bulk-orders` ("Direct bulk order (known vendor)", Procurement Manager): the vendor must be **approved** by the company (409 otherwise); the material must be active in Material Master; quantity and rate above zero; valid-till in the future; each allocated project must have a line for this material; one row per site; the allocations never above the total. The CAPEX rate of the reference project gives "−x % vs CAPEX" and the volume-discount saving. |
+| Approval | Above the company's **bulk approval limit** the order waits on the company's `order` ladder (`pending_approval`) and no call-off is possible; at or below it the order is active at once (prototype "auto (below approval limit)"). The limit is `workflow.bulk_limit`: the ceiling of the order rule's second band when it has three or more bands, else of its first (Simple rule: **₹25 lakh**, the prototype's `DB.bulkLimit()`). The value weighed is quantity × (rate + freight), ex-GST. Approved → active; rejected or withdrawn → rejected. |
+| Allocate | `PUT /bulk-orders/{id}/allocations` ("Assign / change site quantities", Procurement Manager and Officer): the whole allocation at once. A site never goes below what it has called off; a site with call-offs cannot be removed (**BR-007**); the total never above the order less the closed balance (**BR-407**). `GET /bulk-orders/sites/{project_id}` lists where a project can take an allocation: its active sites and stores from Inventory & Assets, or the project itself when it has none listed or the company does not run Inventory (prototype `p.sites \|\| [p.location]`). |
+| Call off | `POST /bulk-orders/{id}/call-offs` ("Send call-off to vendor"): only on an **active** order (approved, not expired, not closed, balance left); quantity within the site's balance (**BR-407**); at least the minimum call-off, or the site's whole balance when that is smaller; need-by no sooner than today + the call-off notice days; department, if given, of the site's project; only by someone who can see that project. The call-off is priced at the bulk rate with freight and the bulk GST. |
+| Purchase order | Each call-off publishes **`bulk_orders.call_off_released` v1** with everything Purchase Orders needs to issue the order at the bulk rate (vendor, project, project line, department, material, quantity, rate, freight, GST, advance, credit days, need-by, delivery site, and the terms "CALL-OFF against bulk order … — deliver to site: …"). When `purchase_orders.po_issued` carries `call_off_id`, the call-off shows the PO id and number; until then `po_number` is `null` ("PO not issued yet"), never made up. |
+| Close balance | `POST /bulk-orders/{id}/close` (Procurement Manager, with a reason): the unreleased quantity is cancelled and the order is closed; call-offs already made are not touched. |
+| Screen | `GET /bulk-orders/summary`: active (with how many await approval), **bulk commitment** (Σ quantity × rate, ex-GST), **called off by sites** (Σ call-off value and % of commitment), **volume-discount saving** vs CAPEX (`null` when no order has a reference rate). `GET /bulk-orders?tab=active\|all`: each order with vendor, rate, discount, valid till, status (closed, pending approval, rejected, fully released, expired, active), called off, balance, % released, assigned, unassigned pool, payment terms, its sites (allocated / called off / balance) and call-offs. `GET /bulk-orders/call-offs`: the "Call-off POs" tab. `GET /bulk-orders/{id}`: one order. |
+| Who sees what | Everyone sees the orders that have an allocation on a project they can see, and only those sites and call-offs. Someone who sees every project (`projects.view_all`, Super Admin) sees every order. The same project rule as the rest of the system. |
+| Rights | `bulk_orders.view`: CEO, Procurement Manager and Officer, Project Manager, Engineer-in-Charge, Engineering Head, Engineering Officer, Department Head. `bulk_orders.create` (place, close balance): Procurement Manager. `bulk_orders.allocate`: Procurement Manager and Officer. `bulk_orders.release` (call off): Procurement Manager and Officer, Project Manager, Engineer-in-Charge, Engineering Head, Department Head (`acc_0020`). |
+| History | Each step is written to the audit log: order placed, allocation changed, call-off released, balance closed. |
+
+## Waiting
+
+| Part | Waits for |
+|---|---|
+| The call-off PO itself | **Ayush** (`purchase_orders`): issue a PO from `bulk_orders.call_off_released` (today a PO can only come from an award, BR-401) and send `call_off_id` in `purchase_orders.po_issued`. Until then the call-off is recorded and shown with "PO not issued yet". |
+| "Bulk RFQ (compare vendors)" | **Ayush** (`rfq`, `quotations`): a bulk flag on the RFQ and, on award, a bulk order instead of a PO (prototype `bulkFromRfq`). The bulk order would be created here from an award event. |
+| The automatic requisition per call-off | The prototype raises an already-approved requisition for each call-off. Needs Ayush's `requisitions` to accept one from the call-off event; whether it is wanted at all is a question (a call-off is already approved by the bulk order). |
+| Billing by site | Part 2: billable / invoiced / paid / not yet invoiced per site, once call-off POs exist (invoices and payments follow the PO). |
+| Bulk order utilisation report | Part 2: the report in Analytics & Reports (today "not available, Bulk Orders not built"). |
+| BR-007 in Inventory and Projects | Part 2: refuse removing a site or store that has bulk allocations or call-offs (here it is already refused on the order). |
+| Expiry notice | A scheduler for "bulk order expires in N days" (later list). |

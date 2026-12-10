@@ -10,6 +10,7 @@
     approvals_summary(db, actor) -> open approvals counted and valued (by state, by ladder,
                                     on hold), scoped as the inbox is, plus "waiting for me"
     waiting_for(db, actor)       -> {"count", "value_paise", "oldest_at"} for one person
+    bulk_limit(db, org_id)       -> value above which a bulk order needs approval (paise)
 
 Ladders: "requisition", "order", "payment". Amounts in paise. The owning module listens to
 `workflow.approval_decided.v1` (outcome: approved, rejected, clarification_requested,
@@ -18,7 +19,7 @@ withdrawn) to update its own record; it never reads the engine's tables.
 
 from __future__ import annotations
 
-from app.platform.workflow.rules import LADDERS
+from app.platform.workflow.rules import LADDERS, bulk_limit
 from app.platform.workflow.service import (
     InvalidRequest,
     approvals_summary,
@@ -35,6 +36,7 @@ __all__ = [
     "LADDERS",
     "InvalidRequest",
     "approvals_summary",
+    "bulk_limit",
     "for_subject",
     "release_hold",
     "resubmit",

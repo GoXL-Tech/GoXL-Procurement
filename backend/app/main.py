@@ -55,6 +55,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.receiving",
     "app.modules.invoices",
     "app.modules.analytics",
+    "app.modules.bulk_orders",
 )
 
 API_PREFIX = "/api/v1"
@@ -425,6 +426,31 @@ def wire_vendor_portal(registry: ModuleRegistry) -> None:
         register("my_invoices", invoices_for_vendor)
 
 
+def wire_bulk_orders(registry: ModuleRegistry) -> None:
+    """Give Bulk Orders the sites and stores of a project, from Inventory & Assets.
+
+    Inventory is optional and Bulk Orders does not depend on it. Without it, or without its
+    licence, the reader answers None and a project takes its allocation as one site.
+    """
+    if "bulk_orders" not in registry.modules or "inventory" not in registry.modules:
+        return
+    from app.modules.bulk_orders.public import register_sites
+    from app.modules.inventory.public import CAPABILITY as INVENTORY
+    from app.modules.inventory.public import stores_of
+    from app.platform.entitlements.public import is_available
+
+    def sites(db: Session, org_id: uuid.UUID, project_id: uuid.UUID) -> list[dict[str, Any]] | None:
+        if not is_available(db, org_id, INVENTORY):
+            return None
+        found = [
+            {"id": s.id, "name": s.name, "kind": s.kind, "active": s.active}
+            for s in stores_of(db, project_id)
+        ]
+        return found or None  # a project with no sites listed is one site
+
+    register_sites(sites)
+
+
 def wire_receiving(registry: ModuleRegistry) -> None:
     """Join Receive Material to Service Orders (Service GRN) and to Bills & Payables (the
     bill of a site purchase goes to Accounts).
@@ -486,6 +512,7 @@ def create_app(
     wire_reports(registry)
     wire_market_rates(registry)
     wire_vendor_portal(registry)
+    wire_bulk_orders(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")
     app.state.registry = registry

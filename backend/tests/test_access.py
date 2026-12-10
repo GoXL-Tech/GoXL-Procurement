@@ -386,6 +386,33 @@ def test_deny_by_default(acx: Acx) -> None:
         ("accounts_finance", "invoices.view"),
         ("store_manager", "invoices.view"),
         ("accounts_finance", "invoices.verify"),
+        # Bulk Orders & Call-offs (acc_0020)
+        *{
+            (r, "bulk_orders.view")
+            for r in (
+                "ceo",
+                "procurement_manager",
+                "procurement_officer",
+                "project_manager",
+                "engineer_in_charge",
+                "engineering_head",
+                "engineering_officer",
+                "department_head",
+            )
+        },
+        *{(r, "bulk_orders.create") for r in ("procurement_manager",)},
+        *{(r, "bulk_orders.allocate") for r in ("procurement_manager", "procurement_officer")},
+        *{
+            (r, "bulk_orders.release")
+            for r in (
+                "procurement_manager",
+                "procurement_officer",
+                "project_manager",
+                "engineer_in_charge",
+                "engineering_head",
+                "department_head",
+            )
+        },
     }
     nobody, h = acx.member(b)
     assert acx.perms(b, nobody) == []
@@ -408,6 +435,7 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "ceo": [
             "analytics.ceo_summary.view",
+            "bulk_orders.view",
             "capex.tender.review",
             "capex.tender.view",
             "inventory.view",
@@ -420,6 +448,8 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "department_head": [
             "analytics.dashboard.view",
+            "bulk_orders.release",
+            "bulk_orders.view",
             "capex.tender.review",
             "capex.tender.view",
             "invoices.view",
@@ -427,6 +457,8 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "engineer_in_charge": [
             "analytics.dashboard.view",
+            "bulk_orders.release",
+            "bulk_orders.view",
             "capex.tender.review",
             "capex.tender.view",
             "inventory.stock.move",
@@ -440,6 +472,8 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "engineering_head": [
             "analytics.dashboard.view",
+            "bulk_orders.release",
+            "bulk_orders.view",
             "capex.tender.review",
             "capex.tender.view",
             "inventory.view",
@@ -453,6 +487,7 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "engineering_officer": [
             "analytics.dashboard.view",
+            "bulk_orders.view",
             "capex.tender.review",
             "capex.tender.view",
             "invoices.view",
@@ -460,6 +495,10 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "procurement_manager": [
             "analytics.dashboard.view",
+            "bulk_orders.allocate",
+            "bulk_orders.create",
+            "bulk_orders.release",
+            "bulk_orders.view",
             "capex.tender.review",
             "capex.tender.view",
             "inventory.view",
@@ -479,6 +518,9 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "procurement_officer": [
             "analytics.dashboard.view",
+            "bulk_orders.allocate",
+            "bulk_orders.release",
+            "bulk_orders.view",
             "inventory.view",
             "invoices.view",
             "market_rates.view",
@@ -493,6 +535,8 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "project_manager": [
             "analytics.dashboard.view",
+            "bulk_orders.release",
+            "bulk_orders.view",
             "capex.tender.review",
             "capex.tender.view",
             "inventory.assets.manage",
@@ -528,6 +572,10 @@ def test_deny_by_default(acx: Acx) -> None:
     assert acx.perms(b, everyone) == [
         "analytics.ceo_summary.view",
         "analytics.dashboard.view",
+        "bulk_orders.allocate",
+        "bulk_orders.create",
+        "bulk_orders.release",
+        "bulk_orders.view",
         "capex.tender.review",
         "capex.tender.view",
         "inventory.assets.manage",
@@ -586,6 +634,10 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
     )
     assert acx.perms(a, pm_a) == [
         "analytics.dashboard.view",
+        "bulk_orders.allocate",
+        "bulk_orders.create",
+        "bulk_orders.release",
+        "bulk_orders.view",
         "capex.tender.review",
         "capex.tender.view",
         "inventory.view",
@@ -606,6 +658,10 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
     ]
     assert acx.perms(b, pm_b) == [
         "analytics.dashboard.view",
+        "bulk_orders.allocate",
+        "bulk_orders.create",
+        "bulk_orders.release",
+        "bulk_orders.view",
         "capex.tender.review",
         "capex.tender.view",
         "inventory.view",
@@ -649,6 +705,10 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
     )
     assert acx.perms(b, store) == [
         "analytics.dashboard.view",
+        "bulk_orders.allocate",
+        "bulk_orders.create",
+        "bulk_orders.release",
+        "bulk_orders.view",
         "capex.tender.review",
         "capex.tender.view",
         "inventory.assets.manage",

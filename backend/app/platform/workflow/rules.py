@@ -251,6 +251,16 @@ def policy_for(
     return company_default(db, org_id, ladder)
 
 
+def bulk_limit(db: Session, org_id: uuid.UUID) -> int | None:
+    """Above this value (paise, ex-GST) a bulk order waits for approval: the prototype's
+    `DB.bulkLimit()`, the upper limit of the company's second order band (of the first when
+    there are only two, or the only band). None means no upper limit, so no approval."""
+    bands = bands_of(db, company_default(db, org_id, "order"))
+    if len(bands) > 1:
+        return bands[min(1, len(bands) - 2)].up_to_paise
+    return bands[0].up_to_paise if bands else None
+
+
 def policy_view(db: Session, policy_id: uuid.UUID) -> dict[str, Any]:
     row = db.execute(
         text(
