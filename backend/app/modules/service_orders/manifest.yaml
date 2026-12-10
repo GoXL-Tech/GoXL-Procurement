@@ -16,11 +16,14 @@ permissions:
     description: Certify the measured quantity of a contractor's RA bill
   - id: service_orders.approve
     description: Approve a certified RA bill (Project Manager)
+  - id: service_orders.standards
+    description: Set the company's standard TDS and retention for service orders (Super Admin)
 owns_tables:
   - service_orders
   - service_order_lines
   - ra_bills
   - ra_bill_lines
+  - service_order_standards
 api_prefix: /service-orders
 events_published:
   - service_orders.quantity_ordered

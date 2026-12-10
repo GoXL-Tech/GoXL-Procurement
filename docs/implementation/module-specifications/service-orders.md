@@ -62,9 +62,27 @@ Payables gained `post_bill`, `reverse_bill` and `pay_bill` (pay_0003: payment ki
 can be received at site (acknowledged or in progress) with their lines, joined through
 `app/main.py`. The service GRN is recorded there; it does not change RA billing.
 
+## Company standard TDS and retention — built (founder, S1 / S2, 10 Dec 2026)
+Founder: the company decides its standard TDS (section and rate) and retention, and they
+must be set before orders are released.
+
+- `GET /service-orders/standards` (anyone who sees service orders): whether it is set, the
+  standard `tds_section`, `tds_bp`, `retention_bp`, and the TDS choices.
+- `PUT /service-orders/standards` `{tds_section, retention_bp}` — new permission
+  `service_orders.standards`, no role defaults (Super Admin). Audited
+  (`service_orders.standards_set`). Table `service_order_standards`, one row per company.
+- TDS choices are the prototype's (new order form): `194C_individual` 1% (individual /
+  HUF contractor), `194C_company` 2% (company / firm contractor), `194J` 10%
+  (professional / technical fees), `none` 0%. The choice sets the rate.
+- A new order takes the company standard when the form gives no TDS / retention; the form
+  can still pick another TDS choice or retention % for that order (prototype). Each order
+  keeps its `tds_section`; a rate given alone sets the choice that has it. A choice and a
+  different rate together are refused (422).
+- **Release is refused (409)** while the company has not set its standard, or the order's
+  TDS has no section (an old order with a rate outside the choices — change it first).
+- Retention is still released after completion when every bill is paid (prototype).
+
 ## Open questions for the client
 | # | Question | Now |
 |---|---|---|
-| S1 | Standard TDS rate(s) / section for contractors | entered per order |
-| S2 | Standard retention % and when it is released | entered per order; released after completion when every bill is paid (prototype), through payment approval |
 | S3 | GST hold (BR-504) blocks payment approval | added when GST Verification is built |
