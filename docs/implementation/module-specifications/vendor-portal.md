@@ -47,7 +47,7 @@ tabs stay in `vendors`; service orders and the statement stay in their own modul
 | Received on each order | The purchase orders tab (prototype "Received") now gives, per order and per line, `received_quantity` (accepted at goods receipt), `invoiced_quantity` (any invoice not returned), `to_invoice_quantity` (accepted, capped at the ordered quantity, less invoiced) and `can_invoice`. A company that does not run Receive Material or purchase invoices gets `null` for that figure, never 0. |
 | Dashboard | "Invoices submitted" and how many are paid (`invoices_submitted`, `invoices_paid`; prototype "Invoices submitted · N paid"), and an "Invoice due · PO-…" task in Action required for each order with accepted goods not yet invoiced (links to the invoice form `/invoices/me/orders/{id}`). |
 | How it reads them | Receive Material and purchase invoices are optional and the portal does not depend on them. `app.main.wire_vendor_portal` registers readers in `vendor_portal/progress.py`, each checking the buying company's licence. For the vendor's own orders only, the portal switches into the buying company's records, reads the figures and switches back (the same pattern as the vendor's invoice form). |
-| Buyer rating | The prototype's "Buyer rating" box (overall /100, on-time %) is `null`, named in `not_available`. The prototype's scores (price, delivery, quality, terms, weighted 30/25/30/15) are demo numbers, and no document says how to measure them from real records. This is a founder question. |
+| Buyer rating | The prototype's "Buyer rating" box (overall /100, on-time %): `buyer_rating` is the vendor score (founder decision VP-1, see `reporting.md`) on the vendor's own orders, overall and per company. The **price** part is left out here: it compares the vendor's quote with every other quote, which a vendor may not see. So the vendor's rating is delivery, quality and terms; `not_available` says so. Receipt dates are read inside the buying company's records, like the "Received" column. |
 
 ## Waiting
 | Tab / action | Waits for |
@@ -55,4 +55,3 @@ tabs stay in `vendors`; service orders and the statement stay in their own modul
 | "Submit revised rate" (Negotiation tab) | `negotiation` (later pool) |
 | Reminder notice to the vendor | `rfq` publishing an `rfq.reminded` event; the inbox already shows when the company chased |
 | E-mail when "send via" is e-mail | the Notification Center's e-mail channel |
-| "Buyer rating" box | A founder rule for measuring a vendor's price, delivery, quality and terms scores |

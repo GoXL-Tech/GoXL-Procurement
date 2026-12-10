@@ -670,3 +670,30 @@ def summary(db: Session, actor: Principal) -> dict[str, Any]:
 def received_by_order(db: Session, po_ids: list[str] | None = None) -> dict[str, Any]:
     """Accepted quantity per purchase order line, for other modules (own company)."""
     return {f"{k[0]}:{k[1]}": str(v) for k, v in _accepted(db, po_ids).items()}
+
+
+def deliveries_by_order(
+    db: Session, po_ids: list[str] | None = None
+) -> dict[str, list[dict[str, str]]]:
+    """What arrived against each purchase order, day by day (own company): received and
+    accepted quantity per receipt date, oldest first. The vendor score (VP-1) reads it to
+    tell whether an order arrived by its due date and how much of it passed inspection."""
+    rows = db.execute(
+        text(
+            "SELECT po_id, received_on, sum(qty_received) AS got, sum(qty_accepted) AS ok"
+            " FROM receiving_grns"
+            " WHERE (CAST(:ids AS uuid[]) IS NULL OR po_id = ANY (CAST(:ids AS uuid[])))"
+            " GROUP BY po_id, received_on ORDER BY po_id, received_on"
+        ),
+        {"ids": po_ids},
+    ).all()
+    out: dict[str, list[dict[str, str]]] = {}
+    for r in rows:
+        out.setdefault(str(r.po_id), []).append(
+            {
+                "received_on": r.received_on.isoformat(),
+                "received": str(r.got),
+                "accepted": str(r.ok),
+            }
+        )
+    return out

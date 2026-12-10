@@ -62,13 +62,32 @@ stored: every figure is read when asked for, from the module that owns it.
 | Savings | tender rate x quantity minus the landed (ex-GST) value of each order line; freight is spread over the lines by basic value |
 | Pending procurement | requisitions not yet ordered (not rejected or withdrawn) |
 | Delivery delay | open orders past their due date, with the quantity still to arrive |
-| Vendor performance, Bulk order utilisation | **not available**: nothing records vendor scores; Bulk Orders is not built |
+| Vendor performance | the vendor score (founder decision VP-1, below), one row per vendor with a live order: POs, score, price, on-time %, quality %, terms |
+| Bulk order utilisation | Bulk Orders' sites: released vs balance and savings |
 
 **Not shown, with the reason served to the screen:** the AI score and "AI recommended"
 column (no AI provider, D24), the cycle-time **target** (the prototype's 15.5 days is a
-number in its code, not this company's service level), vendor on-time % and the vendor
-score chart (nothing records them), savings on imported purchases (no tender rate), and the
-Negotiation stage of the funnel (module not built).
+number in its code, not this company's service level), savings on imported purchases (no
+tender rate), and the Negotiation stage of the funnel (module not built). Without a Receive
+Material licence, on-time % and quality % are left out and say why.
+
+## Vendor score (founder decision VP-1, 10 Dec 2026) — built
+
+The rule is in `vendors/score.py` (published as `vendors.public.score_card`), so the
+reports and the Vendor Portal score the same way. Each part is a percentage:
+
+| Part | Weight | How it is measured |
+|---|---|---|
+| Price | 30 | For every ranked quote the vendor placed: L1 rate ÷ its rate. 100 = always L1. |
+| Delivery | 25 | Orders fully received by their due date ÷ orders that count. An order counts once everything has arrived, or once its due date has passed (still short = late). Cancelled orders never count. |
+| Quality | 30 | Accepted ÷ received at goods receipt. |
+| Terms | 15 | The prototype rule on each order: 6 − advance % ÷ 12.5 + credit days ÷ 15, kept within 0–10. 60 days' credit and no advance = full marks. |
+
+A part with nothing to measure yet is left out and the other weights scale up, so a new
+vendor is not given a zero. The Management analytics tab shows on-time % over every order
+that counts and the "Vendor score distribution" chart in the prototype's bands
+(< 70, 70-79, 80-89, 90+). Receipt dates come from Receive Material through a new reader,
+`deliveries` (`receiving.public.deliveries_by_order`).
 
 **Where the figures come from.** `depends_on` now names the whole buying chain
 (`purchase_orders, quotations, rfq, requisitions, vendors`); purchase orders already needed

@@ -49,7 +49,7 @@ def test_reports_follow_the_prototype_and_name_what_is_missing(acx: Acx) -> None
 
     cards = {r["id"]: r for r in c.get("reports").json()}
     assert len(cards) == 11
-    assert not cards["vendor_performance"]["available"] and cards["vendor_performance"]["reason"]
+    assert all(card["available"] for card in cards.values())
     # the card is there; this company has no Bulk Orders licence, so the report says so
     assert cards["bulk_utilisation"]["available"]
     bulk = c.get("reports/bulk_utilisation").json()
@@ -82,6 +82,14 @@ def test_reports_follow_the_prototype_and_name_what_is_missing(acx: Acx) -> None
     assert c.rows("pending_procurement") == []  # the only requisition is ordered
     assert c.rows("delivery_delay") == []  # due in 12 days
 
+    # VP-1: the L1 vendor has the order; price is L1 / its own rate, so full marks. With
+    # no goods receipt licensed, delivery and quality are left out and say why.
+    perf = c.get("reports/vendor_performance").json()
+    [score] = perf["rows"]
+    assert (score["orders"], score["price_pct"]) == (1, "100.0")
+    assert score["on_time_pct"] is None and score["quality_pct"] is None
+    assert score["score"] is not None and set(perf["not_shown"]) == {"on_time_pct", "quality_pct"}
+
     budget = c.get("reports/budget_variance").json()
     assert budget["available"] is False and "CAPEX" in budget["reason"]  # not licensed
 
@@ -94,11 +102,11 @@ def test_a_report_exports_as_csv_and_the_export_is_recorded(acx: Acx) -> None:
     assert head.startswith("PO,Date,Vendor")
     assert c.order["number"] in row
     assert f"{c.order['total_paise'] / 100:.2f}" in row  # rupees, not paise
-    assert c.get("reports/vendor_performance/export.csv").status_code == 409
+    assert c.get("reports/vendor_performance/export.csv").status_code == 200
     events = acx.client.get(
         f"{API}/history/events", params={"action": "reporting.report_exported"}, headers=c.h
     ).json()["events"]
-    assert [e["subject_id"] for e in events] == ["po_register"]
+    assert sorted(e["subject_id"] for e in events) == ["po_register", "vendor_performance"]
 
 
 def test_management_analytics(acx: Acx) -> None:
@@ -113,8 +121,11 @@ def test_management_analytics(acx: Acx) -> None:
     funnel = {f["stage"]: f["requisitions"] for f in a["funnel"]}
     assert funnel["po_issued"] == 1 and sum(funnel.values()) == 1
     assert a["committed_by_category"]  # the live order, by its guessed category
-    assert a["vendor_score_distribution"] is None
-    assert "vendor_score_distribution" in a["not_available"]
+    # VP-1: both quoting vendors are scored (price and terms); on-time needs goods receipt
+    bands = {d["band"]: d["vendors"] for d in a["vendor_score_distribution"]}
+    assert list(bands) == ["< 70", "70-79", "80-89", "90+"] and sum(bands.values()) == 2
+    assert "vendor_on_time_pct" in a["not_available"]
+    assert "vendor_score_distribution" not in a["not_available"]
 
 
 def test_who_may_see_analytics_and_reports(acx: Acx) -> None:

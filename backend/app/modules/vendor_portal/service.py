@@ -36,7 +36,12 @@ from app.modules.purchase_orders.public import for_vendor
 from app.modules.quotations.public import quotes_for_vendor
 from app.modules.rfq.public import invitations_for_vendor
 from app.modules.vendor_portal import progress
-from app.modules.vendors.public import approved_companies, companies_of_vendor, own_letterhead
+from app.modules.vendors.public import (
+    approved_companies,
+    companies_of_vendor,
+    own_letterhead,
+    score_card,
+)
 
 MODULE = "vendor_portal"
 CAPABILITY = "vendor_portal.core"
@@ -192,10 +197,13 @@ def dashboard(db: Session, principal: Principal) -> dict[str, Any]:
         "invoices_paid": None
         if invoices is None
         else sum(1 for i in invoices if i["status"] == "paid"),
-        # prototype "Buyer rating" (overall /100, on-time %): its scores are demo numbers
-        # with no rule for measuring them, so nothing is shown until one is agreed.
-        "buyer_rating": None,
-        "not_available": ["buyer_rating: no agreed rule for measuring a vendor's score"],
+        # prototype "Buyer rating" (overall /100, on-time %): the VP-1 score, per company
+        "buyer_rating": _ratings(db, principal, orders),
+        "not_available": [
+            "buyer_rating.price: the price part compares a vendor's quote with every other"
+            " quote, which a vendor may not see, so the rating here is delivery, quality"
+            " and terms"
+        ],
         "action_required": actions,
     }
 
@@ -270,6 +278,41 @@ def quotation_document(db: Session, quotation_id: uuid.UUID) -> dict[str, Any]:
 
 
 # -- purchase orders (contracts X3, X4 with Ayush's purchase_orders) -----------------------
+
+
+def _ratings(
+    db: Session, principal: Principal, orders: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """VP-1 as this vendor can see it: delivery, quality and terms on its own orders, per
+    company and overall (price is left out; see `not_available`). None with no order."""
+    by_company: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for o in orders:
+        by_company.setdefault(o["company_org_id"], []).append(o)
+    if not by_company:
+        return None
+    on = today()
+    companies = []
+    every: list[dict[str, Any]] = []
+    known: dict[str, list[dict[str, Any]]] | None = {}
+    for company, mine in by_company.items():
+        set_tenant_context(db, org_id=company, org_kind=OrgKind.BUYER, user_id=principal.user_id)
+        try:
+            got = progress.deliveries(db, company, [str(o["id"]) for o in mine])
+        finally:
+            set_tenant_context(
+                db, org_id=principal.org_id, org_kind=OrgKind.VENDOR, user_id=principal.user_id
+            )
+        card = score_card(mine, got, None, on)
+        companies.append(
+            {"company_org_id": company, "company_name": mine[0]["company_name"], **card}
+        )
+        every += mine
+        if got is None or known is None:
+            known = None
+        else:
+            known.update(got)
+    overall = score_card(every, known, None, on)
+    return {**overall, "companies": sorted(companies, key=lambda c: c["company_name"] or "")}
 
 
 def _order(o: dict[str, Any], companies: dict[uuid.UUID, str], on: dt.date) -> dict[str, Any]:
