@@ -278,6 +278,116 @@ def wire_reports(registry: ModuleRegistry) -> None:
         register("received", received)
 
 
+def wire_market_rates(registry: ModuleRegistry) -> None:
+    """Give Market Rate Intelligence the rupee figures its two lower panels compare.
+
+    "Vendor quotes vs market benchmark" and "Source comparison" set a material's
+    benchmark (typed into Material Master) beside what was paid (Purchase Orders) and what
+    vendors now quote (Quotations). `market_rates` depends on none of these, so each
+    reader is registered here and answers None for a company without that licence.
+    """
+    if "market_rates" not in registry.modules:
+        return
+    from app.modules.market_rates.benchmarks import register
+    from app.platform.entitlements.public import is_available
+    from app.platform.projects.public import listing as project_listing
+
+    if "materials" in registry.modules:
+        from app.modules.materials.public import CAPABILITY as MATERIALS
+        from app.modules.materials.public import project_items
+
+        def lines(db: Session, actor: Principal) -> list[dict[str, Any]] | None:
+            if not is_available(db, actor.org_id, MATERIALS):
+                return None
+            out = []
+            for project in project_listing(db, actor):
+                for line in project_items(db, actor, project.id):
+                    out.append({**line, "project_code": project.code})
+            return out
+
+        register("lines", lines)
+
+    if "purchase_orders" in registry.modules:
+        from decimal import ROUND_HALF_UP, Decimal
+
+        from app.modules.purchase_orders.public import CAPABILITY as ORDERS
+        from app.modules.purchase_orders.public import listing as po_listing
+        from app.modules.purchase_orders.public import po_lines
+
+        def purchases(db: Session, actor: Principal) -> dict[str, list[dict[str, Any]]] | None:
+            """What each material was bought at, newest first: the landed (ex-GST) rate,
+            freight spread over the order's lines by basic value."""
+            if not is_available(db, actor.org_id, ORDERS):
+                return None
+            out: dict[str, list[dict[str, Any]]] = {}
+            for po in po_listing(db, actor):
+                if po["status"] not in ("issued", "acknowledged", "closed"):
+                    continue  # a cancelled order was never bought
+                basic = Decimal(po["basic_value_paise"] or 0)
+                for line in po_lines(db, uuid.UUID(po["id"])):
+                    qty = Decimal(line["quantity"])
+                    if (
+                        line["item_kind"] != "material"
+                        or not line["item_ref"]
+                        or not basic
+                        or not qty
+                    ):
+                        continue
+                    landed = Decimal(line["basic_value_paise"]) / basic * po["landed_value_paise"]
+                    out.setdefault(line["item_ref"], []).append(
+                        {
+                            "date": po["issued_at"][:10],
+                            "unit_rate_paise": int(
+                                (landed / qty).quantize(Decimal(1), ROUND_HALF_UP)
+                            ),
+                            "po_number": po["number"],
+                            "vendor_org_id": po["vendor_org_id"],
+                        }
+                    )
+            for history in out.values():
+                history.sort(key=lambda h: (h["date"], h["po_number"]), reverse=True)
+            return out
+
+        register("purchases", purchases)
+
+    if "quotations" in registry.modules:
+        from app.modules.quotations.public import CAPABILITY as QUOTATIONS
+        from app.modules.quotations.public import comparison
+        from app.modules.requisitions.public import listing as requisition_listing
+        from app.modules.rfq.public import listing as rfq_listing
+        from app.modules.vendors.public import party_refs
+
+        def quotes(db: Session, actor: Principal) -> dict[str, dict[str, Any]] | None:
+            """The recommended (L1) quote of the newest RFQ per material that has ranked
+            quotes and no award yet (prototype `bestQuote`)."""
+            if not is_available(db, actor.org_id, QUOTATIONS):
+                return None
+            item_of = {r["id"]: r["item_id"] for r in requisition_listing(db, actor)}
+            names = {str(k): v.name for k, v in party_refs(db, actor.org_id).items()}
+            out: dict[str, dict[str, Any]] = {}
+            for rfq in rfq_listing(db, actor):  # newest first
+                item = item_of.get(rfq["requisition_id"])
+                if not item or item in out or rfq["status"] not in ("open", "closed"):
+                    continue
+                try:
+                    cmp = comparison(db, actor, uuid.UUID(rfq["id"]))
+                except NotAvailable:
+                    continue
+                if cmp["award"] is not None:
+                    continue
+                l1 = next((q for q in cmp["quotes"] if q.get("rank") == 1), None)
+                if l1 is None:
+                    continue  # nothing ranked yet (BR-304: sealed until the deadline)
+                out[item] = {
+                    "unit_rate_paise": int(l1["landed_rate_paise"]),
+                    "vendor": names.get(str(l1["vendor_org_id"]), ""),
+                    "rfq_number": rfq["number"],
+                }
+            return out
+
+        register("quotes", quotes)
+
+
 def wire_receiving(registry: ModuleRegistry) -> None:
     """Join Receive Material to Service Orders (Service GRN) and to Bills & Payables (the
     bill of a site purchase goes to Accounts).
@@ -337,6 +447,7 @@ def create_app(
     wire_analytics(registry)
     wire_receiving(registry)
     wire_reports(registry)
+    wire_market_rates(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")
     app.state.registry = registry
