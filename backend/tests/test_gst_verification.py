@@ -362,3 +362,45 @@ def test_vendor_files_proof_and_finance_verifies_it(acx: Acx) -> None:
     # Not a company the vendor works with.
     other = acx.buyer()
     assert acx.client.get(f"/api/v1/payables/me/gst/{other.org_id}", headers=v.h).status_code == 404
+
+
+def test_the_company_picks_its_return_frequency_and_gst_data_provider(acx: Acx) -> None:
+    """Founder G1: monthly or quarterly, and the GSP the portal sync will go through."""
+    b, _, _, accounts = setup(acx)
+    url = f"{API}/settings"
+    got = acx.client.get(url, headers=accounts).json()
+    assert (got["filing_frequency"], got["gsp_provider"], got["gsp_connected"]) == (
+        "monthly",
+        None,
+        False,
+    )
+    assert [p["code"] for p in got["providers"]] == [
+        "cleartax",
+        "masters_india",
+        "iris",
+        "cygnet",
+        "other",
+    ]
+    _, pm = acx.member(b, "procurement_manager")
+    body = {"filing_frequency": "quarterly", "gsp_provider": "cleartax"}
+    assert acx.client.put(url, json=body, headers=pm).status_code == 403
+    bad = {"filing_frequency": "yearly"}
+    assert acx.client.put(url, json=bad, headers=accounts).status_code == 422
+    r = acx.client.put(url, json=body, headers=accounts)
+    assert r.status_code == 200, r.text
+    assert (r.json()["filing_frequency"], r.json()["gsp_provider_name"]) == (
+        "quarterly",
+        "ClearTax",
+    )
+    assert acx.client.get(url, headers=pm).json()["filing_frequency"] == "quarterly"
+    sync = acx.client.post(f"{API}/sync", headers=accounts)
+    assert sync.status_code == 409 and "ClearTax is chosen" in sync.json()["detail"]
+    with owner_engine().connect() as conn:
+        n = conn.scalar(
+            text(
+                "SELECT count(*) FROM audit_events WHERE org_id = :o"
+                " AND action = 'payables.gst_settings_set'"
+            ),
+            {"o": b.org_id},
+        )
+    assert n == 1

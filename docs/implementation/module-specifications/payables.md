@@ -80,6 +80,15 @@ vendor uploads", the Vendor GST compliance tab) and the prototype.
 
 Still needs a GSP (G1): the GST portal sync and GSTR-3B "tax paid" without a proof.
 
+## GST settings — built (founder, G1, 10 Dec 2026)
+Founder: the company picks monthly or quarterly filing, and the GST portal is reached
+through a GST data provider's API.
+
+| Area | What it does |
+|---|---|
+| Settings | `GET /payables/gst/settings` (`payables.gst.view`): `filing_frequency` (`monthly` default, or `quarterly` — QRMP), `gsp_provider` (`cleartax`, `masters_india`, `iris`, `cygnet`, `other`, or none) with its name, `gsp_connected` (false: not built yet), and the choices. `PUT` (`payables.manage`: Accounts / Finance, and Super Admin) — audited (`payables.gst_settings_set`). Table `gst_settings` (`pay_0008`). |
+| Sync GST portal | Still 409, now naming the chosen provider ("ClearTax is chosen … the connection is not set up yet: it needs the provider's API account"). The government's GST API is open only to licensed GSPs, usually paid; the connection is built once the founder picks one and its account exists. |
+
 ## TDS and retention in the Party Ledger — built (9 Dec 2026), screen 22
 Follows the prototype's Party Ledger & Payments screen. TDS and retention are deducted where
 the prototype deducts them: on contractors' RA bills, at the rates set on each service order
@@ -102,4 +111,4 @@ Debit and credit notes.
 |---|---|---|
 | L1 | TDS sections, and TDS / retention on anything other than contractors' RA bills (e.g. TDS on purchase of goods, Section 194Q); retention release rules beyond "after completion" (screen-specifications gap) | As the prototype: TDS and retention % set per service order, deducted on RA bills, retention released after the order is completed and every bill paid. Material invoices have none. |
 | L2 | Can the Super Admin / CEO release payments, or only Accounts? (client question) | Accounts and the Super Admin |
-| G1 | Which GSP (GST data provider), and API credentials? Company GSTIN(s) to check? Monthly or quarterly (QRMP) filing? | GSTR-2B by upload until then |
+| G1 | Which GSP (GST data provider) — asked of the founder 10 Dec 2026 (ClearTax, Masters India, IRIS, Cygnet …, usually paid), and its API credentials. | GSTR-2B by upload until the connection is built |

@@ -13,7 +13,7 @@ from app.core.db import set_tenant_context
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.payables import bank, bills, gst, gst_proofs, service
+from app.modules.payables import bank, bills, gst, gst_proofs, gst_settings, service
 from app.modules.vendors.public import companies_of_vendor
 from app.platform.entitlements.public import ensure_available, requires
 
@@ -483,9 +483,28 @@ def reject_gst_proof(proof_id: uuid.UUID, body: ReasonIn, ctx: PayCtx) -> dict[s
 @router.post("/payables/gst/sync")
 def sync_gst_portal(ctx: PayCtx) -> dict[str, str]:
     """Sync GST portal: needs a GST data provider (GSP), which is not connected yet."""
-    raise HTTPException(
-        409,
-        "No GST data provider (GSP) is connected yet. Upload GSTR-2B from the GST portal instead.",
+    raise HTTPException(409, gst_settings.sync_message(ctx.db))
+
+
+class GstSettingsIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    filing_frequency: Literal["monthly", "quarterly"]
+    gsp_provider: Literal["cleartax", "masters_india", "iris", "cygnet", "other"] | None = None
+
+
+@router.get("/payables/gst/settings")
+def get_gst_settings(ctx: GstViewCtx) -> dict[str, Any]:
+    """The company's GST return frequency and GST data provider (founder G1)."""
+    return gst_settings.get(ctx.db)
+
+
+@router.put("/payables/gst/settings")
+def put_gst_settings(body: GstSettingsIn, ctx: ManageCtx) -> dict[str, Any]:
+    return gst_settings.put(
+        ctx.db,
+        ctx.principal,
+        filing_frequency=body.filing_frequency,
+        gsp_provider=body.gsp_provider,
     )
 
 
