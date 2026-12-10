@@ -1,6 +1,6 @@
 # Module specification — `vendor_portal` (optional): Vendor Portal
 
-Owner: **Aarya** · Kind: optional (`vendor_portal.core`) · Depends on: `vendors`, `rfq`, `quotations`, `purchase_orders` ·
+Owner: **Aarya** · Kind: optional (`vendor_portal.core`) · Depends on: `vendors`, `rfq`, `quotations`, `purchase_orders` (Receive Material and invoices are read through readers, not dependencies) ·
 Source: journey PDF screen 14, prototype Vendor Portal ("Dashboard", "RFQs & quotations"),
 traceability R-103, R-104, R-205, ownership register ("Vendor Portal: RFQs and quotes —
 Aarya + Ayush").
@@ -40,11 +40,19 @@ tabs stay in `vendors`; service orders and the statement stay in their own modul
 | Dashboard | "Awarded POs" (count and value, cancelled left out), "Deliveries scheduled" (open orders), and "Acknowledge PO-…" in Action required. |
 | Notice | On `purchase_orders.po_issued` every active user of the vendor's team gets "New purchase order … from …" (kind action, link to the order), once per order. |
 
+## Built (10 Dec 2026): received, invoiced and "Invoice due"
+
+| Area | What it does |
+|---|---|
+| Received on each order | The purchase orders tab (prototype "Received") now gives, per order and per line, `received_quantity` (accepted at goods receipt), `invoiced_quantity` (any invoice not returned), `to_invoice_quantity` (accepted, capped at the ordered quantity, less invoiced) and `can_invoice`. A company that does not run Receive Material or purchase invoices gets `null` for that figure, never 0. |
+| Dashboard | "Invoices submitted" and how many are paid (`invoices_submitted`, `invoices_paid`; prototype "Invoices submitted · N paid"), and an "Invoice due · PO-…" task in Action required for each order with accepted goods not yet invoiced (links to the invoice form `/invoices/me/orders/{id}`). |
+| How it reads them | Receive Material and purchase invoices are optional and the portal does not depend on them. `app.main.wire_vendor_portal` registers readers in `vendor_portal/progress.py`, each checking the buying company's licence. For the vendor's own orders only, the portal switches into the buying company's records, reads the figures and switches back (the same pattern as the vendor's invoice form). |
+| Buyer rating | The prototype's "Buyer rating" box (overall /100, on-time %) is `null`, named in `not_available`. The prototype's scores (price, delivery, quality, terms, weighted 30/25/30/15) are demo numbers, and no document says how to measure them from real records. This is a founder question. |
+
 ## Waiting
 | Tab / action | Waits for |
 |---|---|
 | "Submit revised rate" (Negotiation tab) | `negotiation` (later pool) |
 | Reminder notice to the vendor | `rfq` publishing an `rfq.reminded` event; the inbox already shows when the company chased |
 | E-mail when "send via" is e-mail | the Notification Center's e-mail channel |
-| Received quantity on an order; invoices | goods receipt and `invoices` (Aarya, Receive Material and POs, Delivery & Invoices) |
-| GST filing tab | GST Verification part 2 |
+| "Buyer rating" box | A founder rule for measuring a vendor's price, delivery, quality and terms scores |
