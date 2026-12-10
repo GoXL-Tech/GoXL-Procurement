@@ -333,3 +333,34 @@ def test_only_the_vendors_own_orders_and_cancelled_ones_drop_out(acx: Acx) -> No
     assert row["can_acknowledge"] is False
     d = acx.client.get(f"{PORTAL}/dashboard", headers=o.vendor.h).json()
     assert (d["awarded_pos"], d["deliveries_scheduled"]) == (0, 0)
+
+
+def test_the_portal_shows_goods_received_invoiced_and_invoice_due(acx: Acx) -> None:
+    """Prototype "Received" column, "Invoices submitted" box and "Invoice due" task: the
+    company accepted 1000 of 4000 bags; the vendor invoices 600, leaving 400 to invoice."""
+    from tests.test_invoices import Billing
+
+    bill = Billing(acx)
+    h = bill.vendor.h
+
+    [po] = acx.client.get(f"{API}/portal/purchase-orders", headers=h).json()
+    assert po["received_quantity"] == "1000.000" and po["invoiced_quantity"] == "0.000"
+    assert po["to_invoice_quantity"] == "1000.000" and po["can_invoice"] is True
+    dash = acx.client.get(f"{API}/portal/dashboard", headers=h).json()
+    assert (dash["invoices_submitted"], dash["invoices_paid"]) == (0, 0)
+    assert [a["kind"] for a in dash["action_required"]].count("invoice_due") == 1
+    assert dash["buyer_rating"] is None and dash["not_available"]
+
+    assert bill.submit_as_vendor(qty="600").status_code == 201
+    [po] = acx.client.get(f"{API}/portal/purchase-orders", headers=h).json()
+    assert (po["invoiced_quantity"], po["to_invoice_quantity"]) == ("600.000", "400.000")
+    [line] = po["lines"]
+    assert (line["received_quantity"], line["to_invoice_quantity"]) == ("1000.000", "400.000")
+    dash = acx.client.get(f"{API}/portal/dashboard", headers=h).json()
+    assert dash["invoices_submitted"] == 1
+
+    assert bill.submit_as_vendor(no="INV-SS-1002", qty="400").status_code == 201
+    [po] = acx.client.get(f"{API}/portal/purchase-orders", headers=h).json()
+    assert po["can_invoice"] is False and po["to_invoice_quantity"] == "0.000"
+    dash = acx.client.get(f"{API}/portal/dashboard", headers=h).json()
+    assert "invoice_due" not in [a["kind"] for a in dash["action_required"]]

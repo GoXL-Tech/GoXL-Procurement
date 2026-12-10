@@ -388,6 +388,43 @@ def wire_market_rates(registry: ModuleRegistry) -> None:
         register("quotes", quotes)
 
 
+def wire_vendor_portal(registry: ModuleRegistry) -> None:
+    """Give the Vendor Portal the received and invoiced quantities of the vendor's orders.
+
+    Receive Material and purchase invoices are optional; the portal does not depend on
+    them. Each reader checks the buying company's licence and answers None without it, so
+    the portal shows the figure as unknown rather than zero.
+    """
+    if "vendor_portal" not in registry.modules:
+        return
+    from app.modules.vendor_portal.progress import register
+    from app.platform.entitlements.public import is_available
+
+    if "receiving" in registry.modules:
+        from app.modules.receiving.public import CAPABILITY as RECEIVING
+        from app.modules.receiving.public import received_by_order
+
+        def received(db: Session, company: uuid.UUID, po_ids: list[str]) -> dict[str, str] | None:
+            if not is_available(db, company, RECEIVING):
+                return None
+            return {k: str(v) for k, v in received_by_order(db, po_ids).items()}
+
+        register("received", received)
+
+    if "invoices" in registry.modules:
+        from app.modules.invoices.public import CAPABILITY as INVOICES
+        from app.modules.invoices.public import for_vendor as invoices_for_vendor
+        from app.modules.invoices.public import invoiced_by_order
+
+        def invoiced(db: Session, company: uuid.UUID, po_ids: list[str]) -> dict[str, str] | None:
+            if not is_available(db, company, INVOICES):
+                return None
+            return invoiced_by_order(db, po_ids)
+
+        register("invoiced", invoiced)
+        register("my_invoices", invoices_for_vendor)
+
+
 def wire_receiving(registry: ModuleRegistry) -> None:
     """Join Receive Material to Service Orders (Service GRN) and to Bills & Payables (the
     bill of a site purchase goes to Accounts).
@@ -448,6 +485,7 @@ def create_app(
     wire_receiving(registry)
     wire_reports(registry)
     wire_market_rates(registry)
+    wire_vendor_portal(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")
     app.state.registry = registry
