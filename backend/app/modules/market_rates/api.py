@@ -8,19 +8,21 @@ everybody reads (`market_rates.publish`, provider level: companies get 404).
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
-from app.modules.market_rates import benchmarks, service
+from app.modules.market_rates import benchmarks, links, service
 from app.modules.market_rates.basket import GROUPS
 from app.platform.entitlements.public import requires, requires_platform
 
 router = APIRouter(tags=["market_rates"])
 
 ViewCtx = Annotated[RequestContext, Depends(requires(service.CAPABILITY, "market_rates.view"))]
+ManageCtx = Annotated[RequestContext, Depends(requires(service.CAPABILITY, "market_rates.manage"))]
 PublishCtx = Annotated[RequestContext, Depends(requires_platform("market_rates.publish"))]
 MAX_FILE_BYTES = 10 * 1024 * 1024
 
@@ -91,3 +93,35 @@ def list_imports(ctx: PublishCtx) -> list[dict[str, Any]]:
 @router.post("/platform/market-rates/imports/{import_id}/remove", status_code=204)
 def remove_import(import_id: uuid.UUID, body: Removal, ctx: PublishCtx) -> None:
     service.remove_import(ctx.db, ctx.principal, import_id, body.reason)
+
+
+# -- rupee market rate from the official index (founder, MR-1) -------------------------------
+
+
+class LinkIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    commodity_code: Annotated[str, Field(min_length=1, max_length=20)]
+    base_month: date | None = None  # default: the index's latest month
+    base_rate_paise: Annotated[int | None, Field(default=None, gt=0, le=10**13)] = None
+
+
+@router.get("/market-rates/links")
+def list_links(ctx: ViewCtx) -> list[dict[str, Any]]:
+    """The materials this company has linked to the official index."""
+    return [
+        {**v, "commodity": links.NAMES.get(v["commodity_code"])}
+        for v in links.links(ctx.db).values()
+    ]
+
+
+@router.put("/market-rates/links/{item_id}")
+def set_link(item_id: uuid.UUID, body: LinkIn, ctx: ManageCtx) -> dict[str, Any]:
+    try:
+        return links.set_link(ctx.db, ctx.principal, item_id, **body.model_dump())
+    except links.InvalidLink as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/market-rates/links/{item_id}", status_code=204)
+def remove_link(item_id: uuid.UUID, ctx: ManageCtx) -> None:
+    links.remove_link(ctx.db, ctx.principal, item_id)

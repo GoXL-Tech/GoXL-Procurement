@@ -1,12 +1,15 @@
 """Market Rate Intelligence, lower panels: vendor quotes against the benchmark typed into
 Material Master, and one material's rates side by side. The index is never turned into
-rupees (still to be agreed), and a missing figure is named, never shown as zero."""
+rupees only for a material the company links to it (founder MR-1), and a missing figure is
+named, never shown as zero."""
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from tests.access_harness import Acx
+from tests.test_market_rates import OPC, load, wpi_csv
 from tests.test_purchase_orders import Ordered
 from tests.test_quotations import Quoting
 from tests.test_service_orders import licence
@@ -88,7 +91,7 @@ def test_an_unknown_line_is_not_found_and_the_rights_follow_the_screen(acx: Acx)
     licence(b, "market_rates.intelligence")
     r = acx.client.get(f"{MR}/00000000-0000-0000-0000-000000000000", headers=q.h)
     assert r.status_code == 404
-    for role, code in (("procurement_officer", 200), ("ceo", 403), ("store_manager", 403)):
+    for role, code in (("procurement_officer", 200), ("ceo", 200), ("store_manager", 403)):
         _, h = acx.member(b, role)
         assert acx.client.get(MR, headers=h).status_code == code, role
 
@@ -96,3 +99,69 @@ def test_an_unknown_line_is_not_found_and_the_rights_follow_the_screen(acx: Acx)
 def test_without_the_licence_the_panels_are_not_there(acx: Acx) -> None:
     q = Quoting(acx)
     assert acx.client.get(MR, headers=q.h).status_code == 404
+
+
+def test_a_linked_material_gets_a_rupee_market_rate_moved_by_the_official_index(
+    acx: Acx,
+) -> None:
+    """Founder MR-1: start from the Material Master rate, move it with the index; the
+    company can change the link, the starting month and the starting rate."""
+    q = Quoting(acx)
+    b = q.ready.buyer
+    licence(b, "market_rates.intelligence")
+    _benchmark(acx, q.ready, q.h)
+    q.quote(q.vendor_a, basic_rate_paise=40_000)
+    # OPC cement: 100 in Jan 2023, one point more each month -> 117 in Jun 2024, 129 Jun 2025.
+    assert load(acx, wpi_csv(date(2025, 6, 1), opc_step=1.0)).status_code == 200
+    link = f"{API}/market-rates/links/{q.ready.item_id}"
+
+    _, officer = acx.member(b, "procurement_officer")
+    _, manager = acx.member(b, "procurement_manager")
+    assert acx.client.put(link, json={"commodity_code": OPC}, headers=officer).status_code == 403
+    bad = acx.client.put(link, json={"commodity_code": "999"}, headers=manager)
+    assert bad.status_code == 422
+    no_month = {"commodity_code": OPC, "base_month": "2019-01-01"}
+    assert acx.client.put(link, json=no_month, headers=manager).status_code == 422
+
+    # Linked today: the rupee rate starts at the Material Master rate.
+    r = acx.client.put(link, json={"commodity_code": OPC}, headers=manager)
+    assert r.status_code == 200 and str(r.json()["base_month"]) == "2025-06-01"
+    [row] = acx.client.get(MR, headers=q.h).json()["rows"]
+    assert row["benchmark_rate_paise"] == BENCHMARK
+    assert row["external_benchmark"]["start_rate_from"] == "material_master"
+    assert row["movement_12m_bp"] == round((129 - 117) * 10000 / 117)
+
+    # From June 2024: moved by 129 / 117.
+    r = acx.client.put(
+        link, json={"commodity_code": OPC, "base_month": "2024-06-15"}, headers=manager
+    )
+    assert r.status_code == 200
+    body = acx.client.get(MR, headers=q.h).json()
+    [row] = body["rows"]
+    moved = round(BENCHMARK * 129 / 117)
+    assert row["benchmark_rate_paise"] == moved and row["internal_standard_rate_paise"] == BENCHMARK
+    assert row["benchmark_source"].startswith("Official index: Ordinary Portland cement")
+    assert row["vs_market_bp"] == round((row["vendor_quoted_rate_paise"] - moved) * 10000 / moved)
+    assert not any(n.startswith("external_benchmark") for n in body["not_available"])
+    one = acx.client.get(f"{MR}/{row['project_line_id']}", headers=q.h).json()
+    rates = {s["key"]: s["rate_paise"] for s in one["sources"]}
+    assert (rates["external_benchmark"], rates["internal_standard"]) == (moved, BENCHMARK)
+
+    # The company types its own starting rate.
+    r = acx.client.put(
+        link,
+        json={"commodity_code": OPC, "base_month": "2024-06-01", "base_rate_paise": 50_000},
+        headers=b.admin,
+    )
+    assert r.status_code == 200
+    [row] = acx.client.get(MR, headers=q.h).json()["rows"]
+    assert row["benchmark_rate_paise"] == round(50_000 * 129 / 117)
+    assert row["external_benchmark"]["start_rate_from"] == "company"
+    links = acx.client.get(f"{API}/market-rates/links", headers=q.h).json()
+    assert [(x["commodity_code"], x["base_rate_paise"]) for x in links] == [(OPC, 50_000)]
+
+    # Removed: back to the Material Master benchmark.
+    assert acx.client.delete(link, headers=manager).status_code == 204
+    assert acx.client.delete(link, headers=manager).status_code == 409
+    [row] = acx.client.get(MR, headers=q.h).json()["rows"]
+    assert row["benchmark_rate_paise"] == BENCHMARK and row["external_benchmark"] is None

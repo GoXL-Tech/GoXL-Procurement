@@ -10,6 +10,8 @@ capabilities:
 permissions:
   - id: market_rates.view
     description: See Market Rate Intelligence (price movement and forecast)
+  - id: market_rates.manage
+    description: Link a material to the official index for its rupee market rate (founder MR-1)
   - id: market_rates.publish
     description: Load the official price files every company reads (Platform Administrator)
     platform_only: true
@@ -17,6 +19,7 @@ owns_tables:
   - market_rate_imports
   - market_rate_import_removals
   - market_rate_points
+  - market_rate_links
 api_prefix: /market-rates
 events_published: []
 docs: docs/implementation/module-specifications/market-rates.md
