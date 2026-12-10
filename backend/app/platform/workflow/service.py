@@ -5,9 +5,11 @@ Flow (journey PDF screens 4, 12, 17; approval-matrix.md section 6):
 2. The rule (project's own, else company's) and the amount band give the chain of roles.
    Steps for roles the raiser holds are skipped. The chain is fixed for the round.
 3. Steps go in order. A person may act on the current step when they hold its role (for a
-   project role: on that project), are not the raiser, and - unless the rule allows it -
-   have not already approved another step of the same round. The Super Admin may act on
-   any step (recorded). A step nobody can act on waits and is shown to the Super Admin.
+   project role: on that project), are not the raiser, and have not already approved
+   another step of the same round (founder decision W5, never relaxed). The Super Admin may
+   act on any step (recorded), but not on two steps of one request either. Someone holding
+   an approver's leave hand-over (W6) may act for them on those days. A step nobody can act
+   on waits and is shown to the Super Admin.
 4. Approve -> next step; after the last step the request is approved. Reject or Clarify
    (comment required) -> back to the raiser, who may resubmit (a new round, same rule).
 5. Each decision publishes `workflow.approval_decided.v1` for the owning module; each new
@@ -17,6 +19,7 @@ Flow (journey PDF screens 4, 12, 17; approval-matrix.md section 6):
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from typing import Any
 
 from sqlalchemy import text
@@ -28,7 +31,7 @@ from app.core.events import publish
 from app.core.principal import OrgKind, Principal
 from app.platform.access.public import SUPER_ADMIN, in_scope, role_holders, user_roles
 from app.platform.audit.public import record
-from app.platform.workflow import alerts, rules
+from app.platform.workflow import alerts, delegations, rules
 
 OPEN = ("pending", "clarification")
 MODULE = "workflow"
@@ -66,7 +69,8 @@ def _steps(db: Session, request_id: uuid.UUID, round_: int | None = None) -> lis
         db.execute(
             text(
                 "SELECT round, step_no, role, project_scoped, status, skip_reason, acted_by,"
-                " acted_at, comment, as_super_admin FROM approval_steps WHERE request_id = :r"
+                " acted_at, comment, as_super_admin, on_behalf_of FROM approval_steps"
+                " WHERE request_id = :r"
                 " AND (CAST(:n AS integer) IS NULL OR round = :n) ORDER BY round, step_no"
             ),
             {"r": request_id, "n": round_},
@@ -219,7 +223,11 @@ def _advance(
             "no_approver": not holders,
         },
     )
-    alerts.step_waiting(db, req, nxt.step_no, nxt.role, holders)
+    # whoever holds an approver's hand-over today is told too (W6)
+    approvers = list(holders) + [
+        u for u in delegations.stand_ins(db, list(holders)) if u not in holders
+    ]
+    alerts.step_waiting(db, req, nxt.step_no, nxt.role, approvers)
 
 
 def _decided(
@@ -433,41 +441,56 @@ def for_subject(
 # -- approvers' side -------------------------------------------------------------------------
 
 
-def _same_person_allowed(db: Session, policy_id: uuid.UUID) -> bool:
+def _approved_in_round(db: Session, req: Any, people: list[uuid.UUID]) -> bool:
+    """Has any of these people approved a step of this round, themselves or through a
+    hand-over (founder decision W5: one person never approves two steps of one request)?"""
     return bool(
         db.scalar(
-            text("SELECT same_person_many_steps FROM approval_policies WHERE id = :id"),
-            {"id": policy_id},
+            text(
+                "SELECT EXISTS (SELECT 1 FROM approval_steps WHERE request_id = :r AND"
+                " round = :n AND status = 'approved' AND (acted_by = ANY(CAST(:u AS uuid[]))"
+                " OR on_behalf_of = ANY(CAST(:u AS uuid[]))))"
+            ),
+            {"r": req.id, "n": req.round, "u": [str(p) for p in people]},
         )
     )
+
+
+def _holds(db: Session, principal: Principal, user_id: uuid.UUID, req: Any, step: Any) -> bool:
+    """Does this person hold the step's role (for a project role: on the request's project)?"""
+    if step.role not in user_roles(db, user_id):
+        return False
+    if not step.project_scoped:
+        return True
+    who = principal if user_id == principal.user_id else replace(principal, user_id=user_id)
+    return req.project_id is not None and in_scope(db, who, "project", req.project_id)
+
+
+def acting(db: Session, principal: Principal, req: Any, step: Any) -> tuple[bool, bool, Any]:
+    """(may act, acts only as Super Admin, for whom through a hand-over or None) for the
+    current step of an open request."""
+    no = (False, False, None)
+    if principal.org_kind is not OrgKind.BUYER or req.status != "pending":
+        return no
+    me = principal.user_id
+    if me == req.raised_by or _approved_in_round(db, req, [me]):
+        return no  # nobody approves their own request, nor two steps of one (W5, W8)
+    if _holds(db, principal, me, req, step):
+        return True, False, None
+    for absent in delegations.standing_in_for(db, me):
+        if absent == req.raised_by or _approved_in_round(db, req, [absent]):
+            continue
+        if _holds(db, principal, absent, req, step):
+            return True, False, absent
+    if SUPER_ADMIN in user_roles(db, me):
+        return True, True, None
+    return no
 
 
 def can_act(db: Session, principal: Principal, req: Any, step: Any) -> tuple[bool, bool]:
     """(may act, acts only as Super Admin) for the current step of an open request."""
-    if principal.org_kind is not OrgKind.BUYER or req.status != "pending":
-        return False, False
-    if principal.user_id == req.raised_by:
-        return False, False
-    if not _same_person_allowed(db, req.policy_id):
-        already = db.scalar(
-            text(
-                "SELECT EXISTS (SELECT 1 FROM approval_steps WHERE request_id = :r AND"
-                " round = :n AND status = 'approved' AND acted_by = :u)"
-            ),
-            {"r": req.id, "n": req.round, "u": principal.user_id},
-        )
-        if already:
-            return False, False
-    roles = user_roles(db, principal.user_id)
-    holds = step.role in roles and (
-        not step.project_scoped
-        or (req.project_id is not None and in_scope(db, principal, "project", req.project_id))
-    )
-    if holds:
-        return True, False
-    if SUPER_ADMIN in roles:
-        return True, True
-    return False, False
+    allowed, as_sa, _ = acting(db, principal, req, step)
+    return allowed, as_sa
 
 
 def _current(db: Session, req: Any) -> Any:
@@ -494,7 +517,7 @@ def act(
     step = _current(db, req)
     if step is None:  # pragma: no cover - a pending request always has a current step
         raise Conflict("this request has no step waiting")
-    allowed, as_sa = can_act(db, principal, req, step)
+    allowed, as_sa, for_whom = acting(db, principal, req, step)
     if not allowed:
         if not _visible(db, principal, req):
             raise NotAvailable()
@@ -508,12 +531,13 @@ def act(
     db.execute(
         text(
             "UPDATE approval_steps SET status = :st, acted_by = :u, acted_at = now(),"
-            " comment = :c, as_super_admin = :sa WHERE request_id = :r AND round = :n"
-            " AND step_no = :s"
+            " comment = :c, as_super_admin = :sa, on_behalf_of = :ob WHERE request_id = :r"
+            " AND round = :n AND step_no = :s"
         ),
         {
             "st": status,
             "u": principal.user_id,
+            "ob": for_whom,
             "c": note,
             "sa": as_sa,
             "r": request_id,
@@ -531,7 +555,12 @@ def act(
         actor_org_id=principal.org_id,
         subject_type="approval_request",
         subject_id=str(request_id),
-        data={"step_no": step.step_no, "role": step.role, "as_super_admin": as_sa},
+        data={
+            "step_no": step.step_no,
+            "role": step.role,
+            "as_super_admin": as_sa,
+            "on_behalf_of": str(for_whom) if for_whom else None,
+        },
     )
     if action == "approve":
         _advance(db, principal.org_id, request_id, req.round, actor=principal.user_id)

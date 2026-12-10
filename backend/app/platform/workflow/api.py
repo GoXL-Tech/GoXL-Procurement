@@ -4,6 +4,7 @@ side, and the Approval Workflow Setup screen (screen 4, Super Admin)."""
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,7 +14,7 @@ from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
 from app.platform.organisations.public import business_model
-from app.platform.workflow import rules, service
+from app.platform.workflow import delegations, rules, service
 
 router = APIRouter(tags=["approvals"])
 
@@ -56,6 +57,39 @@ class ActionIn(BaseModel):
 def inbox(ctx: BuyerCtx) -> list[dict[str, Any]]:
     """Waiting for me."""
     return service.inbox(ctx.db, ctx.principal)
+
+
+# -- leave hand-over (founder decision W6) ---------------------------------------------------
+
+
+class HandOverIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    from_user_id: uuid.UUID
+    to_user_id: uuid.UUID
+    starts_on: date
+    ends_on: date
+    reason: Annotated[str | None, Field(default=None, max_length=500)] = None
+
+
+@router.post("/approvals/delegations", status_code=201)
+def hand_over(body: HandOverIn, ctx: SetupCtx) -> dict[str, Any]:
+    """The company hands an absent approver's approvals to someone else for those days."""
+    try:
+        return delegations.create(ctx.db, ctx.principal, **body.model_dump())
+    except delegations.InvalidDelegation as exc:
+        raise _invalid(exc) from exc
+
+
+@router.get("/approvals/delegations")
+def hand_overs(ctx: BuyerCtx) -> list[dict[str, Any]]:
+    """Every hand-over for whoever sets up approvals; else only one's own (given or held)."""
+    mine = None if "workflow.setup" in ctx.principal.permissions else ctx.principal.user_id
+    return delegations.listing(ctx.db, user_id=mine)
+
+
+@router.post("/approvals/delegations/{delegation_id}/cancel")
+def cancel_hand_over(delegation_id: uuid.UUID, ctx: SetupCtx) -> dict[str, Any]:
+    return delegations.cancel(ctx.db, ctx.principal, delegation_id)
 
 
 @router.get("/approvals/summary")
@@ -114,7 +148,8 @@ class RulesIn(BaseModel):
     model_config = {"extra": "forbid"}
     bands: Annotated[list[BandIn], Field(min_length=1, max_length=rules.MAX_BANDS)]
     project_id: uuid.UUID | None = None
-    same_person_many_steps: bool = False
+    # founder decision W5: never allowed; kept so an old client's `false` is still accepted
+    same_person_many_steps: Literal[False] = False
 
 
 @router.put("/approvals/rules/{ladder}")

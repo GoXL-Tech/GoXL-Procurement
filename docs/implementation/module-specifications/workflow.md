@@ -19,7 +19,8 @@ interface and listen to its events.
 | Raiser's role skipped | Steps for roles the raiser holds are marked `skipped` (journey PDF screen 12). If every step is skipped the request is approved at once. |
 | Acting | The current step can be acted on by a person who holds its role (project roles — Project Manager, Engineer-in-charge — only for their own project, from access scopes) and is not the raiser. **Approve** moves to the next step; after the last one the request is approved. **Reject** and **Clarify** need a comment and send it back to the raiser. |
 | Resubmit / withdraw | The raiser resubmits after Clarify or Reject (a new round, same rule, new amount if the record changed); the raiser or Super Admin withdraws an open request. |
-| One person, two steps | Not allowed by default (approval-matrix D18); a rule can allow it (`same_person_many_steps`). |
+| One person, two steps | **Never allowed (founder, W5, 10 Dec 2026)** — for anyone, the Super Admin included. Someone who approved one step of a request cannot approve another step of it in the same round, in their own name, as Super Admin or through a hand-over. A rule can no longer switch this off (`same_person_many_steps: true` is refused with 422). |
+| Leave hand-over (founder, W6, 10 Dec 2026) | The company (`workflow.setup`, Super Admin) hands one person's approvals to a colleague for chosen days: `POST /approvals/delegations` (`from_user_id`, `to_user_id`, `starts_on`, `ends_on`, optional `reason`), `GET /approvals/delegations` (Super Admin: all; others: the ones that name them), `POST /approvals/delegations/{id}/cancel`. While it runs, the stand-in sees the absent person's steps in their inbox, gets the "Waiting for your approval" alert, and can approve them; the step records `on_behalf_of` (the absent person) and the history says so. The stand-in still cannot approve their own request or a second step of the same request. Refused: handing to yourself, end before start, days already over, a hand-over that overlaps another one for the same person, a stand-in who is themself on leave then, or a stand-in outside the company. Every hand-over and cancel is in the audit log. Table `approval_delegations`; column `approval_steps.on_behalf_of`. |
 | Super Admin | May act on any step; recorded as `as_super_admin`. Is asked (inbox) only when nobody else can act on the step; such a step is logged `no_approver` and the event says so. |
 | Holds | The owning module can put a request on hold (e.g. an invoice on GST hold or a 3-way mismatch blocks payment approval) and release it. Approve is refused while on hold. |
 | Inbox and lists | `GET /approvals/inbox` (waiting for me), `GET /approvals/summary` (in progress, waiting for me, approved, value in approval), `GET /approvals` (all — `workflow.view_all`; or `mine=true`), `GET /approvals/{id}` (steps, full history, the rule used, and whether you can act). |
@@ -59,6 +60,7 @@ waiting_for(db, actor)         # O-11, added 9 Dec 2026
 | approval_steps | the chain of each round | status and who acted |
 | approval_actions | everything that happened, with person, time, comment | never |
 | approval_settings | the requisition approval switch, one row per company (no row = on) | the switch, who and when |
+| approval_delegations | leave hand-overs: from, to, days, reason | only cancelled (who and when) |
 
 ## How the owning modules will use it
 
@@ -71,7 +73,7 @@ waiting_for(db, actor)         # O-11, added 9 Dec 2026
 
 ## Not built yet
 1. "The raiser's own manager approves" steps — need the org chart (Ayush).
-2. Out-of-office / passing approvals to someone else (D19) — later.
+2. ~~Out-of-office / passing approvals to someone else (D19).~~ **Built 10 Dec 2026** (W6, leave hand-over above).
 3. ~~Simple preset, manufacturer: Engineering Head instead of Project Manager on the
    requisition ladder.~~ **Built 9 Dec 2026:** a company whose business type is
    `manufacturer` gets the Engineering Head in the Simple requisition chain — in its
@@ -80,15 +82,15 @@ waiting_for(db, actor)         # O-11, added 9 Dec 2026
    ladder and preset is the same for every business type. Rules already saved are not
    changed: a company that switches to manufacturer applies the Simple preset again.
 
-## Questions for the client (current behaviour in brackets)
+## Questions for the client — founder answers (10 Dec 2026)
 
-| # | Question | Now |
+| # | Question | Answer |
 |---|---|---|
-| W1 | Large company, orders above ₹2 Cr: who approves? (screenshot cut off) | Band 4 chain + Super Admin (JM p.3 "adds Super Admin above ₹2 Cr") |
+| W1 | Large company, orders above ₹2 Cr: who approves? (screenshot cut off) | The company decides through its own rules (Setup screen); default stays band 4 chain + Super Admin |
 | W2 | Is the payment ladder the same for every company size? | Yes: up to ₹5 L Super Admin; above, Super Admin then CEO |
-| W3 | Simple company, orders above ₹25 L: CEO or Engineer-in-charge? | CEO (screens 03, 17a) |
-| W4 | Can the CEO / Super Admin release payments, or only the accountant? | Approval only; release is the payables module's job |
-| W5 | Can one person approve two steps of the same request? | No, unless the rule allows it |
-| W6 | Out-of-office hand-over | Not built |
+| W3 | Simple company, orders above ₹25 L: CEO or Engineer-in-charge? | The company decides through its own rules; default stays CEO |
+| W4 | Can the CEO / Super Admin release payments, or only the accountant? | The company decides who releases (L2); approval only here |
+| W5 | Can one person approve two steps of the same request? | **No, never — Super Admin included. Built.** |
+| W6 | Out-of-office hand-over | **The company hands an approver's approvals to someone for chosen days. Built.** |
 | W7 | Does CAPEX / budget need its own ladder? | No |
-| W8 | May the Super Admin approve any step? | Yes, recorded as "by Super Admin" |
+| W8 | May the Super Admin approve any step? | Yes, recorded as "by Super Admin" (still never two steps of one request) |

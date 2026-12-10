@@ -255,7 +255,9 @@ def test_one_open_request_per_record(acx: Acx) -> None:
 # -- safety rules ----------------------------------------------------------------------------
 
 
-def test_one_person_cannot_approve_two_steps_unless_the_rule_allows_it(acx: Acx) -> None:
+def test_one_person_never_approves_two_steps_of_one_request(acx: Acx) -> None:
+    """Founder decision W5 (10 Dec 2026): a different person for every step, always; no
+    rule may relax it, and the Super Admin is held to it too."""
     t = team(acx)
     b = t["b"]
     raiser, _ = t["procurement_officer"]
@@ -278,11 +280,12 @@ def test_one_person_cannot_approve_two_steps_unless_the_rule_allows_it(acx: Acx)
         },
         headers=b.admin,
     )
-    assert r.status_code == 200, r.text
+    assert r.status_code == 422
+
+    # the Super Admin may act on any step (W8), but not on two steps of one request
     rid = str(start(b, raiser, "order", 8 * LAKH)["id"])
-    assert act(acx, both, rid, "approve").status_code == 200
-    r = act(acx, both, rid, "approve")
-    assert r.status_code == 200 and r.json()["status"] == "approved"
+    assert act(acx, b.admin, rid, "approve").status_code == 200
+    assert act(acx, b.admin, rid, "approve").status_code == 403
 
 
 def test_super_admin_can_act_on_any_step_and_is_asked_when_nobody_else_can(acx: Acx) -> None:
@@ -572,3 +575,98 @@ def test_requisition_approval_can_be_switched_off_for_new_requisitions(acx: Acx)
     assert acx.client.get(f"{API}/approvals/settings", headers=other.admin).json() == {
         "requisition_approval": True
     }
+
+
+# -- leave hand-over (founder decision W6) ----------------------------------------------------
+
+
+def hand_over(acx: Acx, b: Buyer, frm: uuid.UUID, to: uuid.UUID, **over: Any) -> Any:
+    from datetime import date, timedelta
+
+    body = {
+        "from_user_id": str(frm),
+        "to_user_id": str(to),
+        "starts_on": date.today().isoformat(),
+        "ends_on": (date.today() + timedelta(days=3)).isoformat(),
+        "reason": "On leave",
+        **over,
+    }
+    return acx.client.post(f"{API}/approvals/delegations", json=body, headers=b.admin)
+
+
+def test_the_company_hands_an_absent_approvers_steps_to_a_stand_in(acx: Acx) -> None:
+    t = team(acx)
+    b = t["b"]
+    raiser, _ = t["procurement_officer"]
+    pm_id, pm = t["procurement_manager"]
+    stand_id, stand = acx.member(b, "engineering_officer")  # holds no approval role
+    rid = str(start(b, raiser, "order", 8 * LAKH)["id"])
+    assert act(acx, stand, rid, "approve").status_code in (403, 404)
+
+    # only whoever sets up approvals may hand over
+    assert (
+        acx.client.post(
+            f"{API}/approvals/delegations",
+            json={
+                "from_user_id": str(pm_id),
+                "to_user_id": str(stand_id),
+                "starts_on": "2026-12-10",
+                "ends_on": "2026-12-11",
+            },
+            headers=pm,
+        ).status_code
+        == 403
+    )
+    r = hand_over(acx, b, pm_id, stand_id)
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["status"] == "active"
+    assert hand_over(acx, b, pm_id, raiser).status_code == 409  # overlapping days
+    assert hand_over(acx, b, stand_id, stand_id).status_code == 422
+
+    # the stand-in now sees and decides the absent approver's step, for them
+    assert rid in inbox(acx, stand)
+    r = act(acx, stand, rid, "approve")
+    assert r.status_code == 200, r.text
+    step = r.json()["steps"][0]
+    assert (step["acted_by"], step["on_behalf_of"]) == (str(stand_id), str(pm_id))
+    # W5: the absent approver's step counts as theirs - they cannot take the next one
+    _, both = acx.member(b, "accounts_finance")
+    assert act(acx, both, rid, "approve").status_code == 200
+
+    # the stand-in is told when a step waits for the absent approver
+    rid2 = str(start(b, raiser, "order", 8 * LAKH)["id"])
+    with owner_engine().connect() as conn:
+        told = conn.execute(
+            text(
+                "SELECT count(*) FROM notifications WHERE recipient_user_id = :u"
+                " AND subject_id = :s"
+            ),
+            {"u": stand_id, "s": rid2},
+        ).scalar_one()
+    assert told == 1
+
+    # a person sees their own hand-overs; the company sees all; it can be cancelled
+    mine = acx.client.get(f"{API}/approvals/delegations", headers=stand).json()
+    assert [x["id"] for x in mine] == [d["id"]]
+    r = acx.client.post(f"{API}/approvals/delegations/{d['id']}/cancel", headers=b.admin)
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    assert rid2 not in inbox(acx, stand)
+
+
+def test_a_stand_in_never_approves_their_own_request_or_a_second_step(acx: Acx) -> None:
+    t = team(acx)
+    b = t["b"]
+    raiser_id, _ = t["procurement_officer"]
+    pm_id, _ = t["procurement_manager"]
+    af_id, af = t["accounts_finance"]
+    # the Accounts person stands in for the Procurement Manager
+    assert hand_over(acx, b, pm_id, af_id).status_code == 201
+    rid = str(start(b, raiser_id, "order", 8 * LAKH)["id"])
+    assert act(acx, af, rid, "approve").status_code == 200  # step 1, for the PM
+    assert act(acx, af, rid, "approve").status_code == 403  # step 2 would be their second
+
+    # nor their own request, even through the hand-over they hold
+    own = str(start(b, af_id, "order", 8 * LAKH)["id"])
+    assert own not in inbox(acx, af)
+    assert act(acx, af, own, "approve").status_code in (403, 404)
