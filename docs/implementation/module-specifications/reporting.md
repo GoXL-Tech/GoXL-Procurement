@@ -28,6 +28,17 @@ Money is in paise; dates are the Indian day.
 order line, unique per order and line), `reporting_live_cancellations` (one per cancelled
 order, with the reason).
 
+## Live-project BOQ balance (built 10 Dec 2026)
+The forecast's **Live-project BOQ balance** and **Plan check** columns (prototype
+`Hist` forecast table). Balance = approved quantity minus quantity on purchase orders that
+are not cancelled, over the Material Master lines of the **active** projects the person may
+see, per category. The category is guessed from the material's description with the same
+keyword list as imports and purchase orders, and only lines in the forecast's own unit are
+added (bags and tonnes cannot be added). Plan check, as the prototype: no balance - "No live
+BOQ - rely on forecast"; balance under half the forecast quantity - "Expect additional
+demand from new projects"; else "BOQ balance covers most of the forecast". Without Material
+Master both columns are `null` ("not available"), never 0.
+
 ## Analytics & Reports (built 10 Dec 2026)
 
 Prototype screen "reports": three tabs. **Audit log** is the history log (`/history/*`,
@@ -73,5 +84,4 @@ Admin). Everything is limited to the projects the person may see.
 ## Waiting
 | Part | Waits for |
 |---|---|
-| "Live-project BOQ balance" column of the forecast | approved minus ordered quantity on live projects (always `null` until then) |
-| AI assistant questions on the screen | `ai_gateway` / AI Procurement Assistant |
+| "Ask the AI assistant" button | it opens the **AI Procurement Assistant** screen (`procurement_assistant`, later pool); the Past Data screen itself has no question box in the prototype |
