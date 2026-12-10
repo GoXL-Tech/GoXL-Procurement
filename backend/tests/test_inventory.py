@@ -620,7 +620,7 @@ def test_the_overview_adds_up_stock_assets_and_reusable_material(site: Site) -> 
     assert k["assets_gross_paise"] == a["cost_paise"]
     assert k["assets_book_value_paise"] == a["book_value_paise"]
     assert k["reusable_cost_paise"] == lot["gross_paise"] and k["reusable_lots"] == 1
-    assert k["possible_over_procurement"] is None  # waits for open requisitions
+    assert k["possible_over_procurement"] == 0  # no open requisition for these items
     assert k["stock_movements_30d"] == 1  # the cement's opening stock
     [row] = o["by_project"]
     assert row["project_code"] == code_of(site)
@@ -660,9 +660,20 @@ def test_reports_follow_the_prototype(site: Site) -> None:
     dep = site.get(site.manager, "reports/depsch").json()
     assert dep["rows"][0]["policy"].startswith("EPC contract")
     assert len(site.get(site.manager, "reports/reuse").json()["rows"]) == 1
+    assert site.get(site.manager, "reports/guard").json()["rows"] == []
+    assert site.get(site.manager, "reports/other").status_code == 422
+
+
+def test_without_a_source_of_requisitions_the_check_says_not_available(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.modules.inventory import demand
+
+    monkeypatch.setattr(demand, "_source", None)
     guard = site.get(site.manager, "reports/guard").json()
     assert guard["rows"] is None and "requisitions" in guard["note"].lower()
-    assert site.get(site.manager, "reports/other").status_code == 422
+    kpis = site.get(site.manager, "overview").json()["kpis"]
+    assert kpis["possible_over_procurement"] is None  # "not available", never a false zero
 
 
 def upload(site: Site, h: dict[str, str], kind: str, csv: str, confirm: bool = False) -> Any:

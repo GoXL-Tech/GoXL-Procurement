@@ -77,6 +77,14 @@ GRN).
 (total ≤ ₹50,000 checked by the database; one challan number per vendor),
 `receiving_receipt_confirmations` (service GRN and site purchase), `receiving_attachments`.
 
+## Open requisitions for Inventory (10 Dec 2026)
+`receiving/demand.py` registers Inventory's source of open requisitions for its
+over-procurement check: material requisitions the person may see that are not rejected,
+withdrawn or already ordered (a purchase order, not cancelled, exists for their RFQ). It
+reads only the public doors of Material Requisitions, RFQ, Purchase Orders and Material
+Master, which is why `requisitions` and `rfq` were added to this module's `depends_on`
+(Purchase Orders already needs both, so nothing new has to be licensed or installed).
+
 ## Still open
 | Part | Notes |
 |---|---|

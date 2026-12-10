@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
+from app.modules.receiving import demand as _demand  # noqa: F401 - registers Inventory's source
 from app.modules.receiving import queue, service, service_grn, site_purchases
 from app.modules.receiving.files import MAX_FILES
 from app.platform.entitlements.public import requires
