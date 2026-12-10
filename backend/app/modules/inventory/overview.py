@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.principal import Principal
-from app.modules.inventory import access, assets, reusable, stock
+from app.modules.inventory import access, assets, demand, reusable, stock
 from app.platform.projects.public import get as get_project
 
 REPORTS = {
@@ -59,6 +59,7 @@ def summary(
         if (allowed is None or m.store_id in allowed)
         and (project_id is None or m.project_id == project_id)
     )
+    guard = demand.over_procurement(db, principal, project_id)
     by_project: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for s in st:
         by_project[s["project_code"]]["stock_value_paise"] += s["value_paise"]
@@ -81,8 +82,8 @@ def summary(
             "idle_or_under_repair_assets": sum(
                 1 for a in live if a["status"] in ("idle", "under_repair")
             ),
-            # Needs the open requisitions (Ayush's requisitions module) - not offered yet.
-            "possible_over_procurement": None,
+            # None when no source of open requisitions is registered ("not available").
+            "possible_over_procurement": None if guard is None else len(guard),
             "stock_movements_30d": recent,
         },
         "by_project": [{"project_code": k, **dict(v)} for k, v in sorted(by_project.items())],
@@ -166,8 +167,11 @@ def report(
         return {"title": title, **depreciation_by_year(db, principal, project_id)}
     if kind == "reuse":
         return {"title": title, "rows": reusable.list_lots(db, principal, project_id=project_id)}
-    return {
-        "title": title,
-        "rows": None,
-        "note": "Needs the open requisitions from Material Requisitions; not offered yet.",
-    }
+    rows_or_none = demand.over_procurement(db, principal, project_id)
+    if rows_or_none is None:
+        return {
+            "title": title,
+            "rows": None,
+            "note": "Needs the open requisitions from Material Requisitions; not offered yet.",
+        }
+    return {"title": title, "rows": rows_or_none}

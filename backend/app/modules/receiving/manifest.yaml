@@ -2,7 +2,7 @@ id: receiving
 name: Receive Material (challans and goods receipts)
 version: 0.1.0
 kind: optional
-depends_on: [purchase_orders, inventory, materials, vendors]
+depends_on: [purchase_orders, rfq, requisitions, inventory, materials, vendors]
 capabilities:
   - id: receiving.core
     name: Material challans and GRNs, service GRNs, site purchases and the in-charge's confirmation

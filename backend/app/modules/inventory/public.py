@@ -13,6 +13,8 @@
     visible_store_ids(db, principal)    the stores this person may act for (None: every
                                         store); store roles only their own (BR-404)
     store_limited(db, principal)        is this person limited to their own stores?
+    register_demand_source(fn)          where the over-procurement check reads open
+                                        requisitions (Receive Material registers it)
 
 All run in the caller's transaction and tenant context.
 """
@@ -21,15 +23,18 @@ from __future__ import annotations
 
 from app.modules.inventory.access import store_limited, visible_store_ids
 from app.modules.inventory.api import CAPABILITY
+from app.modules.inventory.demand import DemandSource, register_demand_source
 from app.modules.inventory.ports import Availability, StoreInfo, availability, stores_of
 from app.modules.inventory.stock import receive
 
 __all__ = [
     "CAPABILITY",
     "Availability",
+    "DemandSource",
     "StoreInfo",
     "availability",
     "receive",
+    "register_demand_source",
     "store_limited",
     "stores_of",
     "visible_store_ids",
