@@ -289,6 +289,11 @@ def test_deny_by_default(acx: Acx) -> None:
             (r, "reporting.view")
             for r in ("ceo", "procurement_manager", "procurement_officer", "accounts_finance")
         },
+        # Analytics & Reports (acc_0019, role-screen-access.md row "Analytics & Reports")
+        *{
+            (r, "reporting.reports.view")
+            for r in ("ceo", "procurement_manager", "accounts_finance")
+        },
         # Service Orders (acc_0009, prototype PERM "services", ACT svc_create / svc_cert /
         # svc_approve)
         *{
@@ -396,6 +401,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "payables.manage",
             "payables.pay",
             "payables.view",
+            "reporting.reports.view",
             "reporting.view",
             "service_orders.view",
             "vendors.bank.view",
@@ -408,6 +414,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "invoices.view",
             "payables.gst.view",
             "payables.view",
+            "reporting.reports.view",
             "reporting.view",
             "service_orders.view",
         ],
@@ -463,6 +470,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "payables.view",
             "receiving.record",
             "receiving.view",
+            "reporting.reports.view",
             "reporting.view",
             "service_orders.certify",
             "service_orders.create",
@@ -536,6 +544,7 @@ def test_deny_by_default(acx: Acx) -> None:
         "receiving.confirm",
         "receiving.record",
         "receiving.view",
+        "reporting.reports.view",
         "reporting.view",
         "service_orders.approve",
         "service_orders.certify",
@@ -588,6 +597,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "payables.view",
         "receiving.record",
         "receiving.view",
+        "reporting.reports.view",
         "reporting.view",
         "service_orders.certify",
         "service_orders.create",
@@ -606,6 +616,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "payables.view",
         "receiving.record",
         "receiving.view",
+        "reporting.reports.view",
         "reporting.view",
         "service_orders.certify",
         "service_orders.create",
@@ -651,6 +662,7 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "payables.view",
         "receiving.record",
         "receiving.view",
+        "reporting.reports.view",
         "reporting.view",
         "service_orders.certify",
         "service_orders.create",

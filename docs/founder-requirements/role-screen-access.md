@@ -33,6 +33,9 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
   - Past Data & Forecast (acc_0012): CEO, Procurement Manager, Procurement Officer and
     Accounts / Finance can see it (`reporting.view`); importing past data stays with the
     Super Admin (`reporting.import`).
+  - Analytics & Reports (acc_0019): CEO, Procurement Manager and Accounts / Finance see the
+    management analytics and the reports and export them (`reporting.reports.view`); the
+    Audit log tab is the history log, Super Admin only (`history.view`).
   - Inventory & Assets (acc_0013): see — CEO, Procurement Manager and Officer, Project
     Manager, Engineer-in-charge, Engineering Head, Accounts / Finance, Store Manager, Store
     In-charge (`inventory.view`); move stock — Project Manager, Engineer-in-charge, Store
