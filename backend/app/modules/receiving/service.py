@@ -44,6 +44,7 @@ from app.modules.inventory.public import receive, store_limited, stores_of, visi
 from app.modules.materials.public import get_item, record_quantity
 from app.modules.purchase_orders.public import listing as po_listing
 from app.modules.purchase_orders.public import po_lines
+from app.modules.receiving import routing
 from app.modules.vendors.public import party_refs
 from app.platform.audit.public import record
 from app.platform.documents.public import InvalidDocument, store
@@ -436,12 +437,17 @@ def record_grn(
     quality: str = "passed",
     received_on: date | None = None,
     remarks: str | None = None,
+    department_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     _require(actor, RECORD)
     row = _challan_row(db, challan_id)
     scope = _Scope(db, actor)
     if not scope.project(row.project_id) or not scope.store(row.store_id):
         raise NotAvailable()
+    try:
+        dept = routing.department_for(db, row.project_id, department_id)
+    except routing.InvalidRoute as exc:
+        raise InvalidReceipt(str(exc)) from exc
     if quality not in QUALITY:
         raise InvalidReceipt(f"quality inspection must be one of: {', '.join(QUALITY)}")
     on = received_on or today()
@@ -480,10 +486,11 @@ def record_grn(
         text(
             "INSERT INTO receiving_grns (id, org_id, number, challan_id, po_id, line_ref,"
             " project_id, store_id, item_code, qty_received, qty_rejected, qty_accepted,"
-            " quality, received_on, remarks, recorded_by) VALUES (:id, :o, :n, :c, :p, :l,"
-            " :pr, :s, :ic, :qr, :qx, :qa, :qc, :d, :r, :u)"
+            " quality, received_on, remarks, recorded_by, department_id) VALUES (:id, :o, :n,"
+            " :c, :p, :l, :pr, :s, :ic, :qr, :qx, :qa, :qc, :d, :r, :u, :dep)"
         ),
         {
+            "dep": dept,
             "id": grn_id,
             "o": actor.org_id,
             "n": number,
@@ -601,12 +608,17 @@ def _grn_view(row: Any) -> dict[str, Any]:
         "confirmed_by": str(row.confirmed_by) if row.confirmed_by else None,
         "confirmed_at": row.confirmed_at,
         "confirm_remarks": row.confirm_remarks,
+        "department_id": str(row.department_id) if row.department_id else None,
     }
 
 
 def grn(db: Session, actor: Principal, grn_id: uuid.UUID) -> dict[str, Any]:
-    _require(actor, VIEW, RECORD, CONFIRM)
     row = db.execute(text(_GRN_SQL + " WHERE g.id = :g"), {"g": grn_id}).one_or_none()
+    if row is not None and routing.confirmer(db, row.project_id, row.department_id) == (
+        actor.user_id
+    ):
+        return _grn_view(row)  # the department head who confirms it (R-1)
+    _require(actor, VIEW, RECORD, CONFIRM)
     scope = _Scope(db, actor)
     if row is None or not scope.project(row.project_id) or not scope.store(row.store_id):
         raise NotAvailable()
@@ -614,22 +626,39 @@ def grn(db: Session, actor: Principal, grn_id: uuid.UUID) -> dict[str, Any]:
 
 
 def grns(db: Session, actor: Principal, *, awaiting_confirmation: bool = False) -> list[Any]:
-    """Tab "Challans & material GRNs" (newest first), or the in-charge's queue."""
-    _require(actor, VIEW, RECORD, CONFIRM)
+    """Tab "Challans & material GRNs" (newest first), or the in-charge's queue: the GRNs
+    this person may confirm (R-1: the department head, or anyone with the right)."""
     if awaiting_confirmation:
-        _require(actor, CONFIRM)
+        if CONFIRM not in actor.permissions and not routing.heads_any(db, actor):
+            _require(actor, CONFIRM)
+        rows = db.execute(
+            text(_GRN_SQL + " WHERE f.grn_id IS NULL ORDER BY g.recorded_at DESC, g.id")
+        ).all()
+        scope = _Scope(db, actor)
+        return [
+            _grn_view(r)
+            for r in rows
+            if routing.may_confirm(db, actor, r.project_id, r.department_id)
+            and (
+                routing.confirmer(db, r.project_id, r.department_id) == actor.user_id
+                or (scope.project(r.project_id) and scope.store(r.store_id))
+            )
+        ]
+    _require(actor, VIEW, RECORD, CONFIRM)
     scope = _Scope(db, actor)
-    where = " WHERE f.grn_id IS NULL" if awaiting_confirmation else ""
-    rows = db.execute(text(_GRN_SQL + where + " ORDER BY g.recorded_at DESC, g.id")).all()
+    rows = db.execute(text(_GRN_SQL + " ORDER BY g.recorded_at DESC, g.id")).all()
     return [_grn_view(r) for r in rows if scope.project(r.project_id) and scope.store(r.store_id)]
 
 
 def confirm(
     db: Session, actor: Principal, grn_id: uuid.UUID, *, remarks: str | None = None
 ) -> dict[str, Any]:
-    """The engineering in-charge confirms the receipt (prototype "Confirm receipt")."""
-    _require(actor, CONFIRM)
+    """The engineering in-charge confirms the receipt (prototype "Confirm receipt"); on a
+    project that routes to department heads, the head of the GRN's department (R-1)."""
+    if actor.org_kind is not OrgKind.BUYER:
+        raise NotAvailable()
     current = grn(db, actor, grn_id)
+    routing.check_confirm(db, actor, current["project_id"], current["department_id"])
     if current["confirmed"]:
         raise Conflict(f"{current['number']} is already confirmed")
     db.execute(

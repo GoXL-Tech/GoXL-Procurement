@@ -7,14 +7,14 @@ import json
 import uuid
 from collections.abc import Callable
 from datetime import date
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
 from app.modules.receiving import demand as _demand  # noqa: F401 - registers Inventory's source
-from app.modules.receiving import queue, service, service_grn, site_purchases
+from app.modules.receiving import queue, routing, service, service_grn, site_purchases
 from app.modules.receiving.files import MAX_FILES
 from app.platform.entitlements.public import requires
 
@@ -31,6 +31,7 @@ class GrnIn(BaseModel):
     quality: Annotated[str, Field(max_length=30)] = "passed"
     received_on: date | None = None
     remarks: Annotated[str | None, Field(max_length=1000)] = None
+    department_id: uuid.UUID | None = None  # needed when the project routes to department heads
 
 
 class ConfirmIn(BaseModel):
@@ -122,6 +123,7 @@ def record_grn(challan_id: uuid.UUID, body: GrnIn, ctx: Ctx) -> dict[str, Any]:
             quality=body.quality,
             received_on=body.received_on,
             remarks=body.remarks,
+            department_id=body.department_id,
         )
     )
 
@@ -175,6 +177,7 @@ async def record_service_grn(
     work_area: Annotated[str | None, Form(max_length=200)] = None,
     contractor_rep: Annotated[str | None, Form(max_length=120)] = None,
     remarks: Annotated[str | None, Form(max_length=1000)] = None,
+    department_id: Annotated[uuid.UUID | None, Form()] = None,
     files: Annotated[list[UploadFile] | None, File()] = None,
 ) -> dict[str, Any]:
     """Record the work executed and accepted at site. `lines` is a JSON object of order
@@ -197,6 +200,7 @@ async def record_service_grn(
             contractor_rep=contractor_rep,
             remarks=remarks,
             files=upload,
+            department_id=department_id,
         )
     )
 
@@ -233,6 +237,7 @@ async def record_site_purchase(
     uom: Annotated[str | None, Form(max_length=16)] = None,
     material_item_id: Annotated[uuid.UUID | None, Form()] = None,
     department: Annotated[str | None, Form(max_length=80)] = None,
+    department_id: Annotated[uuid.UUID | None, Form()] = None,
     bill_no: Annotated[str | None, Form(max_length=40)] = None,
     bill_date: Annotated[date | None, Form()] = None,
     challan_files: Annotated[list[UploadFile] | None, File()] = None,
@@ -260,6 +265,7 @@ async def record_site_purchase(
             bill_no=bill_no,
             bill_date=bill_date,
             department=department,
+            department_id=department_id,
             material_item_id=material_item_id,
             challan_files=challans,
             invoice_files=invoices,
@@ -287,6 +293,28 @@ def confirm_site_purchase(purchase_id: uuid.UUID, body: ConfirmIn, ctx: Ctx) -> 
 @router.get("/confirmations")
 def confirmations(ctx: Ctx) -> list[dict[str, Any]]:
     """Tab "For in-charge confirmation": material GRNs, service GRNs and site purchases
-    not yet confirmed (receiving.confirm)."""
-    service._require(ctx.principal, service.CONFIRM)
+    not yet confirmed that this person may confirm (receiving.confirm, or the department
+    head on a project that routes to department heads, R-1)."""
+    if not routing.heads_any(ctx.db, ctx.principal):
+        service._require(ctx.principal, service.CONFIRM)
     return queue.confirmations(ctx.db, ctx.principal)
+
+
+# -- who confirms, per project (founder, R-1) ------------------------------------------------
+
+
+class RouteIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    mode: Literal["department_head", "any_confirmer"]
+
+
+@router.get("/projects/{project_id}/confirmation")
+def confirm_route(project_id: uuid.UUID, ctx: Ctx) -> dict[str, Any]:
+    """Who confirms this project's receipts, and its departments with their heads."""
+    return routing.view(ctx.db, ctx.principal, project_id)
+
+
+@router.put("/projects/{project_id}/confirmation")
+def set_confirm_route(project_id: uuid.UUID, body: RouteIn, ctx: Ctx) -> dict[str, Any]:
+    """The project's Project Manager or the Super Admin chooses."""
+    return routing.set_mode(ctx.db, ctx.principal, project_id, body.mode)

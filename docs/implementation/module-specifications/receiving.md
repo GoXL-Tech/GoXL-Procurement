@@ -68,9 +68,7 @@ GRN).
   verified bank account; a walk-in shop is added as a vendor first.
 - Service GRN and RA bills are separate, as in the prototype: the service GRN records work
   accepted at site; the contractor's RA bill is certified on the Service Orders screen.
-- Confirmation is not routed by department yet (the prototype routes to the in-charge of
-  the requisition's department); any person with `receiving.confirm` on the project may
-  confirm. The department is recorded on site purchases.
+- Confirmation routing per project — **built 10 Dec 2026 (founder, R-1)**, see below.
 
 ## Tables (`rcv_0002`, append-only, forced RLS per company)
 `receiving_service_grns` and `receiving_service_grn_lines`, `receiving_site_purchases`
@@ -90,3 +88,16 @@ Master, which is why `requisitions` and `rfq` were added to this module's `depen
 |---|---|
 | PO "received" column | The purchase-order screen can now read `receiving.public.received_by_order` or listen to `receiving.grn_recorded` (Ayush's module). |
 | Over-receipt tolerance | Waiting for a business rule. |
+
+
+## Who confirms, per project — built (founder, R-1, 10 Dec 2026)
+Founder: the Project Manager / project owner decides, per project, whether a receipt is
+confirmed by the department in-charge or by anyone with the confirm right.
+
+| Area | What it does |
+|---|---|
+| Choice | `GET /receiving/projects/{id}/confirmation`: the mode, who set it, whether you may change it, and the project's departments with their heads. `PUT …` `{mode}`: `department_head` or `any_confirmer` (default). Only the project's Project Manager (project role, in scope) or the Super Admin; audited (`receiving.confirm_route_set`). Table `receiving_confirm_routes` (`rcv_0003`). |
+| Department on each receipt | Material GRN (`department_id` in the JSON), service GRN and site purchase (`department_id` form field) record the project department they are for (one of the project's own, from Projects). On a `department_head` project it is required (422 without it). A site purchase with no department text takes the department's name. |
+| `department_head` | Only the head of the receipt's department confirms it — the Project Manager and other heads get 403. The head needs no `receiving.confirm` right: they see the receipt, it is in their queue (`GET /receiving/confirmations`, `…?awaiting_confirmation=true`) and in their "awaiting confirmation" count. A department with no head falls back to anyone with `receiving.confirm`. |
+| `any_confirmer` | As before: anyone with `receiving.confirm` on the project. |
+| Earlier receipts | Keep no department; they are confirmed by anyone with the right. An order without a project (service orders) has no departments. |

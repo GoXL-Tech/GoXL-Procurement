@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.principal import Principal
-from app.modules.receiving import service, service_grn, site_purchases
+from app.modules.receiving import routing, service, service_grn, site_purchases
 from app.modules.receiving.service import CONFIRM
 
 
@@ -23,7 +23,7 @@ def summary(db: Session, actor: Principal) -> dict[str, Any]:
     out["service_grns_recorded"] = len(services)
     out["grns_recorded"] += len(services)
     out["site_purchases"] = len(sites)
-    if CONFIRM in actor.permissions:
+    if CONFIRM in actor.permissions or routing.heads_any(db, actor):
         out["awaiting_confirmation"] = len(confirmations(db, actor))
     return out
 

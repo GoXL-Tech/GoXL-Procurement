@@ -30,10 +30,10 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.errors import Conflict, NotAvailable
-from app.core.principal import Principal
+from app.core.principal import OrgKind, Principal
 from app.modules.inventory.public import receive
 from app.modules.materials.public import get_item
-from app.modules.receiving import ports
+from app.modules.receiving import ports, routing
 from app.modules.receiving.files import attach, attachments
 from app.modules.receiving.service import (
     CONFIRM,
@@ -52,6 +52,7 @@ from app.modules.receiving.service import (
 )
 from app.modules.vendors.public import is_eligible
 from app.platform.audit.public import record
+from app.platform.projects.public import departments
 
 KIND = "site_purchase"
 LIMIT_PAISE = 50_000_00  # BR-406: Rs 50,000 including GST
@@ -89,6 +90,7 @@ def record_site_purchase(
     bill_no: str | None = None,
     bill_date: date | None = None,
     department: str | None = None,
+    department_id: uuid.UUID | None = None,
     material_item_id: uuid.UUID | None = None,
     challan_files: list[tuple[str, bytes]] | None = None,
     invoice_files: list[tuple[str, bytes]] | None = None,
@@ -99,6 +101,12 @@ def record_site_purchase(
         raise NotAvailable()
     if store_id not in {s.id for s in scope.stores(project_id)}:
         raise InvalidReceipt("choose one of this project's stores that you receive for")
+    try:
+        dept = routing.department_for(db, project_id, department_id)
+    except routing.InvalidRoute as exc:
+        raise InvalidReceipt(str(exc)) from exc
+    if dept is not None and not (department or "").strip():
+        department = next(d.name for d in departments(db, project_id) if d.id == dept)
     if not is_eligible(db, actor.org_id, vendor_org_id):
         raise InvalidReceipt("site purchases are only from vendors your company has approved")
     number_in = (challan_no or "").strip()
@@ -169,11 +177,12 @@ def record_site_purchase(
             "INSERT INTO receiving_site_purchases (id, org_id, number, project_id, store_id,"
             " department, vendor_org_id, challan_no, challan_date, description,"
             " material_item_id, item_code, qty, uom, taxable_paise, gst_bp, total_paise,"
-            " bill_no, bill_date, bill_awaited, bill_id, recorded_by) VALUES (:id, :o, :n, :p,"
-            " :s, :dep, :v, :c, :cd, :desc, :mi, :ic, :q, :u, :t, :g, :tot, :b, :bd, :ba,"
-            " :bid, :by)"
+            " bill_no, bill_date, bill_awaited, bill_id, recorded_by, department_id) VALUES"
+            " (:id, :o, :n, :p, :s, :dep, :v, :c, :cd, :desc, :mi, :ic, :q, :u, :t, :g, :tot,"
+            " :b, :bd, :ba, :bid, :by, :depid)"
         ),
         {
+            "depid": dept,
             "id": purchase_id,
             "o": actor.org_id,
             "n": number,
@@ -246,6 +255,7 @@ def _view(db: Session, row: Any, vendor: str | None, code: str) -> dict[str, Any
         "project_code": code,
         "store_id": str(row.store_id),
         "department": row.department,
+        "department_id": str(row.department_id) if row.department_id else None,
         "vendor_org_id": str(row.vendor_org_id),
         "vendor_name": vendor,
         "challan_no": row.challan_no,
@@ -283,8 +293,12 @@ def _views(db: Session, actor: Principal, rows: list[Any]) -> list[dict[str, Any
 
 
 def site_purchase(db: Session, actor: Principal, purchase_id: uuid.UUID) -> dict[str, Any]:
-    _require(actor, VIEW, RECORD, CONFIRM)
     row = db.execute(text(_SQL + " WHERE s.id = :s"), {"s": purchase_id}).one_or_none()
+    if row is not None and routing.confirmer(db, row.project_id, row.department_id) == (
+        actor.user_id
+    ):
+        return _views(db, actor, [row])[0]  # the department head who confirms it (R-1)
+    _require(actor, VIEW, RECORD, CONFIRM)
     scope = _Scope(db, actor)
     if row is None or not scope.project(row.project_id) or not scope.store(row.store_id):
         raise NotAvailable()
@@ -294,12 +308,29 @@ def site_purchase(db: Session, actor: Principal, purchase_id: uuid.UUID) -> dict
 def site_purchases(
     db: Session, actor: Principal, *, awaiting_confirmation: bool = False
 ) -> list[dict[str, Any]]:
-    _require(actor, VIEW, RECORD, CONFIRM)
     if awaiting_confirmation:
-        _require(actor, CONFIRM)
+        if CONFIRM not in actor.permissions and not routing.heads_any(db, actor):
+            _require(actor, CONFIRM)
+        rows = db.execute(
+            text(_SQL + " WHERE f.subject_id IS NULL ORDER BY s.recorded_at DESC, s.id")
+        ).all()
+        scope = _Scope(db, actor)
+        return _views(
+            db,
+            actor,
+            [
+                r
+                for r in rows
+                if routing.may_confirm(db, actor, r.project_id, r.department_id)
+                and (
+                    routing.confirmer(db, r.project_id, r.department_id) == actor.user_id
+                    or (scope.project(r.project_id) and scope.store(r.store_id))
+                )
+            ],
+        )
+    _require(actor, VIEW, RECORD, CONFIRM)
     scope = _Scope(db, actor)
-    where = " WHERE f.subject_id IS NULL" if awaiting_confirmation else ""
-    rows = db.execute(text(_SQL + where + " ORDER BY s.recorded_at DESC, s.id")).all()
+    rows = db.execute(text(_SQL + " ORDER BY s.recorded_at DESC, s.id")).all()
     return _views(
         db,
         actor,
@@ -310,8 +341,10 @@ def site_purchases(
 def confirm(
     db: Session, actor: Principal, purchase_id: uuid.UUID, *, remarks: str | None = None
 ) -> dict[str, Any]:
-    _require(actor, CONFIRM)
+    if actor.org_kind is not OrgKind.BUYER:
+        raise NotAvailable()
     current = site_purchase(db, actor, purchase_id)
+    routing.check_confirm(db, actor, current["project_id"], current["department_id"])
     if current["confirmed"]:
         raise Conflict(f"{current['number']} is already confirmed")
     db.execute(

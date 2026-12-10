@@ -206,3 +206,74 @@ def test_people_without_the_right_are_kept_out(rcv: Receiving, acx: Acx) -> None
     _, accounts = acx.member(rcv.b, "accounts_finance")
     assert rcv.get("deliveries", accounts).status_code == 403
     assert rcv.challan("CH-701", "10", accounts).status_code == 403
+
+
+def test_the_project_chooses_who_confirms_the_department_head_or_anyone(
+    rcv: Receiving, acx: Acx
+) -> None:
+    """Founder R-1: the Project Manager (or the Super Admin) chooses per project whether a
+    receipt is confirmed by the head of its department or by anyone with the right."""
+    pm = rcv.po.ready.approver  # the project manager on the project team
+    head_id, head = acx.member(rcv.b, "department_head")
+    other_id, other = acx.member(rcv.b, "department_head")
+    r = acx.client.put(
+        f"{API}/projects/{rcv.pid}/departments",
+        json={
+            "departments": [
+                {"name": "Civil", "head_user_id": str(head_id), "capex_share_bp": 6000},
+                {"name": "Electrical", "head_user_id": str(other_id), "capex_share_bp": 4000},
+            ]
+        },
+        headers=rcv.b.admin,
+    )
+    assert r.status_code == 200, r.text
+    civil = next(d["id"] for d in r.json() if d["name"] == "Civil")
+    route = f"{RCV}/projects/{rcv.pid}/confirmation"
+
+    got = rcv.get(f"projects/{rcv.pid}/confirmation", pm).json()
+    assert (got["mode"], got["you_may_change"]) == ("any_confirmer", True)
+    assert {d["name"] for d in got["departments"]} == {"Civil", "Electrical"}
+    # a store manager outside the project does not even see it
+    assert (
+        acx.client.put(route, json={"mode": "department_head"}, headers=rcv.manager).status_code
+        == 404
+    )
+    assert acx.client.put(route, json={"mode": "nobody"}, headers=pm).status_code == 422
+    r = acx.client.put(route, json={"mode": "department_head"}, headers=pm)
+    assert r.status_code == 200 and r.json()["mode"] == "department_head"
+
+    # Recording now needs the department, one of this project's.
+    challan = rcv.challan("CH-901", "100").json()
+    assert rcv.grn(challan["id"], qty_received="100").status_code == 422
+    stranger = "00000000-0000-0000-0000-000000000001"
+    assert rcv.grn(challan["id"], qty_received="100", department_id=stranger).status_code == 422
+    g = rcv.grn(challan["id"], qty_received="100", department_id=civil)
+    assert g.status_code == 201, g.text
+    g = g.json()
+    assert g["department_id"] == civil
+
+    # Only the Civil head confirms it; the Project Manager and the other head cannot.
+    assert g["id"] not in [
+        x["id"] for x in rcv.get("grns", pm, awaiting_confirmation="true").json()
+    ]
+    assert rcv.get("confirmations", other).json() == []
+    mine = rcv.get("confirmations", head).json()
+    assert [x["id"] for x in mine] == [g["id"]]
+    assert rcv.get("summary", head).json()["awaiting_confirmation"] == 1
+    url = f"{RCV}/grns/{g['id']}/confirm"
+    assert acx.client.post(url, json={}, headers=pm).status_code == 403
+    assert acx.client.post(url, json={}, headers=other).status_code == 404  # not theirs to see
+    ok = acx.client.post(url, json={"remarks": "ok"}, headers=head)
+    assert ok.status_code == 200 and ok.json()["confirmed_by"] == str(head_id)
+
+    # Back to anyone with the right: the Project Manager confirms again.
+    assert (
+        acx.client.put(route, json={"mode": "any_confirmer"}, headers=rcv.b.admin).status_code
+        == 200
+    )
+    c2 = rcv.challan("CH-902", "50").json()
+    g2 = rcv.grn(c2["id"], qty_received="50").json()
+    assert (
+        acx.client.post(f"{RCV}/grns/{g2['id']}/confirm", json={}, headers=head).status_code == 404
+    )
+    assert acx.client.post(f"{RCV}/grns/{g2['id']}/confirm", json={}, headers=pm).status_code == 200
