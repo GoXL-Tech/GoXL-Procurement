@@ -2,7 +2,7 @@ id: reporting
 name: Reporting (Past Data & Forecast, Analytics & Reports)
 version: 0.1.0
 kind: optional
-depends_on: [purchase_orders, vendors]
+depends_on: [purchase_orders, quotations, rfq, requisitions, vendors]
 capabilities:
   - id: reporting.insights
     name: Past purchase data, its analysis and the purchase forecast
@@ -10,6 +10,8 @@ capabilities:
 permissions:
   - id: reporting.view
     description: See Past Data & Forecast (analysis and forecast)
+  - id: reporting.reports.view
+    description: See Analytics & Reports (management analytics, reports and their export)
   - id: reporting.import
     description: Import previous years' purchase data (Super Admin only by default)
 owns_tables:

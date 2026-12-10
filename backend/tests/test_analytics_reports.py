@@ -1,0 +1,134 @@
+"""Analytics & Reports (prototype screen "reports"): the reports and the Management
+analytics tab read the buying chain; what cannot be produced says why."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tests.access_harness import Acx
+from tests.test_purchase_orders import Ordered
+from tests.test_service_orders import licence
+
+API = "/api/v1"
+REP = f"{API}/reporting"
+TENDER = 42_000  # paise a bag, above the L1 vendor's 400 a bag
+
+
+class Chain:
+    """One issued purchase order for 4,000 bags, a tender rate on the material line."""
+
+    def __init__(self, acx: Acx) -> None:
+        self.acx = acx
+        self.po = Ordered(acx)
+        self.ready = self.po.ready
+        self.b = self.ready.buyer
+        self.h = self.b.admin
+        licence(self.b, "reporting.insights")
+        r = acx.client.put(
+            f"{API}/materials/projects/{self.ready.project_id}/items/{self.ready.item_id}",
+            json={"tender_rate_paise": TENDER, "capex_rate_paise": 41050, "approved_qty": "10000"},
+            headers=self.h,
+        )
+        assert r.status_code in (200, 201), r.text
+        self.order = self.po.only()
+
+    def get(self, path: str, h: dict[str, str] | None = None, **params: Any) -> Any:
+        return self.acx.client.get(f"{REP}/{path}", params=params, headers=h or self.h)
+
+    def rows(self, key: str) -> list[dict[str, Any]]:
+        r = self.get(f"reports/{key}")
+        assert r.status_code == 200, r.text
+        assert r.json()["available"] is True, r.json()
+        return list(r.json()["rows"])
+
+
+def test_reports_follow_the_prototype_and_name_what_is_missing(acx: Acx) -> None:
+    c = Chain(acx)
+    landed = c.order["landed_value_paise"]
+    saving = TENDER * 4000 - landed
+
+    cards = {r["id"]: r for r in c.get("reports").json()}
+    assert len(cards) == 11
+    assert not cards["vendor_performance"]["available"] and cards["vendor_performance"]["reason"]
+    assert not cards["bulk_utilisation"]["available"]
+
+    [project] = c.rows("project_wise")
+    assert (project["requisitions"], project["rfqs"], project["pos"]) == (1, 1, 1)
+    assert project["committed_paise"] == landed and project["savings_paise"] == saving
+    assert project["legacy_committed_paise"] == 0
+
+    quotes = c.rows("vendor_comparison")
+    assert [q["rank"] for q in quotes] == ["L1", "L2"]
+    [l123] = c.rows("l1_l2_l3")
+    assert l123["l1"].endswith("@ 400.00") and l123["l3"] == ""
+
+    [po] = c.rows("po_register")
+    assert (po["po"], po["status"], po["qty"]) == (c.order["number"], "issued", "4000.000")
+
+    [mat] = c.rows("material_consumption")
+    assert (mat["approved"], mat["ordered"], mat["pending"]) == (
+        "10000.000",
+        "4000.000",
+        "6000.000",
+    )
+    assert mat["received"] is None  # Receive Material is not licensed here: not "0"
+
+    [line] = c.rows("savings")
+    assert (line["tender_rate_paise"], line["saving_paise"]) == (TENDER, saving)
+
+    assert c.rows("pending_procurement") == []  # the only requisition is ordered
+    assert c.rows("delivery_delay") == []  # due in 12 days
+
+    budget = c.get("reports/budget_variance").json()
+    assert budget["available"] is False and "CAPEX" in budget["reason"]  # not licensed
+
+
+def test_a_report_exports_as_csv_and_the_export_is_recorded(acx: Acx) -> None:
+    c = Chain(acx)
+    r = c.get("reports/po_register/export.csv")
+    assert r.status_code == 200, r.text
+    head, row = r.text.strip().splitlines()
+    assert head.startswith("PO,Date,Vendor")
+    assert c.order["number"] in row
+    assert f"{c.order['total_paise'] / 100:.2f}" in row  # rupees, not paise
+    assert c.get("reports/vendor_performance/export.csv").status_code == 409
+    events = acx.client.get(
+        f"{API}/history/events", params={"action": "reporting.report_exported"}, headers=c.h
+    ).json()["events"]
+    assert [e["subject_id"] for e in events] == ["po_register"]
+
+
+def test_management_analytics(acx: Acx) -> None:
+    c = Chain(acx)
+    a = c.get("analytics").json()
+    k = a["kpis"]
+    landed = c.order["landed_value_paise"]
+    assert k["total_procurement_value_paise"] == k["live_committed_paise"] == landed
+    assert k["savings_vs_tender_paise"] == TENDER * 4000 - landed
+    assert k["avg_cycle_days"] is not None and k["cycle_orders_counted"] == 1
+    assert k["cycle_target_days"] is None and k["vendor_on_time_pct"] is None
+    funnel = {f["stage"]: f["requisitions"] for f in a["funnel"]}
+    assert funnel["po_issued"] == 1 and sum(funnel.values()) == 1
+    assert a["committed_by_category"]  # the live order, by its guessed category
+    assert a["vendor_score_distribution"] is None
+    assert "vendor_score_distribution" in a["not_available"]
+
+
+def test_who_may_see_analytics_and_reports(acx: Acx) -> None:
+    c = Chain(acx)
+    for role, code in (
+        ("ceo", 200),
+        ("procurement_manager", 200),
+        ("accounts_finance", 200),
+        ("procurement_officer", 403),
+        ("store_manager", 403),
+    ):
+        _, h = acx.member(c.b, role)
+        assert c.get("reports", h).status_code == code, role
+        assert c.get("analytics", h).status_code == code, role
+
+
+def test_without_the_licence_the_screen_is_not_there(acx: Acx) -> None:
+    po = Ordered(acx)
+    r = acx.client.get(f"{REP}/reports", headers=po.ready.buyer.admin)
+    assert r.status_code == 404

@@ -28,9 +28,50 @@ Money is in paise; dates are the Indian day.
 order line, unique per order and line), `reporting_live_cancellations` (one per cancelled
 order, with the reason).
 
+## Analytics & Reports (built 10 Dec 2026)
+
+Prototype screen "reports": three tabs. **Audit log** is the history log (`/history/*`,
+platform `history`, Super Admin by default). The other two are here, read only, nothing
+stored: every figure is read when asked for, from the module that owns it.
+
+| Endpoint | What it gives |
+|---|---|
+| `GET /reporting/analytics[?project_id]` | **Management analytics**: total procurement value (live orders ex-GST + imported past purchases), savings vs tender (live orders with a tender rate), average requisition-to-PO days, the requisition funnel (submitted, RFQ issued, quotes received, pending approval, PO issued, delivered), committed value by category (top 8), and savings by project. |
+| `GET /reporting/reports` | The **eleven** report cards of the prototype, each marked available or not, with the reason. |
+| `GET /reporting/reports/{id}[?project_id]` | One report: `columns` (key, label, kind: text / int / qty / paise / bp / date) and `rows`. |
+| `GET /reporting/reports/{id}/export.csv` | The same as a spreadsheet file (money in rupees, percentages as %, formula-looking text made safe). Every export is recorded in the history log (`reporting.report_exported`). |
+
+| Report | Reads |
+|---|---|
+| Project-wise procurement | projects, requisitions, RFQs, purchase orders, imported past purchases ("legacy"), tender rates |
+| Vendor comparison, L1 / L2 / L3 | each RFQ's comparative statement (`quotations.public.comparison`) |
+| Purchase order register | purchase orders and their lines |
+| Material consumption | Material Master project lines (approved), order lines (ordered), Receive Material (received) |
+| Budget variance | CAPEX plans (tender estimate, approved CAPEX) and committed value (live + imported) |
+| Savings | tender rate x quantity minus the landed (ex-GST) value of each order line; freight is spread over the lines by basic value |
+| Pending procurement | requisitions not yet ordered (not rejected or withdrawn) |
+| Delivery delay | open orders past their due date, with the quantity still to arrive |
+| Vendor performance, Bulk order utilisation | **not available**: nothing records vendor scores; Bulk Orders is not built |
+
+**Not shown, with the reason served to the screen:** the AI score and "AI recommended"
+column (no AI provider, D24), the cycle-time **target** (the prototype's 15.5 days is a
+number in its code, not this company's service level), vendor on-time % and the vendor
+score chart (nothing records them), savings on imported purchases (no tender rate), and the
+Negotiation stage of the funnel (module not built).
+
+**Where the figures come from.** `depends_on` now names the whole buying chain
+(`purchase_orders, quotations, rfq, requisitions, vendors`); purchase orders already needed
+all of them, so nothing new has to be licensed. CAPEX, Material Master and Receive Material
+are bought separately, so they are not dependencies: `app.main.wire_reports` registers
+their public functions (`readers.py`), each answering None for a company without that
+licence, and the report that needs it says "not available" rather than showing a zero.
+
+**Who sees it** (`acc_0019`, role-screen-access.md row "Analytics & Reports"):
+`reporting.reports.view` - CEO, Procurement Manager, Accounts / Finance (and the Super
+Admin). Everything is limited to the projects the person may see.
+
 ## Waiting
 | Part | Waits for |
 |---|---|
 | "Live-project BOQ balance" column of the forecast | approved minus ordered quantity on live projects (always `null` until then) |
 | AI assistant questions on the screen | `ai_gateway` / AI Procurement Assistant |
-| Analytics & Reports screen | built last, in this module |

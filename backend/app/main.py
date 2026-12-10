@@ -232,6 +232,52 @@ def wire_analytics(registry: ModuleRegistry) -> None:
         register("vendors", vendors.party_refs)
 
 
+def wire_reports(registry: ModuleRegistry) -> None:
+    """Give Analytics & Reports its readers from CAPEX, Material Master and Receive Material.
+
+    `reporting` depends on the buying chain but not on these three, which a company buys
+    separately; a reader answers None for a company that has not licensed its module, and
+    the report or figure that needs it says it is not available.
+    """
+    if "reporting" not in registry.modules:
+        return
+    from app.modules.reporting.readers import register
+    from app.platform.entitlements.public import is_available
+
+    if "capex" in registry.modules:
+        from app.modules.capex.public import CAPABILITY as CAPEX
+        from app.modules.capex.public import plans
+
+        def capex_plans(db: Session, actor: Principal) -> list[dict[str, Any]] | None:
+            return plans(db) if is_available(db, actor.org_id, CAPEX) else None
+
+        register("capex_plans", capex_plans)
+
+    if "materials" in registry.modules:
+        from app.modules.materials.public import CAPABILITY as MATERIALS
+        from app.modules.materials.public import project_items
+
+        def project_materials(
+            db: Session, actor: Principal, project_id: uuid.UUID
+        ) -> list[dict[str, Any]] | None:
+            if not is_available(db, actor.org_id, MATERIALS):
+                return None
+            return project_items(db, actor, project_id)
+
+        register("project_materials", project_materials)
+
+    if "receiving" in registry.modules:
+        from app.modules.receiving.public import CAPABILITY as RECEIVING
+        from app.modules.receiving.public import received_by_order
+
+        def received(db: Session, actor: Principal) -> dict[str, str] | None:
+            if not is_available(db, actor.org_id, RECEIVING):
+                return None
+            return received_by_order(db)
+
+        register("received", received)
+
+
 def wire_receiving(registry: ModuleRegistry) -> None:
     """Join Receive Material to Service Orders (Service GRN) and to Bills & Payables (the
     bill of a site purchase goes to Accounts).
@@ -290,6 +336,7 @@ def create_app(
     wire_reference_rates(registry)
     wire_analytics(registry)
     wire_receiving(registry)
+    wire_reports(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")
     app.state.registry = registry

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
-from app.modules.reporting import analysis, forecast, history, live
+from app.modules.reporting import analysis, forecast, history, live, reports
+from app.platform.audit.public import record
 from app.platform.entitlements.public import requires
 
 router = APIRouter(prefix="/reporting", tags=["reporting"])
@@ -93,4 +94,64 @@ def template(ctx: ViewCtx) -> Response:
         history.TEMPLATE,
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="purchase-history-template.csv"'},
+    )
+
+
+# -- Analytics & Reports (prototype screen "reports") ------------------------------------
+
+ReportsCtx = Annotated[
+    RequestContext, Depends(requires(history.CAPABILITY, "reporting.reports.view"))
+]
+ReportKey = Literal[
+    "project_wise",
+    "vendor_comparison",
+    "l1_l2_l3",
+    "po_register",
+    "material_consumption",
+    "budget_variance",
+    "savings",
+    "vendor_performance",
+    "pending_procurement",
+    "bulk_utilisation",
+    "delivery_delay",
+]
+
+
+@router.get("/analytics")
+def management_analytics(ctx: ReportsCtx, project_id: uuid.UUID | None = None) -> dict[str, Any]:
+    """The Management analytics tab: headline figures and the four charts."""
+    return reports.analytics(ctx.db, ctx.principal, project_id)
+
+
+@router.get("/reports")
+def report_catalogue(ctx: ReportsCtx) -> list[dict[str, Any]]:
+    """The Reports tab: each report, and whether it can be produced."""
+    return reports.catalogue()
+
+
+@router.get("/reports/{key}")
+def report_preview(
+    key: ReportKey, ctx: ReportsCtx, project_id: uuid.UUID | None = None
+) -> dict[str, Any]:
+    return reports.report(ctx.db, ctx.principal, key, project_id)
+
+
+@router.get("/reports/{key}/export.csv")
+def report_export(key: ReportKey, ctx: ReportsCtx, project_id: uuid.UUID | None = None) -> Response:
+    data = reports.report(ctx.db, ctx.principal, key, project_id)
+    if not data["available"]:
+        raise HTTPException(409, data["reason"])
+    record(
+        ctx.db,
+        org_id=ctx.principal.org_id,
+        actor_user_id=ctx.principal.user_id,
+        action="reporting.report_exported",
+        subject_type="report",
+        subject_id=key,
+        data={"project_id": str(project_id) if project_id else None, "rows": len(data["rows"])},
+    )
+    return Response(
+        content=reports.to_csv(data),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{key}.csv"'},
     )

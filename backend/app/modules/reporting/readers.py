@@ -1,0 +1,54 @@
+"""Figures Analytics & Reports reads from modules this one does not depend on.
+
+`reporting` depends on the buying chain (requisitions, RFQ, quotations, purchase orders),
+which every company with purchase orders already has. CAPEX, Material Master and Receive
+Material are separate, optional purchases: depending on them would make a licence for
+reports a licence for all three. So `app.main.wire_reports` registers their public
+functions here at start-up, each wrapped in the company's licence check. A reader that is
+not wired, or whose module the company has not licensed, returns None, and the report or
+figure that needs it says it is not available instead of showing a zero.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.core.principal import Principal
+
+READERS = (
+    "capex_plans",  # capex: tender value, approved CAPEX per project -> list | None
+    "project_materials",  # materials: a project's lines with tender rate, approved qty
+    "received",  # receiving: accepted quantity per "<po_id>:<line_ref>"
+)
+
+Reader = Callable[..., Any]
+_registered: dict[str, Reader] = {}
+
+
+def register(name: str, reader: Reader | None) -> None:
+    if name not in READERS:
+        raise ValueError(f"unknown reports reader {name!r}")
+    if reader is None:
+        _registered.pop(name, None)
+    else:
+        _registered[name] = reader
+
+
+def capex_plans(db: Session, actor: Principal) -> list[dict[str, Any]] | None:
+    fn = _registered.get("capex_plans")
+    return None if fn is None else fn(db, actor)
+
+
+def project_materials(
+    db: Session, actor: Principal, project_id: Any
+) -> list[dict[str, Any]] | None:
+    fn = _registered.get("project_materials")
+    return None if fn is None else fn(db, actor, project_id)
+
+
+def received(db: Session, actor: Principal) -> dict[str, str] | None:
+    fn = _registered.get("received")
+    return None if fn is None else fn(db, actor)

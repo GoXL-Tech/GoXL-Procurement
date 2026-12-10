@@ -24,5 +24,5 @@ changed from here.
 
 ## Not built yet
 1. Vendor admins seeing their own vendor company's history.
-2. Dashboards and reports that count and chart activity (rest of Analytics & Reports),
-   once the buying modules exist.
+2. (Done 10 Dec 2026) The rest of Analytics & Reports - management analytics and the
+   reports - is in `reporting` (see reporting.md); this log is its Audit log tab.
