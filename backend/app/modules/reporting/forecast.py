@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from app.modules.reporting.history import PurchaseLine, today
@@ -107,7 +108,23 @@ def _change(now: float, before: float) -> float | None:
     return round((now - before) / before * 100, 1) if before else None
 
 
-def forecast(lines: list[PurchaseLine], *, category: str | None = None) -> dict[str, Any]:
+def _plan_check(balance: Decimal | None, forecast_qty: float) -> str:
+    """The prototype's "Plan check" sentence."""
+    if not balance:
+        return "No live BOQ - rely on forecast"
+    if balance < Decimal(str(forecast_qty)) * Decimal("0.5"):
+        return "Expect additional demand from new projects"
+    return "BOQ balance covers most of the forecast"
+
+
+def forecast(
+    lines: list[PurchaseLine],
+    *,
+    category: str | None = None,
+    boq: dict[tuple[str, str], Decimal] | None = None,
+) -> dict[str, Any]:
+    """`boq`: approved minus ordered on live projects per (category, unit); None when it
+    cannot be known (no Material Master), and then the column stays null."""
     on = today()
     groups: dict[str, list[PurchaseLine]] = defaultdict(list)
     for x in lines:
@@ -120,17 +137,24 @@ def forecast(lines: list[PurchaseLine], *, category: str | None = None) -> dict[
         units: dict[str, int] = defaultdict(int)
         for x in cat_lines:
             units[x.uom] += 1
+        uom = max(units, key=lambda u: units[u]) if units else None
+        # Only the BOQ lines in the forecast's own unit: bags and tonnes cannot be added.
+        balance = (
+            None
+            if boq is None or uom is None
+            else boq.get((cat, uom.strip().lower()), Decimal("0.000"))
+        )
         rows.append(
             {
                 "category": cat,
-                "uom": max(units, key=lambda u: units[u]) if units else None,
+                "uom": uom,
                 "last12_qty": f["last12"]["qty"],
                 "forecast_qty": f["qty"],
                 "forecast_avg_price_paise": f["avg_price_paise"],
                 "forecast_amount_paise": f["amount_paise"],
                 "vs_last12_pct": _change(f["amount_paise"], f["last12"]["amount_paise"]),
-                # Needs approved minus ordered quantity on live projects: purchase orders.
-                "live_boq_balance": None,
+                "live_boq_balance": None if balance is None else str(balance),
+                "plan_check": None if boq is None else _plan_check(balance, f["qty"]),
                 "_model": f,
             }
         )

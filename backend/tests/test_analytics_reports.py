@@ -132,3 +132,14 @@ def test_without_the_licence_the_screen_is_not_there(acx: Acx) -> None:
     po = Ordered(acx)
     r = acx.client.get(f"{REP}/reports", headers=po.ready.buyer.admin)
     assert r.status_code == 404
+
+
+def test_the_forecast_shows_the_live_project_boq_balance(acx: Acx) -> None:
+    c = Chain(acx)  # 10,000 bags approved on an active project, 4,000 ordered
+    f = c.get("forecast", category="Cement").json()
+    [row] = f["by_category"]
+    assert (row["uom"], row["live_boq_balance"]) == ("bag", "6000.000")
+    assert row["plan_check"] in (
+        "Expect additional demand from new projects",
+        "BOQ balance covers most of the forecast",
+    )

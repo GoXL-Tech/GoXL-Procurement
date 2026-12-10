@@ -29,7 +29,7 @@ from app.modules.purchase_orders.public import listing as po_listing
 from app.modules.purchase_orders.public import po_lines
 from app.modules.quotations.public import comparison
 from app.modules.reporting import readers
-from app.modules.reporting.history import all_lines
+from app.modules.reporting.history import all_lines, guess_category
 from app.modules.reporting.live import every_line
 from app.modules.requisitions.public import listing as requisition_listing
 from app.modules.rfq.public import listing as rfq_listing
@@ -763,3 +763,31 @@ def analytics(db: Session, actor: Principal, project_id: uuid.UUID | None = None
             ),
         },
     }
+
+
+# -- Past Data & Forecast: live-project BOQ balance -------------------------------------
+
+
+def boq_balance(db: Session, actor: Principal) -> dict[tuple[str, str], Decimal] | None:
+    """Approved minus ordered quantity on the **active** projects the person may see, per
+    (category, unit) - the forecast's "Live-project BOQ balance" (prototype: approved less
+    already ordered, summed over the category's items). The category is guessed from the
+    material's description, as for imported lines and purchase orders, so the two columns
+    speak of the same thing. None without Material Master."""
+    b = Book(db, actor, None)
+    mats = b.materials
+    if mats is None:
+        return None
+    ordered: dict[str, Decimal] = defaultdict(Decimal)
+    for po in b.live_orders:
+        for line in po["lines"]:
+            if line.get("project_line_id"):
+                ordered[line["project_line_id"]] += Decimal(line["quantity"])
+    out: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
+    for lid, m in mats.items():
+        project = b.projects.get(str(m["project_id"]))
+        if project is None or project.status != "active" or m.get("approved_qty") is None:
+            continue
+        key = (guess_category(m["description"]), str(m["uom"]).strip().lower())
+        out[key] += Decimal(m["approved_qty"]) - ordered[lid]
+    return {k: Decimal(_q(v)) for k, v in out.items()}

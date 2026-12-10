@@ -166,7 +166,9 @@ def test_a_flat_history_forecasts_the_same_again(acx: Acx) -> None:
         0.0,
     )
     assert len(f["months"]) == 12 and len(f["history"]) == 24
-    assert f["by_category"][0]["live_boq_balance"] is None  # needs purchase orders
+    # Material Master is there but no live project has cement in its BOQ.
+    assert f["by_category"][0]["live_boq_balance"] == "0.000"
+    assert f["by_category"][0]["plan_check"] == "No live BOQ - rely on forecast"
     every = acx.client.get(f"{API}/forecast", headers=b.admin).json()
     assert every["kpis"]["categories"] == 1 and "qty" not in every["months"][0]
 

@@ -41,7 +41,11 @@ def history_analysis(
 def purchase_forecast(
     ctx: ViewCtx, category: Annotated[str | None, Query(max_length=100)] = None
 ) -> dict[str, Any]:
-    return forecast.forecast(live.every_line(ctx.db), category=category)
+    return forecast.forecast(
+        live.every_line(ctx.db),
+        category=category,
+        boq=reports.boq_balance(ctx.db, ctx.principal),
+    )
 
 
 @router.post("/history/import")
