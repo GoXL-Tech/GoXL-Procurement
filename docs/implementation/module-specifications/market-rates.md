@@ -50,6 +50,12 @@ all 33 were checked against the official file of 15 Jul 2026.
 | Where these figures come from | Material Master, Purchase Orders and Quotations, which this module does not depend on. `app.main.wire_market_rates` registers one reader each in `benchmarks.py`, wrapped in the company's licence check. Without a licence the reader answers None and the figure is named in `not_available`. |
 | Business model | The general-contractor profile hides this screen (JM p.4, `organisation_business_models`); the capability itself is on by default. |
 
+## Founder decisions (10 Dec 2026) — built
+| # | Decision | What the system does |
+|---|---|---|
+| MR-1 | A rupee rate from the index, starting from the Material Master rate; the company can change it. | The company links a material (Material Master item) to an index item: `PUT /market-rates/links/{item_id}` `{commodity_code, base_month?, base_rate_paise?}`, `GET /market-rates/links`, `DELETE /market-rates/links/{item_id}` (new permission `market_rates.manage`: Procurement Manager by default, and Super Admin; audited). Each line of that material then has a **rupee market rate = starting rate × index (latest month) ÷ index (starting month)**. The starting rate is the line's Material Master benchmark, or the starting rate the company typed in. The starting month defaults to the index's latest month, so the rate starts equal to the Material Master rate and moves with the index. In "Vendor quotes vs market benchmark" this rupee rate is the benchmark (`benchmark_source` "Official index: …"; the typed-in one stays in `internal_standard_rate_paise`), `external_benchmark` shows how it was reached, and `movement_12m_bp` is the index item's 12-month change. "Source comparison" fills the "External benchmark" bar. A material not linked keeps the Material Master benchmark, as before. Table `market_rate_links` (`mkt_0002`, forced RLS per company). |
+| MR-2 | The CEO sees Market Rates. | `market_rates.view` is a CEO default (access `acc_0022`). |
+
 ## Tables (`mkt_0001`, append-only, forced RLS: read by all, written by the platform)
 `market_rate_imports` (source, file, sha256 unique per source, months covered, materials),
 `market_rate_import_removals` (one per removed file, reason), `market_rate_points` (one row
@@ -59,5 +65,3 @@ per file, material and month).
 | Part | Why |
 |---|---|
 | Automatic monthly download | No scheduler yet (Notification Center says the same). Until then GoXL downloads the file and loads it, once a month, after the release around the 14th. |
-| Rupee benchmark from the official index, and a material's 12-month index movement in the benchmark panels | An index is not a rupee rate. Turning it into one (last purchase rate × index now ÷ index then) and linking each material to an index item are still to be agreed. Until then the panels use the benchmark a person types into Material Master, and return `external_benchmark` and `movement_12m_bp` as None, named in `not_available`. |
-| CEO access | role-screen-access.md does not tick the CEO for this screen. Asked of the founder 8 Dec 2026; a Super Admin can grant it per company meanwhile. |

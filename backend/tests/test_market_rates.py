@@ -158,7 +158,7 @@ def test_files_that_are_not_the_official_index_are_refused(acx: Acx) -> None:
 def test_who_may_read_and_who_may_load(acx: Acx) -> None:
     b = company(acx)
     assert load(acx, wpi_csv()).status_code == 200
-    for role in ("procurement_manager", "procurement_officer"):
+    for role in ("procurement_manager", "procurement_officer", "ceo"):  # CEO: founder MR-2
         _, h = acx.member(b, role)
         assert acx.client.get(API, headers=h).status_code == 200, role
     for role in ("store_manager", "accounts_finance"):
