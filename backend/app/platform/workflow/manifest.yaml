@@ -2,7 +2,7 @@ id: workflow
 name: Approval engine
 version: 0.1.0
 kind: platform
-depends_on: [organisations, audit, access, notifications]
+depends_on: [organisations, identity, audit, access, notifications]
 permissions:
   - id: workflow.setup
     description: Set the approval rules (amount bands and approver chains) for the company and for single projects (Super Admin)
@@ -15,6 +15,7 @@ owns_tables:
   - approval_steps
   - approval_actions
   - approval_settings
+  - approval_delegations
 api_prefix: /approvals
 events_published:
   - workflow.approval_step_pending
