@@ -22,6 +22,7 @@ READERS = (
     "capex_plans",  # capex: tender value, approved CAPEX per project -> list | None
     "project_materials",  # materials: a project's lines with tender rate, approved qty
     "received",  # receiving: accepted quantity per "<po_id>:<line_ref>"
+    "bulk_utilisation",  # bulk_orders: one row per bulk order site -> list | None
 )
 
 Reader = Callable[..., Any]
@@ -51,4 +52,9 @@ def project_materials(
 
 def received(db: Session, actor: Principal) -> dict[str, str] | None:
     fn = _registered.get("received")
+    return None if fn is None else fn(db, actor)
+
+
+def bulk_utilisation(db: Session, actor: Principal) -> list[dict[str, Any]] | None:
+    fn = _registered.get("bulk_utilisation")
     return None if fn is None else fn(db, actor)

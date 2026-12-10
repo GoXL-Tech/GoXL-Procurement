@@ -427,28 +427,74 @@ def wire_vendor_portal(registry: ModuleRegistry) -> None:
 
 
 def wire_bulk_orders(registry: ModuleRegistry) -> None:
-    """Give Bulk Orders the sites and stores of a project, from Inventory & Assets.
+    """Join Bulk Orders to the optional modules it reads from and that read from it.
 
-    Inventory is optional and Bulk Orders does not depend on it. Without it, or without its
-    licence, the reader answers None and a project takes its allocation as one site.
+    - Inventory & Assets gives the sites and stores of a project; without it, or without its
+      licence, a project takes its allocation as one site. Inventory asks Bulk Orders before
+      a site is switched off (BR-007).
+    - Purchase invoices give what was invoiced and paid on each call-off PO ("Billing by
+      site"); without them those figures are None.
+    - Analytics & Reports reads the bulk order utilisation report.
+
+    None of these depends on another, so only the composition root may join them. Each
+    reader checks the company's licence.
     """
-    if "bulk_orders" not in registry.modules or "inventory" not in registry.modules:
+    if "bulk_orders" not in registry.modules:
         return
-    from app.modules.bulk_orders.public import register_sites
-    from app.modules.inventory.public import CAPABILITY as INVENTORY
-    from app.modules.inventory.public import stores_of
+    from app.modules.bulk_orders.public import CAPABILITY as BULK
+    from app.modules.bulk_orders.public import (
+        register_invoices,
+        register_sites,
+        site_in_use,
+        utilisation,
+    )
     from app.platform.entitlements.public import is_available
 
-    def sites(db: Session, org_id: uuid.UUID, project_id: uuid.UUID) -> list[dict[str, Any]] | None:
-        if not is_available(db, org_id, INVENTORY):
-            return None
-        found = [
-            {"id": s.id, "name": s.name, "kind": s.kind, "active": s.active}
-            for s in stores_of(db, project_id)
-        ]
-        return found or None  # a project with no sites listed is one site
+    if "inventory" in registry.modules:
+        from app.modules.inventory.public import CAPABILITY as INVENTORY
+        from app.modules.inventory.public import register_site_guard, stores_of
 
-    register_sites(sites)
+        def sites(
+            db: Session, org_id: uuid.UUID, project_id: uuid.UUID
+        ) -> list[dict[str, Any]] | None:
+            if not is_available(db, org_id, INVENTORY):
+                return None
+            found = [
+                {"id": s.id, "name": s.name, "kind": s.kind, "active": s.active}
+                for s in stores_of(db, project_id)
+            ]
+            return found or None  # a project with no sites listed is one site
+
+        def guard(db: Session, org_id: uuid.UUID, store_id: uuid.UUID) -> str | None:
+            if not is_available(db, org_id, BULK):
+                return None
+            return site_in_use(db, store_id)
+
+        register_sites(sites)
+        register_site_guard(guard)
+
+    if "invoices" in registry.modules:
+        from app.modules.invoices.public import CAPABILITY as INVOICES
+        from app.modules.invoices.public import billed_by_order
+
+        def billed(
+            db: Session, org_id: uuid.UUID, po_ids: list[str]
+        ) -> dict[str, dict[str, int]] | None:
+            if not is_available(db, org_id, INVOICES):
+                return None
+            return billed_by_order(db, po_ids)
+
+        register_invoices(billed)
+
+    if "reporting" in registry.modules:
+        from app.modules.reporting.readers import register as register_report_reader
+
+        def bulk(db: Session, actor: Principal) -> list[dict[str, Any]] | None:
+            if not is_available(db, actor.org_id, BULK):
+                return None
+            return utilisation(db, actor)
+
+        register_report_reader("bulk_utilisation", bulk)
 
 
 def wire_receiving(registry: ModuleRegistry) -> None:

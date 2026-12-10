@@ -47,7 +47,6 @@ NOT_BUILT = {
         "Nothing in the suite records a vendor score or an on-time percentage yet, and this"
         " screen will not invent one."
     ),
-    "bulk_utilisation": "Bulk Orders & Call-offs is not built yet.",
     "negotiation": "Negotiation & Auction is not built (later pool).",
     "ai_score": "No AI provider is approved (D24), so no quote carries an AI score.",
     "cycle_time_target": (
@@ -547,6 +546,42 @@ def _delivery_delay(b: Book) -> dict[str, Any]:
     return {"columns": cols, "rows": rows}
 
 
+def _bulk_utilisation(b: Book) -> dict[str, Any] | str:
+    rows = readers.bulk_utilisation(b.db, b.actor)
+    if rows is None:
+        return "Bulk Orders & Call-offs is not part of this company's licence."
+    out = [
+        {
+            "bulk_order": r["bulk_order_number"],
+            "item": r["item"],
+            "vendor": r["vendor"],
+            "site": r["site"],
+            "allocated": r["allocated"],
+            "called_off": r["called_off"],
+            "balance": r["balance"],
+            "rate_paise": r["rate_paise"],
+            "discount_bp": r["discount_bp"],
+            "status": r["status"].replace("_", " "),
+        }
+        for r in rows
+        # one project chosen: only its sites (the unassigned pool belongs to no project)
+        if not b.scoped or r["project_id"] in b.projects
+    ]
+    cols = [
+        _col("bulk_order", "Bulk order"),
+        _col("item", "Item"),
+        _col("vendor", "Vendor"),
+        _col("site", "Site"),
+        _col("allocated", "Allocated", "qty"),
+        _col("called_off", "Called off", "qty"),
+        _col("balance", "Site balance", "qty"),
+        _col("rate_paise", "Bulk rate", "paise"),
+        _col("discount_bp", "Discount %", "bp"),
+        _col("status", "Status"),
+    ]
+    return {"columns": cols, "rows": out}
+
+
 Builder = Callable[[Book], "dict[str, Any] | str"]
 
 REPORTS: dict[str, tuple[str, str, Builder | None]] = {
@@ -586,7 +621,7 @@ REPORTS: dict[str, tuple[str, str, Builder | None]] = {
     "bulk_utilisation": (
         "Bulk order utilisation report",
         "Bulk orders: released vs balance and savings",
-        None,
+        _bulk_utilisation,
     ),
     "delivery_delay": (
         "Delivery delay report",

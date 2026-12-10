@@ -66,6 +66,18 @@ def register_sites(reader: SiteReader | None) -> None:
     _sites = reader
 
 
+# Invoiced and paid amounts per call-off PO come from purchase invoices, also optional and
+# not a dependency. `app.main.wire_bulk_orders` registers the reader; without it (or the
+# licence) "Invoiced", "Paid" and "Not yet invoiced" are None, never a made-up zero.
+InvoiceReader = Callable[[Session, uuid.UUID, list[str]], dict[str, dict[str, int]] | None]
+_invoices: InvoiceReader | None = None
+
+
+def register_invoices(reader: InvoiceReader | None) -> None:
+    global _invoices
+    _invoices = reader
+
+
 class InvalidBulkOrder(ValueError):
     pass
 
@@ -396,6 +408,126 @@ def summary(db: Session, actor: Principal) -> dict[str, Any]:
         "saving_paise": sum(savings) if savings else None,
         "total": len(views),
     }
+
+
+def _billing_rows(db: Session, actor: Principal, views: list[dict[str, Any]]) -> Any:
+    """Prototype `Calc.bulkBilling`: per site, the quantity taken is its bill. Billable is
+    the call-offs' value with freight and GST; invoiced and paid are what the vendor billed
+    on the call-off POs; the unbilled balance (never payable) is what the site has not taken,
+    at the bulk rate with freight and GST."""
+    po_ids = sorted({c["po_id"] for v in views for c in v["call_offs"] if c["po_id"]})
+    billed = None
+    if _invoices is not None:
+        billed = _invoices(db, actor.org_id, po_ids)
+    rows = []
+    for v in views:
+        unit = v["rate_paise"] + v["freight_per_unit_paise"]
+        for a in v["allocations"]:
+            calls = [c for c in v["call_offs"] if c["allocation_id"] == a["id"]]
+            bill = sum(c["total_paise"] for c in calls)
+            invoiced = paid = None
+            if billed is not None:
+                got = [billed.get(c["po_id"], {}) for c in calls if c["po_id"]]
+                invoiced = sum(g.get("invoiced_paise", 0) for g in got)
+                paid = sum(g.get("paid_paise", 0) for g in got)
+            balance = Decimal(a["balance"])
+            unbilled = _money(balance, unit)
+            rows.append(
+                {
+                    "bulk_order_id": v["id"],
+                    "bulk_order_number": v["number"],
+                    "vendor_name": v["vendor_name"],
+                    "description": v["description"],
+                    "uom": v["uom"],
+                    "allocation_id": a["id"],
+                    "site_name": a["site_name"],
+                    "project_id": a["project_id"],
+                    "project_code": a["project_code"],
+                    "allocated": a["allocated"],
+                    "taken": a["called_off"],
+                    "billable_paise": bill,
+                    "invoiced_paise": invoiced,
+                    "paid_paise": paid,
+                    "not_yet_invoiced_paise": None if invoiced is None else bill - invoiced,
+                    "unbilled_balance_paise": unbilled + _gst(unbilled, v["gst_bp"]),
+                }
+            )
+    return rows, billed is not None
+
+
+def billing(db: Session, actor: Principal, *, order_id: uuid.UUID | None = None) -> dict[str, Any]:
+    """The "Billing by site" tab, or one order's billing panel."""
+    views = [detail(db, actor, order_id)] if order_id else listing(db, actor)
+    rows, known = _billing_rows(db, actor, views)
+    return {
+        "rows": rows,
+        "not_available": []
+        if known
+        else ["invoiced, paid, not yet invoiced: purchase invoices are not part of this licence"],
+    }
+
+
+def utilisation(db: Session, actor: Principal) -> list[dict[str, Any]]:
+    """Analytics & Reports' "Bulk order utilisation report" (prototype): one row per site,
+    plus the unassigned pool for someone who sees every project."""
+    rows = []
+    every = sees_every_project(db, actor)
+    for v in listing(db, actor):
+        common = {
+            "bulk_order_number": v["number"],
+            "item": v["description"],
+            "vendor": v["vendor_name"],
+            "rate_paise": v["rate_paise"],
+            "discount_bp": v["discount_bp"],
+            "status": v["status"],
+        }
+        for a in v["allocations"]:
+            rows.append(
+                {
+                    **common,
+                    "project_id": a["project_id"],
+                    "site": a["site_name"],
+                    "allocated": a["allocated"],
+                    "called_off": a["called_off"],
+                    "balance": a["balance"],
+                }
+            )
+        if every and Decimal(v["pool"]) > 0:
+            rows.append(
+                {
+                    **common,
+                    "project_id": None,
+                    "site": "(unassigned pool)",
+                    "allocated": v["pool"],
+                    "called_off": "0.000",
+                    "balance": v["pool"],
+                }
+            )
+    return rows
+
+
+def site_in_use(db: Session, store_id: uuid.UUID) -> str | None:
+    """BR-007 for Inventory: why a site or store may not be switched off, or None. A site
+    holding quantity not yet called off on a bulk order still open (not closed, rejected or
+    fully released) keeps it; move that quantity or close the balance first."""
+    row = db.execute(
+        text(
+            "SELECT o.number, a.quantity - coalesce((SELECT sum(c.quantity) FROM bulk_call_offs c"
+            " WHERE c.allocation_id = a.id), 0) AS left_qty"
+            " FROM bulk_allocations a JOIN bulk_orders o ON o.id = a.bulk_order_id"
+            " WHERE a.store_id = :s AND o.status IN ('pending_approval', 'active')"
+            " AND o.quantity - o.closed_qty > (SELECT coalesce(sum(c.quantity), 0)"
+            " FROM bulk_call_offs c WHERE c.bulk_order_id = o.id)"
+            " ORDER BY o.number LIMIT 1"
+        ),
+        {"s": store_id},
+    ).one_or_none()
+    if row is None or Decimal(row.left_qty) <= 0:
+        return None
+    return (
+        f"this site still holds {_s(Decimal(row.left_qty))} on bulk order {row.number};"
+        " move that quantity to another site or close the bulk order's balance first (BR-007)"
+    )
 
 
 def call_off_listing(db: Session, actor: Principal) -> list[dict[str, Any]]:

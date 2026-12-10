@@ -5,6 +5,8 @@
                                           PO screen's count box
     invoiced_by_order(db, po_ids=None)    invoiced quantity per purchase order line,
                                           {"<po_id>:<line_ref>": "qty"} (own company)
+    billed_by_order(db, po_ids)           invoiced and paid amounts per purchase order
+                                          (incl. GST), own company
     for_vendor(db)                        vendor context: this vendor's own invoices
     invoiced_spend(db)                    verified purchase invoices per project and month
                                           (incl. GST, taxable, paid), own company
@@ -20,10 +22,18 @@ from __future__ import annotations
 
 from app.modules.invoices.service import (
     CAPABILITY,
+    billed_by_order,
     for_vendor,
     invoiced_by_order,
     invoiced_spend,
     summary,
 )
 
-__all__ = ["CAPABILITY", "for_vendor", "invoiced_by_order", "invoiced_spend", "summary"]
+__all__ = [
+    "CAPABILITY",
+    "billed_by_order",
+    "for_vendor",
+    "invoiced_by_order",
+    "invoiced_spend",
+    "summary",
+]
