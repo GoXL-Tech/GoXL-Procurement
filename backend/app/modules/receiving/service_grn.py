@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
-from app.modules.receiving import ports
+from app.modules.receiving import ports, routing
 from app.modules.receiving.files import attach, attachments
 from app.modules.receiving.service import (
     CONFIRM,
@@ -160,12 +160,21 @@ def record_service_grn(
     contractor_rep: str | None = None,
     remarks: str | None = None,
     files: list[tuple[str, bytes]] | None = None,
+    department_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     _require(actor, RECORD)
     seen = _Orders(db, actor)
     if not seen.available:
         raise NotAvailable()
     order = seen.get(order_id)
+    dept = None
+    if order["project_id"] is not None:
+        try:
+            dept = routing.department_for(db, order["project_id"], department_id)
+        except routing.InvalidRoute as exc:
+            raise InvalidReceipt(str(exc)) from exc
+    elif department_id is not None:
+        raise InvalidReceipt("an order without a project has no departments")
     on = received_on or today()
     if on > today():
         raise InvalidReceipt("the service GRN date cannot be in the future")
@@ -194,10 +203,11 @@ def record_service_grn(
         text(
             "INSERT INTO receiving_service_grns (id, org_id, number, order_id, order_no,"
             " vendor_org_id, project_id, received_on, measurement_ref, work_area,"
-            " contractor_rep, remarks, recorded_by) VALUES (:id, :o, :n, :so, :sono, :v, :p,"
-            " :d, :m, :a, :rep, :r, :u)"
+            " contractor_rep, remarks, recorded_by, department_id) VALUES (:id, :o, :n, :so,"
+            " :sono, :v, :p, :d, :m, :a, :rep, :r, :u, :dep)"
         ),
         {
+            "dep": dept,
             "id": grn_id,
             "o": actor.org_id,
             "n": number,
@@ -307,7 +317,16 @@ def _view(db: Session, row: Any) -> dict[str, Any]:
         "confirmed_by": str(row.confirmed_by) if row.confirmed_by else None,
         "confirmed_at": row.confirmed_at,
         "confirm_remarks": row.confirm_remarks,
+        "department_id": str(row.department_id) if row.department_id else None,
     }
+
+
+def _mine(db: Session, actor: Principal, row: Any) -> bool:
+    """The department head who confirms this receipt (R-1)."""
+    return (
+        row.project_id is not None
+        and routing.confirmer(db, row.project_id, row.department_id) == actor.user_id
+    )
 
 
 def _visible(scope: _Scope, row: Any) -> bool:
@@ -317,8 +336,10 @@ def _visible(scope: _Scope, row: Any) -> bool:
 
 
 def service_grn(db: Session, actor: Principal, grn_id: uuid.UUID) -> dict[str, Any]:
-    _require(actor, VIEW, RECORD, CONFIRM)
     row = db.execute(text(_SQL + " WHERE g.id = :g"), {"g": grn_id}).one_or_none()
+    if row is not None and _mine(db, actor, row):
+        return _view(db, row)
+    _require(actor, VIEW, RECORD, CONFIRM)
     if row is None or not _visible(_Scope(db, actor), row):
         raise NotAvailable()
     return _view(db, row)
@@ -327,20 +348,40 @@ def service_grn(db: Session, actor: Principal, grn_id: uuid.UUID) -> dict[str, A
 def service_grns(
     db: Session, actor: Principal, *, awaiting_confirmation: bool = False
 ) -> list[dict[str, Any]]:
-    _require(actor, VIEW, RECORD, CONFIRM)
     if awaiting_confirmation:
-        _require(actor, CONFIRM)
+        if CONFIRM not in actor.permissions and not routing.heads_any(db, actor):
+            _require(actor, CONFIRM)
+        rows = db.execute(
+            text(_SQL + " WHERE f.subject_id IS NULL ORDER BY g.recorded_at DESC, g.id")
+        ).all()
+        scope = _Scope(db, actor)
+        return [
+            _view(db, r)
+            for r in rows
+            if _mine(db, actor, r)
+            or (
+                _visible(scope, r)
+                and (
+                    CONFIRM in actor.permissions
+                    if r.project_id is None
+                    else routing.may_confirm(db, actor, r.project_id, r.department_id)
+                )
+            )
+        ]
+    _require(actor, VIEW, RECORD, CONFIRM)
     scope = _Scope(db, actor)
-    where = " WHERE f.subject_id IS NULL" if awaiting_confirmation else ""
-    rows = db.execute(text(_SQL + where + " ORDER BY g.recorded_at DESC, g.id")).all()
+    rows = db.execute(text(_SQL + " ORDER BY g.recorded_at DESC, g.id")).all()
     return [_view(db, r) for r in rows if _visible(scope, r)]
 
 
 def confirm(
     db: Session, actor: Principal, grn_id: uuid.UUID, *, remarks: str | None = None
 ) -> dict[str, Any]:
-    _require(actor, CONFIRM)
     current = service_grn(db, actor, grn_id)
+    if current["project_id"] is None:
+        _require(actor, CONFIRM)
+    else:
+        routing.check_confirm(db, actor, current["project_id"], current["department_id"])
     if current["confirmed"]:
         raise Conflict(f"{current['number']} is already confirmed")
     db.execute(

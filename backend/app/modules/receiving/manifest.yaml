@@ -23,6 +23,7 @@ owns_tables:
   - receiving_site_purchases
   - receiving_receipt_confirmations
   - receiving_attachments
+  - receiving_confirm_routes
 api_prefix: /receiving
 document_purposes:
   - id: challan
