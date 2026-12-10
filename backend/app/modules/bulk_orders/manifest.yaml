@@ -1,0 +1,28 @@
+id: bulk_orders
+name: Bulk Orders & Call-offs
+version: 0.1.0
+kind: optional
+depends_on: [vendors, materials]
+capabilities:
+  - id: bulk_orders.core
+    name: Bulk orders (multi-site rate contracts), site allocations and call-offs
+    default: true
+permissions:
+  - id: bulk_orders.view
+    description: See bulk orders, their site allocations and call-offs
+  - id: bulk_orders.create
+    description: Place a bulk order and close its remaining balance
+  - id: bulk_orders.allocate
+    description: Assign a bulk order's quantity to sites
+  - id: bulk_orders.release
+    description: Call off a site's allocated quantity from a bulk order
+owns_tables:
+  - bulk_orders
+  - bulk_allocations
+  - bulk_call_offs
+api_prefix: /bulk-orders
+events_published:
+  - bulk_orders.call_off_released
+events_consumed:
+  - purchase_orders.po_issued
+docs: docs/implementation/module-specifications/bulk-orders.md

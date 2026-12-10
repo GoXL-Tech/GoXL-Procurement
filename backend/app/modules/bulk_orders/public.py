@@ -1,0 +1,19 @@
+"""Public interface of Bulk Orders & Site Call-offs.
+
+CAPABILITY
+register_sites(reader)      the composition root gives the project's sites and stores
+                            (Inventory & Assets); without it a project is one site
+
+Event `bulk_orders.call_off_released.v1` (one per call-off): call_off_id, call_off_number,
+bulk_order_id, bulk_order_number, vendor_org_id, project_id, project_line_id, department_id,
+item_id, item_code, description, uom, quantity, rate_paise, freight_paise, gst_bp,
+advance_bp, credit_days, required_by, site_name, store_id, terms, released_by - everything
+Purchase Orders needs to issue the call-off PO at the bulk rate. When it does, it is asked to
+send `call_off_id` in `purchase_orders.po_issued`, and the call-off shows the PO number.
+"""
+
+from __future__ import annotations
+
+from app.modules.bulk_orders.service import CAPABILITY, register_sites
+
+__all__ = ["CAPABILITY", "register_sites"]
