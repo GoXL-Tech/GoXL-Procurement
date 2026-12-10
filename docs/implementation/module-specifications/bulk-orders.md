@@ -28,6 +28,14 @@ purchase order at the bulk rate. The vendor bills only what was called off.
 | Rights | `bulk_orders.view`: CEO, Procurement Manager and Officer, Project Manager, Engineer-in-Charge, Engineering Head, Engineering Officer, Department Head. `bulk_orders.create` (place, close balance): Procurement Manager. `bulk_orders.allocate`: Procurement Manager and Officer. `bulk_orders.release` (call off): Procurement Manager and Officer, Project Manager, Engineer-in-Charge, Engineering Head, Department Head (`acc_0020`). |
 | History | Each step is written to the audit log: order placed, allocation changed, call-off released, balance closed. |
 
+## Built (10 Dec 2026): part 2
+
+| Area | What it does |
+|---|---|
+| Billing by site | `GET /bulk-orders/billing` (the "Billing by site" tab) and `GET /bulk-orders/{id}/billing` (an order's billing panel), prototype `Calc.bulkBilling`: per site, the quantity **taken** (of the allocated), **billable** (the call-offs' value with freight and GST), **invoiced** and **paid** (purchase invoices on the call-off POs, any invoice not returned / paid ones), **not yet invoiced** (billable − invoiced), and the **unbilled balance** (what the site has not taken, at the bulk rate with freight and GST — never payable). A company without purchase invoices gets `null` for invoiced, paid and not yet invoiced, named in `not_available`, never 0. Read through `invoices.public.billed_by_order`, registered by `app.main.wire_bulk_orders` with the licence check. A site team sees only its own sites. |
+| Bulk order utilisation report | In Analytics & Reports (`/reporting/reports/bulk_utilisation`, preview and CSV), the prototype's columns: bulk order, item, vendor, site, allocated, called off, site balance, bulk rate, discount %, status, plus an "(unassigned pool)" row for someone who sees every project. One project chosen: only its sites. Without the Bulk Orders licence the report says so. |
+| BR-007 in Inventory | Switching off a site or store (`PATCH /inventory/stores/{id}` with `active: false`) is refused (409) while it holds quantity not yet called off on a bulk order that is still open; the message names the order and asks to move the quantity or close the balance. Inventory asks through `register_site_guard`, wired in `app.main`. Stores are never deleted, so their call-off history stays. |
+
 ## Waiting
 
 | Part | Waits for |
@@ -35,7 +43,5 @@ purchase order at the bulk rate. The vendor bills only what was called off.
 | The call-off PO itself | **Ayush** (`purchase_orders`): issue a PO from `bulk_orders.call_off_released` (today a PO can only come from an award, BR-401) and send `call_off_id` in `purchase_orders.po_issued`. Until then the call-off is recorded and shown with "PO not issued yet". |
 | "Bulk RFQ (compare vendors)" | **Ayush** (`rfq`, `quotations`): a bulk flag on the RFQ and, on award, a bulk order instead of a PO (prototype `bulkFromRfq`). The bulk order would be created here from an award event. |
 | The automatic requisition per call-off | The prototype raises an already-approved requisition for each call-off. Needs Ayush's `requisitions` to accept one from the call-off event; whether it is wanted at all is a question (a call-off is already approved by the bulk order). |
-| Billing by site | Part 2: billable / invoiced / paid / not yet invoiced per site, once call-off POs exist (invoices and payments follow the PO). |
-| Bulk order utilisation report | Part 2: the report in Analytics & Reports (today "not available, Bulk Orders not built"). |
-| BR-007 in Inventory and Projects | Part 2: refuse removing a site or store that has bulk allocations or call-offs (here it is already refused on the order). |
+| Real invoiced / paid figures | Built, but they stay 0 until Ayush's call-off POs exist (an invoice is always against a PO). |
 | Expiry notice | A scheduler for "bulk order expires in N days" (later list). |

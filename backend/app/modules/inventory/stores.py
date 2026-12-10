@@ -9,6 +9,7 @@ store role to its own stores (BR-404); replacing them takes the scope back.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import text
@@ -169,10 +170,26 @@ def create_store(
     return get_store(db, actor, store_id)
 
 
+# BR-007: a site with bulk allocations or call-offs cannot be removed. Bulk Orders is a
+# separate optional module, so `app.main.wire_bulk_orders` registers the check; it answers
+# why the site is in use, or None.
+SiteGuard = Callable[[Session, uuid.UUID, uuid.UUID], str | None]
+_site_guard: SiteGuard | None = None
+
+
+def register_site_guard(guard: SiteGuard | None) -> None:
+    global _site_guard
+    _site_guard = guard
+
+
 def update_store(
     db: Session, actor: Principal, store_id: uuid.UUID, changes: dict[str, Any]
 ) -> dict[str, Any]:
     current = get_store(db, actor, store_id)
+    if changes.get("active") is False and current["active"] and _site_guard is not None:
+        reason = _site_guard(db, actor.org_id, store_id)
+        if reason:
+            raise Conflict(reason)
     if "name" in changes:
         name = (changes["name"] or "").strip()
         if not name:

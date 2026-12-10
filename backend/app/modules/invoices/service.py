@@ -958,6 +958,23 @@ def invoiced_by_order(db: Session, po_ids: list[str] | None = None) -> dict[str,
     return {f"{r.po_id}:{r.line_ref}": str(r.q) for r in rows}
 
 
+def billed_by_order(db: Session, po_ids: list[str]) -> dict[str, dict[str, int]]:
+    """Invoiced and paid amounts (incl. GST) per purchase order, own company: invoiced is
+    any invoice not returned, paid is the paid ones. For Bulk Orders' billing by site."""
+    rows = db.execute(
+        text(
+            "SELECT po_id, sum(total_paise) AS invoiced,"
+            " coalesce(sum(total_paise) FILTER (WHERE status = 'paid'), 0) AS paid"
+            " FROM purchase_invoices WHERE status <> 'returned'"
+            " AND po_id = ANY (CAST(:ids AS uuid[])) GROUP BY po_id"
+        ),
+        {"ids": po_ids},
+    ).all()
+    return {
+        str(r.po_id): {"invoiced_paise": int(r.invoiced), "paid_paise": int(r.paid)} for r in rows
+    }
+
+
 def invoiced_spend(db: Session) -> list[dict[str, Any]]:
     """Money owed or paid on verified purchase invoices (verified, approved, paid), per
     project and invoice month, own company: what the dashboard calls actual spend on

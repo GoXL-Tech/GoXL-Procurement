@@ -383,3 +383,118 @@ def test_the_sites_and_stores_of_a_project_take_the_allocation(acx: Acx) -> None
     assert acx.client.get(f"{BULK}/sites/{d.p2}", headers=d.manager).json() == [
         {"store_id": None, "site_name": "Vapi Plant", "kind": "project"}
     ]
+
+
+# -- part 2: billing by site, the utilisation report, BR-007 in Inventory -------------------
+
+
+def test_billing_by_site_bills_only_what_a_site_took(acx: Acx) -> None:
+    d = Desk(acx)
+    o = d.place()
+    c = d.call_off(o, d.p1, quantity="1000").json()["call_off"]
+    unit = 38_000 + 500
+    taken = 1000 * unit
+    taken_gst = taken + round(taken * 0.28)
+
+    # without purchase invoices: invoiced and paid are unknown, not zero
+    body = acx.client.get(f"{BULK}/billing", headers=d.h).json()
+    site = next(r for r in body["rows"] if r["project_id"] == d.p1)
+    assert (site["taken"], site["allocated"]) == ("1000.000", "3000.000")
+    assert site["billable_paise"] == c["total_paise"] == taken_gst
+    assert site["invoiced_paise"] is None and site["not_yet_invoiced_paise"] is None
+    assert body["not_available"]
+    left = 2000 * unit
+    assert site["unbilled_balance_paise"] == left + round(left * 0.28)
+    other = next(r for r in body["rows"] if r["project_id"] == d.p2)
+    assert (other["taken"], other["billable_paise"]) == ("0.000", 0)
+
+    # with purchase invoices and the PO issued, nothing invoiced yet: all of it is pending
+    # purchase invoices come with the chain they sit on
+    licence(
+        d.b,
+        "invoices.core",
+        "purchase_orders.core",
+        "receiving.core",
+        "payables.ledger",
+        "inventory.core",
+        "requisitions.core",
+        "rfq.core",
+        "quotations.core",
+    )
+    with owner_engine().begin() as conn:
+        from sqlalchemy.orm import Session
+
+        db = Session(bind=conn)
+        publish(
+            db,
+            org_id=d.b.org_id,
+            module="purchase_orders",
+            event_type="purchase_orders.po_issued",
+            version=1,
+            payload={"po_id": str(uuid.uuid4()), "number": "PO-2026-0007", "call_off_id": c["id"]},
+        )
+        db.flush()
+    drain()
+    one = acx.client.get(f"{BULK}/{o['id']}/billing", headers=d.h).json()
+    site = next(r for r in one["rows"] if r["project_id"] == d.p1)
+    assert one["not_available"] == []
+    assert (site["invoiced_paise"], site["paid_paise"]) == (0, 0)
+    assert site["not_yet_invoiced_paise"] == taken_gst
+
+    # a site team sees only its own sites
+    mine = acx.client.get(f"{BULK}/billing", headers=d.engineer).json()["rows"]
+    assert {r["project_id"] for r in mine} == {d.p1}
+
+
+def test_the_utilisation_report_lists_each_site_and_the_unassigned_pool(acx: Acx) -> None:
+    d = Desk(acx)
+    # Analytics & Reports sits on the buying chain, so a company with it has that chain too
+    licence(
+        d.b,
+        "reporting.insights",
+        "requisitions.core",
+        "rfq.core",
+        "quotations.core",
+        "purchase_orders.core",
+    )
+    o = d.place()
+    assert d.call_off(o, d.p1, quantity="1000").status_code == 201
+    r = acx.client.get(f"{API}/reporting/reports/bulk_utilisation", headers=d.h)
+    assert r.status_code == 200, r.text
+    rows = {x["site"]: x for x in r.json()["rows"]}
+    assert set(rows) == {"Dahej Utilities", "Vapi Plant", "(unassigned pool)"}
+    dahej = rows["Dahej Utilities"]
+    assert (dahej["allocated"], dahej["called_off"], dahej["balance"]) == (
+        "3000.000",
+        "1000.000",
+        "2000.000",
+    )
+    assert dahej["bulk_order"] == o["number"] and dahej["rate_paise"] == 38_000
+    assert dahej["status"] == "active" and dahej["discount_bp"] == o["discount_bp"]
+    assert rows["(unassigned pool)"]["allocated"] == "500.000"
+
+    one = acx.client.get(
+        f"{API}/reporting/reports/bulk_utilisation", params={"project_id": d.p2}, headers=d.h
+    ).json()
+    assert [x["site"] for x in one["rows"]] == ["Vapi Plant"]
+    csv = acx.client.get(f"{API}/reporting/reports/bulk_utilisation/export.csv", headers=d.h)
+    assert csv.status_code == 200 and "Vapi Plant" in csv.text
+
+
+def test_a_site_holding_bulk_quantity_cannot_be_switched_off(acx: Acx) -> None:
+    d = Desk(acx, stores=True)
+    made = acx.client.post(
+        f"{API}/inventory/stores",
+        json={"project_id": d.p1, "name": "Block A yard", "kind": "Site store"},
+        headers=d.h,
+    ).json()["id"]
+    o = d.place(allocations=[{"project_id": d.p1, "store_id": made, "quantity": "1000"}])
+    off = {"active": False}
+    r = acx.client.patch(f"{API}/inventory/stores/{made}", json=off, headers=d.h)
+    assert r.status_code == 409 and "BR-007" in r.text and o["number"] in r.text
+
+    # once the balance is closed, the site may go
+    closed = acx.client.post(f"{BULK}/{o['id']}/close", json={"reason": "done"}, headers=d.manager)
+    assert closed.status_code == 200, closed.text
+    r = acx.client.patch(f"{API}/inventory/stores/{made}", json=off, headers=d.h)
+    assert r.status_code == 200, r.text

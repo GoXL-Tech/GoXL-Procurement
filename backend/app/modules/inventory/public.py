@@ -15,6 +15,8 @@
     store_limited(db, principal)        is this person limited to their own stores?
     register_demand_source(fn)          where the over-procurement check reads open
                                         requisitions (Receive Material registers it)
+    register_site_guard(fn)             BR-007: who may refuse switching a site off
+                                        (Bulk Orders registers it)
 
 All run in the caller's transaction and tenant context.
 """
@@ -26,15 +28,18 @@ from app.modules.inventory.api import CAPABILITY
 from app.modules.inventory.demand import DemandSource, register_demand_source
 from app.modules.inventory.ports import Availability, StoreInfo, availability, stores_of
 from app.modules.inventory.stock import receive
+from app.modules.inventory.stores import SiteGuard, register_site_guard
 
 __all__ = [
     "CAPABILITY",
     "Availability",
     "DemandSource",
+    "SiteGuard",
     "StoreInfo",
     "availability",
     "receive",
     "register_demand_source",
+    "register_site_guard",
     "store_limited",
     "stores_of",
     "visible_store_ids",

@@ -50,7 +50,10 @@ def test_reports_follow_the_prototype_and_name_what_is_missing(acx: Acx) -> None
     cards = {r["id"]: r for r in c.get("reports").json()}
     assert len(cards) == 11
     assert not cards["vendor_performance"]["available"] and cards["vendor_performance"]["reason"]
-    assert not cards["bulk_utilisation"]["available"]
+    # the card is there; this company has no Bulk Orders licence, so the report says so
+    assert cards["bulk_utilisation"]["available"]
+    bulk = c.get("reports/bulk_utilisation").json()
+    assert bulk["available"] is False and "licence" in bulk["reason"] and bulk["rows"] is None
 
     [project] = c.rows("project_wise")
     assert (project["requisitions"], project["rfqs"], project["pos"]) == (1, 1, 1)

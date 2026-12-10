@@ -100,6 +100,18 @@ def call_offs(ctx: ViewCtx) -> list[dict[str, Any]]:
     return service.call_off_listing(ctx.db, ctx.principal)
 
 
+@router.get("/bulk-orders/billing")
+def billing(ctx: ViewCtx) -> dict[str, Any]:
+    """The "Billing by site" tab: only the quantity a site takes is billed, to that site."""
+    return service.billing(ctx.db, ctx.principal)
+
+
+@router.get("/bulk-orders/{order_id}/billing")
+def order_billing(order_id: uuid.UUID, ctx: ViewCtx) -> dict[str, Any]:
+    """One order's "Billing" panel."""
+    return service.billing(ctx.db, ctx.principal, order_id=order_id)
+
+
 @router.get("/bulk-orders/sites/{project_id}")
 def sites(project_id: uuid.UUID, ctx: ViewCtx) -> list[dict[str, Any]]:
     """Where a project can take an allocation: its sites and stores."""

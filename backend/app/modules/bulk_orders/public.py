@@ -3,6 +3,9 @@
 CAPABILITY
 register_sites(reader)      the composition root gives the project's sites and stores
                             (Inventory & Assets); without it a project is one site
+register_invoices(reader)   invoiced / paid per call-off PO (purchase invoices)
+utilisation(db, actor)      the bulk order utilisation report's rows (Analytics & Reports)
+site_in_use(db, store_id)   BR-007: why a site may not be switched off, or None
 
 Event `bulk_orders.call_off_released.v1` (one per call-off): call_off_id, call_off_number,
 bulk_order_id, bulk_order_number, vendor_org_id, project_id, project_line_id, department_id,
@@ -14,6 +17,12 @@ send `call_off_id` in `purchase_orders.po_issued`, and the call-off shows the PO
 
 from __future__ import annotations
 
-from app.modules.bulk_orders.service import CAPABILITY, register_sites
+from app.modules.bulk_orders.service import (
+    CAPABILITY,
+    register_invoices,
+    register_sites,
+    site_in_use,
+    utilisation,
+)
 
-__all__ = ["CAPABILITY", "register_sites"]
+__all__ = ["CAPABILITY", "register_invoices", "register_sites", "site_in_use", "utilisation"]
