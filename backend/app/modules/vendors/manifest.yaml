@@ -33,6 +33,7 @@ owns_tables:
   - vendor_document_reviews
   - vendor_bank_account_checks
   - vendor_tax_checks
+  - vendor_alert_settings
 api_prefix: /vendors
 events_published:
   - vendors.relationship_status_changed

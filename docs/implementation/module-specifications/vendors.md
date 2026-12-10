@@ -69,16 +69,21 @@ five-minute, per-person links; company-side status changes publish
 - Vendor applications are always allowed; the company declines (or blacklists) the ones it
   does not want.
 
+## Founder decisions (10 Dec 2026) — built
+
+| # | Decision | What the system does |
+|---|---|---|
+| V6 | The Procurement Manager checks new vendors by default. | `vendors.relationship.check` is a default of the Procurement Manager (access `acc_0021`), besides the Super Admin. The company can still give or take it on the Access screen. |
+| V12 | The checker and the approver must be different people. | Step 2 (`approve`) is refused (409) for the person who did step 1 (`checked_by`), the Super Admin included. A vendor sent back and checked again by someone else can be approved by the first checker. |
+| V13 | Only the Super Admin can take a vendor off the blacklist, with a justification. | `POST /vendors/relationships/{id}/remove_blacklist` with `reason` (at least 10 characters); anyone else gets 403. The vendor becomes `inactive`; the company invites it again and it goes through both steps afresh. The justification is in the vendor's history and the audit log. |
+| V10 | Certificate expiry alerts one month before, at two levels. | Every current document with an expiry date (GST certificate, PAN card, ISO and other certificates) within 30 days, or already expired: the vendor's team sees its own in `GET /vendors/me/expiring-documents`; the company sees its vendors' in `GET /vendors/expiring-documents`. The company chooses who is alerted — roles and / or named people — with `GET / PUT /vendors/alert-settings` (default: Procurement Manager; `vendors.manage` to change, audited; table `vendor_alert_settings`). The reminders are offered to the Notification Center as the event `vendor_doc_expiry` (weekly until 7 days before, then daily; high priority in the last 7 days): to the vendor's team in the vendor's own account, and to the chosen managers in the company. **Waiting on Savitri:** the Notification Center has to list `vendor_doc_expiry` ("Vendor certificate expiry") among its reminder events; until then nothing is sent and both lists work. |
+| V9 | Paying a suspended vendor: the company handles it. | Nothing to build. |
+
 ## Open questions (current behaviour in brackets)
 
 | # | Question | Current behaviour |
 |---|---|---|
 | V3 | Should a company see the vendor's contact details while the invitation is unanswered? | Yes — the company already knows the GSTIN |
 | V5 | Shared category list with Material / Service Masters (BRG-O2) | 15 product + 12 service categories fixed (JM p.14) |
-| V13 | Can a company remove a vendor from its blacklist (e.g. blacklisted by mistake)? | No — final |
 | V14 | A company adds a vendor with a wrong contact email: the GSTIN is then taken by an account nobody can claim. Who fixes it? | The adding company can resend the link to the same email only |
-| V6 | Which roles check vendors by default (step 1) | Super Admin only; delegable |
 | V8 | Should a bank-account change send the vendor back to step 1? | No — only the new account waits for each company's check |
-| V9 | Can a company pay a vendor it has suspended, for goods already delivered? | No bank details unless approved |
-| V10 | Should an expired certificate (e.g. ISO) affect approval? | Shown as expired; only GST/PAN are required |
-| V12 | Must the step-1 checker and the step-2 approver be different people (four-eyes)? | Not enforced, so a one-person company is not blocked |

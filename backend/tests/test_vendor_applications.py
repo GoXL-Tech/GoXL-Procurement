@@ -16,6 +16,7 @@ from tests.vendor_helpers import (
     act,
     buyer,
     check,
+    checker,
     invite,
     random_gstin,
     register,
@@ -69,7 +70,7 @@ def test_vendor_applies_and_company_accepts_into_two_steps(acx: Acx) -> None:
     assert act(acx, b.admin, f"{path}/application/accept_application")[1] == {
         "status": "pending_check"
     }
-    assert check(acx, b.admin, b, v, rel["id"]) == 200
+    assert check(acx, checker(acx, b), b, v, rel["id"]) == 200
     assert act(acx, b.admin, f"{path}/approve")[1] == {"status": "approved"}
     history = acx.client.get(f"{API}/{path}", headers=b.admin).json()["history"]
     assert [h["to_status"] for h in history] == [

@@ -25,7 +25,7 @@ from app.core.config import get_settings
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.vendors import bank, compliance, dashboard, service, tax_check, team
+from app.modules.vendors import bank, compliance, dashboard, expiry, service, tax_check, team
 from app.modules.vendors.public import CAPABILITY
 from app.platform.documents.public import InvalidDocument
 from app.platform.entitlements.public import requires
@@ -553,12 +553,21 @@ def check_step(
 def decide(
     relationship_id: uuid.UUID,
     action: Literal[
-        "approve", "reject", "request_info", "suspend", "reinstate", "deactivate", "blacklist"
+        "approve",
+        "reject",
+        "request_info",
+        "suspend",
+        "reinstate",
+        "deactivate",
+        "blacklist",
+        "remove_blacklist",
     ],
     body: Decision,
     ctx: BuyerApprove,
 ) -> dict[str, str]:
-    """Step 2 and later changes: final approval, rejection, suspension, reinstatement."""
+    """Step 2 and later changes: final approval (never by the person who checked the
+    vendor, V12), rejection, suspension, reinstatement, blacklist; `remove_blacklist`
+    only by the Super Admin, with a justification (V13)."""
     status = service.decide(
         ctx.db,
         ctx.principal,
@@ -730,3 +739,35 @@ def review_document(
         ctx.db, ctx.principal, relationship_id, document_id, action=action, reason=body.reason
     )
     return {"status": decision}
+
+
+# -- certificates about to expire (founder, V10) ------------------------------------------
+
+
+class AlertSettingsIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    roles: list[str] = Field(default_factory=list, max_length=20)
+    users: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+
+
+@router.get("/vendors/me/expiring-documents")
+def my_expiring_documents(ctx: VendorCtx) -> list[dict[str, Any]]:
+    """The vendor's own documents that expire within a month, or already have."""
+    return expiry.own_expiring(ctx.db, ctx.principal)
+
+
+@router.get("/vendors/expiring-documents")
+def expiring_documents(ctx: BuyerView) -> list[dict[str, Any]]:
+    """Documents of this company's vendors that expire within a month, or already have."""
+    return expiry.company_expiring(ctx.db)
+
+
+@router.get("/vendors/alert-settings")
+def alert_settings(ctx: BuyerView) -> dict[str, Any]:
+    """Who at the company is alerted about expiring vendor certificates."""
+    return expiry.settings(ctx.db)
+
+
+@router.put("/vendors/alert-settings")
+def set_alert_settings(body: AlertSettingsIn, ctx: BuyerManage) -> dict[str, Any]:
+    return expiry.set_settings(ctx.db, ctx.principal, roles=body.roles, users=body.users)

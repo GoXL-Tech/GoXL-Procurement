@@ -108,6 +108,11 @@ def staff(acx: Acx, b: Buyer, *permissions: str) -> dict[str, str]:
     return h
 
 
+def checker(acx: Acx, b: Buyer) -> dict[str, str]:
+    """A Procurement Manager: checks vendors by default (founder, V6)."""
+    return acx.member(b, "procurement_manager")[1]
+
+
 def act(acx: Acx, h: dict[str, str], path: str, **body: Any) -> tuple[int, Any]:
     r = acx.client.post(f"{API}/{path}", json=body, headers=h)
     return r.status_code, r.json() if r.content else None
@@ -154,7 +159,12 @@ def ensure_docs(acx: Acx, v: Vendor) -> dict[str, str]:
 
 
 def check(acx: Acx, h: dict[str, str], b: Buyer, v: Vendor, rel: str) -> int:
-    """Step 1: accept GST and PAN for this company, then mark the vendor checked."""
+    """Step 1: accept GST and PAN for this company, then mark the vendor checked.
+    Handed the Super Admin, a Procurement Manager does it instead (V6), so the Super
+    Admin can still give the final approval: the checker and the approver are always
+    two different people (founder, V12)."""
+    if h == b.admin:
+        h = checker(acx, b)
     docs = ensure_docs(acx, v)
     for doc_type in ("gst_certificate", "pan_card"):
         assert review_doc(acx, h, rel, docs[doc_type]) == 200
@@ -162,12 +172,13 @@ def check(acx: Acx, h: dict[str, str], b: Buyer, v: Vendor, rel: str) -> int:
 
 
 def approved_relationship(acx: Acx, b: Buyer | None = None) -> tuple[Buyer, Vendor, str]:
-    """A vendor this company has fully approved (both steps done by its Super Admin)."""
+    """A vendor this company has fully approved: checked by a Procurement Manager (V6),
+    approved by the Super Admin - always two different people (V12)."""
     b = b or buyer(acx)
     v = register(acx)
     rel = invite(acx, b, v)["id"]
     assert act(acx, v.h, f"vendors/me/relationships/{rel}/accept")[0] == 200
-    assert check(acx, b.admin, b, v, rel) == 200
+    assert check(acx, checker(acx, b), b, v, rel) == 200
     assert act(acx, b.admin, f"vendors/relationships/{rel}/approve")[0] == 200
     return b, v, rel
 
