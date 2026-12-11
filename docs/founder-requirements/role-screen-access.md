@@ -49,6 +49,12 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
     instruction of 8 Dec 2026, because the action table has no row for reviewing a tender
     clause and the prototype gates it by page access alone (open question O-10). The setup
     wizard's own `capex.view` / `capex.manage` stay Super Admin only.
+  - **Tender & Project Plan, corrected 11 Dec 2026:** the founder now says only the
+    **Super Admin** may accept, correct or reject a tender clause, replacing the 8 Dec
+    instruction that gave `capex.tender.review` to the same eight roles as the screen.
+    `acc_0014` has not been changed yet - a new migration must remove those eight rows
+    (see `docs/founder-requirements/founder-answers-11dec2026.md`). Seeing the screen
+    (`capex.tender.view`) is unaffected.
   - Dashboard and CEO Summary (acc_0017): the Dashboard goes to the **eight** designations
     ticked on its row - Procurement Manager and Officer, Project Manager,
     Engineer-in-charge, Engineering Head, Engineering Officer, Department Head, Accounts /
