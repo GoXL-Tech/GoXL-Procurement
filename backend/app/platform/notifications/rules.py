@@ -1,7 +1,8 @@
 """Reminder rules of one company — the Notification Center's Rules tab.
 
-What a company decides: which of the ten reminder events it watches, which channels may be
-used, how many days ahead a reminder should start, and whether it wants automatic scanning.
+What a company decides: which of the eleven reminder events it watches, which channels may
+be used, how many days ahead a reminder should start, and whether it wants automatic
+scanning.
 
 A company that has never saved anything has no row and gets `DEFAULTS`, which are the
 reference values of the front-end prototype (`frontend/prototype/`, `settings.remind`).
@@ -22,7 +23,9 @@ from sqlalchemy.orm import Session
 from app.core.principal import Principal
 from app.platform.audit.public import record
 
-# The ten reminder events of the prototype's Rules tab, in the order it shows them.
+# The ten reminder events of the prototype's Rules tab, in the order it shows them, and
+# then the ones the founder added afterwards, in the order they were decided. A new event
+# goes at the end so the order of the ones a company has already answered for never moves.
 EVENTS: dict[str, str] = {
     "bill_overdue": "Overdue bill payment",
     "bill_due": "Bill due soon",
@@ -34,6 +37,9 @@ EVENTS: dict[str, str] = {
     "invoice_issue": "Invoice mismatch",
     "gst_risk": "GST filing / ITC risk",
     "low_stock": "Low stock",
+    # Founder decision V10 (10 Dec 2026), supplied by the Vendors module: a vendor's
+    # certificate (GST certificate, PAN card, ISO and others) 30 days before it expires.
+    "vendor_doc_expiry": "Vendor certificate expiry",
 }
 
 # Channels a company may switch on. Only "inapp" delivers anything in Phase 1 and 2; the
