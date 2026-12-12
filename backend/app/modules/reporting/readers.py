@@ -22,6 +22,7 @@ READERS = (
     "capex_plans",  # capex: tender value, approved CAPEX per project -> list | None
     "project_materials",  # materials: a project's lines with tender rate, approved qty
     "received",  # receiving: accepted quantity per "<po_id>:<line_ref>"
+    "deliveries",  # receiving: received / accepted per order and receipt date
     "bulk_utilisation",  # bulk_orders: one row per bulk order site -> list | None
 )
 
@@ -52,6 +53,11 @@ def project_materials(
 
 def received(db: Session, actor: Principal) -> dict[str, str] | None:
     fn = _registered.get("received")
+    return None if fn is None else fn(db, actor)
+
+
+def deliveries(db: Session, actor: Principal) -> dict[str, list[dict[str, str]]] | None:
+    fn = _registered.get("deliveries")
     return None if fn is None else fn(db, actor)
 
 

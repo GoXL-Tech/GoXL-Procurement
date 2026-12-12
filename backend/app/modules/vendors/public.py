@@ -19,10 +19,16 @@ from sqlalchemy.orm import Session
 
 from app.modules.vendors import bank
 from app.modules.vendors.bank import PaymentAccount
+from app.modules.vendors.score import BANDS as SCORE_BANDS
+from app.modules.vendors.score import WEIGHTS as SCORE_WEIGHTS
+from app.modules.vendors.score import band as score_band
+from app.modules.vendors.score import card as score_card
 from app.platform.entitlements.public import ensure_available
 
 __all__ = [
     "CAPABILITY",
+    "SCORE_BANDS",
+    "SCORE_WEIGHTS",
     "PartyRef",
     "PaymentAccount",
     "VendorRef",
@@ -34,6 +40,8 @@ __all__ = [
     "own_letterhead",
     "party_refs",
     "payment_account",
+    "score_band",
+    "score_card",
 ]
 
 CAPABILITY = "vendors.management"

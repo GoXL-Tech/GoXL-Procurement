@@ -11,6 +11,8 @@ composition root (`app.main.wire_vendor_portal`) registers one reader each:
     received(db, company_org_id, po_ids)  -> {"<po_id>:<line_ref>": "qty"} | None
     invoiced(db, company_org_id, po_ids)  -> {"<po_id>:<line_ref>": "qty"} | None
     my_invoices(db)                       -> list of the vendor's invoices | None
+    deliveries(db, company_org_id, po_ids) -> {po_id: [{received_on, received, accepted}]}
+                                             | None, for the buyer rating (VP-1)
 
 `received` and `invoiced` are called inside the buying company's records (the portal
 switches context for the vendor's own orders only, then switches back); `my_invoices` in
@@ -26,7 +28,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-READERS = ("received", "invoiced", "my_invoices")
+READERS = ("received", "invoiced", "my_invoices", "deliveries")
 _READERS: dict[str, Callable[..., Any]] = {}
 
 
@@ -44,6 +46,13 @@ def by_line(
     name: str, db: Session, company_org_id: uuid.UUID, po_ids: list[str]
 ) -> dict[str, str] | None:
     reader = _READERS.get(name)
+    return None if reader is None else reader(db, company_org_id, po_ids)
+
+
+def deliveries(
+    db: Session, company_org_id: uuid.UUID, po_ids: list[str]
+) -> dict[str, list[dict[str, Any]]] | None:
+    reader = _READERS.get("deliveries")
     return None if reader is None else reader(db, company_org_id, po_ids)
 
 

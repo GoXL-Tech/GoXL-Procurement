@@ -349,7 +349,14 @@ def test_the_portal_shows_goods_received_invoiced_and_invoice_due(acx: Acx) -> N
     dash = acx.client.get(f"{API}/portal/dashboard", headers=h).json()
     assert (dash["invoices_submitted"], dash["invoices_paid"]) == (0, 0)
     assert [a["kind"] for a in dash["action_required"]].count("invoice_due") == 1
-    assert dash["buyer_rating"] is None and dash["not_available"]
+    # VP-1 as the vendor sees it: 1000 bags received, all accepted, not yet due
+    rating = dash["buyer_rating"]
+    assert (rating["quality_pct"], rating["on_time_pct"], rating["price_pct"]) == (
+        "100.0",
+        None,
+        None,
+    )
+    assert rating["score"] is not None and len(rating["companies"]) == 1
 
     assert bill.submit_as_vendor(qty="600").status_code == 201
     [po] = acx.client.get(f"{API}/portal/purchase-orders", headers=h).json()

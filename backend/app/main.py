@@ -269,14 +269,20 @@ def wire_reports(registry: ModuleRegistry) -> None:
 
     if "receiving" in registry.modules:
         from app.modules.receiving.public import CAPABILITY as RECEIVING
-        from app.modules.receiving.public import received_by_order
+        from app.modules.receiving.public import deliveries_by_order, received_by_order
 
         def received(db: Session, actor: Principal) -> dict[str, str] | None:
             if not is_available(db, actor.org_id, RECEIVING):
                 return None
             return received_by_order(db)
 
+        def deliveries(db: Session, actor: Principal) -> dict[str, list[dict[str, str]]] | None:
+            if not is_available(db, actor.org_id, RECEIVING):
+                return None
+            return deliveries_by_order(db)
+
         register("received", received)
+        register("deliveries", deliveries)
 
 
 def wire_market_rates(registry: ModuleRegistry) -> None:
@@ -403,14 +409,22 @@ def wire_vendor_portal(registry: ModuleRegistry) -> None:
 
     if "receiving" in registry.modules:
         from app.modules.receiving.public import CAPABILITY as RECEIVING
-        from app.modules.receiving.public import received_by_order
+        from app.modules.receiving.public import deliveries_by_order, received_by_order
 
         def received(db: Session, company: uuid.UUID, po_ids: list[str]) -> dict[str, str] | None:
             if not is_available(db, company, RECEIVING):
                 return None
             return {k: str(v) for k, v in received_by_order(db, po_ids).items()}
 
+        def deliveries(
+            db: Session, company: uuid.UUID, po_ids: list[str]
+        ) -> dict[str, list[dict[str, str]]] | None:
+            if not is_available(db, company, RECEIVING):
+                return None
+            return deliveries_by_order(db, po_ids)
+
         register("received", received)
+        register("deliveries", deliveries)
 
     if "invoices" in registry.modules:
         from app.modules.invoices.public import CAPABILITY as INVOICES

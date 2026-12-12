@@ -33,7 +33,8 @@ from app.modules.reporting.history import all_lines, guess_category
 from app.modules.reporting.live import every_line
 from app.modules.requisitions.public import listing as requisition_listing
 from app.modules.rfq.public import listing as rfq_listing
-from app.modules.vendors.public import party_refs
+from app.modules.vendors.public import SCORE_BANDS as BANDS
+from app.modules.vendors.public import party_refs, score_band, score_card
 from app.platform.projects.public import listing as project_listing
 from app.platform.projects.public import sees_every_project
 
@@ -43,10 +44,8 @@ OPEN_PO = ("issued", "acknowledged")
 IMPORTED = "imported"  # PurchaseLine.source of an imported past purchase
 
 NOT_BUILT = {
-    "vendor_performance": (
-        "Nothing in the suite records a vendor score or an on-time percentage yet, and this"
-        " screen will not invent one."
-    ),
+    "receiving": "Needs Receive Material (goods receipt): nothing records what arrived.",
+    "vendor_scores": "No vendor has a purchase order or a ranked quote yet.",
     "negotiation": "Negotiation & Auction is not built (later pool).",
     "ai_score": "No AI provider is approved (D24), so no quote carries an AI score.",
     "cycle_time_target": (
@@ -159,6 +158,39 @@ class Book:
         return self._once(  # type: ignore[no-any-return]
             "received", lambda: readers.received(self.db, self.actor)
         )
+
+    @property
+    def deliveries(self) -> dict[str, list[dict[str, str]]] | None:
+        return self._once(  # type: ignore[no-any-return]
+            "deliveries", lambda: readers.deliveries(self.db, self.actor)
+        )
+
+    @property
+    def vendor_scores(self) -> dict[str, dict[str, Any]]:
+        """VP-1 score card per vendor with a live order or a ranked quote in view."""
+
+        def make() -> dict[str, dict[str, Any]]:
+            orders: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for po in self.orders:
+                orders[po["vendor_org_id"]].append(po)
+            ratios: dict[str, list[Decimal]] = defaultdict(list)
+            for _rfq, cmp in _ranked_quotes(self):
+                ranked = [q for q in cmp["quotes"] if q["rank"]]
+                l1 = min(int(q["landed_rate_paise"]) for q in ranked)
+                for q in ranked:
+                    rate = int(q["landed_rate_paise"])
+                    ratios[str(q["vendor_org_id"])].append(
+                        Decimal(l1) / rate if rate else Decimal(1)
+                    )
+            today = _today()
+            out = {}
+            for vid in set(orders) | set(ratios):
+                c = score_card(orders.get(vid, []), self.deliveries, ratios.get(vid), today)
+                if c["orders"] or ratios.get(vid):
+                    out[vid] = c
+            return out
+
+        return self._once("scores", make)  # type: ignore[no-any-return]
 
     def received_on(self, po: dict[str, Any]) -> Decimal | None:
         got = self.received
@@ -515,6 +547,31 @@ def _pending_procurement(b: Book) -> dict[str, Any]:
     return {"columns": cols, "rows": rows}
 
 
+def _vendor_performance(b: Book) -> dict[str, Any]:
+    rows = [
+        {"vendor": b.vendor(vid), **card}
+        for vid, card in b.vendor_scores.items()
+        if card["orders"]  # prototype: "vendors with order history"
+    ]
+    rows.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0), r["vendor"]))
+    cols = [
+        _col("vendor", "Vendor"),
+        _col("orders", "POs", "int"),
+        _col("score", "Score", "int"),
+        _col("price_pct", "Price"),
+        _col("on_time_pct", "On-time %"),
+        _col("quality_pct", "Quality %"),
+        _col("terms_pct", "Terms"),
+    ]
+    out: dict[str, Any] = {"columns": cols, "rows": rows}
+    if b.deliveries is None:
+        out["not_shown"] = {
+            "on_time_pct": NOT_BUILT["receiving"],
+            "quality_pct": NOT_BUILT["receiving"],
+        }
+    return out
+
+
 def _delivery_delay(b: Book) -> dict[str, Any]:
     today = _today()
     rows = []
@@ -611,7 +668,7 @@ REPORTS: dict[str, tuple[str, str, Builder | None]] = {
     "vendor_performance": (
         "Vendor performance report",
         "Score card for vendors with order history",
-        None,
+        _vendor_performance,
     ),
     "pending_procurement": (
         "Pending procurement report",
@@ -742,6 +799,35 @@ def analytics(db: Session, actor: Principal, project_id: uuid.UUID | None = None
         )
     savings = sum(known) if known else None
 
+    # VP-1: on-time % over every order that counts, and how many vendors fall in each band.
+    cards = b.vendor_scores
+    counted = sum(c["orders_counted_for_delivery"] for c in cards.values())
+    on_time_pct = (
+        str(
+            (Decimal(sum(c["orders_on_time"] for c in cards.values())) * 100 / counted).quantize(
+                Decimal("0.1"), rounding=ROUND_HALF_UP
+            )
+        )
+        if counted
+        else None
+    )
+    on_time_note = (
+        NOT_BUILT["receiving"]
+        if b.deliveries is None
+        else None
+        if counted
+        else "No order has reached its due date or been fully received yet."
+    )
+    scored = [c["score"] for c in cards.values() if c["score"] is not None]
+    distribution = (
+        [
+            {"band": label, "vendors": sum(1 for s in scored if score_band(s) == label)}
+            for _floor, label in reversed(BANDS)
+        ]
+        if scored
+        else None
+    )
+
     # Requisition -> PO time, for requisitions that have reached a purchase order.
     days = []
     by_id = {r["id"]: r for r in b.requisitions}
@@ -779,16 +865,20 @@ def analytics(db: Session, actor: Principal, project_id: uuid.UUID | None = None
             "avg_cycle_days": round(sum(days) / len(days), 1) if days else None,
             "cycle_orders_counted": len(days),
             "cycle_target_days": None,
-            "vendor_on_time_pct": None,
+            "vendor_on_time_pct": on_time_pct,
         },
         "savings_by_project": savings_by_project,
         "funnel": [{"stage": s, "requisitions": funnel[s]} for s in FUNNEL],
         "committed_by_category": [{"category": k, "value_paise": v} for k, v in top],
-        "vendor_score_distribution": None,
+        "vendor_score_distribution": distribution,
         "not_available": {
             "cycle_target_days": NOT_BUILT["cycle_time_target"],
-            "vendor_on_time_pct": NOT_BUILT["vendor_performance"],
-            "vendor_score_distribution": NOT_BUILT["vendor_performance"],
+            **({"vendor_on_time_pct": on_time_note} if on_time_note else {}),
+            **(
+                {"vendor_score_distribution": NOT_BUILT["vendor_scores"]}
+                if distribution is None
+                else {}
+            ),
             "legacy_savings": NOT_BUILT["legacy_savings"],
             "negotiation_stage": NOT_BUILT["negotiation"],
             **(
