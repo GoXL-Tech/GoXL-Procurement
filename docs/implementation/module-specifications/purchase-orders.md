@@ -163,11 +163,20 @@ place that knows the vendor confirmed) and the consume happens in the *buyer's* 
 place allowed to write the buyer's notice). The outbox is what carries it across. See
 ADR-0018.
 
-## Open questions for the founder
+## The founder's answers of 11 December 2026
 
-1. **A revised PO** — back up the `order` ladder, or not? From the full value or the
-   change? Nothing is built until this is answered.
-2. **Who closes a PO**, and on what: full receipt, a person's decision, or a short-close
-   with a reason?
-3. **A vendor suspended between award and approval** — issue the PO (what happens today),
-   or hold it for a decision?
+All three questions below were answered (see `docs/founder-requirements/founder-answers-11dec2026.md`). None of it is built yet;
+each is listed here with the part that still has to be settled before it can be.
+
+1. **A revised PO: yes, it can be revised.** An amendment goes to the approval section and
+   is **checked by the Super Admin**. *Still needed:* whether that approval is of the
+   **full revised value** or only of the **change** — the amount is what decides which
+   ladder step applies.
+2. **Who closes a PO: the head of the company for that kind of work** — the **Project
+   Manager** in a service business, the **Procurement Manager** in a materials or
+   manufacturing business, which makes it the first rule in this module to depend on the
+   company's business model. *Still needed:* **on what** they may close it — full delivery,
+   their own decision, or a short-close with a written reason.
+3. **A vendor suspended between award and approval: nothing may be issued.** A suspended
+   vendor cannot be issued anything, so the PO is refused rather than raised. Today the
+   order is issued, so this is a guard to add where the relay handles the award.
