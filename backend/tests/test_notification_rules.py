@@ -53,7 +53,8 @@ def test_a_company_that_never_saved_gets_the_reference_defaults(acx: Acx) -> Non
     assert body["updated_at"] is None and body["updated_by"] is None
 
 
-def test_all_ten_prototype_events_are_offered(acx: Acx, buyer: Buyer) -> None:
+def test_every_event_the_company_may_watch_is_offered(acx: Acx, buyer: Buyer) -> None:
+    """The ten of the prototype, in its order, then the founder's additions."""
     r = acx.client.get(f"{RULES}/options", headers=buyer.admin)
     assert r.status_code == 200, r.text
     body = r.json()
@@ -68,6 +69,7 @@ def test_all_ten_prototype_events_are_offered(acx: Acx, buyer: Buyer) -> None:
         "invoice_issue",
         "gst_risk",
         "low_stock",
+        "vendor_doc_expiry",
     ]
     assert [c["id"] for c in body["channels"]] == ["inapp", "email", "sms", "whatsapp"]
     assert [lead["id"] for lead in body["lead_days"]] == ["bill", "delivery", "rfq", "approval"]

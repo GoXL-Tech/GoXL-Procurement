@@ -1,9 +1,10 @@
 # Module specification — `notifications` (platform: the Notification Center)
 
 Owner: Savitri · Consumers today: `workflow` (approval alerts and the `approval` reminder
-source), `payables` (the `bill_due` / `bill_overdue` reminder source), `purchase_orders`
-(acknowledgement notice) and `vendor_portal` (RFQ and purchase-order notices written in the
-vendor's own company) · Sources: screen 29 "Notification Center",
+source), `payables` (the `bill_due` / `bill_overdue` reminder source), `vendors` (the
+`vendor_doc_expiry` reminder source), `purchase_orders` (acknowledgement notice) and
+`vendor_portal` (RFQ and purchase-order notices written in the vendor's own company) ·
+Sources: screen 29 "Notification Center",
 `docs/product/feature-catalogue.md` (`core.notifications`), requirement R-217
 (the right notice reaches the right person, once) and R-005 (no cross-tenant leak).
 
@@ -88,7 +89,7 @@ Phase 3).
 
 | Area | What it does |
 |---|---|
-| Events watched | The prototype's ten reminder events, each on or off: overdue bill payment, bill due soon, RFQ quotation deadline, delivery due, approval pending, PO acknowledgement pending, bulk order validity, invoice mismatch, GST filing / ITC risk, low stock. |
+| Events watched | The prototype's ten reminder events, each on or off: overdue bill payment, bill due soon, RFQ quotation deadline, delivery due, approval pending, PO acknowledgement pending, bulk order validity, invoice mismatch, GST filing / ITC risk, low stock — and, since 11 Dec 2026, vendor certificate expiry (`vendor_doc_expiry`, founder decision V10), which behaves exactly like the other ten. |
 | Channels | `inapp`, `email`, `sms`, `whatsapp`, each on or off. Only `inapp` delivers anything today (the Phase 1 inbox); the other three are stored as a preference and **send nothing**. `GET …/rules/options` says so per channel (`delivers`). |
 | Lead times (days) | `bill`, `delivery`, `rfq`, `approval` — how many days ahead a reminder should start. 0–90. |
 | Automatic reminders | `auto_scan` is remembered. **No scanner runs in Phase 2**, so the flag has no effect yet; `options.automatic_reminders_run` is `false`. |
@@ -109,7 +110,7 @@ Phase 3).
 | Table | Holds | Notes |
 |---|---|---|
 | `notification_rules` | one row per company: four channel switches, four lead times, `auto_scan`, who saved and when | `CHECK` lead times 0–90; `CHECK` at least one channel on |
-| `notification_rule_events` | one row per watched event (`org_id`, `event_type`, `enabled`) | `CHECK` on the ten event types; a new event type needs no schema change |
+| `notification_rule_events` | one row per watched event (`org_id`, `event_type`, `enabled`) | `CHECK` on the eleven event types; a new event type needs no new column, table or data change — only a migration that widens this `CHECK` and the one on `notification_deliveries` (`not_0006`) |
 
 Vendor organisations have no reminder rules (403): reminders are a buyer company's setting,
 even though vendors receive some of them.
@@ -149,16 +150,20 @@ A `ReminderEvent` carries exactly what the screen shows: `kind`, a stable `key`,
 of this company), a `role` (everybody holding it, resolved with
 `access.public.role_holders`) or a `vendor` organisation.
 
-All ten event types of the prototype are supported by the pipeline and covered by tests
-(`bill_overdue`, `bill_due`, `rfq_deadline`, `delivery`, `approval`, `po_ack`,
-`bulk_expiry`, `invoice_issue`, `gst_risk`, `low_stock`).
+All **eleven** event types are supported by the pipeline and covered by tests: the ten of
+the prototype (`bill_overdue`, `bill_due`, `rfq_deadline`, `delivery`, `approval`, `po_ack`,
+`bulk_expiry`, `invoice_issue`, `gst_risk`, `low_stock`) and `vendor_doc_expiry` ("Vendor
+certificate expiry"), added on 11 Dec 2026 for founder decision V10. A new event type goes
+at the **end** of the list in `rules.py`, so the order of the events a company has already
+answered for never moves and its saved on / off rows are left exactly as they are.
 
-**Three of the ten now have a real source registered** (verified on `main`, 7 Dec 2026):
+**Four of the eleven now have a real source registered** (verified on `main`, 11 Dec 2026):
 
 | Event type | Registered by | Where |
 |---|---|---|
 | `bill_due`, `bill_overdue` | `payables` | `register_source("payables", ("bill_due", "bill_overdue"), …)` in `payables/bills.py`. It reads its own unpaid bills plus whatever other modules have offered through `payables.public.register_bill_source` (today Service Orders' RA bills), applies the company's `bill` lead time, and sends to the Accounts / Finance and Procurement Manager roles. |
 | `approval` | `workflow` | `register_source("workflow", ("approval",), …)` in `workflow/alerts.py`. A step still waiting after the company's `approval` lead time is offered to the people who can act on it, high priority once it has waited twice as long. |
+| `vendor_doc_expiry` | `vendors` | `register_source("vendors", ("vendor_doc_expiry",), …)` in `vendors/expiry.py` (Aarya). Every current vendor document with an expiry date inside 30 days, or already expired (V10). The owning module decides the whole business rule and the Notification Center does not copy or second-guess any of it: the 30-day window, weekly until the last 7 days and then daily, high priority inside those 7 days, and the recipients — the managers the buyer company chose in `GET / PUT /vendors/alert-settings` (default: the Procurement Manager) or, in a vendor company's own scan, its `vendor_admin` and `vendor` roles. |
 
 The other **seven return nothing**, because no module has registered a source for them yet
 — the data behind several of them does now exist (see the table below). While that is so,
@@ -220,6 +225,7 @@ Three things are deliberately told apart, because they are not the same thing:
 |---|---|---|---|---|
 | `bill_overdue`, `bill_due` | yes — `payables` (bills, party ledger, payments, bank statements) | **yes** | nothing | Aarya |
 | `approval` | yes — `workflow` (the approval engine) | **yes** | nothing. The earlier change request is **closed**: no public list of pending steps was needed, because the engine registers its own source and reads only its own tables. | Aarya |
+| `vendor_doc_expiry` | yes — `vendors` (vendor documents with an expiry date, the 30-day scan and the company's alert settings, built 10 Dec 2026) | **yes** (11 Dec 2026) | nothing for a buyer company. The vendor-team half of V10 is **still pending**: the source produces the vendor's own reminder correctly, but no authorised path delivers it (see the row below). | Aarya (source) + Savitri (the event) |
 | `rfq_deadline` | yes — `rfq` (RFQ Management, built 4 Dec 2026). An RFQ stores a `quotation_deadline`, so the data is there. | no | a source in `rfq` that offers RFQs whose deadline falls inside the company's `rfq` lead time, and a decision on who is reminded (the raiser, the Procurement Manager, the invited vendors) | Ayush |
 | `po_ack` | yes — `purchase_orders`. An order carries `status` (`issued` / `acknowledged`), `acknowledged_at` and publishes `purchase_orders.po_acknowledged`, so an order waiting for acknowledgement is already known. | no | a source in `purchase_orders` that offers orders still `issued` after the lead time. Note the **instant** notice already works: `po_acknowledged` writes an in-app alert to the buyer, and `vendor_portal` writes "please acknowledge" into the vendor's own company when the order is issued. | Ayush |
 | `invoice_issue` (invoice mismatch) | **partly** — `payables` GST Verification part 1 checks each invoice against GSTR-2B and marks `value_mismatch`, `not_in_gstr2b`, `gstin_cancelled` / `gstin_suspended`, `awaiting_gstr1`, `reconciled_manual` (BR-505). Invoices arrive from the modules that own them through `register_gst_invoice_source` (today Service Orders' RA bills and payables' own bills). | no | a source in `payables` that offers the invoices in a bad state, and agreement on which of those states is worth a reminder | Aarya |
@@ -228,7 +234,7 @@ Three things are deliberately told apart, because they are not the same thing:
 | `delivery` (delivery due) | **no** — delivery / goods receipt (GRN) is not built. `inventory.public.receive(...)` is the door waiting for it. | no | the Delivery & GRN module itself, then a source in it | Aarya |
 | `bulk_expiry` (bulk order validity) | **no** — Bulk Orders & Call-offs is not built. `purchase_orders` already reports `call_off_id` as not available for exactly this reason. | no | the Bulk Orders module itself, then a source in it | Aarya |
 | project names on an event | yes — `projects.public` exists (`get`, `visible`, `require_visible`) | n/a | a source that looks the name up. `payables` passes the project **id** as text today, and `workflow` passes none, so Upcoming Events shows no project name yet. | the owning module |
-| vendor-facing **reminder** delivery | — | — | still open: a `vendor` recipient of a buyer's reminder has no inbox inside the buyer's company, so it is recorded as `failed`, never as sent. Separately, `vendor_portal` **does** reach a vendor's team by writing the alert inside the vendor's own company — that path works and is not a substitute for a decision on cross-company reminder delivery. | Savitri + founder |
+| vendor-facing **reminder** delivery | — | — | still open, and `vendor_doc_expiry` is the first event that needs it. Two separate gaps: (a) a `vendor` recipient of a **buyer's** reminder has no inbox inside the buyer's company, so it is recorded as `failed`, never as sent; (b) a reminder a vendor company's own scan produces for its own team (V10, second level) cannot be sent, because every Notification Center endpoint is buyer-only (`_buyer`, 403 for a vendor org) and there is no scheduler. Nothing founder-approved authorises a vendor-facing Rules tab or send endpoint, so none was built; `vendor_portal` separately **does** reach a vendor's team by writing instant alerts inside the vendor's own company, which is a different path and not a substitute for this decision. | Savitri + founder |
 
 ### Business rules that need approval (Phase 3)
 
@@ -348,11 +354,59 @@ second timezone of ours.
 `backend/tests/test_notification_day.py` — 10 tests, including the day boundaries by hand
 and one that fails if the counters ever go back to the database's own clock.
 
+## Phase 6 — the eleventh event: vendor certificate expiry (11 Dec 2026)
+
+Founder decision **V10** (10 Dec 2026): a vendor's certificate — GST certificate, PAN card,
+ISO and any other document with an expiry date — is reminded about one month before it
+expires, at two levels. The Vendors module (Aarya) built the whole of the detection on
+10 Dec 2026 and asked the Notification Center to list the event; until it did,
+`vendors/expiry.py` caught the `ValueError` from `register_source` and simply did not
+register, so nothing was sent while both of its own lists worked.
+
+**What this module added, and nothing more:**
+
+| Change | What it is |
+|---|---|
+| The event | `vendor_doc_expiry` → "Vendor certificate expiry" in `rules.EVENTS`, at the end of the list, so the ten before it keep their order. |
+| Migration `not_0006` | Widens the two `CHECK` constraints that name the event types — `ck_notification_rule_events_type` and `ck_notification_deliveries_kind` — from ten values to eleven. Nothing else: no column, index, policy or grant, and **no row is read, written or deleted**. The ten events a company has already saved keep their rows and their on / off value. The downgrade puts the ten-value list back and deliberately **fails** if a company has already saved the new event or a reminder for it has been logged, rather than quietly dropping a company's setting or its history. |
+
+Everything else was already general: Aarya's source now registers, and from that moment the
+event behaves exactly like the other ten — it is offered in the Rules tab, it can be
+switched off per company, it appears in Upcoming Events and in the `by_kind` summary, it is
+sent by `POST /notifications/events/send` to the in-app inbox (e-mail stays
+`pending_provider`), it is written to the Sent Log with its label and can be filtered by
+`kind=vendor_doc_expiry`, and it obeys the once-a-day rule on the Indian business day.
+
+**The business rule stays in the Vendors module.** The 30-day window, "weekly until the
+last seven days, then daily", high priority inside those seven days, and who is alerted
+(the roles and people the company picks in `GET / PUT /vendors/alert-settings`, default the
+Procurement Manager) are read from Aarya's source and are neither copied nor overridden
+here.
+
+**What still does not work — the vendor-team half of V10.** V10 asks for the reminder to
+reach the vendor's own team as well, inside the vendor's own account. The source produces
+that reminder correctly (its own documents only, addressed to its `vendor_admin` and
+`vendor` roles) and
+`backend/tests/test_notification_vendor_expiry.py` proves it at the service level. It
+cannot be **delivered**, for two reasons, and neither is fixed by this change:
+
+* every Notification Center endpoint is buyer-only (`_buyer` → 403 for a vendor
+  organisation), and no founder decision authorises a vendor-facing Rules tab or send
+  endpoint — so none was built, rather than opening buyer-shaped screens to vendor
+  accounts;
+* there is still no scheduler, so nothing scans a company on its own; a person presses
+  send, and only a buyer user can.
+
+No message is claimed as sent on that path: with no delivery there is simply no row in the
+Sent Log for it. The decision needed is recorded in the Phase 3 table
+("vendor-facing **reminder** delivery") and in "Not built yet".
+
 ## Not built yet (next phases)
 
 | Gap | Note |
 |---|---|
-| The remaining seven event sources | Two modules now register sources — `payables` (`bill_due`, `bill_overdue`) and `workflow` (`approval`). The other seven event types find nothing until the module that owns the data registers one: `rfq_deadline`, `po_ack`, `invoice_issue`, `gst_risk` and `low_stock` need only the registration (the data is built), while `delivery` and `bulk_expiry` need the Delivery / GRN and Bulk Orders modules first. See the table in Phase 3. Not this module's work: it must not read another module's tables. |
+| The remaining seven event sources | Three modules now register sources — `payables` (`bill_due`, `bill_overdue`), `workflow` (`approval`) and `vendors` (`vendor_doc_expiry`). The other seven event types find nothing until the module that owns the data registers one: `rfq_deadline`, `po_ack`, `invoice_issue`, `gst_risk` and `low_stock` need only the registration (the data is built), while `delivery` and `bulk_expiry` need the Delivery / GRN and Bulk Orders modules first. See the table in Phase 3. Not this module's work: it must not read another module's tables. |
+| Reminding a vendor's own team | `vendor_doc_expiry` is the first event whose recipients include the vendor's own staff (V10, second level). The source produces it, but no authorised path delivers it: the Notification Center's endpoints are buyer-only and nothing founder-approved authorises a vendor-facing one. Needs a founder decision, and then either a scheduler or an explicitly authorised vendor route. |
 | Project names in Upcoming Events | `projects.public` exists, but no source looks the name up: `payables` passes the project id as text and `workflow` passes none. |
 | Automatic scanning | Still nothing runs on a timer: a person presses send. `auto_scan` is only remembered. |
 | Email, SMS and WhatsApp delivery | In-app only. The channel choice is stored and every attempt is logged as `pending_provider`; nothing is sent. `app.integrations.messaging` exists but has **only a simulated adapter** (no real provider is implemented, decision D07; a simulated provider is refused at production start-up) and no WhatsApp port at all, and the Notification Center does not use it yet. Sending out is planned through it and the `jobs` module (`docs/architecture/database-architecture.md`). |
@@ -370,7 +424,19 @@ automatic mode configured but not running, which channels deliver, the log page 
 same counters, reading allowed for any member, 401 without signing in, 403 for a vendor, and
 one company never seeing another's history or counters (filters included).
 
-`backend/tests/test_notification_events.py` — 29 tests (Phase 3): all ten event types
+`backend/tests/test_notification_vendor_expiry.py` — 13 tests (Phase 6): the event listed
+with its label and last in the order, Aarya's source really registering and no longer
+reported as missing, her 30 days untouched, both database constraints accepting the new
+event while still refusing an unknown one, the ten saved events keeping their setting when
+the eleventh is saved, an expiring certificate reaching the managers the company chose
+(title, priority, due date, recipients, key, the `by_kind` summary, the in-app inbox, the
+Sent Log with its label, the Indian business day and no second send on the same day), an
+already expired certificate, a company that switches the event off, sending needing
+`notifications.send`, a vendor account refused on every Notification Center route while its
+own inbox still works, one company never seeing another's vendor certificates, and the
+vendor-team reminder shaped correctly at the service level.
+
+`backend/tests/test_notification_events.py` — 29 tests (Phase 3): every event type
 listed with every detail, counts by type and priority, ordering, an event type switched off,
 channels following the rules, the lead times reaching a source, a source that misbehaves,
 invalid events refused, in-app delivery really arriving, e-mail / SMS / WhatsApp never
@@ -379,8 +445,8 @@ no second send the same day, sending only chosen reminders, failure recorded and
 three times then stopped, the history-log entry, who may send, and isolation between
 companies (log, inbox and raw SQL).
 
-`backend/tests/test_notification_rules.py` — 28 tests (Phase 2): defaults, the ten event
-types, only in-app delivering, reading by any member, saving part of the rules, the history
+`backend/tests/test_notification_rules.py` — 28 tests (Phase 2): defaults, every event
+type offered, only in-app delivering, reading by any member, saving part of the rules, the history
 log entry, the module interface, every validation refusal, the database check constraints,
 who may change the rules (Super Admin yes, ordinary member and Procurement Manager no,
 vendor 403), and isolation between two companies for both tables.

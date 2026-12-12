@@ -237,9 +237,10 @@ def test_an_untouched_company_sees_zeros_and_automatic_mode_not_running(acx: Acx
     assert body["automatic_mode"]["running"] is False
     assert "no scheduler" in body["automatic_mode"]["note"]
     # "approval" reminders come from the approval engine; bill and GST ones
-    # from payables; low stock from inventory.
+    # from payables; low stock from inventory; certificate expiry from vendors.
     assert sorted(body["event_types_without_a_source"]) == sorted(
-        set(rules.EVENTS) - {"approval", "bill_due", "bill_overdue", "gst_risk", "low_stock"}
+        set(rules.EVENTS)
+        - {"approval", "bill_due", "bill_overdue", "gst_risk", "low_stock", "vendor_doc_expiry"}
     )
 
 

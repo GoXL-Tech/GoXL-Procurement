@@ -12,10 +12,9 @@ and shows them.
 
     register_source("payables", ("bill_due", "bill_overdue"), my_source)
 
-No source is registered by the modules that do not exist yet (bills, RFQs, purchase
-orders, deliveries, bulk orders, invoices, GST, stock), so those event types simply return
-nothing until their module is built. The ten event types themselves are already supported
-here and are covered by the tests.
+An event type whose owning module has not registered a source simply returns nothing;
+`summary()` lists those in `event_types_without_a_source`. All eleven event types are
+supported here and are covered by the tests.
 """
 
 from __future__ import annotations
