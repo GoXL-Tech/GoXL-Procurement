@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notification Center — Go Procurement Suite</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="crumb">Notification Center<small>My alerts · live from the back end</small></div>
+  <div class="top-right">
+    <div class="rel">
+      <button class="icon-btn" id="bellBtn" aria-label="Notifications" aria-expanded="false">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+        <span class="dot" id="bellDot" hidden>0</span>
+      </button>
+      <div class="pop" id="bellPop" role="dialog" aria-label="Unread notifications">
+        <h4>Unread <span class="muted" id="popCount"></span></h4>
+        <div id="popList"></div>
+      </div>
+    </div>
+    <span class="who" id="whoami">not signed in</span>
+    <button class="btn" id="signOut" hidden>Sign out</button>
+  </div>
+</div>
+
+<main class="content">
+
+  <!-- Sign in: shown whenever the back end answers 401. -->
+  <section class="card signin" id="signinCard" hidden>
+    <div class="hd"><h3>Sign in</h3><span class="sub">the back end sets an HttpOnly session cookie</span></div>
+    <div class="bd">
+      <p class="muted narrow">
+        This page holds no accounts of its own and shows nothing until the back end
+        recognises you. Use a real user of a company on this back end.
+      </p>
+      <form id="signinForm" class="row" autocomplete="on">
+        <label class="f">E-mail or phone
+          <input class="in" id="identifier" name="username" type="text" autocomplete="username" required>
+        </label>
+        <label class="f">Password
+          <input class="in" id="password" name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <button class="btn em" id="signinBtn" type="submit">Sign in</button>
+      </form>
+      <p class="err" id="signinError" hidden></p>
+    </div>
+  </section>
+
+  <!-- The inbox. -->
+  <section id="inboxWrap" hidden>
+    <div class="kpis">
+      <div class="kpi"><span class="kl">Unread</span><b id="kUnread">—</b><span class="ks">waiting for you</span></div>
+      <div class="kpi"><span class="kl">Total alerts</span><b id="kTotal">—</b><span class="ks">in your inbox</span></div>
+      <div class="kpi"><span class="kl">Loaded</span><b id="kLoaded">—</b><span class="ks" id="kMore">—</span></div>
+    </div>
+
+    <div class="card">
+      <div class="hd">
+        <h3>My alerts</h3>
+        <span class="sub">newest first</span>
+        <label class="chk"><input type="checkbox" id="unreadOnly"> Unread only</label>
+        <button class="btn" id="refresh">Refresh</button>
+        <button class="btn em" id="readAll">Mark all read</button>
+      </div>
+      <div class="bd np">
+        <p class="err" id="listError" hidden></p>
+        <div id="list" aria-live="polite"></div>
+        <div class="loading" id="loading" hidden><span class="spin"></span> Loading…</div>
+        <div class="more"><button class="btn" id="loadMore" hidden>Load more</button></div>
+      </div>
+    </div>
+
+    <p class="foot muted">
+      Every alert on this page comes from <code>GET /api/v1/notifications</code> for the
+      signed-in person. The back end returns only that person's own rows, and the database
+      enforces it as well.
+    </p>
+  </section>
+
+</main>
+<script src="app.js"></script>
+</body>
+</html>
