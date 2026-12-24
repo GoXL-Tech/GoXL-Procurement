@@ -56,6 +56,34 @@ all 33 were checked against the official file of 15 Jul 2026.
 | MR-1 | A rupee rate from the index, starting from the Material Master rate; the company can change it. | The company links a material (Material Master item) to an index item: `PUT /market-rates/links/{item_id}` `{commodity_code, base_month?, base_rate_paise?}`, `GET /market-rates/links`, `DELETE /market-rates/links/{item_id}` (new permission `market_rates.manage`: Procurement Manager by default, and Super Admin; audited). Each line of that material then has a **rupee market rate = starting rate × index (latest month) ÷ index (starting month)**. The starting rate is the line's Material Master benchmark, or the starting rate the company typed in. The starting month defaults to the index's latest month, so the rate starts equal to the Material Master rate and moves with the index. In "Vendor quotes vs market benchmark" this rupee rate is the benchmark (`benchmark_source` "Official index: …"; the typed-in one stays in `internal_standard_rate_paise`), `external_benchmark` shows how it was reached, and `movement_12m_bp` is the index item's 12-month change. "Source comparison" fills the "External benchmark" bar. A material not linked keeps the Material Master benchmark, as before. Table `market_rate_links` (`mkt_0002`, forced RLS per company). |
 | MR-2 | The CEO sees Market Rates. | `market_rates.view` is a CEO default (access `acc_0022`). |
 
+## Monthly download (24 Dec 2026) — built
+
+The official file comes out once a month, around the 14th. `python -m app.cli
+fetch-market-rates` (owner role, like `relay`) does what a Platform Administrator did by
+hand:
+
+1. reads the download page and finds the link to "Monthly Index Files - From APR-2012
+   Onwards" (`market_rates/fetch.py`, `find_file_url`);
+2. downloads the file (https only, at most 10 MB, as an upload);
+3. stops with `"status": "unchanged"` if exactly that file was loaded before (SHA-256);
+4. otherwise checks it exactly as an upload is checked and loads it; every company reads it
+   from then on.
+
+A file that is not the official index is refused and nothing is loaded, so a changed web
+page or a broken download never replaces the figures. The command prints one line of JSON
+and exits 1 when it could not load. The audit log records the load with the address it came
+from; the Platform Administrator's list of loaded files (`GET /platform/market-rates/imports`)
+shows `loaded_by`: "monthly download" or "upload". Uploading by hand still works.
+
+**How it runs.** The suite has no scheduler yet (the Notification Center's automatic
+reminders wait for the same thing), so the server runs the command from its own scheduler,
+e.g. cron on the 16th of each month: `30 6 16 * *`. When the suite gets a scheduler, the
+same function is called from there. **The server must be allowed to reach
+`eaindustry.nic.in`.**
+
+`mkt_0003`: `market_rate_imports.imported_by` may be empty when the download loaded a file,
+`fetched_from` keeps the address, and one of the two is always there.
+
 ## Tables (`mkt_0001`, append-only, forced RLS: read by all, written by the platform)
 `market_rate_imports` (source, file, sha256 unique per source, months covered, materials),
 `market_rate_import_removals` (one per removed file, reason), `market_rate_points` (one row
@@ -64,4 +92,3 @@ per file, material and month).
 ## Not built / waiting
 | Part | Why |
 |---|---|
-| Automatic monthly download | No scheduler yet (Notification Center says the same). Until then GoXL downloads the file and loads it, once a month, after the release around the 14th. |
