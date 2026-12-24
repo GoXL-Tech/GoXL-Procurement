@@ -25,7 +25,9 @@ It prints one line of JSON saying what it did, and exits 1 when it could not loa
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import ssl
 import urllib.request
 import uuid
 from collections.abc import Callable
@@ -46,6 +48,12 @@ FILE_LINK = re.compile(r"\.(xls|xlsx|csv)(\?.*)?$", re.IGNORECASE)
 SERIES = re.compile(r"apr\w*[\s\-\u2013]*2012|2012[\s\-\u2013]*onwards|from\s+apr", re.IGNORECASE)
 
 Getter = Callable[[str], bytes]
+# eaindustry.nic.in sends only its own certificate, not the Let's Encrypt intermediate
+# ("YR1") that links it to a trusted root. Browsers fetch the missing piece themselves;
+# Python does not. The server is given that public intermediate certificate in a PEM file
+# named by this setting; it is *added* to the normal trusted roots, and verification is
+# never switched off.
+EXTRA_CA_SETTING = "GOXL_WPI_EXTRA_CA_FILE"
 
 
 class FetchError(RuntimeError):
@@ -93,15 +101,35 @@ def find_file_url(page: str, base: str = PAGE_URL) -> str:
     return urljoin(base, named[0])
 
 
+def tls_context() -> ssl.SSLContext:
+    """The normal trusted roots, plus the extra certificate file if the server has one."""
+    context = ssl.create_default_context()
+    extra = os.environ.get(EXTRA_CA_SETTING)
+    if extra:
+        try:
+            context.load_verify_locations(cafile=extra)
+        except (OSError, ssl.SSLError) as exc:
+            raise FetchError(f"{EXTRA_CA_SETTING}={extra} could not be read: {exc}") from exc
+    return context
+
+
 def download(url: str) -> bytes:
     if not url.startswith("https://"):
         raise FetchError(f"only https addresses are downloaded, not {url}")
     request = urllib.request.Request(url, headers={"User-Agent": "GoXL-Procurement/1.0"})  # noqa: S310 - https only, checked above
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as reply:  # noqa: S310
+        with urllib.request.urlopen(  # noqa: S310 - https only, checked above
+            request, timeout=TIMEOUT_SECONDS, context=tls_context()
+        ) as reply:
             data: bytes = reply.read(MAX_BYTES + 1)
     except OSError as exc:
-        raise FetchError(f"could not download {url}: {exc}") from exc
+        hint = ""
+        if "CERTIFICATE_VERIFY_FAILED" in str(exc) and not os.environ.get(EXTRA_CA_SETTING):
+            hint = (
+                f" (the site leaves out its intermediate certificate: set {EXTRA_CA_SETTING}"
+                " to a PEM file with it, see market-rates.md)"
+            )
+        raise FetchError(f"could not download {url}: {exc}{hint}") from exc
     if len(data) > MAX_BYTES:
         raise FetchError(f"{url} is larger than 10 MB")
     return data

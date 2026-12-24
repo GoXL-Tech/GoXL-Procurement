@@ -81,6 +81,16 @@ e.g. cron on the 16th of each month: `30 6 16 * *`. When the suite gets a schedu
 same function is called from there. **The server must be allowed to reach
 `eaindustry.nic.in`.**
 
+**One server setting is needed (found 24 Dec 2026).** `eaindustry.nic.in` sends only its
+own certificate, not the Let's Encrypt intermediate certificate (`YR1`) that links it to a
+trusted root. Browsers fetch the missing piece themselves; Python does not, so the download
+fails with "certificate verify failed". The fix on the server: save Let's Encrypt's public
+`YR1` intermediate certificate (published on letsencrypt.org, "Chains of Trust") as a PEM
+file and set `GOXL_WPI_EXTRA_CA_FILE` to its path. It is added to the normal trusted roots;
+certificate checking is never switched off. If the site fixes its certificate, the setting
+is simply not needed. Until it is set, the command fails with a message saying exactly this,
+and nothing is loaded.
+
 `mkt_0003`: `market_rate_imports.imported_by` may be empty when the download loaded a file,
 `fetched_from` keeps the address, and one of the two is always there.
 

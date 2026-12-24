@@ -10,7 +10,14 @@ import pytest
 
 from app.core.db import tenant_session
 from app.core.principal import OrgKind
-from app.modules.market_rates.fetch import PAGE_URL, FetchError, fetch_and_load, find_file_url
+from app.modules.market_rates.fetch import (
+    EXTRA_CA_SETTING,
+    PAGE_URL,
+    FetchError,
+    fetch_and_load,
+    find_file_url,
+    tls_context,
+)
 from tests.access_harness import Acx
 from tests.test_market_rates import API, PLATFORM, company, wpi_csv
 
@@ -62,3 +69,14 @@ def test_a_file_that_is_not_the_official_index_is_never_loaded(acx: Acx) -> None
     files = {PAGE_URL: PAGE.encode(), FILE: b"<html>Service unavailable</html>"}
     with pytest.raises(FetchError):
         _run(acx, files)
+
+
+def test_the_extra_certificate_file_is_added_never_a_way_round_the_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: object
+) -> None:
+    import ssl
+
+    assert tls_context().verify_mode == ssl.CERT_REQUIRED
+    monkeypatch.setenv(EXTRA_CA_SETTING, "/no/such/file.pem")
+    with pytest.raises(FetchError):
+        tls_context()
