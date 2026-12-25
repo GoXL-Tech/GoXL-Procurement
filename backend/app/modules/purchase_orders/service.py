@@ -490,6 +490,10 @@ def print_view(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any
 
     No PDF is generated here: the front end already renders the screen, and a second
     document pipeline in the back end would be another thing to keep in step for nothing.
+
+    The document carries no receipts, whether or not the company records them: a purchase
+    order is what was ordered and agreed, and what has arrived since belongs on the screen
+    and on the goods receipt, not on the order the vendor was sent.
     """
     row = _po_or_refuse(db, actor, po_id)
     rfq = rfq_for_order(db, uuid.UUID(str(row.rfq_id)))
