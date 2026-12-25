@@ -24,6 +24,7 @@ READERS = (
     "received",  # receiving: accepted quantity per "<po_id>:<line_ref>"
     "deliveries",  # receiving: received / accepted per order and receipt date
     "bulk_utilisation",  # bulk_orders: one row per bulk order site -> list | None
+    "in_negotiation",  # negotiation: whether an RFQ is in its Negotiation stage -> bool | None
 )
 
 Reader = Callable[..., Any]
@@ -64,3 +65,14 @@ def deliveries(db: Session, actor: Principal) -> dict[str, list[dict[str, str]]]
 def bulk_utilisation(db: Session, actor: Principal) -> list[dict[str, Any]] | None:
     fn = _registered.get("bulk_utilisation")
     return None if fn is None else fn(db, actor)
+
+
+def in_negotiation(db: Session, actor: Principal, rfq_id: Any) -> bool | None:
+    fn = _registered.get("in_negotiation")
+    return None if fn is None else fn(db, actor, rfq_id)
+
+
+def negotiation_wired(db: Session, actor: Principal) -> bool:
+    """Whether the Negotiation stage can be counted for this company at all."""
+    fn = _registered.get("in_negotiation")
+    return fn is not None and fn(db, actor, None) is not None

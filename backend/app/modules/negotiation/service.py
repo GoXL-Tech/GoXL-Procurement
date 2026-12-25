@@ -1,0 +1,909 @@
+"""Negotiation & Reverse Auction (screen 16).
+
+The flow, as the screen specification and the prototype have it:
+
+1. **Propose** a shortlist of at least two quoting vendors on an RFQ (BR-310). The
+   suggestion pre-selects technically compliant vendors within 8 % of L1 (prototype).
+2. **Approve** it: Engineering gives the technical OK, Procurement the commercial OK, and
+   they are two different people (as every two-step approval in the suite, W5). On the
+   Simple rule preset both are skipped, as in the prototype's "Simple flow".
+3. **Rounds**, one at a time (BR-312): a sealed re-quote or a reverse auction, a deadline
+   of 1, 24, 48 or 72 hours, the vendors invited (at least two) and an internal target that
+   no vendor ever sees (BR-311). A vendor's revised rate must be lower than its current one
+   (prototype), by at least the company's minimum drop (default 0). In an auction a vendor
+   sees only its own rank. A round closes at its deadline, or earlier by hand.
+4. **Finalise**: the vendor, the final rate (its latest offer unless a lower one is typed
+   in), the reduction from its first offer, and remarks. The negotiated rates are published
+   (`negotiation.finalised`, `public.negotiated_rates`) so the comparison can be redone with
+   them (BR-313) - that part is Quotations' (Ayush). Nothing is awarded here (BR-309).
+
+Rates are ranked on the **landed** rate (BR-305): every revised basic rate is costed with the
+vendor's own first-offer freight and other charges, in the database, so a vendor cannot
+send a landed rate of its own.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.core.errors import Conflict, Forbidden, NotAvailable
+from app.core.events import publish
+from app.core.money import to_paise
+from app.core.principal import Principal
+from app.modules.quotations.public import comparison
+from app.modules.rfq.public import get as get_rfq
+from app.modules.rfq.public import listing as rfq_listing
+from app.modules.vendors.public import companies_of_vendor, party_refs
+from app.platform.audit.public import record
+from app.platform.organisations.public import rule_preset
+
+MODULE = "negotiation"
+CAPABILITY = "negotiation.core"
+VIEW = "negotiation.view"
+PROPOSE = "negotiation.propose"
+TECHNICAL = "negotiation.approve_technical"
+COMMERCIAL = "negotiation.approve_commercial"
+RUN = "negotiation.run"
+SETTINGS = "negotiation.settings"
+
+DEADLINE_HOURS = (1, 24, 48, 72)  # the prototype's choices
+KINDS = ("sealed", "auction")
+SUGGEST_WITHIN_BP = 800  # prototype: compliant and less than 8 % above L1
+LIVE_AWARD = ("pending_approval", "approved")
+MIN_SHORTLIST = 2  # BR-310, and a round invites at least two (prototype)
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
+
+
+def _bp(part: int, whole: int) -> int | None:
+    if not whole:
+        return None
+    return int((Decimal(part) * 10000 / Decimal(whole)).quantize(Decimal(1)))
+
+
+def landed_rate(basic_rate_paise: int, quantity: Decimal, freight: int, other: int) -> int:
+    """The same arithmetic as a quote (quotations.figures) and as the database's bid
+    function: basic x quantity, plus freight and other charges, per unit."""
+    basic_value = to_paise(Decimal(basic_rate_paise) * quantity)
+    return to_paise(Decimal(basic_value + freight + other) / quantity)
+
+
+# -- reading ---------------------------------------------------------------------------------
+
+
+def _row(db: Session, negotiation_id: uuid.UUID) -> Any:
+    row = db.execute(
+        text("SELECT * FROM negotiations WHERE id = :i"), {"i": negotiation_id}
+    ).first()
+    if row is None:
+        raise NotAvailable()
+    return row
+
+
+def _visible(db: Session, actor: Principal, negotiation_id: uuid.UUID) -> Any:
+    """The negotiation, if this person may see its RFQ (project scope), else 404."""
+    row = _row(db, negotiation_id)
+    get_rfq(db, actor, row.rfq_id)  # raises NotAvailable outside the person's projects
+    return row
+
+
+def _vendors(db: Session, negotiation_id: uuid.UUID) -> list[Any]:
+    return list(
+        db.execute(
+            text(
+                "SELECT * FROM negotiation_vendors WHERE negotiation_id = :n"
+                " ORDER BY first_landed_rate_paise, vendor_org_id"
+            ),
+            {"n": negotiation_id},
+        ).all()
+    )
+
+
+def _rounds(db: Session, negotiation_id: uuid.UUID) -> list[Any]:
+    return list(
+        db.execute(
+            text("SELECT * FROM negotiation_rounds WHERE negotiation_id = :n ORDER BY round_no"),
+            {"n": negotiation_id},
+        ).all()
+    )
+
+
+def _bids(db: Session, negotiation_id: uuid.UUID) -> list[Any]:
+    return list(
+        db.execute(
+            text(
+                "SELECT * FROM negotiation_bids WHERE negotiation_id = :n ORDER BY submitted_at, id"
+            ),
+            {"n": negotiation_id},
+        ).all()
+    )
+
+
+def _current(vendors: list[Any], bids: list[Any]) -> dict[uuid.UUID, tuple[int, int]]:
+    """Each vendor's current offer: its latest bid in any round, else its first offer."""
+    out = {v.vendor_org_id: (v.first_basic_rate_paise, v.first_landed_rate_paise) for v in vendors}
+    for b in bids:  # oldest first, so the last one wins
+        out[b.vendor_org_id] = (b.basic_rate_paise, b.landed_rate_paise)
+    return out
+
+
+def _round_open(r: Any, now: dt.datetime) -> bool:
+    return bool(r.closed_at is None and r.deadline_at > now)
+
+
+def _settle_expired(db: Session, negotiation_id: uuid.UUID) -> None:
+    """A round past its deadline is over; it is stamped closed at its deadline so the next
+    round can start (BR-312 counts only rounds still taking bids)."""
+    db.execute(
+        text(
+            "UPDATE negotiation_rounds SET closed_at = deadline_at"
+            " WHERE negotiation_id = :n AND closed_at IS NULL AND deadline_at <= now()"
+        ),
+        {"n": negotiation_id},
+    )
+
+
+def _names(db: Session, actor: Principal, ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    try:
+        return {k: v.name for k, v in party_refs(db, actor.org_id, ids).items()}
+    except NotAvailable:
+        return {}
+
+
+def _sees_target(actor: Principal) -> bool:
+    """The internal target is for the people who propose or run negotiations (default for
+    founder question 8); never for a vendor (BR-311)."""
+    return PROPOSE in actor.permissions or RUN in actor.permissions
+
+
+def _view(db: Session, actor: Principal, row: Any) -> dict[str, Any]:
+    _settle_expired(db, row.id)
+    vendors = _vendors(db, row.id)
+    rounds = _rounds(db, row.id)
+    bids = _bids(db, row.id)
+    current = _current(vendors, bids)
+    names = _names(db, actor, [v.vendor_org_id for v in vendors])
+    now = _now()
+
+    order = sorted(current.items(), key=lambda kv: kv[1][1])
+    rank: dict[uuid.UUID, int] = {}
+    previous: tuple[int, int] | None = None
+    for position, (vid, rates) in enumerate(order, start=1):
+        rank[vid] = (
+            rank[order[position - 2][0]] if previous and rates[1] == previous[1] else position
+        )
+        previous = rates
+
+    def latest_in(round_id: uuid.UUID, vid: uuid.UUID) -> dict[str, Any] | None:
+        mine = [b for b in bids if b.round_id == round_id and b.vendor_org_id == vid]
+        if not mine:
+            return None
+        b = mine[-1]
+        return {"basic_rate_paise": b.basic_rate_paise, "landed_rate_paise": b.landed_rate_paise}
+
+    shortlist = []
+    for v in vendors:
+        basic, landed = current[v.vendor_org_id]
+        shortlist.append(
+            {
+                "vendor_org_id": str(v.vendor_org_id),
+                "vendor_name": names.get(v.vendor_org_id, ""),
+                "quotation_id": str(v.quotation_id),
+                "first_basic_rate_paise": v.first_basic_rate_paise,
+                "first_landed_rate_paise": v.first_landed_rate_paise,
+                "rounds": [
+                    {
+                        "round_no": r.round_no,
+                        "invited": v.vendor_org_id in r.invited,
+                        "bid": latest_in(r.id, v.vendor_org_id),
+                    }
+                    for r in rounds
+                ],
+                "current_basic_rate_paise": basic,
+                "current_landed_rate_paise": landed,
+                # prototype "Reduction from first offer", on the landed rate
+                "reduction_bp": _bp(v.first_landed_rate_paise - landed, v.first_landed_rate_paise),
+                "rank": rank[v.vendor_org_id],
+            }
+        )
+    shortlist.sort(key=lambda s: (s["rank"], s["vendor_name"]))
+
+    target = _sees_target(actor)
+    out_rounds = [
+        {
+            "id": str(r.id),
+            "round_no": r.round_no,
+            "kind": r.kind,
+            "invited": [str(i) for i in r.invited],
+            "deadline_at": r.deadline_at.isoformat(),
+            "open": _round_open(r, now) and row.status == "open",
+            "started_at": r.started_at.isoformat(),
+            "closed_at": r.closed_at.isoformat() if r.closed_at else None,
+            "bids": sum(1 for b in bids if b.round_id == r.id),
+            "target_note": r.target_note if target else None,
+        }
+        for r in rounds
+    ]
+    final = None
+    saving = None
+    if row.status == "finalised":
+        first = next(v for v in vendors if v.vendor_org_id == row.final_vendor_org_id)
+        saving = to_paise(
+            Decimal(first.first_landed_rate_paise - row.final_landed_rate_paise) * row.quantity
+        )
+        final = {
+            "vendor_org_id": str(row.final_vendor_org_id),
+            "vendor_name": names.get(row.final_vendor_org_id, ""),
+            "basic_rate_paise": row.final_basic_rate_paise,
+            "landed_rate_paise": row.final_landed_rate_paise,
+            "first_landed_rate_paise": first.first_landed_rate_paise,
+            "reduction_bp": _bp(
+                first.first_landed_rate_paise - row.final_landed_rate_paise,
+                first.first_landed_rate_paise,
+            ),
+            "saving_paise": saving,
+            "remarks": row.remarks,
+            "finalised_at": row.finalised_at.isoformat(),
+        }
+    pending = row.status == "shortlist_pending"
+    return {
+        "id": str(row.id),
+        "rfq_id": str(row.rfq_id),
+        "rfq_number": row.rfq_number,
+        "description": row.description,
+        "uom": row.uom,
+        "quantity": str(row.quantity),
+        "status": row.status,
+        "approvals": {
+            "skipped": row.approvals_skipped,
+            "technical_by": str(row.technical_ok_by) if row.technical_ok_by else None,
+            "technical_at": row.technical_ok_at.isoformat() if row.technical_ok_at else None,
+            "commercial_by": str(row.commercial_ok_by) if row.commercial_ok_by else None,
+            "commercial_at": row.commercial_ok_at.isoformat() if row.commercial_ok_at else None,
+        },
+        "shortlist": shortlist,
+        "rounds": out_rounds,
+        "final": final,
+        "proposed_at": row.proposed_at.isoformat(),
+        "cancel_reason": row.cancel_reason,
+        "can": {
+            "approve_technical": pending
+            and TECHNICAL in actor.permissions
+            and row.technical_ok_by is None,
+            "approve_commercial": pending
+            and COMMERCIAL in actor.permissions
+            and row.commercial_ok_by is None,
+            "start_round": row.status == "open"
+            and RUN in actor.permissions
+            and not any(r["open"] for r in out_rounds),
+            "close_round": row.status == "open"
+            and RUN in actor.permissions
+            and any(r["open"] for r in out_rounds),
+            "finalise": row.status == "open" and RUN in actor.permissions,
+        },
+    }
+
+
+def get(db: Session, actor: Principal, negotiation_id: uuid.UUID) -> dict[str, Any]:
+    return _view(db, actor, _visible(db, actor, negotiation_id))
+
+
+def listing(db: Session, actor: Principal, *, status: str | None = None) -> dict[str, Any]:
+    """Every negotiation on an RFQ this person may see, newest first, and the screen's
+    counts (open, waiting for shortlist approval, finalised, negotiated saving)."""
+    visible = {r["id"] for r in rfq_listing(db, actor)}
+    rows = [
+        r
+        for r in db.execute(text("SELECT * FROM negotiations ORDER BY proposed_at DESC")).all()
+        if str(r.rfq_id) in visible
+    ]
+    items = []
+    saving_total = 0
+    counts = {"shortlist_pending": 0, "open": 0, "finalised": 0, "cancelled": 0}
+    for r in rows:
+        view = _view(db, actor, r)
+        counts[r.status] += 1
+        if view["final"]:
+            saving_total += view["final"]["saving_paise"]
+        if status is None or r.status == status:
+            items.append(
+                {
+                    k: view[k]
+                    for k in (
+                        "id",
+                        "rfq_id",
+                        "rfq_number",
+                        "description",
+                        "uom",
+                        "quantity",
+                        "status",
+                        "final",
+                        "proposed_at",
+                    )
+                }
+                | {
+                    "vendors": len(view["shortlist"]),
+                    "rounds": len(view["rounds"]),
+                    "round_open": any(x["open"] for x in view["rounds"]),
+                }
+            )
+    return {
+        "counts": counts | {"negotiated_saving_paise": saving_total},
+        "negotiations": items,
+    }
+
+
+def suggestion(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
+    """Step 1 of the screen: the RFQ's ranked quotes, with the prototype's pre-selection
+    (technically compliant and less than 8 % above L1) and whether a negotiation can start."""
+    cmp = comparison(db, actor, rfq_id)
+    ranked = sorted((q for q in cmp["quotes"] if q["rank"]), key=lambda q: q["rank"])
+    l1 = int(ranked[0]["landed_rate_paise"]) if ranked else None
+    names = _names(db, actor, [uuid.UUID(str(q["vendor_org_id"])) for q in ranked])
+    award = cmp["award"]
+    live = db.execute(
+        text("SELECT id FROM negotiations WHERE rfq_id = :r AND status <> 'cancelled'"),
+        {"r": rfq_id},
+    ).first()
+    blocked = None
+    if live is not None:
+        blocked = "a negotiation is already running for this RFQ"
+    elif award is not None and award["status"] in LIVE_AWARD:
+        blocked = "this RFQ has already been awarded"
+    elif len(ranked) < MIN_SHORTLIST:
+        blocked = "a negotiation needs at least two quotes"
+    quotes = []
+    for q in ranked:
+        rate = int(q["landed_rate_paise"])
+        above = _bp(rate - l1, l1) if l1 else None
+        quotes.append(
+            {
+                "quotation_id": str(q["id"]),
+                "vendor_org_id": str(q["vendor_org_id"]),
+                "vendor_name": names.get(uuid.UUID(str(q["vendor_org_id"])), ""),
+                "rank": q["rank"],
+                "basic_rate_paise": int(q["basic_rate_paise"]),
+                "landed_rate_paise": rate,
+                "above_l1_bp": above,
+                "technical_compliance": q["technical_compliance"],
+                "suggested": q["technical_compliance"] == "compliant"
+                and above is not None
+                and above < SUGGEST_WITHIN_BP,
+            }
+        )
+    return {
+        "rfq": cmp["rfq"],
+        "quotes": quotes,
+        "negotiation_id": str(live.id) if live else None,
+        "can_start": blocked is None,
+        "blocked_reason": blocked,
+    }
+
+
+# -- writing ---------------------------------------------------------------------------------
+
+
+def _audit(db: Session, actor: Principal, action: str, row_id: uuid.UUID, **data: Any) -> None:
+    record(
+        db,
+        org_id=actor.org_id,
+        action=f"negotiation.{action}",
+        actor_user_id=actor.user_id,
+        subject_type="negotiation",
+        subject_id=str(row_id),
+        data=data or None,
+    )
+
+
+def propose(
+    db: Session, actor: Principal, rfq_id: uuid.UUID, vendor_org_ids: list[uuid.UUID]
+) -> dict[str, Any]:
+    found = suggestion(db, actor, rfq_id)
+    if not found["can_start"]:
+        raise Conflict(found["blocked_reason"])
+    chosen = list(dict.fromkeys(vendor_org_ids))
+    if len(chosen) < MIN_SHORTLIST:
+        raise Conflict("the shortlist needs at least two vendors")
+    cmp = comparison(db, actor, rfq_id)
+    by_vendor = {uuid.UUID(str(q["vendor_org_id"])): q for q in cmp["quotes"] if q["rank"]}
+    missing = [v for v in chosen if v not in by_vendor]
+    if missing:
+        raise Conflict("every shortlisted vendor must have a quote on this RFQ")
+    simple = rule_preset(db, actor.org_id) == "simple"
+    neg_id = uuid.uuid4()
+    rfq = cmp["rfq"]
+    db.execute(
+        text(
+            "INSERT INTO negotiations (id, org_id, rfq_id, rfq_number, description, uom,"
+            " quantity, status, proposed_by, approvals_skipped)"
+            " VALUES (:i, :o, :r, :no, :d, :u, :q, :s, :by, :skip)"
+        ),
+        {
+            "i": neg_id,
+            "o": actor.org_id,
+            "r": rfq_id,
+            "no": rfq["number"],
+            "d": rfq["description"][:500],
+            "u": rfq["uom"],
+            "q": Decimal(rfq["quantity"]),
+            "s": "open" if simple else "shortlist_pending",
+            "by": actor.user_id,
+            "skip": simple,
+        },
+    )
+    db.execute(
+        text(
+            "INSERT INTO negotiation_vendors (negotiation_id, org_id, vendor_org_id,"
+            " quotation_id, first_basic_rate_paise, first_landed_rate_paise, freight_paise,"
+            " other_charges_paise, quantity) VALUES (:n, :o, :v, :q, :b, :l, :f, :x, :qty)"
+        ),
+        [
+            {
+                "n": neg_id,
+                "o": actor.org_id,
+                "v": vid,
+                "q": by_vendor[vid]["id"],
+                "b": int(by_vendor[vid]["basic_rate_paise"]),
+                "l": int(by_vendor[vid]["landed_rate_paise"]),
+                "f": int(by_vendor[vid]["freight_paise"]),
+                "x": int(by_vendor[vid]["other_charges_paise"]),
+                "qty": Decimal(str(by_vendor[vid]["quantity"])),
+            }
+            for vid in chosen
+        ],
+    )
+    _audit(db, actor, "proposed", neg_id, rfq=rfq["number"], vendors=len(chosen), simple=simple)
+    publish(
+        db,
+        org_id=actor.org_id,
+        module=MODULE,
+        event_type="negotiation.shortlist_proposed",
+        version=1,
+        payload={
+            "negotiation_id": str(neg_id),
+            "rfq_id": str(rfq_id),
+            "rfq_number": rfq["number"],
+            "vendors": len(chosen),
+            # nothing to approve on the Simple preset
+            "awaiting_approval": not simple,
+        },
+    )
+    return get(db, actor, neg_id)
+
+
+_APPROVE_SQL = {
+    "technical": (
+        "UPDATE negotiations SET technical_ok_by = :u, technical_ok_at = now(),"
+        " status = CASE WHEN commercial_ok_by IS NOT NULL THEN 'open' ELSE status END"
+        " WHERE id = :i"
+    ),
+    "commercial": (
+        "UPDATE negotiations SET commercial_ok_by = :u, commercial_ok_at = now(),"
+        " status = CASE WHEN technical_ok_by IS NOT NULL THEN 'open' ELSE status END"
+        " WHERE id = :i"
+    ),
+}
+
+
+def approve(db: Session, actor: Principal, negotiation_id: uuid.UUID, which: str) -> dict[str, Any]:
+    """`which`: "technical" (Engineering) or "commercial" (Procurement). One person gives at
+    most one of the two (W5), and the negotiation opens when both are in."""
+    row = _visible(db, actor, negotiation_id)
+    if row.status != "shortlist_pending":
+        raise Conflict("this shortlist is not waiting for approval")
+    mine, other = (
+        ("technical_ok", "commercial_ok_by")
+        if which == "technical"
+        else ("commercial_ok", "technical_ok_by")
+    )
+    if getattr(row, f"{mine}_by") is not None:
+        raise Conflict("this approval has already been given")
+    if getattr(row, other) == actor.user_id:
+        raise Conflict("the same person cannot give both approvals of a shortlist")
+    db.execute(text(_APPROVE_SQL[which]), {"u": actor.user_id, "i": negotiation_id})
+    _audit(db, actor, f"{which}_approved", negotiation_id)
+    return get(db, actor, negotiation_id)
+
+
+def _open_round(db: Session, negotiation_id: uuid.UUID) -> Any:
+    return db.execute(
+        text(
+            "SELECT * FROM negotiation_rounds WHERE negotiation_id = :n AND closed_at IS NULL"
+            " FOR UPDATE"
+        ),
+        {"n": negotiation_id},
+    ).first()
+
+
+def start_round(
+    db: Session,
+    actor: Principal,
+    negotiation_id: uuid.UUID,
+    *,
+    kind: str,
+    deadline_hours: int,
+    vendor_org_ids: list[uuid.UUID],
+    target_note: str | None,
+) -> dict[str, Any]:
+    row = _visible(db, actor, negotiation_id)
+    if row.status != "open":
+        raise Conflict(
+            "the shortlist must be approved by Engineering and Procurement first"
+            if row.status == "shortlist_pending"
+            else "this negotiation is closed"
+        )
+    if kind not in KINDS or deadline_hours not in DEADLINE_HOURS:
+        raise Conflict("a round is a sealed re-quote or an auction, for 1, 24, 48 or 72 hours")
+    _settle_expired(db, negotiation_id)
+    if _open_round(db, negotiation_id) is not None:
+        raise Conflict("close the active round before starting a new one")  # BR-312
+    shortlist = {v.vendor_org_id for v in _vendors(db, negotiation_id)}
+    invited = list(dict.fromkeys(vendor_org_ids))
+    if len(invited) < MIN_SHORTLIST:
+        raise Conflict("invite at least two vendors")
+    if not set(invited) <= shortlist:
+        raise Conflict("only shortlisted vendors can be invited")
+    number = (
+        int(
+            db.scalar(
+                text(
+                    "SELECT coalesce(max(round_no), 0) FROM negotiation_rounds"
+                    " WHERE negotiation_id = :n"
+                ),
+                {"n": negotiation_id},
+            )
+        )
+        + 1
+    )
+    round_id = uuid.uuid4()
+    deadline = _now() + dt.timedelta(hours=deadline_hours)
+    db.execute(
+        text(
+            "INSERT INTO negotiation_rounds (id, org_id, negotiation_id, round_no, kind,"
+            " invited, deadline_at, target_note, started_by)"
+            " VALUES (:i, :o, :n, :no, :k, :inv, :d, :t, :u)"
+        ),
+        {
+            "i": round_id,
+            "o": actor.org_id,
+            "n": negotiation_id,
+            "no": number,
+            "k": kind,
+            "inv": invited,
+            "d": deadline,
+            "t": (target_note or "").strip()[:1000] or None,
+            "u": actor.user_id,
+        },
+    )
+    _audit(
+        db, actor, "round_started", negotiation_id, round=number, kind=kind, vendors=len(invited)
+    )
+    # For the Notification Center (Savitri): tell the invited vendors a revised rate is
+    # asked for. No rate and no target is in the payload.
+    publish(
+        db,
+        org_id=actor.org_id,
+        module=MODULE,
+        event_type="negotiation.round_started",
+        version=1,
+        payload={
+            "negotiation_id": str(negotiation_id),
+            "round_id": str(round_id),
+            "rfq_id": str(row.rfq_id),
+            "rfq_number": row.rfq_number,
+            "round_no": number,
+            "kind": kind,
+            "deadline_at": deadline.isoformat(),
+            "vendor_org_ids": [str(v) for v in invited],
+        },
+    )
+    return get(db, actor, negotiation_id)
+
+
+def close_round(db: Session, actor: Principal, negotiation_id: uuid.UUID) -> dict[str, Any]:
+    """Close the active round now ("Close round", or "End auction now")."""
+    row = _visible(db, actor, negotiation_id)
+    _settle_expired(db, negotiation_id)
+    current = _open_round(db, negotiation_id)
+    if row.status != "open" or current is None:
+        raise Conflict("there is no active round")
+    db.execute(
+        text("UPDATE negotiation_rounds SET closed_at = now(), closed_by = :u WHERE id = :i"),
+        {"u": actor.user_id, "i": current.id},
+    )
+    _audit(db, actor, "round_closed", negotiation_id, round=current.round_no)
+    return get(db, actor, negotiation_id)
+
+
+def _close_any(db: Session, actor: Principal, negotiation_id: uuid.UUID) -> None:
+    _settle_expired(db, negotiation_id)
+    db.execute(
+        text(
+            "UPDATE negotiation_rounds SET closed_at = now(), closed_by = :u"
+            " WHERE negotiation_id = :n AND closed_at IS NULL"
+        ),
+        {"u": actor.user_id, "n": negotiation_id},
+    )
+
+
+def finalise(
+    db: Session,
+    actor: Principal,
+    negotiation_id: uuid.UUID,
+    *,
+    vendor_org_id: uuid.UUID,
+    basic_rate_paise: int | None,
+    remarks: str | None,
+) -> dict[str, Any]:
+    """ "Close negotiation & submit negotiated rate". The active round, if any, is closed.
+    The final rate is the vendor's latest offer, or a lower one agreed and typed in."""
+    row = _visible(db, actor, negotiation_id)
+    if row.status != "open":
+        raise Conflict("only an open negotiation can be finalised")
+    vendors = _vendors(db, negotiation_id)
+    mine = next((v for v in vendors if v.vendor_org_id == vendor_org_id), None)
+    if mine is None:
+        raise Conflict("the vendor must be on the shortlist")
+    _close_any(db, actor, negotiation_id)
+    current = _current(vendors, _bids(db, negotiation_id))
+    latest_basic, latest_landed = current[vendor_org_id]
+    if basic_rate_paise is None:
+        basic, landed = latest_basic, latest_landed
+    else:
+        if basic_rate_paise < 1 or basic_rate_paise > latest_basic:
+            raise Conflict("the final rate cannot be above the vendor's latest offer")
+        basic = basic_rate_paise
+        landed = landed_rate(basic, mine.quantity, mine.freight_paise, mine.other_charges_paise)
+    db.execute(
+        text(
+            "UPDATE negotiations SET status = 'finalised', final_vendor_org_id = :v,"
+            " final_basic_rate_paise = :b, final_landed_rate_paise = :l, remarks = :r,"
+            " finalised_by = :u, finalised_at = now() WHERE id = :i"
+        ),
+        {
+            "v": vendor_org_id,
+            "b": basic,
+            "l": landed,
+            "r": (remarks or "").strip()[:1000] or None,
+            "u": actor.user_id,
+            "i": negotiation_id,
+        },
+    )
+    current[vendor_org_id] = (basic, landed)
+    rates = {
+        str(v.vendor_org_id): {
+            "quotation_id": str(v.quotation_id),
+            "first_basic_rate_paise": v.first_basic_rate_paise,
+            "basic_rate_paise": current[v.vendor_org_id][0],
+            "landed_rate_paise": current[v.vendor_org_id][1],
+        }
+        for v in vendors
+    }
+    _audit(
+        db,
+        actor,
+        "finalised",
+        negotiation_id,
+        vendor=str(vendor_org_id),
+        basic_rate_paise=basic,
+        landed_rate_paise=landed,
+        first_landed_rate_paise=mine.first_landed_rate_paise,
+    )
+    # BR-313: Quotations (Ayush) redoes the comparison with these rates. Every shortlisted
+    # vendor's negotiated rate is here, not only the chosen one's, because the statement
+    # ranks them all. Nothing is awarded by this event (BR-309).
+    publish(
+        db,
+        org_id=actor.org_id,
+        module=MODULE,
+        event_type="negotiation.finalised",
+        version=1,
+        payload={
+            "negotiation_id": str(negotiation_id),
+            "rfq_id": str(row.rfq_id),
+            "rfq_number": row.rfq_number,
+            "vendor_org_id": str(vendor_org_id),
+            "quotation_id": str(mine.quotation_id),
+            "basic_rate_paise": basic,
+            "landed_rate_paise": landed,
+            "rates": rates,
+        },
+    )
+    return get(db, actor, negotiation_id)
+
+
+def cancel(db: Session, actor: Principal, negotiation_id: uuid.UUID, reason: str) -> dict[str, Any]:
+    row = _visible(db, actor, negotiation_id)
+    if row.status not in ("shortlist_pending", "open"):
+        raise Conflict("this negotiation is already closed")
+    if len(reason.strip()) < 5:
+        raise Conflict("give a reason")
+    _close_any(db, actor, negotiation_id)
+    db.execute(
+        text(
+            "UPDATE negotiations SET status = 'cancelled', cancel_reason = :r,"
+            " cancelled_by = :u, cancelled_at = now() WHERE id = :i"
+        ),
+        {"r": reason.strip()[:500], "u": actor.user_id, "i": negotiation_id},
+    )
+    _audit(db, actor, "cancelled", negotiation_id, reason=reason.strip()[:500])
+    return get(db, actor, negotiation_id)
+
+
+# -- company settings ------------------------------------------------------------------------
+
+
+def settings(db: Session) -> dict[str, Any]:
+    row = db.execute(text("SELECT * FROM negotiation_settings")).first()
+    return {
+        # founder questions 1 and 2: defaults as the prototype (any lower bid, no extension)
+        "min_drop_bp": row.min_drop_bp if row else 0,
+        "extend_minutes": row.extend_minutes if row else 0,
+        "extend_window_minutes": row.extend_window_minutes if row else 0,
+        "updated_at": row.updated_at.isoformat() if row else None,
+    }
+
+
+def set_settings(
+    db: Session,
+    actor: Principal,
+    *,
+    min_drop_bp: int,
+    extend_minutes: int,
+    extend_window_minutes: int,
+) -> dict[str, Any]:
+    if (extend_minutes == 0) != (extend_window_minutes == 0):
+        raise Conflict("set both the extension and the last-minutes window, or neither")
+    db.execute(
+        text(
+            "INSERT INTO negotiation_settings (org_id, min_drop_bp, extend_minutes,"
+            " extend_window_minutes, updated_by) VALUES (:o, :m, :e, :w, :u)"
+            " ON CONFLICT (org_id) DO UPDATE SET min_drop_bp = :m, extend_minutes = :e,"
+            " extend_window_minutes = :w, updated_by = :u, updated_at = now()"
+        ),
+        {
+            "o": actor.org_id,
+            "m": min_drop_bp,
+            "e": extend_minutes,
+            "w": extend_window_minutes,
+            "u": actor.user_id,
+        },
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="negotiation.settings_set",
+        actor_user_id=actor.user_id,
+        subject_type="negotiation_settings",
+        subject_id=str(actor.org_id),
+        data={
+            "min_drop_bp": min_drop_bp,
+            "extend_minutes": extend_minutes,
+            "extend_window_minutes": extend_window_minutes,
+        },
+    )
+    return settings(db)
+
+
+# -- the vendor's side -----------------------------------------------------------------------
+
+
+def requests_for_vendor(db: Session, actor: Principal) -> dict[str, Any]:
+    """Vendor context: the prototype's "Negotiation requests" (rounds awaiting its bid) and
+    every round it was invited to, with "My position" in an auction (its own rank only)."""
+    if actor.org_kind.value != "vendor":
+        raise Forbidden()
+    out = vendor_requests(db)
+    return {
+        "awaiting_my_bid": sum(1 for r in out if r["open"]),
+        "requests": out,
+    }
+
+
+def vendor_requests(db: Session) -> list[dict[str, Any]]:
+    """Vendor tenant context only (the database function refuses any other)."""
+    companies = companies_of_vendor(db)
+    rows = db.execute(text("SELECT * FROM negotiation_requests_for_vendor()")).mappings().all()
+    out = []
+    for r in rows:
+        out.append(
+            {
+                "round_id": str(r["round_id"]),
+                "company_org_id": str(r["company_org_id"]),
+                "company_name": companies.get(r["company_org_id"]),
+                "rfq_number": r["rfq_number"],
+                "description": r["description"],
+                "uom": r["uom"],
+                "quantity": str(r["quantity"]),
+                "round_no": r["round_no"],
+                "kind": r["kind"],
+                "deadline_at": r["deadline_at"].isoformat(),
+                "open": r["open"],
+                "first_basic_rate_paise": r["first_basic_rate_paise"],
+                "my_current_basic_rate_paise": r["current_basic_rate_paise"],
+                "my_current_landed_rate_paise": r["current_landed_rate_paise"],
+                # "L2 of 3" in an auction; a sealed round shows no position
+                "my_rank": r["my_rank"],
+                "invited": r["invited_count"],
+                "my_bids_in_round": r["bids_in_round"],
+            }
+        )
+    return out
+
+
+def submit_bid(
+    db: Session,
+    actor: Principal,
+    round_id: uuid.UUID,
+    *,
+    basic_rate_paise: int,
+    remarks: str | None,
+) -> dict[str, Any]:
+    if actor.org_kind.value != "vendor":
+        raise Forbidden()
+    problem = db.scalar(
+        text("SELECT negotiation_bid_submit(:i, :r, :p, :m)"),
+        {"i": uuid.uuid4(), "r": round_id, "p": basic_rate_paise, "m": (remarks or None)},
+    )
+    if problem == "not_found":
+        raise NotAvailable()
+    if problem:
+        raise Conflict(str(problem))
+    mine: list[dict[str, Any]] = [
+        r for r in requests_for_vendor(db, actor)["requests"] if r["round_id"] == str(round_id)
+    ]
+    return mine[0]
+
+
+# -- for other modules -----------------------------------------------------------------------
+
+
+def negotiated_rates(db: Session, rfq_id: uuid.UUID) -> dict[str, Any] | None:
+    """Buyer context (own company): the result of a finalised negotiation on an RFQ, for
+    the comparison and the award (BR-313), or None. Rates per shortlisted vendor."""
+    row = db.execute(
+        text("SELECT * FROM negotiations WHERE rfq_id = :r AND status = 'finalised'"),
+        {"r": rfq_id},
+    ).first()
+    if row is None:
+        return None
+    vendors = _vendors(db, row.id)
+    current = _current(vendors, _bids(db, row.id))
+    current[row.final_vendor_org_id] = (row.final_basic_rate_paise, row.final_landed_rate_paise)
+    return {
+        "negotiation_id": str(row.id),
+        "vendor_org_id": str(row.final_vendor_org_id),
+        "basic_rate_paise": row.final_basic_rate_paise,
+        "landed_rate_paise": row.final_landed_rate_paise,
+        "rates": {
+            str(v.vendor_org_id): {
+                "quotation_id": str(v.quotation_id),
+                "basic_rate_paise": current[v.vendor_org_id][0],
+                "landed_rate_paise": current[v.vendor_org_id][1],
+            }
+            for v in vendors
+        },
+    }
+
+
+def in_negotiation(db: Session, rfq_id: uuid.UUID) -> bool:
+    """Buyer context: whether the RFQ has a negotiation not yet finalised or cancelled (the
+    RFQ's "Negotiation" stage)."""
+    return (
+        db.execute(
+            text(
+                "SELECT 1 FROM negotiations WHERE rfq_id = :r"
+                " AND status IN ('shortlist_pending', 'open')"
+            ),
+            {"r": rfq_id},
+        ).first()
+        is not None
+    )

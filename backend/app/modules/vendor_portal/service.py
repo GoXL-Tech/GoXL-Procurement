@@ -179,6 +179,22 @@ def dashboard(db: Session, principal: Principal) -> dict[str, Any]:
                     "link_path": f"/invoices/me/orders/{o['id']}",
                 }
             )
+    # prototype "Negotiation requests" box and "Revised rate requested" task; None when
+    # Negotiation & Auction is not installed
+    negotiations = progress.negotiation_requests(db)
+    for x in [r for r in negotiations or [] if r["open"]]:
+        closes = dt.datetime.fromisoformat(x["deadline_at"]).astimezone(IST)
+        round_name = "Reverse auction" if x["kind"] == "auction" else "Negotiation"
+        actions.append(
+            {
+                "kind": "negotiation_bid",
+                "title": f"Revised rate requested · {x['rfq_number']}",
+                "detail": f"{x['company_name']} · {round_name} round {x['round_no']}"
+                f" closes {closes.strftime('%d %b %Y %H:%M')}",
+                "round_id": x["round_id"],
+                "link_path": "/negotiations/me/requests",
+            }
+        )
     live = [o for o in orders if o["status"] != "cancelled"]
     invoices = progress.my_invoices(db)
     return {
@@ -198,6 +214,9 @@ def dashboard(db: Session, principal: Principal) -> dict[str, Any]:
         if invoices is None
         else sum(1 for i in invoices if i["status"] == "paid"),
         # prototype "Buyer rating" (overall /100, on-time %): the VP-1 score, per company
+        "negotiation_requests": None
+        if negotiations is None
+        else sum(1 for r in negotiations if r["open"]),
         "buyer_rating": _ratings(db, principal, orders),
         "not_available": [
             "buyer_rating.price: the price part compares a vendor's quote with every other"

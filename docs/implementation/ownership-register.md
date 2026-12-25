@@ -104,7 +104,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | bulk_orders (call-offs) | **Aarya** | Bulk Orders & Call-offs |
 | inventory / assets (stores and sites, stock, fixed assets, reusable material) | **Aarya** | Inventory & Assets — part 1 **built 5 Dec 2026** (`inv_0001`): stores and sites, stock and movements, assets with depreciation, reusable material, overview, reports, bulk upload. Site purchases and the over-procurement check later. |
 | reporting (reports, past data, forecast) | **Aarya** | Analytics & Reports, Past Data & Forecast — Past Data & Forecast **built 5 Dec 2026** (Analytics & Reports later) |
-| negotiation | **later pool** (was Ayush) | Negotiation & Auction |
+| negotiation | **Aarya** (from the later pool, 25 Dec 2026) | Negotiation & Auction — built 25 Dec 2026 |
 | procurement_planner | **later pool** (was Aarya) | AI Procurement Planner |
 | market_rates | **Aarya** (from the later pool, 8 Dec 2026) | Market Rate Intelligence — built 8 Dec 2026 |
 | procurement_assistant | **later pool** (was Ayush) | AI Procurement Assistant |
