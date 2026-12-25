@@ -40,6 +40,8 @@ READERS = (
     "departments",  # platform: a project's departments and their CAPEX shares
     "vendors",  # vendors: this company's vendors and their relationship status
     "sourcing_rules",  # platform: how many quotations this company compares
+    "approvals",  # workflow: approvals open, counted and valued, scoped as the inbox is
+    "approvals_mine",  # workflow: how many wait for this one person (O-11)
 )
 
 _registered: dict[str, Callable[..., Any]] = {}
@@ -101,10 +103,11 @@ ABSENT: dict[str, str] = {
         " `vendors` keeps a relationship and its eligibility, not a rating."
     ),
     "pending_approvals": (
-        "Approvals waiting, their value, and which approver holds them. `workflow` is"
-        " the owner of that figure and publishes no summary of it - it publishes"
-        " `start`, `for_subject` and the holds. It would need to publish an approvals"
-        " summary and a 'waiting for me' count (ownership register O-11)."
+        "Approvals waiting, their value, and the person they wait for. `workflow` owns"
+        " the figure and publishes it (`approvals_summary`, `waiting_for`, O-11,"
+        " answered 11 Dec 2026), so this is named only where that reader is not wired -"
+        " an installation without the approval engine. Which approver holds each one is"
+        " still not published: the box counts, it does not name people."
     ),
     "invoices": (
         "Invoices to verify, three-way-match failures and what is ready for payment."

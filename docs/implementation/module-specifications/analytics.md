@@ -50,6 +50,7 @@ typo would otherwise show as a permanently absent panel nobody could explain.
 | `rfqs`, `quote_counts` | `rfq`, `quotations` | RFQs and their status; live quotes per RFQ |
 | `po_counts`, `po_committed`, `po_listing` | `purchase_orders` | the four count boxes, committed value per project and month, the orders themselves |
 | `vendors` | `vendors` | this company's vendors and their relationship status |
+| `approvals`, `approvals_mine` | `workflow` | what is open, counted and valued, and how much waits for this one person (O-11) |
 
 Two of these were added for this module, each in its owner's module and each useful beyond
 this screen: `purchase_orders.public.committed` (per project and per month, which Projects
@@ -84,6 +85,8 @@ one is asked for.
 | `management` | budget (tender value, approved CAPEX, planned saving), committed and its share of CAPEX with a monthly series, one row per project, RFQ counts, purchase-order counts |
 | `procurement` | requisitions awaiting RFQ, RFQ counts against the company's own minimum, purchase orders, requisition counts and values |
 | `engineering` | requisitions by project and department, awaiting RFQ, deliveries (live, overdue, due within 10 days) |
+
+Every one of the four also carries **approvals**: what is open, what it is worth, and how many wait for the person reading it. `workflow` scopes that exactly as it scopes the inbox, so the same box is right for a Super Admin and for an engineer.
 | `finance` | committed and its share of CAPEX, the monthly series, purchase orders |
 
 `ready_to_compare` counts RFQs that have reached **this company's** `min_quotations`
@@ -120,7 +123,7 @@ person reading it knows the difference between a nil figure and an unbuilt one.
 | `overdue_to_procure` | No lead time or need-by date exists anywhere: **BRG-C1** and **BRG-C3** are unanswered, and the schedule itself is screen 6. |
 | `cycle_time` | No target is recorded for any stage; the prototype carries fixed numbers in its own code, and copying them would be inventing this company's service levels. |
 | `vendor_performance` | Nothing records a vendor score or on-time percentage. |
-| `pending_approvals` | `workflow` owns it and publishes no summary — new open question **O-11**. |
+| `pending_approvals` | Served since 25 Dec 2026: `workflow` publishes `approvals_summary` and `waiting_for` (**O-11**, answered 11 Dec). Named only where the approval engine is not installed. Who *holds* each approval is still not published — the box counts, it does not name people. |
 | `invoices`, `service_order_accrual` | Material receipts are recorded from 9 Dec, but the three-way match, invoice registration and bill accrual are not built or not published. |
 | `negotiations`, `stock_on_hand`, `price_distribution`, `purchase_history` | No negotiation module; `inventory` publishes one item at a time; `quotations` publishes one comparison per RFQ; `reporting` publishes no series. |
 | `project_health` | No rule says what makes a project red, and a traffic light invented here would be read as the company's own judgement. |

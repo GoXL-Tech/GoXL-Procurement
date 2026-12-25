@@ -35,6 +35,7 @@ __all__ = [
     "match_tolerance_bp",
     "rule_preset",
     "sourcing_rules",
+    "stock_guard",
     "suggest_company_size",
 ]
 
@@ -124,6 +125,21 @@ def sourcing_rules(db: Session, org_id: uuid.UUID) -> SourcingRules:
         min_quotations=int(row.min_quotations),
         non_l1_reason_required=bool(row.non_l1_reason_required),
     )
+
+
+def stock_guard(db: Session, org_id: uuid.UUID) -> str | None:
+    """How strictly this company guards against buying what it already holds (BR-203).
+
+    `"warn"`: tell the raiser and record their reason. `"block"`: refuse the requisition
+    unless they give one. `None`: the guard is off - the company turned it off, or has no
+    settings row yet - and nothing is checked. The founder's presets set it (Simple and
+    Small warn, Mid-size and Large block); a company may change it on Organisation Setup.
+    """
+    row = db.execute(
+        text("SELECT stock_guard FROM organisation_settings WHERE org_id = :o"),
+        {"o": org_id},
+    ).one_or_none()
+    return str(row.stock_guard) if row is not None and row.stock_guard else None
 
 
 def find_buyer_by_gstin(db: Session, gstin: str) -> tuple[uuid.UUID, str] | None:

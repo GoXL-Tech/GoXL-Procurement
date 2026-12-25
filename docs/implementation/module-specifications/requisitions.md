@@ -46,13 +46,41 @@ Status: `draft` → `pending_approval` → `approved` / `rejected` / `clarificat
 `withdrawn`. Later statuses of the reference screen (RFQ Issued, PO Issued, Delivered)
 belong to the modules that cause them and are not stored here.
 
+## The stock guard (BR-202, BR-203), built 25 Dec 2026
+
+Inventory & Assets arrived on 5 Dec and publishes `availability(item_code, project_id)`,
+written for this guard. It is read here through `stock.py`'s door, registered by the
+composition root (`wire_requisitions`), because stock is a module a company buys
+separately and a customer with Material Master alone must still be able to raise a
+requisition. `requisitions` therefore does **not** depend on `inventory`.
+
+What happens when a material requisition is raised:
+
+| This company's `stock_guard` | Project holds enough | What happens |
+|---|---|---|
+| off (or no settings row) | — | Nothing is checked. The answer says `checked: false` and why. |
+| nobody to ask (no Inventory & Assets, or not licensed) | — | The same, with its own reason. Silence is never read as an empty store. |
+| `warn` (Simple, Small) | yes | The requisition is raised. The answer carries the stock, what is spare elsewhere, and `justification_required: true`. |
+| `block` (Mid-size, Large) | yes | **Refused (409)**, naming the quantity held, unless the raiser gives a `stock_justification`. |
+| either | no | Nothing is asked for. |
+
+Two columns record what happened: `stock_on_hand`, the reading at the moment the
+requisition was raised — stock moves afterwards, and a justification has to be read
+against the number the raiser was shown — and `stock_justification`, their reason. Both
+are null where the guard did not run, so a null means *not checked*, never *no stock*.
+
+**One reading to confirm.** BR-203 says "if stock covers the need, a justification is
+required; Simple/Small warn, Mid-size/Large block". It does not say what `warn` does with
+a missing justification. The reading here: `warn` asks and records but refuses nothing,
+`block` refuses without one. If the founder means something stricter — `warn` also
+refusing, or `block` refusing outright whatever the reason — that is a change in one
+function.
+
 ## Not built yet
 
-1. **The stock guard.** The screen requires a justification when existing stock already
-   covers the need, blocking for the mid-size and large presets and warning for simple and
-   small. Stock lives in Inventory & Assets, which is not built, so **nothing here pretends
-   to check it**. The company's `stock_guard` setting is already stored by `organisations`
-   and is read by nobody yet.
+1. ~~**The stock guard.**~~ **Built 25 Dec 2026** — see below. What is still open is the
+   **prediction** half of BR-202: nothing warns that a requisition will arrive too late,
+   because no lead time is stored (BRG-C1, BRG-C3).
 2. **Service requisitions.** The screen offers Service / work as a third kind. It would
    make Service Master a hard dependency of this module, so a customer who licensed
    materials alone would be forced to license services too. That is a licensing decision,

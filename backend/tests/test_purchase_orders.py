@@ -203,14 +203,61 @@ def test_the_counts_describe_the_live_orders(po: Ordered) -> None:
     assert counts["overdue"] == 0
 
 
-def test_an_order_nobody_has_received_does_not_claim_a_zero(po: Ordered) -> None:
-    """Receipts are Aarya's goods receipt, which is not built. A 0 would read as
-    *nothing has arrived*, which is a different statement from *nobody is recording it*."""
+def test_a_company_without_receipts_is_not_told_that_nothing_arrived(po: Ordered) -> None:
+    """This company has not licensed Receive Material, so nobody is recording receipts. A
+    0 would read as *nothing has arrived*, which is a different statement from *nobody is
+    recording it*."""
     order = po.only()
 
-    assert order["received_quantity"] is None
+    assert order["received"] is None
     assert order["call_off_id"] is None
-    assert set(order["not_available"]) == {"received_quantity", "call_off_id"}
+    assert set(order["not_available"]) == {"received", "call_off_id"}
+
+
+def _with_receipts(po: Ordered, accepted: dict[str, str]) -> dict[str, Any]:
+    """Serve the order with a receipts reader in place, as the composition root wires one
+    when the company has Receive Material."""
+    from app.modules.purchase_orders.public import register_receipts
+
+    register_receipts(lambda db, actor, po_ids=None: accepted)
+    try:
+        return dict(po.detail(po.only()["id"]).json())
+    finally:
+        register_receipts(None)
+
+
+def test_what_was_accepted_shows_against_the_order_and_its_line(po: Ordered) -> None:
+    line = po.only()
+    detail = po.detail(line["id"]).json()
+    ref = detail["lines"][0]["line_ref"]
+    ordered = detail["lines"][0]["quantity"]
+
+    order = _with_receipts(po, {f"{line['id']}:{ref}": ordered})
+
+    assert order["received"]["status"] == "full"
+    assert order["received"]["lines_received"] == order["received"]["lines_total"]
+    assert order["lines"][0]["received_quantity"] == ordered
+    assert order["not_available"] == ["call_off_id"], "the column is no longer missing"
+
+
+def test_a_part_delivery_is_not_rounded_up_to_a_full_one(po: Ordered) -> None:
+    line = po.only()
+    detail = po.detail(line["id"]).json()
+    ref = detail["lines"][0]["line_ref"]
+
+    order = _with_receipts(po, {f"{line['id']}:{ref}": "1.000"})
+
+    assert order["received"]["status"] == "part"
+    assert order["received"]["lines_received"] == 0
+    assert order["lines"][0]["received_quantity"] == "1.000"
+
+
+def test_an_order_nothing_has_arrived_against_reads_as_none(po: Ordered) -> None:
+    """With a reader in place, zero is now a true statement and is shown as one."""
+    order = _with_receipts(po, {})
+
+    assert order["received"]["status"] == "none"
+    assert order["lines"][0]["received_quantity"] == "0"
 
 
 def test_the_tabs_separate_live_orders_from_finished_ones(po: Ordered) -> None:

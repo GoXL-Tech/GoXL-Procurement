@@ -111,6 +111,23 @@ instead, that is the one line that changes.
 the vendor says it sent is not a receipt, and no source asks for an alert, so none is
 invented.
 
+## The received column (25 Dec 2026)
+
+Receive Material arrived and publishes `received_by_order` — accepted quantity per order
+line. The order screen now shows it: each line carries `received_quantity`, and the order
+carries `received` with a status of `none`, `part` or `full` and how many of its lines are
+complete.
+
+There is deliberately **no single received quantity for a whole order**: one order can
+carry cement in bags and steel in kilograms, and a number across both units would mean
+nothing. A company that has not licensed Receive Material has no receipts reader at all,
+and then `received` is null and `not_available` names it — because *nothing has arrived*
+and *nobody is recording arrivals* are different statements about an order.
+
+`receiving` already depends on this module, so this module may not import it back: the
+reader is registered by the composition root (`wire_purchase_orders`) through
+`ports.py`, and it answers None for a company without the licence.
+
 ## Committed value (X12, 9 Dec 2026)
 
 `committed` is what this company has committed through purchase orders, per project and

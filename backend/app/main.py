@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from decimal import Decimal
 from importlib import import_module
 from typing import Any
 
@@ -231,6 +232,15 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     vendors = public_of("vendors")
     if vendors is not None:
         register("vendors", vendors.party_refs)
+
+    # `workflow` is a platform module, so it is always installed; the readers are
+    # registered here all the same, so that every figure on these two screens arrives
+    # the same way and an installation without the engine simply shows no box.
+    if "workflow" in registry.modules:
+        from app.platform.workflow.public import approvals_summary, waiting_for
+
+        register("approvals", approvals_summary)
+        register("approvals_mine", waiting_for)
 
 
 def wire_reports(registry: ModuleRegistry) -> None:
@@ -497,6 +507,62 @@ def wire_bulk_orders(registry: ModuleRegistry) -> None:
         register_report_reader("bulk_utilisation", bulk)
 
 
+def wire_requisitions(registry: ModuleRegistry) -> None:
+    """Give the requisition's stock guard something to read (BR-202, BR-203).
+
+    Stock is Inventory & Assets', which a company buys separately, and `requisitions` must
+    not require it: a customer with Material Master alone still raises requisitions. So
+    the reader is registered here, and it answers None for a company that has not licensed
+    Inventory & Assets - which keeps the guard silent instead of claiming an empty store.
+    """
+    if "requisitions" not in registry.modules or "inventory" not in registry.modules:
+        return
+    from app.modules.inventory.public import CAPABILITY as INVENTORY
+    from app.modules.inventory.public import availability
+    from app.modules.requisitions.public import OnHand, register_stock
+    from app.platform.entitlements.public import is_available
+
+    def on_hand(
+        db: Session, actor: Principal, item_code: str, project_id: uuid.UUID
+    ) -> OnHand | None:
+        if not is_available(db, actor.org_id, INVENTORY):
+            return None
+        held = availability(db, item_code, project_id)
+        spare = sum((qty for _, _, qty in held.elsewhere), Decimal(0))
+        return OnHand(own_qty=held.own_qty, spare_elsewhere=spare, uom=held.uom)
+
+    register_stock(on_hand)
+
+
+def wire_purchase_orders(registry: ModuleRegistry) -> None:
+    """Tell Purchase Orders what has actually arrived.
+
+    `receiving` already depends on `purchase_orders`, so the order module may not import
+    it back, and a company can have orders without having bought Receive Material. The
+    reader is registered here and answers None for a company without that licence, which
+    is what makes the order screen say the *received* column is not available instead of
+    showing a zero against an order nobody is recording receipts for.
+    """
+    if "purchase_orders" not in registry.modules:
+        return
+    from app.modules.purchase_orders.public import register_receipts
+
+    if "receiving" not in registry.modules:
+        return
+    from app.modules.receiving.public import CAPABILITY as RECEIVING
+    from app.modules.receiving.public import received_by_order
+    from app.platform.entitlements.public import is_available
+
+    def receipts(
+        db: Session, actor: Principal, po_ids: list[str] | None = None
+    ) -> dict[str, Any] | None:
+        if not is_available(db, actor.org_id, RECEIVING):
+            return None
+        return received_by_order(db, po_ids)
+
+    register_receipts(receipts)
+
+
 def wire_receiving(registry: ModuleRegistry) -> None:
     """Join Receive Material to Service Orders (Service GRN) and to Bills & Payables (the
     bill of a site purchase goes to Accounts).
@@ -554,6 +620,8 @@ def create_app(
     wire_project_stores(registry)
     wire_reference_rates(registry)
     wire_analytics(registry)
+    wire_requisitions(registry)
+    wire_purchase_orders(registry)
     wire_receiving(registry)
     wire_reports(registry)
     wire_market_rates(registry)
