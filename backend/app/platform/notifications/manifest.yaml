@@ -2,7 +2,10 @@ id: notifications
 name: Notification Center
 version: 0.1.0
 kind: platform
-depends_on: [organisations, identity, audit, access]
+# `relay` was added on 25 Dec 2026: the Negotiation alerts consume that module's
+# published events through it (`relay.public.on`). It is a hard dependency, declared
+# rather than imported quietly; relay does not depend on this module, so no cycle.
+depends_on: [organisations, identity, audit, access, relay]
 permissions:
   - id: notifications.setup
     description: Set the company's reminder rules - which events are watched, the channels and the lead times (Super Admin)

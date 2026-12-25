@@ -48,6 +48,11 @@ from app.platform.notifications.events import (
     register_source,
     unregister_source,
 )
+from app.platform.notifications.ports import (
+    register_vendor_round_reader,
+    unregister_vendor_round_reader,
+    vendor_round_reader_available,
+)
 from app.platform.notifications.rules import (
     CHANNELS,
     EVENTS,
@@ -69,8 +74,11 @@ __all__ = [
     "notify",
     "notify_many",
     "register_source",
+    "register_vendor_round_reader",
     "reminder_rules",
     "unregister_source",
+    "unregister_vendor_round_reader",
+    "vendor_round_reader_available",
 ]
 
 notify = create
