@@ -23,7 +23,8 @@
 'use strict';
 
 const API = '/api/v1';
-const PAGE = 20;
+const PAGE = 20;        // inbox rows per page
+const LOG_PAGE = 25;    // sent-log rows per page (the back end allows up to 200)
 
 const state = {
   // "My alerts"
@@ -51,6 +52,14 @@ const state = {
   sending: false,
   maySend: true,      // until a 403 proves otherwise
   lastSend: null,     // the counts the back end reported, never anything guessed
+  // "Sent log"
+  log: [],            // the rows read so far, oldest page last
+  logNext: null,      // the cursor the back end returned, or null at the end
+  logCounters: null,
+  dashboard: null,
+  filters: {},        // exactly what was sent as query parameters
+  logLoaded: false,
+  logBusy: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -109,6 +118,18 @@ const api = {
   summary: () => call('/notifications/summary'),
   markRead: (id) => call(`/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' }),
   markAllRead: () => call('/notifications/read-all', { method: 'POST' }),
+  deliveries: (filters, cursor) => {
+    const q = new URLSearchParams({ limit: String(LOG_PAGE) });
+    for (const [name, value] of Object.entries(filters ?? {})) {
+      if (value) q.set(name, value);
+    }
+    if (cursor) {
+      q.set('before', cursor.before);
+      q.set('before_id', cursor.before_id);
+    }
+    return call(`/notifications/deliveries${q.toString() ? `?${q}` : ''}`);
+  },
+  dashboard: () => call('/notifications/dashboard'),
   events: (kinds) => {
     const q = new URLSearchParams();
     for (const kind of kinds ?? []) q.append('kind', kind);
@@ -297,13 +318,22 @@ function showSignedOut() {
   state.eventsLoaded = false;
   state.maySend = true;
   state.lastSend = null;
+  state.log = [];
+  state.logNext = null;
+  state.logCounters = null;
+  state.dashboard = null;
+  state.filters = {};
+  state.logLoaded = false;
+  $('logBody').hidden = true;
+  $('logError').hidden = true;
   $('rulesBody').hidden = true;
   $('eventsBody').hidden = true;
   $('resultCard').hidden = true;
   $('eventsError').hidden = true;
   // Wipe the company's own data out of the page, not just out of sight: the next person
   // to sign in on this machine must never see the last one's.
-  for (const id of ['eventList', 'channelList', 'leadList', 'autoScanBox', 'upcomingList']) {
+  for (const id of ['eventList', 'channelList', 'leadList', 'autoScanBox', 'upcomingList',
+    'logList']) {
     $(id).textContent = '';
   }
   $('rulesReadOnly').hidden = true;
@@ -762,6 +792,12 @@ async function saveRules() {
 
 const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 };
 
+/* A reference a person can use (an item code, a bill number) is worth showing; a bare
+   internal id identifies nothing to the reader, so it is left out rather than printed.
+   Used by both the upcoming-events list and the sent log, so the rule is one rule. */
+const OPAQUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const readableReference = (ref) => (ref && !OPAQUE_ID.test(ref) ? ref : null);
+
 function shown() {
   return state.kindFilter
     ? state.events.filter((e) => e.kind === state.kindFilter)
@@ -821,10 +857,7 @@ function eventRow(event) {
     project.textContent = event.project;
     meta.appendChild(project);
   }
-  // A reference a person can use (an item code, a bill number) is worth showing; a bare
-  // internal id identifies nothing to the reader, so it is left out rather than printed.
-  const OPAQUE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (event.reference && !OPAQUE.test(event.reference)) {
+  if (readableReference(event.reference)) {
     const reference = document.createElement('span');
     reference.className = 'pill';
     reference.textContent = event.reference;
@@ -1083,6 +1116,244 @@ async function sendReminders(which) {
   }
   // Read the list again: what is still outstanding is the back end's to say, not ours.
   await loadEvents();
+  // The send has just written to the log and moved the counters; if the Sent log has been
+  // opened, it must not keep showing what was true before.
+  if (state.logLoaded) await loadLog();
+}
+
+/* ======================================================================
+ * Sent log and the dashboard counters (Phase 4)
+ *
+ * What really went out, and what did not. The three outcomes are kept apart everywhere:
+ *
+ *   sent               it really went out (today that means the in-app inbox)
+ *   pending_provider   the company wants that channel but no provider is connected,
+ *                      so NOTHING was sent. Never shown or counted as delivered.
+ *   failed             it was tried and did not work; the reason is shown
+ *
+ * Both reads are open to any buyer user and return that company's rows only; the database
+ * enforces the same thing again.
+ * ====================================================================== */
+
+const STATUS_WORDS = {
+  sent: 'Sent',
+  pending_provider: 'Waiting for a provider',
+  failed: 'Failed',
+};
+
+function when(iso) {
+  if (!iso) return '';
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? '' : at.toLocaleString();
+}
+
+function deliveryRow(row) {
+  const el = document.createElement('div');
+  el.className = 'dl';
+
+  const main = document.createElement('div');
+  main.className = 'dl-main';
+  const title = document.createElement('div');
+  title.className = 't';
+  title.textContent = row.title;
+  main.appendChild(title);
+  if (row.message) {
+    const message = document.createElement('div');
+    message.className = 'm';
+    message.textContent = row.message;
+    main.appendChild(message);
+  }
+
+  const meta = document.createElement('div');
+  meta.className = 'dl-meta';
+  const bits = [
+    row.event_label || row.event_kind,
+    row.recipient
+      ? (row.recipient.name
+        ? `${row.recipient.kind}: ${row.recipient.name}`
+        : `${row.recipient.kind}: ${row.recipient.id}`)
+      : null,
+    row.channel,
+    row.project,
+    readableReference(row.reference),
+    row.attempts > 1 ? `${row.attempts} attempts` : '1 attempt',
+  ];
+  for (const bit of bits) {
+    if (!bit) continue;
+    const pill = document.createElement('span');
+    pill.className = 'pill';
+    pill.textContent = bit;
+    meta.appendChild(pill);
+  }
+  main.appendChild(meta);
+
+  // Why it failed, or why nothing was sent. The back end tells the two apart, so this does.
+  const reason = row.failure_reason ?? row.waiting_reason;
+  if (reason) {
+    const why = document.createElement('div');
+    why.className = `dl-why ${row.status === 'failed' ? 'failed' : 'waiting'}`;
+    why.textContent = reason;
+    main.appendChild(why);
+  }
+
+  const side = document.createElement('div');
+  side.className = 'dl-side';
+  const status = document.createElement('span');
+  status.className = `badge ${row.status in STATUS_WORDS ? row.status : 'failed'}`;
+  status.textContent = STATUS_WORDS[row.status] ?? row.status;
+  side.appendChild(status);
+  const at = document.createElement('span');
+  at.className = 'when';
+  at.textContent = when(row.sent_at);
+  side.appendChild(at);
+
+  el.append(main, side);
+  return el;
+}
+
+function renderDashboard() {
+  const d = state.dashboard;
+  if (!d) return;
+  $('dEvents').textContent = String(d.events_needing_reminders ?? 0);
+  $('dHigh').textContent = `${d.high_priority ?? 0} high priority`;
+  $('dSentToday').textContent = String(d.sent_today ?? 0);
+  // "Today" is the back end's business day, in its own timezone, not the browser's.
+  $('dDay').textContent = d.day ? `${d.day.date} · ${d.day.timezone}` : 'today';
+  $('dSentTotal').textContent = String(d.total_sent ?? 0);
+
+  const not = d.not_delivered ?? {};
+  $('dWaiting').textContent = String(not.pending_provider_total ?? 0);
+  $('dWaitingToday').textContent = `${not.pending_provider_today ?? 0} today · nothing was sent`;
+  $('dFailed').textContent = String(not.failed_total ?? 0);
+  $('dFailedToday').textContent = `${not.failed_today ?? 0} today`;
+
+  const auto = d.automatic_mode ?? {};
+  // Two different things: what the company asked for, and what actually happens.
+  $('dAuto').textContent = auto.running ? 'Running' : 'Not running';
+  $('dAutoNote').textContent = auto.configured
+    ? 'switched on in the rules'
+    : 'switched off in the rules';
+
+  const strip = $('autoStrip');
+  strip.className = auto.running ? 'note' : 'note gap';
+  strip.textContent = auto.note
+    ?? (auto.running ? 'Automatic reminders are running.' : 'Automatic reminders are not running.');
+}
+
+function renderLog() {
+  const holder = $('logList');
+  holder.textContent = '';
+  if (!state.log.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = Object.keys(state.filters).length
+      ? 'No reminder matches those filters.'
+      : 'Nothing has been sent yet.';
+    holder.appendChild(empty);
+  } else {
+    for (const row of state.log) holder.appendChild(deliveryRow(row));
+  }
+  $('logMore').hidden = !state.logNext;
+  $('logMore').disabled = state.logBusy;
+  $('logRefresh').disabled = state.logBusy;
+
+  const counters = state.logCounters;
+  const shown = `${state.log.length} row${state.log.length === 1 ? '' : 's'} shown`;
+  $('logSub').textContent = counters
+    ? `${shown} · ${counters.total_sent} really sent in all`
+    : shown;
+}
+
+function readFilters() {
+  // Only what was actually chosen is sent; an empty box is not a filter.
+  const picked = {
+    status: $('fStatus').value,
+    kind: $('fKind').value,
+    channel: $('fChannel').value,
+    recipient_kind: $('fRecipient').value,
+    reference: $('fReference').value.trim(),
+    date_from: $('fFrom').value,
+    date_to: $('fTo').value,
+  };
+  return Object.fromEntries(Object.entries(picked).filter(([, v]) => v));
+}
+
+function fillFilterChoices() {
+  // The event types and channels come from the back end, never from a list typed here.
+  const kinds = $('fKind');
+  if (kinds.options.length === 1 && state.options?.events) {
+    for (const { id, label } of state.options.events) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = label;
+      kinds.appendChild(option);
+    }
+  }
+  const channels = $('fChannel');
+  if (channels.options.length === 1 && state.channelStatus.length) {
+    for (const { id, label } of state.channelStatus) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = label;
+      channels.appendChild(option);
+    }
+  }
+}
+
+function logMessage(text) {
+  $('logError').textContent = text;
+  $('logError').hidden = false;
+}
+
+async function loadLog({ more = false } = {}) {
+  if (state.logBusy) return;
+  state.logBusy = true;
+  if (!more) $('logError').hidden = true;
+  $('logLoading').hidden = more;
+  renderLog();
+  try {
+    if (!more) state.filters = readFilters();
+    // The choices for the two drop-downs need the same lists the other tabs read.
+    if (!state.options) state.options = await api.ruleOptions();
+    if (!state.channelStatus.length) state.channelStatus = await api.channels();
+    const [page, dashboard] = await Promise.all([
+      api.deliveries(state.filters, more ? state.logNext : null),
+      more ? Promise.resolve(state.dashboard) : api.dashboard(),
+    ]);
+    state.log = more ? state.log.concat(page.items) : page.items;
+    state.logNext = page.next;
+    state.logCounters = page.counters;
+    state.dashboard = dashboard;
+    state.logLoaded = true;
+    $('logBody').hidden = false;
+    fillFilterChoices();
+    renderDashboard();
+    renderLog();
+  } catch (err) {
+    if (err instanceof Unauthenticated) return showSignedOut();
+    // Hide the panel only when there was never anything in it. Once it has loaded, the
+    // filters stay on screen: a refused filter is exactly what the person has to correct,
+    // and they cannot do that if the controls disappear with the rows.
+    if (!more && !state.logLoaded) $('logBody').hidden = true;
+    logMessage(
+      err instanceof Forbidden
+        ? 'This company\u2019s delivery log is not available to your account.'
+        : err instanceof Unprocessable
+          ? `The back end refused those filters: ${err.message}`
+          : err.message,
+    );
+  } finally {
+    state.logBusy = false;
+    $('logLoading').hidden = true;
+    renderLog();
+  }
+}
+
+function clearFilters() {
+  for (const id of ['fStatus', 'fKind', 'fChannel', 'fRecipient', 'fReference', 'fFrom', 'fTo']) {
+    $(id).value = '';
+  }
+  loadLog();
 }
 
 /* ---------- tabs ---------- */
@@ -1091,6 +1362,7 @@ function showTab(name) {
   state.tab = name;
   $('inboxWrap').hidden = name !== 'inbox';
   $('eventsWrap').hidden = name !== 'events';
+  $('logWrap').hidden = name !== 'log';
   $('rulesWrap').hidden = name !== 'rules';
   for (const button of document.querySelectorAll('#tabs button')) {
     const on = button.dataset.tab === name;
@@ -1099,6 +1371,7 @@ function showTab(name) {
   }
   if (name === 'rules' && !state.rulesLoaded) loadRules();
   if (name === 'events' && !state.eventsLoaded) loadEvents();
+  if (name === 'log' && !state.logLoaded) loadLog();
 }
 
 /* ---------- start ---------- */
@@ -1152,6 +1425,11 @@ $('selectAll').addEventListener('change', (e) => {
 });
 $('sendSelected').addEventListener('click', () => sendReminders('selected'));
 $('sendAll').addEventListener('click', () => sendReminders('all'));
+$('logRefresh').addEventListener('click', () => loadLog());
+$('logMore').addEventListener('click', () => loadLog({ more: true }));
+$('fApply').addEventListener('click', () => loadLog());
+$('fClear').addEventListener('click', clearFilters);
+$('fReference').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadLog(); });
 // Leaving with unsaved changes is almost always a mistake.
 window.addEventListener('beforeunload', (e) => {
   if (state.signedIn && state.rulesLoaded && isDirty()) e.preventDefault();
