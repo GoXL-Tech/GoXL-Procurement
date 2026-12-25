@@ -239,6 +239,19 @@ def test_deny_by_default(acx: Acx) -> None:
         ("procurement_manager", "market_rates.manage"),  # founder MR-1, 10 Dec 2026
         ("ceo", "market_rates.view"),  # founder MR-2, 10 Dec 2026
         ("procurement_officer", "market_rates.view"),
+        ("ceo", "negotiation.view"),  # role-screen-access.md, 25 Dec 2026
+        ("accounts_finance", "negotiation.view"),  # role-screen-access.md, 25 Dec 2026
+        ("engineering_head", "negotiation.approve_technical"),  # role-screen-access.md, 25 Dec 2026
+        ("engineering_head", "negotiation.view"),  # role-screen-access.md, 25 Dec 2026
+        ("procurement_officer", "negotiation.propose"),  # role-screen-access.md, 25 Dec 2026
+        ("procurement_officer", "negotiation.view"),  # role-screen-access.md, 25 Dec 2026
+        (
+            "procurement_manager",
+            "negotiation.approve_commercial",
+        ),  # role-screen-access.md, 25 Dec 2026
+        ("procurement_manager", "negotiation.propose"),  # role-screen-access.md, 25 Dec 2026
+        ("procurement_manager", "negotiation.run"),  # role-screen-access.md, 25 Dec 2026
+        ("procurement_manager", "negotiation.view"),  # role-screen-access.md, 25 Dec 2026
         ("procurement_manager", "receiving.view"),
         ("procurement_manager", "receiving.record"),
         ("procurement_officer", "receiving.view"),
@@ -426,6 +439,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "inventory.view",
             "invoices.verify",
             "invoices.view",
+            "negotiation.view",
             "notifications.send",
             "payables.gst.view",
             "payables.manage",
@@ -444,6 +458,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "inventory.view",
             "invoices.view",
             "market_rates.view",
+            "negotiation.view",
             "payables.gst.view",
             "payables.view",
             "reporting.reports.view",
@@ -482,6 +497,8 @@ def test_deny_by_default(acx: Acx) -> None:
             "capex.tender.view",
             "inventory.view",
             "invoices.view",
+            "negotiation.approve_technical",
+            "negotiation.view",
             "receiving.confirm",
             "receiving.record",
             "receiving.view",
@@ -509,6 +526,10 @@ def test_deny_by_default(acx: Acx) -> None:
             "invoices.view",
             "market_rates.manage",
             "market_rates.view",
+            "negotiation.approve_commercial",
+            "negotiation.propose",
+            "negotiation.run",
+            "negotiation.view",
             "notifications.send",
             "payables.gst.view",
             "payables.view",
@@ -530,6 +551,8 @@ def test_deny_by_default(acx: Acx) -> None:
             "inventory.view",
             "invoices.view",
             "market_rates.view",
+            "negotiation.propose",
+            "negotiation.view",
             "notifications.send",
             "payables.view",
             "receiving.record",
@@ -591,6 +614,11 @@ def test_deny_by_default(acx: Acx) -> None:
         "invoices.view",
         "market_rates.manage",
         "market_rates.view",
+        "negotiation.approve_commercial",
+        "negotiation.approve_technical",
+        "negotiation.propose",
+        "negotiation.run",
+        "negotiation.view",
         "notifications.send",
         "payables.gst.view",
         "payables.manage",
@@ -652,6 +680,10 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "invoices.view",
         "market_rates.manage",
         "market_rates.view",
+        "negotiation.approve_commercial",
+        "negotiation.propose",
+        "negotiation.run",
+        "negotiation.view",
         "notifications.send",
         "organisations.configure",
         "payables.gst.view",
@@ -678,6 +710,10 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "invoices.view",
         "market_rates.manage",
         "market_rates.view",
+        "negotiation.approve_commercial",
+        "negotiation.propose",
+        "negotiation.run",
+        "negotiation.view",
         "notifications.send",
         "payables.gst.view",
         "payables.view",
@@ -729,6 +765,10 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "invoices.view",
         "market_rates.manage",
         "market_rates.view",
+        "negotiation.approve_commercial",
+        "negotiation.propose",
+        "negotiation.run",
+        "negotiation.view",
         "notifications.send",
         "organisations.configure",
         "payables.gst.view",

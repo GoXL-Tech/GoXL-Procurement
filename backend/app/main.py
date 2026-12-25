@@ -438,6 +438,11 @@ def wire_vendor_portal(registry: ModuleRegistry) -> None:
             return invoiced_by_order(db, po_ids)
 
         register("invoiced", invoiced)
+
+    if "negotiation" in registry.modules:
+        from app.modules.negotiation.public import vendor_requests
+
+        register("negotiation_requests", vendor_requests)
         register("my_invoices", invoices_for_vendor)
 
 

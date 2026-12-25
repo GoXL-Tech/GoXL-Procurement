@@ -5,6 +5,8 @@
                                      vendor and the chosen vendor), or None - for the
                                      comparison and the award (BR-313, Quotations)
     in_negotiation(db, rfq_id)       whether the RFQ is in its "Negotiation" stage (RFQ)
+    vendor_requests(db)              vendor context: the rounds this vendor was invited to,
+                                     with its own rate and, in an auction, its own rank
 
 Events: `negotiation.shortlist_proposed`, `negotiation.round_started` (the invited vendors,
 the deadline and the kind; never a rate or the internal target) and `negotiation.finalised`
@@ -14,6 +16,11 @@ buying company's own context.
 
 from __future__ import annotations
 
-from app.modules.negotiation.service import CAPABILITY, in_negotiation, negotiated_rates
+from app.modules.negotiation.service import (
+    CAPABILITY,
+    in_negotiation,
+    negotiated_rates,
+    vendor_requests,
+)
 
-__all__ = ["CAPABILITY", "in_negotiation", "negotiated_rates"]
+__all__ = ["CAPABILITY", "in_negotiation", "negotiated_rates", "vendor_requests"]

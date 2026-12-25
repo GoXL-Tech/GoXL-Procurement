@@ -801,6 +801,15 @@ def requests_for_vendor(db: Session, actor: Principal) -> dict[str, Any]:
     every round it was invited to, with "My position" in an auction (its own rank only)."""
     if actor.org_kind.value != "vendor":
         raise Forbidden()
+    out = vendor_requests(db)
+    return {
+        "awaiting_my_bid": sum(1 for r in out if r["open"]),
+        "requests": out,
+    }
+
+
+def vendor_requests(db: Session) -> list[dict[str, Any]]:
+    """Vendor tenant context only (the database function refuses any other)."""
     companies = companies_of_vendor(db)
     rows = db.execute(text("SELECT * FROM negotiation_requests_for_vendor()")).mappings().all()
     out = []
@@ -827,10 +836,7 @@ def requests_for_vendor(db: Session, actor: Principal) -> dict[str, Any]:
                 "my_bids_in_round": r["bids_in_round"],
             }
         )
-    return {
-        "awaiting_my_bid": sum(1 for r in out if r["open"]),
-        "requests": out,
-    }
+    return out
 
 
 def submit_bid(

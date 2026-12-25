@@ -332,3 +332,19 @@ def test_who_may_see_propose_and_run(n: Negotiating, acx: Acx) -> None:
     other = acx.buyer()
     acx.world.entitle(Org(other.org_id, OrgKind.BUYER), "negotiation.core")
     assert n.get(f"/{nid}", other.admin).status_code in (403, 404)
+
+
+def test_the_vendor_dashboard_shows_the_negotiation_requests(n: Negotiating) -> None:
+    dash = n.acx.client.get(f"{API}/portal/dashboard", headers=n.a.h).json()
+    assert dash["negotiation_requests"] == 0
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    dash = n.acx.client.get(f"{API}/portal/dashboard", headers=n.a.h).json()
+    assert dash["negotiation_requests"] == 1
+    [task] = [a for a in dash["action_required"] if a["kind"] == "negotiation_bid"]
+    assert task["title"].endswith(n.get(f"/{nid}").json()["rfq_number"])
+    assert "Reverse auction round 1" in task["detail"]
+    assert n.bid(n.a, 39000).status_code == 200
+    assert n.post(f"/{nid}/rounds/close", h=n.pm).status_code == 200
+    dash = n.acx.client.get(f"{API}/portal/dashboard", headers=n.a.h).json()
+    assert dash["negotiation_requests"] == 0
