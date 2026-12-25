@@ -4,6 +4,7 @@ One screen of the suite, talking to the real back end instead of to demo data. T
 
 * **My alerts** — the signed-in person's **alert inbox** and the **unread badge** (phase 1);
 * **Upcoming events** — what needs a reminder now, and sending it (phase 3);
+* **Sent log** — what really went out, with the dashboard counters (phase 4);
 * **Reminder rules** — the **company's** reminder settings (phase 2).
 
 It is deliberately small — one HTML file, one stylesheet, one script, no build step, no
@@ -110,6 +111,36 @@ Only **in-app** reminders really arrive. E-mail, SMS and WhatsApp are marked "no
 on each event and in the strip above the list, and a reminder on those channels is recorded
 by the back end as waiting for a provider — never as sent.
 
+### Sent log and the counters (phase 4)
+
+| Part of the tab | Back-end call |
+|---|---|
+| The delivery history: title and event type, recipient, channel, date and time, status, the reason it failed or is waiting, and the attempt count | `GET /api/v1/notifications/deliveries` |
+| The filters: status, event type, channel, recipient kind, reference, date from and to | the same call's query parameters |
+| "Load more" | the same, with the `before` / `before_id` cursor the reply returned |
+| The six counters at the top | `GET /api/v1/notifications/dashboard` |
+
+**The three outcomes are kept apart everywhere**, because they are not the same thing:
+
+| Shown as | Means |
+|---|---|
+| **Sent** | it really went out — today that means the in-app inbox |
+| **Waiting for a provider** | the company wants that channel but none is connected, so **nothing was sent**. It is never shown or counted as delivered. |
+| **Failed** | it was tried and did not work; the reason is shown |
+
+"Sent today" and the day beside it come from the back end's own **business day**
+(`Asia/Kolkata`), not from the browser's clock — the counter and the label always agree.
+"Automatic mode" shows what the company asked for and what actually happens, separately:
+it reads **Not running**, with the back end's own note, because there is no scheduler.
+
+Pages are 25 rows. Filters are sent only when chosen — an empty box is not a filter — and
+a filter the back end refuses (**422**, such as a date range the wrong way round) is
+reported with its reason **while the filter controls stay on screen**, because those are
+exactly what has to be corrected.
+
+Sending reminders on the Upcoming events tab writes to this log and moves these counters,
+so the log is read again after a send rather than left showing what was true before.
+
 ## Authentication, and why `serve.py` exists
 
 Sign-in gives the browser an **HttpOnly session cookie**, and the back end requires the
@@ -152,8 +183,8 @@ to build on.
 
 ## What is not here
 
-* The **Sent Log** (phase 4 of the module): `GET /api/v1/notifications/deliveries` is
-  built and not read here. The result panel shows what one send did, not the history.
+* **Per-person notification preferences** (screen 68) and anything beyond the four tabs.
+  The whole of the module's phases 1 to 4 is now read by this page.
 * A way to tell, before trying, whether the signed-in person may save the rules. That needs
   a back-end endpoint for the current user's permissions, which does not exist
   (`/access/users/{id}/permissions` needs `access.manage`, which an ordinary user has not).

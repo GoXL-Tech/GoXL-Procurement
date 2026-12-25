@@ -52,6 +52,7 @@
     <div class="tabs" id="tabs" role="tablist">
       <button role="tab" data-tab="inbox" class="on" id="tabInbox" aria-selected="true">My alerts</button>
       <button role="tab" data-tab="events" id="tabEvents" aria-selected="false">Upcoming events</button>
+      <button role="tab" data-tab="log" id="tabLog" aria-selected="false">Sent log</button>
       <button role="tab" data-tab="rules" id="tabRules" aria-selected="false">Reminder rules</button>
     </div>
 
@@ -132,6 +133,78 @@
         <p class="foot muted">
           This list is worked out by the back end from each module's own data when the page
           asks; nothing here is stored, guessed or carried over from a previous visit.
+        </p>
+      </div>
+    </section>
+
+<!-- ---------- Tab 4: what really went out, and the counters (phase 4) ---------- -->
+    <section id="logWrap" role="tabpanel" aria-labelledby="tabLog" hidden>
+      <p class="err" id="logError" hidden></p>
+      <div class="loading" id="logLoading" hidden><span class="spin"></span> Reading the log…</div>
+
+      <div id="logBody" hidden>
+        <div class="kpis six">
+          <div class="kpi"><span class="kl">Needing a reminder</span><b id="dEvents">—</b><span class="ks" id="dHigh">—</span></div>
+          <div class="kpi"><span class="kl">Sent today</span><b id="dSentToday">—</b><span class="ks" id="dDay">—</span></div>
+          <div class="kpi"><span class="kl">Sent in all</span><b id="dSentTotal">—</b><span class="ks">really delivered</span></div>
+          <div class="kpi"><span class="kl">Waiting for a provider</span><b id="dWaiting">—</b><span class="ks" id="dWaitingToday">—</span></div>
+          <div class="kpi"><span class="kl">Failed</span><b id="dFailed">—</b><span class="ks" id="dFailedToday">—</span></div>
+          <div class="kpi"><span class="kl">Automatic mode</span><b id="dAuto">—</b><span class="ks" id="dAutoNote">—</span></div>
+        </div>
+
+        <p class="note" id="autoStrip"></p>
+
+        <div class="card">
+          <div class="hd">
+            <h3>Sent log</h3>
+            <span class="sub" id="logSub"></span>
+            <button class="btn" id="logRefresh">Refresh</button>
+          </div>
+          <div class="bd filters">
+            <label class="fl">Status
+              <select class="in sel" id="fStatus">
+                <option value="">Any</option>
+                <option value="sent">Sent</option>
+                <option value="pending_provider">Waiting for a provider</option>
+                <option value="failed">Failed</option>
+              </select>
+            </label>
+            <label class="fl">Event type
+              <select class="in sel" id="fKind"><option value="">Any</option></select>
+            </label>
+            <label class="fl">Channel
+              <select class="in sel" id="fChannel"><option value="">Any</option></select>
+            </label>
+            <label class="fl">Recipient
+              <select class="in sel" id="fRecipient">
+                <option value="">Any</option>
+                <option value="user">A person</option>
+                <option value="role">A role</option>
+                <option value="vendor">A vendor</option>
+              </select>
+            </label>
+            <label class="fl">Reference
+              <input class="in sel" id="fReference" type="text" maxlength="64" placeholder="e.g. TMT-16">
+            </label>
+            <label class="fl">From
+              <input class="in sel" id="fFrom" type="date">
+            </label>
+            <label class="fl">To
+              <input class="in sel" id="fTo" type="date">
+            </label>
+            <button class="btn" id="fApply">Apply</button>
+            <button class="btn" id="fClear">Clear</button>
+          </div>
+          <div class="bd np">
+            <div id="logList" aria-live="polite"></div>
+            <div class="more"><button class="btn" id="logMore" hidden>Load more</button></div>
+          </div>
+        </div>
+
+        <p class="foot muted">
+          Every row is one attempt, for one recipient on one channel on one day. Only a row
+          marked <b>sent</b> really went out; <b>waiting for a provider</b> means nothing was
+          sent on that channel, and it is never counted as delivered.
         </p>
       </div>
     </section>
