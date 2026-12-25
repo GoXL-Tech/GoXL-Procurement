@@ -3,6 +3,7 @@
 One screen of the suite, talking to the real back end instead of to demo data. Two tabs:
 
 * **My alerts** — the signed-in person's **alert inbox** and the **unread badge** (phase 1);
+* **Upcoming events** — what needs a reminder now, and sending it (phase 3);
 * **Reminder rules** — the **company's** reminder settings (phase 2).
 
 It is deliberately small — one HTML file, one stylesheet, one script, no build step, no
@@ -77,6 +78,38 @@ can create one: an alert is only ever written by another back-end module through
 see the module specification). So either use an account that has been alerted by real
 activity, or write a few from a Python shell against your local database.
 
+### Upcoming events and sending (phase 3)
+
+| Part of the tab | Back-end call |
+|---|---|
+| What needs a reminder now, with its type, priority, due date, project, recipients and channels | `GET /api/v1/notifications/events` (with `kind` when a type is chosen) |
+| The counters, and the event types no module supplies yet | `GET /api/v1/notifications/events/summary` |
+| Which channels really deliver | `GET /api/v1/notifications/channels` |
+| "Send all" and "Send selected" | `POST /api/v1/notifications/events/send` |
+
+The back end works this list out when asked, from each owning module's own data. Nothing
+is stored here and nothing is carried over between visits, so the list is **read again
+after every send** rather than patched in place — what is still outstanding is the back
+end's to say.
+
+**The result panel shows exactly the numbers the back end returned** — sent, waiting for a
+provider, failed, already sent today, attempts exhausted — under its own names, together
+with its own note. Nothing is inferred, rounded or assumed: if the back end reports two
+failures, the panel says two failures.
+
+**Sending twice does nothing twice.** The back end keeps one delivery per company, event,
+recipient, channel and day, so asking again on the same day is reported as "already sent
+today". The buttons are also disabled while a send is in flight, so a double click cannot
+start a second one.
+
+**Who may send.** Reading is open to any buyer user; sending needs `notifications.send`.
+As with the rules, no endpoint says who holds it, so a **403** is believed: the buttons and
+the tick boxes are disabled, nothing is claimed to have been sent, and the reason is shown.
+
+Only **in-app** reminders really arrive. E-mail, SMS and WhatsApp are marked "no provider"
+on each event and in the strip above the list, and a reminder on those channels is recorded
+by the back end as waiting for a provider — never as sent.
+
 ## Authentication, and why `serve.py` exists
 
 Sign-in gives the browser an **HttpOnly session cookie**, and the back end requires the
@@ -119,8 +152,8 @@ to build on.
 
 ## What is not here
 
-* The rest of screen 29: **upcoming events, sending reminders and the sent log** (phases 3
-  and 4 of the module). The two tabs here are the inbox and the rules.
+* The **Sent Log** (phase 4 of the module): `GET /api/v1/notifications/deliveries` is
+  built and not read here. The result panel shows what one send did, not the history.
 * A way to tell, before trying, whether the signed-in person may save the rules. That needs
   a back-end endpoint for the current user's permissions, which does not exist
   (`/access/users/{id}/permissions` needs `access.manage`, which an ordinary user has not).
@@ -128,6 +161,8 @@ to build on.
 * `link_path` is shown as part of an alert's data but is not turned into navigation, because
   there is nowhere to navigate to yet.
 * Live updates. The counters refresh when you act or press Refresh; there is no polling and
-  no websocket.
+  no websocket. Nothing scans on its own either — a person presses send.
+* Anything that would let this page decide who may send or save. It asks, and believes the
+  answer.
 * Any build, test runner or lint configuration for front-end code — none exists in this
   repository, so there is nothing to hook into.

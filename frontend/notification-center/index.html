@@ -8,7 +8,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="crumb">Notification Center<small>My alerts and the company's reminder rules · live from the back end</small></div>
+  <div class="crumb">Notification Center<small>My alerts, what needs a reminder, and the company's rules · live from the back end</small></div>
   <div class="top-right">
     <div class="rel">
       <button class="icon-btn" id="bellBtn" aria-label="Notifications" aria-expanded="false">
@@ -51,6 +51,7 @@
   <div id="signedIn" hidden>
     <div class="tabs" id="tabs" role="tablist">
       <button role="tab" data-tab="inbox" class="on" id="tabInbox" aria-selected="true">My alerts</button>
+      <button role="tab" data-tab="events" id="tabEvents" aria-selected="false">Upcoming events</button>
       <button role="tab" data-tab="rules" id="tabRules" aria-selected="false">Reminder rules</button>
     </div>
 
@@ -83,6 +84,56 @@
         signed-in person. The back end returns only that person's own rows, and the database
         enforces it as well.
       </p>
+    </section>
+
+<!-- ---------- Tab 3: what needs a reminder now, and sending it (phase 3) ---------- -->
+    <section id="eventsWrap" role="tabpanel" aria-labelledby="tabEvents" hidden>
+      <p class="err" id="eventsError" hidden></p>
+      <div class="loading" id="eventsLoading" hidden><span class="spin"></span> Reading what needs a reminder…</div>
+
+      <div id="eventsBody" hidden>
+        <div class="kpis">
+          <div class="kpi"><span class="kl">Needing a reminder</span><b id="eTotal">—</b><span class="ks" id="eHigh">—</span></div>
+          <div class="kpi"><span class="kl">By priority</span><b id="ePriority">—</b><span class="ks">high · medium · low</span></div>
+          <div class="kpi"><span class="kl">Selected</span><b id="eSelected">0</b><span class="ks">to send</span></div>
+        </div>
+
+        <p class="note" id="channelStrip"></p>
+        <p class="note" id="sourceGap" hidden></p>
+
+        <div class="card">
+          <div class="hd">
+            <h3>Events that need a reminder</h3>
+            <span class="sub" id="eventsSub"></span>
+            <label class="chk">Type
+              <select class="in sel" id="kindFilter"><option value="">All types</option></select>
+            </label>
+            <button class="btn" id="eventsRefresh">Refresh</button>
+          </div>
+          <div class="bd np">
+            <div id="upcomingList" aria-live="polite"></div>
+          </div>
+          <div class="bd sendbar">
+            <label class="chk"><input type="checkbox" id="selectAll"> Select all shown</label>
+            <button class="btn" id="sendSelected" disabled>Send selected</button>
+            <button class="btn em" id="sendAll" disabled>Send all shown</button>
+            <span class="muted sm" id="sendNote"></span>
+          </div>
+        </div>
+
+        <div class="card" id="resultCard" hidden>
+          <div class="hd"><h3>What the back end did</h3><span class="sub" id="resultWhen"></span></div>
+          <div class="bd">
+            <div class="counts" id="resultCounts"></div>
+            <p class="muted sm" id="resultNote"></p>
+          </div>
+        </div>
+
+        <p class="foot muted">
+          This list is worked out by the back end from each module's own data when the page
+          asks; nothing here is stored, guessed or carried over from a previous visit.
+        </p>
+      </div>
     </section>
 
     <!-- ---------- Tab 2: the company's reminder rules (phase 2) ---------- -->
