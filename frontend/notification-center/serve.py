@@ -7,7 +7,8 @@ page has to be served from the **same origin** as the API (see
 files and this task must not change it, so this little server stands in for the reverse
 proxy a real deployment would have:
 
-    /api/...  -> forwarded to the back end (default http://127.0.0.1:8000)
+    /api/...  -> forwarded to the back end (default http://127.0.0.1:8000), for
+                 GET, HEAD, POST, PUT, PATCH and DELETE alike
     anything else -> the files in this directory
 
 It is for local development only: it binds to the loopback address, speaks plain HTTP and
@@ -46,7 +47,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     api_base = "http://127.0.0.1:8000"
 
-    def do_GET(self) -> None:  # the names are fixed by http.server
+    # The method names are fixed by http.server: anything it has no do_<METHOD> for is
+    # answered 501 by the base class, which once hid a PUT from the API entirely.
+    def do_GET(self) -> None:
         if self._is_api():
             self._forward()
         else:
@@ -59,10 +62,22 @@ class Handler(SimpleHTTPRequestHandler):
             super().do_HEAD()
 
     def do_POST(self) -> None:
+        self._write_method()
+
+    def do_PUT(self) -> None:
+        self._write_method()
+
+    def do_PATCH(self) -> None:
+        self._write_method()
+
+    def do_DELETE(self) -> None:
+        self._write_method()
+
+    def _write_method(self) -> None:
         if self._is_api():
             self._forward()
         else:
-            self.send_error(404, "Only /api/... accepts a POST here")
+            self.send_error(404, f"Only /api/... accepts a {self.command} here")
 
     def _is_api(self) -> bool:
         return self.path == "/api" or self.path.startswith("/api/")

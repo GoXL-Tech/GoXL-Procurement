@@ -1,7 +1,9 @@
-# Notification Center — inbox (first screen on the real API)
+# Notification Center — on the real API
 
-One screen of the suite, talking to the real back end instead of to demo data: the
-signed-in person's **alert inbox** and the **unread badge**.
+One screen of the suite, talking to the real back end instead of to demo data. Two tabs:
+
+* **My alerts** — the signed-in person's **alert inbox** and the **unread badge** (phase 1);
+* **Reminder rules** — the **company's** reminder settings (phase 2).
 
 It is deliberately small — one HTML file, one stylesheet, one script, no build step, no
 framework, no dependencies. The suite has no front-end application yet (see **The blocker**
@@ -22,6 +24,33 @@ stays the reference for the whole suite, demo data and all.
 | "Mark read" on one alert | `POST /api/v1/notifications/{id}/read` |
 | "Mark all read" | `POST /api/v1/notifications/read-all` |
 | Sign in / sign out, and knowing whether anybody is signed in | `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/session` |
+
+### Reminder rules (phase 2)
+
+| Part of the tab | Back-end call |
+|---|---|
+| The settings in force, and whether they were ever saved | `GET /api/v1/notifications/rules` |
+| What may be offered: the event types and their labels, the channels and which of them delivers, the lead times, the 0–90 day limit, whether scanning runs | `GET /api/v1/notifications/rules/options` |
+| "Save rules" | `PUT /api/v1/notifications/rules` |
+
+Every event type the back end supports is listed with the back end's own label — eleven
+today, including **Vendor certificate expiry** — so an event added later appears here with
+no change to this page. Channels say per channel whether they deliver anything today; the
+three that do not are marked "stored only — nothing is sent", and this page implements no
+messaging provider. Lead times are the four the back end keeps, held to its 0–90 day limit
+in the form as well as by the back end. The automatic-scanning box shows the stored
+preference and says plainly that nothing scans on its own; nothing here starts a scheduler.
+
+**Only what changed is sent.** The form is compared field by field with what
+`GET /rules` returned, and the `PUT` carries only the parts that really differ, so saving
+one lead time cannot quietly write back ten event settings a colleague changed meanwhile.
+The reply is then treated as the new truth, not the typed values.
+
+**Who may save.** Every buyer user may read the rules; saving needs `notifications.setup`,
+which a Super Admin holds. No endpoint tells this page which permissions the signed-in
+person has, so the form is offered and a **403** from the save is believed: the change is
+rolled back, the panel turns read-only, and it says why. The back end refuses either way —
+the page never decides this.
 
 Loading, empty and error states are all distinct, and **no alert on this page is invented**:
 if the back end cannot be reached, or answers with an error, the page says so and shows
@@ -90,9 +119,12 @@ to build on.
 
 ## What is not here
 
-* The rest of screen 29. The Notification Center screen in the prototype also has reminder
-  rules, upcoming events, sending and the sent log (Phases 2–4 of the module). This is
-  Phase 1 only: the personal inbox and the badge.
+* The rest of screen 29: **upcoming events, sending reminders and the sent log** (phases 3
+  and 4 of the module). The two tabs here are the inbox and the rules.
+* A way to tell, before trying, whether the signed-in person may save the rules. That needs
+  a back-end endpoint for the current user's permissions, which does not exist
+  (`/access/users/{id}/permissions` needs `access.manage`, which an ordinary user has not).
+  Until there is one, the 403 is the answer.
 * `link_path` is shown as part of an alert's data but is not turned into navigation, because
   there is nowhere to navigate to yet.
 * Live updates. The counters refresh when you act or press Refresh; there is no polling and
