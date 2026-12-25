@@ -148,17 +148,48 @@ def import_wpi(
     }
     if not confirm:
         return out
+    if already_loaded(db, sha):
+        raise Conflict("this file has already been loaded")
+    import_id = save(
+        db,
+        parsed=parsed,
+        sha=sha,
+        filename=filename,
+        org_id=actor.org_id,
+        imported_by=actor.user_id,
+    )
+    return {**out, "saved": True, "import_id": import_id}
+
+
+def already_loaded(db: Session, sha: bytes) -> bool:
+    """The same file (by its SHA-256) was loaded before."""
     seen = db.execute(
         text("SELECT 1 FROM market_rate_imports WHERE source = :s AND sha256 = :h"),
         {"s": WPI, "h": sha},
     ).first()
-    if seen:
-        raise Conflict("this file has already been loaded")
+    return seen is not None
+
+
+def save(
+    db: Session,
+    *,
+    parsed: dict[str, Any],
+    sha: bytes,
+    filename: str,
+    org_id: uuid.UUID,
+    imported_by: uuid.UUID | None,
+    fetched_from: str | None = None,
+) -> uuid.UUID:
+    """Keep a parsed file: what every company reads from now on. `imported_by` is None and
+    `fetched_from` is the address when the monthly download loaded it, not a person."""
+    points: dict[str, dict[date, Decimal]] = parsed["points"]
+    last = parsed["last_month"]
     import_id = uuid.uuid4()
     db.execute(
         text(
             "INSERT INTO market_rate_imports (id, source, sha256, filename, first_month,"
-            " last_month, commodities, imported_by) VALUES (:id, :s, :h, :f, :a, :b, :n, :u)"
+            " last_month, commodities, imported_by, fetched_from)"
+            " VALUES (:id, :s, :h, :f, :a, :b, :n, :u, :url)"
         ),
         {
             "id": import_id,
@@ -168,7 +199,8 @@ def import_wpi(
             "a": parsed["first_month"],
             "b": last,
             "n": len(points),
-            "u": actor.user_id,
+            "u": imported_by,
+            "url": fetched_from,
         },
     )
     db.execute(
@@ -184,14 +216,19 @@ def import_wpi(
     )
     record(
         db,
-        org_id=actor.org_id,
+        org_id=org_id,
         action="market_rates.imported",
-        actor_user_id=actor.user_id,
+        actor_user_id=imported_by,
         subject_type="market_rate_import",
         subject_id=str(import_id),
-        data={"source": WPI, "filename": filename[:255], "last_month": last.isoformat()},
+        data={
+            "source": WPI,
+            "filename": filename[:255],
+            "last_month": last.isoformat(),
+            **({"fetched_from": fetched_from} if fetched_from else {}),
+        },
     )
-    return {**out, "saved": True, "import_id": import_id}
+    return import_id
 
 
 def remove_import(db: Session, actor: Principal, import_id: uuid.UUID, reason: str) -> None:
@@ -231,7 +268,7 @@ def imports(db: Session) -> list[dict[str, Any]]:
     rows = db.execute(
         text(
             "SELECT i.id, i.source, i.filename, i.first_month, i.last_month, i.commodities,"
-            " i.imported_at, r.reason, r.removed_at FROM market_rate_imports i"
+            " i.imported_at, i.fetched_from, r.reason, r.removed_at FROM market_rate_imports i"
             " LEFT JOIN market_rate_import_removals r ON r.import_id = i.id"
             " ORDER BY i.imported_at DESC, i.id"
         )
@@ -245,6 +282,8 @@ def imports(db: Session) -> list[dict[str, Any]]:
             "last_month": r["last_month"],
             "materials": r["commodities"],
             "imported_at": r["imported_at"],
+            # "monthly download" when the scheduled fetch loaded it, else a person's upload
+            "loaded_by": "monthly download" if r["fetched_from"] else "upload",
             "removed": r["removed_at"] is not None,
             "removed_reason": r["reason"],
             "in_use": current is not None and r["id"] == current.id,

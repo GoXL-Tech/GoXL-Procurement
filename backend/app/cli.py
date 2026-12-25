@@ -3,6 +3,7 @@
 python -m app.cli sync-registry          # upsert module/capability catalogue
 python -m app.cli bootstrap-platform NAME # create the provider (platform) organisation
 python -m app.cli relay [BATCH]          # deliver outbox events to their consumers once
+python -m app.cli fetch-market-rates     # monthly: download and load the official price index
 """
 
 from __future__ import annotations
@@ -141,6 +142,30 @@ def grant_recovery_authority(email: str) -> None:
         )
 
 
+def fetch_market_rates() -> int:
+    """The monthly download of the official price index (Market Rate Intelligence). Run by
+    the server's scheduler once a month; prints one line of JSON, exits 1 on failure."""
+    import json
+
+    from app.core.db import tenant_session
+    from app.core.principal import OrgKind
+    from app.modules.market_rates.fetch import FetchError, fetch_and_load
+
+    with owner_engine().connect() as conn:
+        org_id = conn.scalar(text("SELECT id FROM organisations WHERE kind = 'platform'"))
+    if org_id is None:
+        print(json.dumps({"status": "failed", "reason": "run bootstrap-platform first"}))
+        return 1
+    try:
+        with tenant_session(org_id=org_id, org_kind=OrgKind.PLATFORM) as db:
+            result = fetch_and_load(db, org_id=uuid.UUID(str(org_id)))
+    except FetchError as exc:
+        print(json.dumps({"status": "failed", "reason": str(exc)}))
+        return 1
+    print(json.dumps(result, default=str))
+    return 0
+
+
 def main(argv: Sequence[str]) -> int:
     if not argv:
         print(__doc__)
@@ -160,6 +185,9 @@ def main(argv: Sequence[str]) -> int:
     if argv[0] == "bootstrap-platform" and len(argv) == 2:
         print(bootstrap_platform(argv[1]))
         return 0
+    if argv[0] == "fetch-market-rates" and len(argv) == 1:
+        set_registry(build_registry())
+        return fetch_market_rates()
     if argv[0] == "relay" and len(argv) in (1, 2):
         from app.platform.relay.public import DEFAULT_BATCH, run_once
 
