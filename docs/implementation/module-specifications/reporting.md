@@ -47,7 +47,7 @@ stored: every figure is read when asked for, from the module that owns it.
 
 | Endpoint | What it gives |
 |---|---|
-| `GET /reporting/analytics[?project_id]` | **Management analytics**: total procurement value (live orders ex-GST + imported past purchases), savings vs tender (live orders with a tender rate), average requisition-to-PO days, the requisition funnel (submitted, RFQ issued, quotes received, pending approval, PO issued, delivered), committed value by category (top 8), and savings by project. |
+| `GET /reporting/analytics[?project_id]` | **Management analytics**: total procurement value (live orders ex-GST + imported past purchases), savings vs tender (live orders with a tender rate), average requisition-to-PO days, the requisition funnel (submitted, RFQ issued, quotes received, negotiation, pending approval, PO issued, delivered; "negotiation" is counted from Negotiation & Auction through the `in_negotiation` reader, 25 Dec 2026), committed value by category (top 8), and savings by project. |
 | `GET /reporting/reports` | The **eleven** report cards of the prototype, each marked available or not, with the reason. |
 | `GET /reporting/reports/{id}[?project_id]` | One report: `columns` (key, label, kind: text / int / qty / paise / bp / date) and `rows`. |
 | `GET /reporting/reports/{id}/export.csv` | The same as a spreadsheet file (money in rupees, percentages as %, formula-looking text made safe). Every export is recorded in the history log (`reporting.report_exported`). |
@@ -68,7 +68,7 @@ stored: every figure is read when asked for, from the module that owns it.
 **Not shown, with the reason served to the screen:** the AI score and "AI recommended"
 column (no AI provider, D24), the cycle-time **target** (the prototype's 15.5 days is a
 number in its code, not this company's service level), savings on imported purchases (no
-tender rate), and the Negotiation stage of the funnel (module not built). Without a Receive
+tender rate), and the Negotiation stage of the funnel for a company without Negotiation & Auction. Without a Receive
 Material licence, on-time % and quality % are left out and say why.
 
 ## Vendor score (founder decision VP-1, 10 Dec 2026) — built

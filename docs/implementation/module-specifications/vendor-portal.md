@@ -20,6 +20,13 @@ tabs stay in `vendors`; service orders and the statement stay in their own modul
 | Notices | On `rfq.released` every active user of each invited vendor's team gets "New RFQ … from …" (kind action, link to the RFQ); on `rfq.closed` (only a released one) "RFQ … is closed". Written in the vendor's own context, once per RFQ (dedupe key), only while the company approves the vendor and still has RFQ Management. |
 | Read side in `rfq` | `rfq_0002` adds `rfq_invitations_for_vendor()` (vendor context only, read only) and `rfq.public.invitations_for_vendor`. Read only; Ayush (RFQ owner) to confirm. |
 
+## Built (25 Dec 2026): negotiation requests
+
+| Part | What |
+|---|---|
+| Dashboard | `negotiation_requests` (the prototype's "Negotiation requests" box: rounds still taking this vendor's bid) and a **"Revised rate requested · RFQ-…"** task in Action required for each, linking to `/negotiations/me/requests`. `null` when Negotiation & Auction is not installed. Read through the `negotiation_requests` reader (`app.main.wire_vendor_portal`); the portal does not depend on the module. |
+| The tab itself | `GET /negotiations/me/requests` and `POST /negotiations/me/rounds/{round_id}/bid` ("Submit revised rate"), in `negotiation` (see `negotiation.md`). |
+
 ## Built (5 Dec 2026): quotations (contract X2 with Ayush's `quotations`)
 
 | Area | What it does |
@@ -52,6 +59,5 @@ tabs stay in `vendors`; service orders and the statement stay in their own modul
 ## Waiting
 | Tab / action | Waits for |
 |---|---|
-| "Submit revised rate" (Negotiation tab) | `negotiation` (later pool) |
 | Reminder notice to the vendor | `rfq` publishing an `rfq.reminded` event; the inbox already shows when the company chased |
 | E-mail when "send via" is e-mail | the Notification Center's e-mail channel |

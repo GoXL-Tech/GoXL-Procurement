@@ -285,6 +285,18 @@ def wire_reports(registry: ModuleRegistry) -> None:
         register("received", received)
         register("deliveries", deliveries)
 
+    if "negotiation" in registry.modules:
+        from app.modules.negotiation.public import CAPABILITY as NEGOTIATION
+        from app.modules.negotiation.public import in_negotiation as rfq_in_negotiation
+
+        def in_negotiation(db: Session, actor: Principal, rfq_id: uuid.UUID | None) -> bool | None:
+            """None without the licence; with `rfq_id` None, False (licensed, nothing asked)."""
+            if not is_available(db, actor.org_id, NEGOTIATION):
+                return None
+            return False if rfq_id is None else rfq_in_negotiation(db, uuid.UUID(str(rfq_id)))
+
+        register("in_negotiation", in_negotiation)
+
 
 def wire_market_rates(registry: ModuleRegistry) -> None:
     """Give Market Rate Intelligence the rupee figures its two lower panels compare.

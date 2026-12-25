@@ -348,3 +348,23 @@ def test_the_vendor_dashboard_shows_the_negotiation_requests(n: Negotiating) -> 
     assert n.post(f"/{nid}/rounds/close", h=n.pm).status_code == 200
     dash = n.acx.client.get(f"{API}/portal/dashboard", headers=n.a.h).json()
     assert dash["negotiation_requests"] == 0
+
+
+def test_the_analytics_funnel_counts_the_negotiation_stage(n: Negotiating) -> None:
+    from tests.test_service_orders import licence
+
+    licence(n.b, "reporting.insights")
+    n.acx.world.entitle(Org(n.b.org_id, OrgKind.BUYER), "purchase_orders.core")
+
+    def funnel() -> dict[str, int]:
+        r = n.acx.client.get(f"{API}/reporting/analytics", headers=n.admin)
+        assert r.status_code == 200, r.text
+        a = r.json()
+        assert "negotiation_stage" not in a["not_available"]
+        return {f["stage"]: f["requisitions"] for f in a["funnel"]}
+
+    assert funnel()["quotes_received"] == 1
+    nid = n.opened()
+    assert (funnel()["negotiation"], funnel()["quotes_received"]) == (1, 0)
+    assert n.post(f"/{nid}/finalise", {"vendor_org_id": str(n.a.org_id)}, n.pm).status_code == 200
+    assert funnel()["negotiation"] == 0
