@@ -28,10 +28,11 @@ stays as supplied.
 
 ## `notification-center/`
 
-The first screen connected to the real back end (14 Dec 2026): the signed-in person's
-**notification inbox and unread badge**, reading `/api/v1/notifications`. Plain HTML, CSS
-and JavaScript, no build step and no dependencies, with a small development server that
-serves it from the same origin as the API so the session cookie works. See
+The first screen connected to the real back end. Two tabs: the signed-in person's
+**notification inbox and unread badge** (14 Dec 2026) and the company's **reminder rules**
+(25 Dec 2026), reading `/api/v1/notifications` and `/api/v1/notifications/rules`. Plain
+HTML, CSS and JavaScript, no build step and no dependencies, with a small development
+server that serves it from the same origin as the API so the session cookie works. See
 `notification-center/README.md` for how to run it and what it deliberately leaves out.
 
 It is an isolated screen, not the start of a front-end application: the decision on a real

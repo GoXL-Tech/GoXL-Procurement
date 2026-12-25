@@ -4,12 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Notification Center — Go Procurement Suite</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div class="topbar">
-  <div class="crumb">Notification Center<small>My alerts · live from the back end</small></div>
+  <div class="crumb">Notification Center<small>My alerts and the company's reminder rules · live from the back end</small></div>
   <div class="top-right">
     <div class="rel">
       <button class="icon-btn" id="bellBtn" aria-label="Notifications" aria-expanded="false">
@@ -49,36 +48,92 @@
     </div>
   </section>
 
-  <!-- The inbox. -->
-  <section id="inboxWrap" hidden>
-    <div class="kpis">
-      <div class="kpi"><span class="kl">Unread</span><b id="kUnread">—</b><span class="ks">waiting for you</span></div>
-      <div class="kpi"><span class="kl">Total alerts</span><b id="kTotal">—</b><span class="ks">in your inbox</span></div>
-      <div class="kpi"><span class="kl">Loaded</span><b id="kLoaded">—</b><span class="ks" id="kMore">—</span></div>
+  <div id="signedIn" hidden>
+    <div class="tabs" id="tabs" role="tablist">
+      <button role="tab" data-tab="inbox" class="on" id="tabInbox" aria-selected="true">My alerts</button>
+      <button role="tab" data-tab="rules" id="tabRules" aria-selected="false">Reminder rules</button>
     </div>
 
-    <div class="card">
-      <div class="hd">
-        <h3>My alerts</h3>
-        <span class="sub">newest first</span>
-        <label class="chk"><input type="checkbox" id="unreadOnly"> Unread only</label>
-        <button class="btn" id="refresh">Refresh</button>
-        <button class="btn em" id="readAll">Mark all read</button>
+    <!-- ---------- Tab 1: the inbox (phase 1, unchanged) ---------- -->
+    <section id="inboxWrap" role="tabpanel" aria-labelledby="tabInbox">
+      <div class="kpis">
+        <div class="kpi"><span class="kl">Unread</span><b id="kUnread">—</b><span class="ks">waiting for you</span></div>
+        <div class="kpi"><span class="kl">Total alerts</span><b id="kTotal">—</b><span class="ks">in your inbox</span></div>
+        <div class="kpi"><span class="kl">Loaded</span><b id="kLoaded">—</b><span class="ks" id="kMore">—</span></div>
       </div>
-      <div class="bd np">
-        <p class="err" id="listError" hidden></p>
-        <div id="list" aria-live="polite"></div>
-        <div class="loading" id="loading" hidden><span class="spin"></span> Loading…</div>
-        <div class="more"><button class="btn" id="loadMore" hidden>Load more</button></div>
-      </div>
-    </div>
 
-    <p class="foot muted">
-      Every alert on this page comes from <code>GET /api/v1/notifications</code> for the
-      signed-in person. The back end returns only that person's own rows, and the database
-      enforces it as well.
-    </p>
-  </section>
+      <div class="card">
+        <div class="hd">
+          <h3>My alerts</h3>
+          <span class="sub">newest first</span>
+          <label class="chk"><input type="checkbox" id="unreadOnly"> Unread only</label>
+          <button class="btn" id="refresh">Refresh</button>
+          <button class="btn em" id="readAll">Mark all read</button>
+        </div>
+        <div class="bd np">
+          <p class="err" id="listError" hidden></p>
+          <div id="list" aria-live="polite"></div>
+          <div class="loading" id="loading" hidden><span class="spin"></span> Loading…</div>
+          <div class="more"><button class="btn" id="loadMore" hidden>Load more</button></div>
+        </div>
+      </div>
+
+      <p class="foot muted">
+        Every alert on this page comes from <code>GET /api/v1/notifications</code> for the
+        signed-in person. The back end returns only that person's own rows, and the database
+        enforces it as well.
+      </p>
+    </section>
+
+    <!-- ---------- Tab 2: the company's reminder rules (phase 2) ---------- -->
+    <section id="rulesWrap" role="tabpanel" aria-labelledby="tabRules" hidden>
+      <p class="err" id="rulesError" hidden></p>
+      <p class="ok" id="rulesOk" hidden></p>
+      <div class="loading" id="rulesLoading" hidden><span class="spin"></span> Loading the rules…</div>
+
+      <div id="rulesBody" hidden>
+        <div class="card">
+          <div class="hd">
+            <h3>Reminder rules</h3>
+            <span class="sub" id="rulesSource"></span>
+            <span class="badge readonly" id="rulesReadOnly" hidden>view only</span>
+          </div>
+          <div class="bd">
+            <div class="grid g2">
+
+              <div>
+                <label class="f">Events to monitor</label>
+                <p class="hint">A reminder is only ever offered for an event switched on here.</p>
+                <div id="eventList"></div>
+              </div>
+
+              <div>
+                <label class="f">Channels</label>
+                <p class="hint" id="channelHint"></p>
+                <div id="channelList"></div>
+
+                <label class="f mt">Lead times (days)</label>
+                <p class="hint" id="leadHint"></p>
+                <div class="leads" id="leadList"></div>
+
+                <label class="f mt">Automatic scanning</label>
+                <div id="autoScanBox"></div>
+              </div>
+
+            </div>
+
+            <div class="actions">
+              <button class="btn em" id="saveRules" disabled>Save rules</button>
+              <button class="btn" id="discardRules" disabled>Discard changes</button>
+              <span class="muted sm" id="dirtyNote">No unsaved changes.</span>
+            </div>
+          </div>
+        </div>
+
+        <p class="foot muted" id="rulesFoot"></p>
+      </div>
+    </section>
+  </div>
 
 </main>
 <script src="app.js"></script>

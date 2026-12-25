@@ -103,6 +103,44 @@ svg.i{width:1em;height:1em;stroke:currentColor;fill:none;stroke-width:1.9;stroke
 .more{padding:14px 16px;text-align:center}
 .more:empty{padding:0}
 
+/* ---------- tabs (same shape as the prototype's App.tabs) ---------- */
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:16px;overflow:auto}
+.tabs button{background:none;border:0;padding:10px 14px;font:inherit;font-weight:600;color:var(--mut);
+  cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+.tabs button.on{color:var(--navy);border-color:var(--em)}
+.tabs button:hover{color:var(--navy)}
+
+/* ---------- reminder rules ---------- */
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(2,1fr)}
+.f.mt{margin-top:18px}
+.hint{margin:2px 0 10px;font-size:11.5px;color:var(--mut);font-weight:400}
+.hint.warn{color:#8a5a06}
+/* One setting per line, as the prototype's Rules tab shows them. The base .chk is
+   inline-flex for the toolbar, so it has to be overridden here. */
+#eventList .chk,#channelList .chk,#autoScanBox .chk{display:flex;margin:6px 0;align-items:flex-start}
+#eventList .chk input,#channelList .chk input,#autoScanBox .chk input{margin-top:2px}
+.chk .lbl{display:block}
+.chk .note{display:block;font-size:11px;color:var(--mut-2)}
+.chk input:disabled+.lbl,.chk input:disabled~.lbl{color:var(--mut)}
+.leads{display:flex;gap:10px;flex-wrap:wrap}
+.lead{display:flex;flex-direction:column;gap:3px}
+.lead span{font-size:11.5px;color:var(--mut)}
+.lead input{width:92px;min-width:0;height:32px;padding:0 8px;border:1px solid var(--line);
+  border-radius:8px;font:inherit;background:#fff;color:var(--tx)}
+.lead input:focus{outline:2px solid var(--em-l);border-color:var(--em)}
+.lead input:disabled{background:var(--line-2);color:var(--mut)}
+.lead input.bad{border-color:var(--red);background:var(--red-l)}
+.lead .why{font-size:11px;color:var(--red)}
+.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:18px;
+  padding-top:16px;border-top:1px solid var(--line-2)}
+.sm{font-size:11.5px}
+.badge.readonly{background:var(--amb-l);color:var(--amb);border-color:#f3dfae}
+.badge.off{background:var(--line-2);color:var(--mut);border-color:var(--line)}
+.ok{margin:0 0 16px;padding:12px 16px;background:var(--em-l);color:var(--em-d);
+  border:1px solid #bde9d5;border-radius:8px;font-size:12.5px}
+#rulesError{margin-bottom:16px;border:1px solid #f6cccc;border-radius:8px}
+
 @media(max-width:900px){
   .content{padding:14px}
   .topbar{padding:8px 12px}
@@ -115,6 +153,13 @@ svg.i{width:1em;height:1em;stroke:currentColor;fill:none;stroke-width:1.9;stroke
   .card>.hd .chk{margin-left:0}
   .it-row{padding:12px}
   .it-act{flex-direction:column;align-items:flex-end;gap:6px}
+  .g2{grid-template-columns:1fr}
+  /* Not sticky: the rules card is far taller than a phone screen, so a sticky bar
+     sits over the middle of the form instead of under it. */
+  .actions{gap:8px}
+  .actions .btn{flex:1 1 auto;justify-content:center}
+  .lead{flex:1 1 44%}
+  .lead input{width:100%}
 }
 @media(max-width:560px){
   .kpis{grid-template-columns:1fr 1fr}

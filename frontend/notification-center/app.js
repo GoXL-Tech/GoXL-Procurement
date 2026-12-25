@@ -1,7 +1,12 @@
-/* Notification Center — the signed-in person's inbox, read from the real back end.
+/* Notification Center — read from the real back end, no demo data anywhere.
  *
- * Scope (Phase 1): GET /notifications, GET /notifications/summary,
- * POST /notifications/{id}/read and POST /notifications/read-all. Nothing else.
+ * Phase 1, "My alerts": GET /notifications, GET /notifications/summary,
+ * POST /notifications/{id}/read and POST /notifications/read-all.
+ *
+ * Phase 2, "Reminder rules": GET /notifications/rules,
+ * GET /notifications/rules/options and PUT /notifications/rules. The company's
+ * settings, not one person's: every buyer user may read them, only a user holding
+ * `notifications.setup` may save. The back end decides that, not this page.
  *
  * Rules this file keeps to:
  *  - There is no demo data anywhere. If the back end cannot be reached the page says so;
@@ -21,6 +26,7 @@ const API = '/api/v1';
 const PAGE = 20;
 
 const state = {
+  // "My alerts"
   items: [],          // what the back end has given us so far, in order
   next: null,         // the cursor it returned, or null when there is no more
   unread: 0,
@@ -28,6 +34,13 @@ const state = {
   unreadOnly: false,
   loading: false,
   signedIn: false,
+  tab: 'inbox',
+  // "Reminder rules"
+  rules: null,        // exactly what GET /notifications/rules last returned
+  options: null,      // exactly what GET /notifications/rules/options returned
+  draft: null,        // what the form holds now; compared with `rules` to find changes
+  rulesLoaded: false,
+  maySave: true,      // until a 403 proves otherwise; the back end is the authority
 };
 
 const $ = (id) => document.getElementById(id);
@@ -35,6 +48,8 @@ const $ = (id) => document.getElementById(id);
 /* ---------- talking to the back end ---------- */
 
 class Unauthenticated extends Error {}
+class Forbidden extends Error {}
+class Unprocessable extends Error {}
 
 async function call(path, { method = 'GET', body } = {}) {
   const headers = { Accept: 'application/json' };
@@ -63,6 +78,9 @@ async function call(path, { method = 'GET', body } = {}) {
   }
   if (!res.ok) {
     const detail = payload && typeof payload.detail === 'string' ? payload.detail : null;
+    // 403: signed in, but not allowed to do this. 422: the back end refused the values.
+    if (res.status === 403) throw new Forbidden(detail || 'Not allowed');
+    if (res.status === 422) throw new Unprocessable(detail || 'The values were refused');
     throw new Error(detail || `The back end answered ${res.status}.`);
   }
   return payload;
@@ -81,6 +99,9 @@ const api = {
   summary: () => call('/notifications/summary'),
   markRead: (id) => call(`/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' }),
   markAllRead: () => call('/notifications/read-all', { method: 'POST' }),
+  rules: () => call('/notifications/rules'),
+  ruleOptions: () => call('/notifications/rules/options'),
+  saveRules: (body) => call('/notifications/rules', { method: 'PUT', body }),
   session: () => call('/auth/session'),
   login: (identifier, password) =>
     call('/auth/login', { method: 'POST', body: { identifier, password } }),
@@ -244,7 +265,19 @@ function showSignedOut() {
   state.next = null;
   state.unread = 0;
   state.total = 0;
-  $('inboxWrap').hidden = true;
+  // The rules belong to a company, so none of them survives signing out.
+  state.rules = null;
+  state.options = null;
+  state.draft = null;
+  state.rulesLoaded = false;
+  state.maySave = true;
+  $('rulesBody').hidden = true;
+  // Wipe the company's settings out of the page, not just out of sight: the next person
+  // to sign in on this machine must never see the last one's.
+  for (const id of ['eventList', 'channelList', 'leadList', 'autoScanBox']) $(id).textContent = '';
+  $('rulesReadOnly').hidden = true;
+  clearRulesMessages();
+  $('signedIn').hidden = true;
   $('signinCard').hidden = false;
   $('signOut').hidden = true;
   $('whoami').textContent = 'not signed in';
@@ -256,11 +289,12 @@ function showSignedOut() {
 function showSignedIn(session) {
   state.signedIn = true;
   $('signinCard').hidden = true;
-  $('inboxWrap').hidden = false;
+  $('signedIn').hidden = false;
   $('signOut').hidden = false;
   $('whoami').textContent = session
     ? `signed in · ${session.org_kind} company`
     : 'signed in';
+  showTab(state.tab);
 }
 
 /* ---------- actions ---------- */
@@ -386,6 +420,318 @@ function togglePopover() {
   $('bellBtn').setAttribute('aria-expanded', String(open));
 }
 
+/* ======================================================================
+ * Reminder rules (Phase 2)
+ *
+ * These are the **company's** settings, not one person's. Every buyer user may read
+ * them; only a user holding `notifications.setup` may save. There is no endpoint that
+ * tells this page which permissions the signed-in person holds, so the form is offered
+ * and a 403 from the save is believed: the panel then turns read-only and says why.
+ * The back end is the only thing that decides, and it refuses either way.
+ * ====================================================================== */
+
+/* The two things the back end returned, compared field by field. Only what really
+   changed is sent, so a save never writes back a value this page merely displayed. */
+function changedParts() {
+  if (!state.rules || !state.draft) return {};
+  const out = {};
+  const flags = (name) => {
+    const was = state.rules[name];
+    const now = state.draft[name];
+    const diff = {};
+    for (const key of Object.keys(now)) if (now[key] !== was[key]) diff[key] = now[key];
+    if (Object.keys(diff).length) out[name] = diff;
+  };
+  flags('events');
+  flags('channels');
+  const leads = {};
+  for (const key of Object.keys(state.draft.lead_days)) {
+    if (state.draft.lead_days[key] !== state.rules.lead_days[key]) {
+      leads[key] = state.draft.lead_days[key];
+    }
+  }
+  if (Object.keys(leads).length) out.lead_days = leads;
+  if (state.draft.auto_scan !== state.rules.auto_scan) out.auto_scan = state.draft.auto_scan;
+  return out;
+}
+
+const isDirty = () => Object.keys(changedParts()).length > 0;
+
+/* The back end refuses a lead time outside 0..max_lead_days (422). The same rule is
+   checked here so the person is told in place, before a pointless round trip — the
+   back end still has the last word. */
+function badLeads() {
+  const max = state.options?.max_lead_days ?? 90;
+  const bad = {};
+  for (const [key, value] of Object.entries(state.draft?.lead_days ?? {})) {
+    if (!Number.isInteger(value)) bad[key] = 'whole days, please';
+    else if (value < 0 || value > max) bad[key] = `0 to ${max}`;
+  }
+  return bad;
+}
+
+function checkbox(id, label, { checked, disabled, note }) {
+  const wrap = document.createElement('label');
+  wrap.className = 'chk';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.id = id;
+  box.checked = checked;
+  box.disabled = Boolean(disabled);
+  const text = document.createElement('span');
+  text.className = 'lbl';
+  text.textContent = label;
+  if (note) {
+    const small = document.createElement('span');
+    small.className = 'note';
+    small.textContent = note;
+    text.appendChild(small);
+  }
+  wrap.append(box, text);
+  return { wrap, box };
+}
+
+function renderRules() {
+  const { rules, options, draft } = state;
+  if (!rules || !options || !draft) return;
+  const locked = !state.maySave;
+
+  $('rulesSource').textContent = rules.source === 'company'
+    ? `saved by this company${rules.updated_at ? ` · ${new Date(rules.updated_at).toLocaleString()}` : ''}`
+    : 'never saved — these are the reference defaults';
+  $('rulesReadOnly').hidden = !locked;
+
+  // Events: every event type the back end supports, with its own label.
+  const events = $('eventList');
+  events.textContent = '';
+  for (const { id, label } of options.events) {
+    const { wrap, box } = checkbox(`ev-${id}`, label, {
+      checked: draft.events[id] !== false,
+      disabled: locked,
+    });
+    box.addEventListener('change', () => {
+      draft.events[id] = box.checked;
+      refreshRuleButtons();
+    });
+    events.appendChild(wrap);
+  }
+
+  // Channels: say plainly which of them actually delivers today.
+  const delivering = options.channels.filter((c) => c.delivers).map((c) => c.label);
+  $('channelHint').textContent = delivering.length
+    ? `Only ${delivering.join(' and ')} delivers anything today. The others are remembered as a preference and send nothing — no provider is connected.`
+    : 'No channel delivers anything today; each choice is only remembered.';
+  const channels = $('channelList');
+  channels.textContent = '';
+  for (const { id, label, delivers } of options.channels) {
+    const { wrap, box } = checkbox(`ch-${id}`, label, {
+      checked: Boolean(draft.channels[id]),
+      disabled: locked,
+      note: delivers ? 'delivers now' : 'stored only — nothing is sent',
+    });
+    box.addEventListener('change', () => {
+      draft.channels[id] = box.checked;
+      refreshRuleButtons();
+    });
+    channels.appendChild(wrap);
+  }
+
+  // Lead times: how many days ahead a reminder starts.
+  $('leadHint').textContent =
+    `How early a reminder starts. ${0}–${options.max_lead_days} days, whole days.`;
+  const leads = $('leadList');
+  leads.textContent = '';
+  for (const { id, label } of options.lead_days) {
+    const box = document.createElement('label');
+    box.className = 'lead';
+    const name = document.createElement('span');
+    name.textContent = label;
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.id = `ld-${id}`;
+    input.min = '0';
+    input.max = String(options.max_lead_days);
+    input.step = '1';
+    input.value = String(draft.lead_days[id]);
+    input.disabled = locked;
+    const why = document.createElement('span');
+    why.className = 'why';
+    why.id = `why-${id}`;
+    input.addEventListener('input', () => {
+      // An empty or half-typed box is not a number yet; keep it out of the draft as NaN
+      // so it cannot be saved by accident.
+      draft.lead_days[id] = input.value.trim() === '' ? NaN : Number(input.value);
+      refreshRuleButtons();
+    });
+    box.append(name, input, why);
+    leads.appendChild(box);
+  }
+
+  // Automatic scanning: the setting, and what really happens.
+  const auto = $('autoScanBox');
+  auto.textContent = '';
+  const running = options.automatic_reminders_run === true;
+  const { wrap, box } = checkbox('auto-scan', 'Automatic reminders', {
+    checked: Boolean(draft.auto_scan),
+    disabled: locked,
+    note: running
+      ? 'scanning runs on its own'
+      : 'remembered only — nothing scans on its own yet, so a person presses send',
+  });
+  box.addEventListener('change', () => {
+    draft.auto_scan = box.checked;
+    refreshRuleButtons();
+  });
+  auto.appendChild(wrap);
+  if (!running) {
+    const warn = document.createElement('p');
+    warn.className = 'hint warn';
+    warn.textContent =
+      'Automatic scanning is not running. Switching this on records the preference for'
+      + ' when a scheduler exists; it does not start one.';
+    auto.appendChild(warn);
+  }
+
+  $('rulesFoot').textContent = locked
+    ? 'These rules belong to the company. You may read them; changing them needs the'
+      + ' notifications.setup permission, which a Super Admin holds.'
+    : 'These rules belong to the whole company: a change here affects everyone in it,'
+      + ' not just you.';
+
+  refreshRuleButtons();
+}
+
+function refreshRuleButtons() {
+  const bad = badLeads();
+  for (const { id } of state.options?.lead_days ?? []) {
+    const input = $(`ld-${id}`);
+    const why = $(`why-${id}`);
+    if (!input || !why) continue;
+    input.classList.toggle('bad', Boolean(bad[id]));
+    why.textContent = bad[id] ?? '';
+  }
+  const dirty = isDirty();
+  const broken = Object.keys(bad).length > 0;
+  $('saveRules').disabled = !dirty || broken || !state.maySave;
+  $('discardRules').disabled = !dirty;
+  $('dirtyNote').textContent = broken
+    ? 'Fix the lead times above before saving.'
+    : dirty
+      ? 'Unsaved changes.'
+      : 'No unsaved changes.';
+}
+
+function draftFrom(rules) {
+  return {
+    events: { ...rules.events },
+    channels: { ...rules.channels },
+    lead_days: { ...rules.lead_days },
+    auto_scan: rules.auto_scan,
+  };
+}
+
+function rulesMessage(text, kind) {
+  const box = kind === 'ok' ? $('rulesOk') : $('rulesError');
+  const other = kind === 'ok' ? $('rulesError') : $('rulesOk');
+  other.hidden = true;
+  box.textContent = text;
+  box.hidden = false;
+}
+
+function clearRulesMessages() {
+  $('rulesOk').hidden = true;
+  $('rulesError').hidden = true;
+}
+
+async function loadRules({ quiet = false } = {}) {
+  if (!quiet) clearRulesMessages();
+  $('rulesLoading').hidden = false;
+  try {
+    const [rules, options] = await Promise.all([api.rules(), api.ruleOptions()]);
+    state.rules = rules;
+    state.options = options;
+    state.draft = draftFrom(rules);
+    state.rulesLoaded = true;
+    $('rulesBody').hidden = false;
+    renderRules();
+  } catch (err) {
+    if (err instanceof Unauthenticated) return showSignedOut();
+    state.rulesLoaded = false;
+    $('rulesBody').hidden = true;
+    rulesMessage(
+      err instanceof Forbidden
+        ? 'This company\u2019s reminder rules are not available to your account.'
+        : err.message,
+      'error',
+    );
+  } finally {
+    $('rulesLoading').hidden = true;
+  }
+}
+
+function discardRules() {
+  if (!state.rules) return;
+  state.draft = draftFrom(state.rules);
+  clearRulesMessages();
+  renderRules();
+}
+
+async function saveRules() {
+  const changed = changedParts();
+  if (!Object.keys(changed).length) return;
+  $('saveRules').disabled = true;
+  clearRulesMessages();
+  try {
+    const saved = await api.saveRules(changed);
+    // Trust what came back, not what was typed: the reply is the new truth.
+    state.rules = saved;
+    state.draft = draftFrom(saved);
+    renderRules();
+    const names = { events: 'events', channels: 'channels', lead_days: 'lead times',
+      auto_scan: 'automatic scanning' };
+    const parts = Object.keys(changed).map((k) => names[k]);
+    const listed = parts.length > 1
+      ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+      : parts[0];
+    rulesMessage(`Saved. The company's ${listed} are now in force for everyone in it.`, 'ok');
+  } catch (err) {
+    if (err instanceof Unauthenticated) return showSignedOut();
+    if (err instanceof Forbidden) {
+      // Signed in, but not allowed. Stop offering a save that cannot work.
+      state.maySave = false;
+      discardRules();
+      rulesMessage(
+        'You may read these rules but not change them: that needs the'
+        + ' notifications.setup permission, which a Super Admin holds. Your changes have'
+        + ' been discarded and nothing was saved.',
+        'error',
+      );
+      return;
+    }
+    if (err instanceof Unprocessable) {
+      rulesMessage(`The back end refused the change: ${err.message}. Nothing was saved.`, 'error');
+      refreshRuleButtons();
+      return;
+    }
+    rulesMessage(`${err.message} Nothing was saved.`, 'error');
+    refreshRuleButtons();
+  }
+}
+
+/* ---------- tabs ---------- */
+
+function showTab(name) {
+  state.tab = name;
+  $('inboxWrap').hidden = name !== 'inbox';
+  $('rulesWrap').hidden = name !== 'rules';
+  for (const button of document.querySelectorAll('#tabs button')) {
+    const on = button.dataset.tab === name;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-selected', String(on));
+  }
+  if (name === 'rules' && !state.rulesLoaded) loadRules();
+}
+
 /* ---------- start ---------- */
 
 async function start() {
@@ -396,7 +742,7 @@ async function start() {
     if (err instanceof Unauthenticated) return showSignedOut();
     // The back end is there but unhappy, or unreachable: say so, do not invent an inbox.
     showSignedIn(null);
-    $('inboxWrap').hidden = false;
+    showTab('inbox');
     showError(err.message);
     render();
     return;
@@ -416,6 +762,16 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopov
 $('unreadOnly').addEventListener('change', (e) => {
   state.unreadOnly = e.target.checked;
   loadFirstPage();
+});
+
+for (const button of document.querySelectorAll('#tabs button')) {
+  button.addEventListener('click', () => showTab(button.dataset.tab));
+}
+$('saveRules').addEventListener('click', saveRules);
+$('discardRules').addEventListener('click', discardRules);
+// Leaving with unsaved changes is almost always a mistake.
+window.addEventListener('beforeunload', (e) => {
+  if (state.signedIn && state.rulesLoaded && isDirty()) e.preventDefault();
 });
 
 start();
