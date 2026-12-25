@@ -1,0 +1,19 @@
+"""Public interface of Negotiation & Reverse Auction (every module may use it).
+
+    CAPABILITY                       the licence this module needs
+    negotiated_rates(db, rfq_id)     the finalised result on an RFQ (rate per shortlisted
+                                     vendor and the chosen vendor), or None - for the
+                                     comparison and the award (BR-313, Quotations)
+    in_negotiation(db, rfq_id)       whether the RFQ is in its "Negotiation" stage (RFQ)
+
+Events: `negotiation.shortlist_proposed`, `negotiation.round_started` (the invited vendors,
+the deadline and the kind; never a rate or the internal target) and `negotiation.finalised`
+(every shortlisted vendor's negotiated rate and the chosen vendor). Both functions run in the
+buying company's own context.
+"""
+
+from __future__ import annotations
+
+from app.modules.negotiation.service import CAPABILITY, in_negotiation, negotiated_rates
+
+__all__ = ["CAPABILITY", "in_negotiation", "negotiated_rates"]

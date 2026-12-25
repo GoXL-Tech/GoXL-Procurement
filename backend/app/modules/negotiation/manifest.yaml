@@ -1,0 +1,35 @@
+id: negotiation
+name: Negotiation & Reverse Auction
+version: 0.1.0
+kind: optional
+# Switched off for the general-contractor business model by its profile (BR-314).
+depends_on: [rfq, quotations, vendors]
+capabilities:
+  - id: negotiation.core
+    name: Negotiation rounds and reverse auctions on an RFQ's quotes
+    default: true
+permissions:
+  - id: negotiation.view
+    description: See negotiations, their shortlist, rounds and results
+  - id: negotiation.propose
+    description: Propose a negotiation and its shortlist of vendors
+  - id: negotiation.approve_technical
+    description: Give the technical OK to a negotiation shortlist (Engineering)
+  - id: negotiation.approve_commercial
+    description: Give the procurement OK to a negotiation shortlist
+  - id: negotiation.run
+    description: Start and close negotiation rounds and auctions, and finalise the result
+  - id: negotiation.settings
+    description: Set the company's auction rules (minimum drop per bid, last-minute extension)
+owns_tables:
+  - negotiations
+  - negotiation_vendors
+  - negotiation_rounds
+  - negotiation_bids
+  - negotiation_settings
+api_prefix: /negotiations
+events_published:
+  - negotiation.shortlist_proposed
+  - negotiation.round_started
+  - negotiation.finalised
+docs: docs/implementation/module-specifications/negotiation.md

@@ -1,0 +1,334 @@
+"""Negotiation & Reverse Auction (screen 16): the shortlist and its two approvals (BR-310),
+one round at a time (BR-312), sealed re-quotes and reverse auctions, a vendor sees only its
+own rank and never the internal target (BR-311), lower-only bids, the company's minimum drop
+and last-minute extension, deadlines, finalise with the negotiated rates (BR-313), cancel,
+and who may do what.
+
+Real vendors quote on a real released RFQ (`tests.test_quotations.Quoting`): 4000 bags,
+vendor A at Rs 400.00 a bag with no freight (landed Rs 400.00), vendor B at Rs 405.00 with
+Rs 4,000 freight (landed Rs 406.00).
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+
+from app.core.db import owner_engine, tenant_session
+from app.core.principal import OrgKind
+from app.modules.negotiation import public
+from tests.access_harness import Acx
+from tests.conftest import Org
+from tests.test_quotations import Quoting
+from tests.test_rfq import API
+
+NEG = f"{API}/negotiations"
+
+
+class Negotiating:
+    def __init__(self, acx: Acx) -> None:
+        self.acx = acx
+        self.q = Quoting(acx)
+        self.b = self.q.ready.buyer
+        self.admin = self.q.h
+        acx.world.entitle(Org(self.b.org_id, OrgKind.BUYER), "negotiation.core")
+        assert self.q.quote(self.q.vendor_a).status_code == 201
+        assert (
+            self.q.quote(self.q.vendor_b, basic_rate_paise=40500, freight_paise=400_000).status_code
+            == 201
+        )
+        self.a, self.v_b = self.q.vendor_a, self.q.vendor_b
+        self.vendors = [str(self.a.org_id), str(self.v_b.org_id)]
+        self.pm = self.member("procurement_manager")
+        self.po = self.member("procurement_officer")
+        self.eh = self.member("engineering_head")
+
+    def member(self, role: str) -> dict[str, str]:
+        """A person with the role who is on the RFQ's project (project scope)."""
+        uid, headers = self.acx.member(self.b, role)
+        joined = self.acx.client.post(
+            f"{API}/projects/{self.q.ready.project_id}/team",
+            json={"user_id": str(uid), "project_role": role},
+            headers=self.admin,
+        )
+        assert joined.status_code == 204, joined.text
+        return headers
+
+    def post(self, path: str, body: Any = None, h: dict[str, str] | None = None) -> Any:
+        return self.acx.client.post(f"{NEG}{path}", json=body or {}, headers=h or self.admin)
+
+    def get(self, path: str = "", h: dict[str, str] | None = None) -> Any:
+        return self.acx.client.get(f"{NEG}{path}", headers=h or self.admin)
+
+    def propose(self) -> str:
+        r = self.post("", {"rfq_id": self.q.rfq_id, "vendor_org_ids": self.vendors}, self.po)
+        assert r.status_code == 201, r.text
+        return str(r.json()["id"])
+
+    def opened(self) -> str:
+        nid = self.propose()
+        assert self.post(f"/{nid}/approve-technical", h=self.eh).status_code == 200
+        r = self.post(f"/{nid}/approve-commercial", h=self.pm)
+        assert r.status_code == 200 and r.json()["status"] == "open", r.text
+        return nid
+
+    def round(self, nid: str, kind: str = "sealed", **over: Any) -> Any:
+        body = {"kind": kind, "deadline_hours": 24, "vendor_org_ids": self.vendors}
+        body.update(over)
+        return self.post(f"/{nid}/rounds", body, self.pm)
+
+    def requests(self, vendor: Any) -> list[dict[str, Any]]:
+        r = self.acx.client.get(f"{NEG}/me/requests", headers=vendor.h)
+        assert r.status_code == 200, r.text
+        return list(r.json()["requests"])
+
+    def bid(self, vendor: Any, rate: int, round_id: str | None = None) -> Any:
+        rid = round_id or self.requests(vendor)[0]["round_id"]
+        return self.acx.client.post(
+            f"{NEG}/me/rounds/{rid}/bid", json={"basic_rate_paise": rate}, headers=vendor.h
+        )
+
+
+@pytest.fixture
+def n(acx: Acx) -> Negotiating:
+    return Negotiating(acx)
+
+
+def _events(org_id: uuid.UUID, kind: str) -> list[dict[str, Any]]:
+    with owner_engine().connect() as conn:
+        rows = conn.execute(
+            text("SELECT payload FROM outbox_events WHERE org_id = :o AND event_type = :t"),
+            {"o": org_id, "t": kind},
+        ).all()
+    return [r.payload for r in rows]
+
+
+def _move_deadline(round_id: str, seconds: int) -> None:
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE negotiation_rounds SET deadline_at = now() + make_interval(secs => :s)"
+                " WHERE id = :i"
+            ),
+            {"i": round_id, "s": seconds},
+        )
+
+
+# -- shortlist and approvals ------------------------------------------------------------------
+
+
+def test_the_shortlist_is_suggested_from_the_quotes(n: Negotiating) -> None:
+    s = n.get(f"/rfqs/{n.q.rfq_id}/suggestion").json()
+    assert s["can_start"] is True
+    assert [(q["rank"], q["landed_rate_paise"], q["suggested"]) for q in s["quotes"]] == [
+        (1, 40000, True),
+        (2, 40600, True),  # 1.5 % above L1, compliant: pre-selected
+    ]
+
+
+def test_the_shortlist_needs_engineering_and_procurement_two_different_people(
+    n: Negotiating,
+) -> None:
+    one = n.post("", {"rfq_id": n.q.rfq_id, "vendor_org_ids": n.vendors[:1]}, n.po)
+    assert one.status_code == 422  # at least two vendors (BR-310)
+    nid = n.propose()
+    view = n.get(f"/{nid}").json()
+    assert view["status"] == "shortlist_pending" and view["can"]["start_round"] is False
+    assert n.round(nid).status_code == 409  # not before both approvals
+    assert n.post(f"/{nid}/approve-commercial", h=n.eh).status_code == 403  # Engineering
+    assert n.post(f"/{nid}/approve-technical", h=n.admin).status_code == 200
+    # the Super Admin gave the technical OK, so cannot also give the commercial one (W5)
+    assert n.post(f"/{nid}/approve-commercial", h=n.admin).status_code == 409
+    r = n.post(f"/{nid}/approve-commercial", h=n.pm)
+    assert r.status_code == 200 and r.json()["status"] == "open"
+    assert n.post("", {"rfq_id": n.q.rfq_id, "vendor_org_ids": n.vendors}, n.po).status_code == 409
+    [event] = _events(n.b.org_id, "negotiation.shortlist_proposed")
+    assert event["awaiting_approval"] is True
+
+
+def test_the_simple_flow_skips_the_shortlist_approvals(n: Negotiating, acx: Acx) -> None:
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO organisation_settings (org_id, business_model)"
+                " VALUES (:o, 'epc') ON CONFLICT (org_id) DO NOTHING"
+            ),
+            {"o": n.b.org_id},
+        )
+    r = acx.client.post(f"{API}/organisation/rule-preset", json={"code": "simple"}, headers=n.admin)
+    assert r.status_code == 200, r.text
+    view = n.get(f"/{n.propose()}").json()
+    assert view["status"] == "open" and view["approvals"]["skipped"] is True
+
+
+# -- rounds -----------------------------------------------------------------------------------
+
+
+def test_a_sealed_round_takes_lower_rates_privately_and_hides_the_target(
+    n: Negotiating, acx: Acx
+) -> None:
+    nid = n.opened()
+    r = n.round(nid, target_note="Target landed at most Rs 395")
+    assert r.status_code == 201, r.text
+    assert n.round(nid).status_code == 409  # one round at a time (BR-312)
+
+    [req] = n.requests(n.a)
+    assert (req["kind"], req["open"], req["my_rank"], req["my_current_basic_rate_paise"]) == (
+        "sealed",
+        True,
+        None,  # a sealed round shows no position
+        40000,
+    )
+    assert "target" not in str(req).lower()  # BR-311
+    assert n.bid(n.a, 40000).status_code == 409  # must be lower than the current rate
+    ok = n.bid(n.a, 39000)
+    assert ok.status_code == 200 and ok.json()["my_current_basic_rate_paise"] == 39000
+    assert n.bid(n.a, 39500).status_code == 409  # lower than its own last bid
+
+    stranger_round = req["round_id"]
+    ceo = n.member("ceo")
+    view = n.get(f"/{nid}", ceo).json()
+    assert view["rounds"][0]["target_note"] is None  # the CEO only views
+    assert n.get(f"/{nid}", n.pm).json()["rounds"][0]["target_note"].startswith("Target")
+    a_row = next(s for s in view["shortlist"] if s["vendor_org_id"] == str(n.a.org_id))
+    assert a_row["rounds"][0]["bid"] == {"basic_rate_paise": 39000, "landed_rate_paise": 39000}
+    assert a_row["reduction_bp"] == 250  # from Rs 400 to Rs 390
+    [started] = _events(n.b.org_id, "negotiation.round_started")
+    assert started["round_no"] == 1 and "target_note" not in started
+
+    from tests.vendor_helpers import register
+
+    outsider = register(acx)
+    assert n.bid(outsider, 1000, stranger_round).status_code == 404
+
+
+def test_in_an_auction_a_vendor_sees_only_its_own_rank(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction", deadline_hours=1).status_code == 201
+    assert n.requests(n.v_b)[0]["my_rank"] == 2  # Rs 406 landed against Rs 400
+    # Rs 389 + Rs 1 freight a bag = Rs 390 landed: now the lowest
+    r = n.bid(n.v_b, 38900)
+    assert r.status_code == 200 and r.json()["my_rank"] == 1
+    assert r.json()["my_current_landed_rate_paise"] == 39000
+    assert n.requests(n.a)[0]["my_rank"] == 2
+    assert "rate" not in str(n.requests(n.a)[0]).replace("_rate_paise", "")  # no other price
+
+
+def test_the_companys_minimum_drop_and_last_minute_extension(n: Negotiating) -> None:
+    assert (
+        n.acx.client.put(f"{NEG}/settings", json={"min_drop_bp": 100}, headers=n.pm).status_code
+        == 403
+    )  # only the Super Admin by default
+    s = n.acx.client.put(
+        f"{NEG}/settings",
+        json={"min_drop_bp": 100, "extend_minutes": 5, "extend_window_minutes": 5},
+        headers=n.admin,
+    )
+    assert s.status_code == 200 and s.json()["min_drop_bp"] == 100
+    nid = n.opened()
+    assert n.round(nid, "auction", deadline_hours=1).status_code == 201
+    too_little = n.bid(n.a, 39800)  # 0.5 % below Rs 400
+    assert too_little.status_code == 409 and "1%" in too_little.json()["detail"].replace(
+        ".00", ""
+    ).replace(".0", "")
+    rid = n.requests(n.a)[0]["round_id"]
+    _move_deadline(rid, 120)
+    assert n.bid(n.a, 39600).status_code == 200  # 1 % lower, in the last 2 minutes
+    with owner_engine().connect() as conn:
+        left = conn.scalar(
+            text(
+                "SELECT extract(epoch FROM deadline_at - now())"
+                " FROM negotiation_rounds WHERE id = :i"
+            ),
+            {"i": rid},
+        )
+    assert left > 4 * 60  # extended to 5 minutes from the bid
+
+
+def test_a_round_ends_at_its_deadline_and_the_next_can_start(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid).status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    _move_deadline(rid, -60)
+    assert n.bid(n.a, 39000).status_code == 409  # closed
+    assert n.requests(n.a)[0]["open"] is False
+    assert n.round(nid, "auction").status_code == 201  # the old one no longer counts
+    view = n.get(f"/{nid}").json()
+    assert [r["open"] for r in view["rounds"]] == [False, True]
+    assert n.post(f"/{nid}/rounds/close", h=n.pm).status_code == 200
+    assert n.bid(n.a, 39000).status_code == 409
+
+
+# -- result -----------------------------------------------------------------------------------
+
+
+def test_finalising_records_the_rate_and_publishes_every_negotiated_rate(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    assert n.bid(n.v_b, 38900).status_code == 200
+    assert n.bid(n.a, 39500).status_code == 200
+    over = n.post(
+        f"/{nid}/finalise", {"vendor_org_id": str(n.v_b.org_id), "basic_rate_paise": 39000}, n.pm
+    )
+    assert over.status_code == 409  # not above the vendor's latest offer
+    r = n.post(
+        f"/{nid}/finalise",
+        {"vendor_org_id": str(n.v_b.org_id), "remarks": "Best landed after round 1"},
+        n.pm,
+    )
+    assert r.status_code == 200, r.text
+    final = r.json()["final"]
+    assert (final["basic_rate_paise"], final["landed_rate_paise"]) == (38900, 39000)
+    assert final["first_landed_rate_paise"] == 40600 and final["reduction_bp"] == 394
+    assert final["saving_paise"] == (40600 - 39000) * 4000
+    assert all(not x["open"] for x in r.json()["rounds"])  # the round was closed
+    assert n.post(f"/{nid}/finalise", {"vendor_org_id": str(n.a.org_id)}, n.pm).status_code == 409
+
+    [event] = _events(n.b.org_id, "negotiation.finalised")
+    assert event["vendor_org_id"] == str(n.v_b.org_id) and event["landed_rate_paise"] == 39000
+    assert event["rates"][str(n.a.org_id)]["basic_rate_paise"] == 39500
+    with tenant_session(org_id=n.b.org_id, org_kind=OrgKind.BUYER) as db:
+        rates = public.negotiated_rates(db, uuid.UUID(n.q.rfq_id))
+        assert rates is not None and rates["landed_rate_paise"] == 39000
+        assert public.in_negotiation(db, uuid.UUID(n.q.rfq_id)) is False
+    counts = n.get().json()["counts"]
+    assert counts["finalised"] == 1 and counts["negotiated_saving_paise"] == 1600 * 4000
+
+
+def test_a_negotiation_can_be_cancelled_with_a_reason_and_started_again(n: Negotiating) -> None:
+    nid = n.opened()
+    with tenant_session(org_id=n.b.org_id, org_kind=OrgKind.BUYER) as db:
+        assert public.in_negotiation(db, uuid.UUID(n.q.rfq_id)) is True
+    assert n.post(f"/{nid}/cancel", {"reason": "no"}, n.pm).status_code == 409
+    assert n.post(f"/{nid}/cancel", {"reason": "Specification changed"}, n.pm).status_code == 200
+    assert n.get(f"/rfqs/{n.q.rfq_id}/suggestion").json()["can_start"] is True
+    n.propose()
+
+
+def test_an_awarded_rfq_cannot_be_negotiated(n: Negotiating) -> None:
+    n.q.order_rule()
+    assert n.q.award(n.q.rank(1)).status_code in (200, 201)
+    s = n.get(f"/rfqs/{n.q.rfq_id}/suggestion").json()
+    assert s["can_start"] is False and "awarded" in s["blocked_reason"]
+
+
+# -- who may do what --------------------------------------------------------------------------
+
+
+def test_who_may_see_propose_and_run(n: Negotiating, acx: Acx) -> None:
+    ceo = n.member("ceo")
+    store = n.member("store_manager")
+    assert n.get(h=ceo).status_code == 200
+    assert n.get(h=store).status_code == 403
+    body = {"rfq_id": n.q.rfq_id, "vendor_org_ids": n.vendors}
+    assert n.post("", body, ceo).status_code == 403
+    nid = n.opened()
+    assert n.round(nid).status_code == 201
+    assert n.post(f"/{nid}/rounds/close", h=n.po).status_code == 403  # the Manager runs it
+    assert n.acx.client.get(f"{NEG}/me/requests", headers=n.admin).status_code == 403
+    other = acx.buyer()
+    acx.world.entitle(Org(other.org_id, OrgKind.BUYER), "negotiation.core")
+    assert n.get(f"/{nid}", other.admin).status_code in (403, 404)
