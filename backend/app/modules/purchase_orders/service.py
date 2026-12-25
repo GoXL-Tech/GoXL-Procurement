@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.principal import OrgKind, Principal
+from app.modules.purchase_orders import ports
 from app.modules.requisitions.public import for_order as requisition_for_order
 from app.modules.rfq.public import for_order as rfq_for_order
 from app.platform.audit.public import record
@@ -54,7 +55,7 @@ _COLUMNS = (
 
 # Figures Aarya's goods receipt will fill in. Returned as None and named, never as 0,
 # which would read as "nothing has arrived yet" when in fact nobody is recording it.
-NOT_AVAILABLE = ("received_quantity", "call_off_id")
+NOT_AVAILABLE = ("received", "call_off_id")
 
 
 class NotFound(NotAvailable):
@@ -62,7 +63,55 @@ class NotFound(NotAvailable):
     project's orders cannot be found by guessing identifiers."""
 
 
-def _view(row: Any, lines: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def _receipts_for(
+    db: Session, actor: Principal, po_ids: list[uuid.UUID]
+) -> dict[str, dict[str, Any]] | None:
+    """What has been accepted against each of these orders, from Receive Material.
+
+    `None` when no receipts reader is wired - the company has not bought Receive
+    Material, or it is not installed - and then the screen says so rather than showing a
+    zero, because *nothing received* and *nobody recording receipts* are different
+    statements about an order.
+
+    The status is per order and the quantity per line. There is deliberately no single
+    received quantity for a whole order: an order can carry cement in bags and steel in
+    kilograms, and one number across both units would mean nothing.
+    """
+    if not po_ids:
+        return {}
+    accepted = ports.receipts(db, actor, [str(i) for i in po_ids])
+    if accepted is None:
+        return None
+    rows = db.execute(
+        text("SELECT po_id, line_ref, quantity FROM purchase_order_lines WHERE po_id = ANY(:ids)"),
+        {"ids": po_ids},
+    ).all()
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        key = str(r.po_id)
+        got = Decimal(str(accepted.get(f"{key}:{r.line_ref}", "0")))
+        entry = out.setdefault(key, {"lines_total": 0, "lines_received": 0, "by_line": {}})
+        entry["lines_total"] += 1
+        entry["by_line"][r.line_ref] = str(got)
+        if got >= Decimal(str(r.quantity)):
+            entry["lines_received"] += 1
+    for entry in out.values():
+        received = entry["lines_received"]
+        entry["status"] = (
+            "full"
+            if received and received == entry["lines_total"]
+            else ("part" if any(Decimal(q) > 0 for q in entry["by_line"].values()) else "none")
+        )
+    return out
+
+
+def _view(
+    row: Any,
+    lines: list[dict[str, Any]] | None = None,
+    received: dict[str, Any] | None = None,
+    *,
+    receipts_known: bool = False,
+) -> dict[str, Any]:
     out = {
         "id": str(row.id),
         "number": row.number,
@@ -94,13 +143,19 @@ def _view(row: Any, lines: list[dict[str, Any]] | None = None) -> dict[str, Any]
         "cancel_reason": row.cancel_reason,
         "closed_at": row.closed_at.isoformat() if row.closed_at else None,
         "overdue": row.status in OPEN_STATUSES and row.delivery_due < dt.date.today(),
-        # Receipts are Aarya's goods receipt, which is not built. See NOT_AVAILABLE.
-        "received_quantity": None,
+        # Receive Material, when the company has it, says what has been accepted; the
+        # call-off link is Bulk Orders', which does not publish one. See NOT_AVAILABLE.
+        "received": received if receipts_known else None,
         "call_off_id": None,
-        "not_available": list(NOT_AVAILABLE),
+        "not_available": [] if receipts_known else ["received"],
     }
+    out["not_available"].append("call_off_id")
     if lines is not None:
-        out["lines"] = lines
+        by_line = (received or {}).get("by_line", {}) if receipts_known else {}
+        out["lines"] = [
+            {**line, "received_quantity": by_line.get(line["line_ref"]) if receipts_known else None}
+            for line in lines
+        ]
     return out
 
 
@@ -329,7 +384,11 @@ def listing(
         f" WHERE true{where} ORDER BY issued_at DESC"
     )
     rows = db.execute(text(sql), params).all()
-    return [_view(row) for row in rows]
+    received = _receipts_for(db, actor, [r.id for r in rows])
+    return [
+        _view(row, received=(received or {}).get(str(row.id)), receipts_known=received is not None)
+        for row in rows
+    ]
 
 
 def counts(db: Session, actor: Principal) -> dict[str, Any]:
@@ -417,7 +476,13 @@ def committed(db: Session, actor: Principal) -> dict[str, Any]:
 
 def get(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any]:
     row = _po_or_refuse(db, actor, po_id)
-    return _view(row, _lines(db, po_id))
+    received = _receipts_for(db, actor, [po_id])
+    return _view(
+        row,
+        _lines(db, po_id),
+        received=(received or {}).get(str(po_id)),
+        receipts_known=received is not None,
+    )
 
 
 def print_view(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any]:

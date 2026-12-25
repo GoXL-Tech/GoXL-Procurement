@@ -15,9 +15,13 @@ Two rules from the founder's screen (JM p.21-22) are enforced here:
   is already ordered counts against it. Asking for more than is left is refused, because
   extra quantity needs a scope change, not a requisition.
 
-The stock guard of the same screen ("when existing stock covers the need, a justification
-is required") is **not** implemented: stock lives in Inventory & Assets, which is not
-built. Nothing here pretends to check it.
+- **The stock guard** (BR-202, BR-203). When Inventory & Assets says the project already
+  holds enough of the item, the raiser must say why the company should buy anyway. How
+  hard that bites is the company's own setting: `warn` records the reason and lets the
+  requisition through, `block` refuses it without one, and a guard that is off checks
+  nothing. Stock belongs to Inventory & Assets, which a company buys separately, so it is
+  asked through `stock.py`'s door; where there is nobody to ask, the guard stays silent
+  rather than inventing an empty store.
 """
 
 from __future__ import annotations
@@ -35,7 +39,9 @@ from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
 from app.modules.materials.public import get_item, project_items, quantities
+from app.modules.requisitions.stock import OnHand, on_hand
 from app.platform.audit.public import record
+from app.platform.organisations.public import stock_guard
 from app.platform.projects.public import (
     department,
     departments,
@@ -59,7 +65,8 @@ _COLUMNS = (
     "id, number, project_id, department_id, kind, item_id, project_line_id, description,"
     " uom, quantity, required_by, location, priority, estimated_rate_paise,"
     " estimated_value_paise, specification, remarks, status, approval_request_id,"
-    " decided_at, raised_by, created_at, updated_at, sac_code, scope"
+    " decided_at, raised_by, created_at, updated_at, sac_code, scope, stock_on_hand,"
+    " stock_justification"
 )
 
 
@@ -101,6 +108,10 @@ def _view(row: Any) -> dict[str, Any]:
         "decided_at": row.decided_at.isoformat() if row.decided_at else None,
         "raised_by": str(row.raised_by),
         "created_at": row.created_at.isoformat(),
+        # A reading taken when the requisition was raised, not a running figure, and null
+        # where the guard did not run at all. See migration req_0003.
+        "stock_on_hand": str(row.stock_on_hand) if row.stock_on_hand is not None else None,
+        "stock_justification": row.stock_justification,
     }
 
 
@@ -311,6 +322,23 @@ def quantity_left(db: Session, line: dict[str, Any]) -> QuantityCheck:
 # -- writing ----------------------------------------------------------------------------------
 
 
+def _stock_check(
+    db: Session, actor: Principal, project_id: uuid.UUID, item_code: str | None
+) -> tuple[OnHand | None, str | None]:
+    """What Inventory & Assets holds of this item for this project, and how hard this
+    company's guard bites (BR-202, BR-203).
+
+    `(None, guard)` when there is nothing to check against: the request names no catalogue
+    item (a service or a small-store line), or nobody keeps stock for this company. The
+    guard never fires on silence - a company without Inventory & Assets must be able to
+    raise a requisition, and an unanswered question is not an empty store.
+    """
+    guard = stock_guard(db, actor.org_id)
+    if guard is None or item_code is None:
+        return None, guard
+    return on_hand(db, actor, item_code, project_id), guard
+
+
 def _check_department(db: Session, project_id: uuid.UUID, department_id: uuid.UUID | None) -> None:
     if department_id is None:
         return
@@ -345,6 +373,7 @@ def create(
     remarks: str | None = None,
     sac_code: str | None = None,
     scope: str | None = None,
+    stock_justification: str | None = None,
 ) -> dict[str, Any]:
     """Raise a requisition as a draft. Nothing is approved until it is submitted."""
     if kind not in KINDS:
@@ -357,6 +386,7 @@ def create(
     _check_department(db, project_id, department_id)
 
     project_line_id: uuid.UUID | None = None
+    item_code: str | None = None
     rate = estimated_rate_paise
     if kind == "material":
         if item_id is None:
@@ -364,6 +394,7 @@ def create(
         line = _line_for_item(db, actor, project_id, item_id)
         project_line_id = uuid.UUID(line["id"])
         item = get_item(db, item_id)
+        item_code = str(item["item_code"])
         description = description or item["description"]
         uom = uom or item["uom"]
         if rate is None:
@@ -392,6 +423,19 @@ def create(
     if kind != "service" and (sac_code or scope):
         raise Conflict("an SAC code and a scope belong to a service requisition")
 
+    held, guard = _stock_check(db, actor, project_id, item_code)
+    covered = held is not None and held.own_qty >= quantity
+    if (
+        held is not None
+        and covered
+        and guard == "block"
+        and not (stock_justification or "").strip()
+    ):
+        raise Conflict(
+            f"this project already holds {held.own_qty} {held.uom or uom} of"
+            f" {description}; say why it must be bought anyway, or draw it from stock"
+        )
+
     value = int(Decimal(rate or 0) * quantity)
     requisition_id = uuid.uuid4()
     db.execute(
@@ -399,9 +443,10 @@ def create(
             "INSERT INTO requisitions (id, org_id, number, project_id, department_id, kind,"
             " item_id, project_line_id, description, uom, quantity, required_by, location,"
             " priority, estimated_rate_paise, estimated_value_paise, specification, remarks,"
-            " sac_code, scope, raised_by)"
+            " sac_code, scope, raised_by, stock_on_hand, stock_justification)"
             " VALUES (:id, :org, :no, :p, :dept, :kind, :item, :line, :desc, :uom,"
-            " :qty, :req_by, :loc, :prio, :rate, :value, :spec, :rem, :sac, :scope, :by)"
+            " :qty, :req_by, :loc, :prio, :rate, :value, :spec, :rem, :sac, :scope, :by,"
+            " :on_hand, :why)"
         ),
         {
             "id": requisition_id,
@@ -425,6 +470,8 @@ def create(
             "sac": sac_code,
             "scope": scope,
             "by": actor.user_id,
+            "on_hand": held.own_qty if held is not None else None,
+            "why": (stock_justification or "").strip() or None,
         },
     )
     record(
@@ -436,7 +483,44 @@ def create(
         subject_id=str(requisition_id),
         data={"project_id": str(project_id), "kind": kind, "value_paise": value},
     )
-    return _view(_row(db, requisition_id))
+    view = _view(_row(db, requisition_id))
+    view["stock"] = _stock_view(held, guard, covered, item_code)
+    return view
+
+
+def _stock_view(
+    held: OnHand | None, guard: str | None, covered: bool, item_code: str | None
+) -> dict[str, Any]:
+    """What the screen says about stock after a requisition is raised.
+
+    `checked: False` is deliberate and is not the same as "nothing in stock": it says the
+    guard did not run, and why, so the screen can tell the raiser instead of implying the
+    store is empty.
+    """
+    if held is None:
+        return {
+            "checked": False,
+            "reason": (
+                "the stock guard is off for this company"
+                if guard is None
+                else (
+                    "this request names no stocked item"
+                    if item_code is None
+                    else "nobody keeps stock of this item for this company"
+                )
+            ),
+        }
+    return {
+        "checked": True,
+        "guard": guard,
+        "on_hand": str(held.own_qty),
+        "spare_elsewhere": str(held.spare_elsewhere),
+        "uom": held.uom,
+        "covers_the_need": covered,
+        # BR-203: a reason is asked for whenever stock covers the need. Under `warn` the
+        # requisition is still raised; under `block` it was refused before reaching here.
+        "justification_required": covered,
+    }
 
 
 def attachable(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, Any]:
