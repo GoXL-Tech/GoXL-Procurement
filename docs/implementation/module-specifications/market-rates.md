@@ -75,10 +75,11 @@ and exits 1 when it could not load. The audit log records the load with the addr
 from; the Platform Administrator's list of loaded files (`GET /platform/market-rates/imports`)
 shows `loaded_by`: "monthly download" or "upload". Uploading by hand still works.
 
-**How it runs.** The suite has no scheduler yet (the Notification Center's automatic
-reminders wait for the same thing), so the server runs the command from its own scheduler,
-e.g. cron on the 16th of each month: `30 6 16 * *`. When the suite gets a scheduler, the
-same function is called from there. **The server must be allowed to reach
+**How it runs (26 Dec 2026).** The suite's scheduler (`docs/implementation/scheduler.md`)
+runs it every morning at 06:30 IST as the timed job `market_rates.wpi_download`. On most
+days the file is the one already loaded, and the job records "unchanged". The release day
+varies, so a daily check catches it the same morning. The command above still runs it by
+hand. **The server must be allowed to reach
 `eaindustry.nic.in`.**
 
 **One server setting is needed (found 24 Dec 2026).** `eaindustry.nic.in` sends only its

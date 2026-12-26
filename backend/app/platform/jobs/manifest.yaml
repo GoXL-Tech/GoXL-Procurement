@@ -3,4 +3,6 @@ name: Background jobs
 version: 0.1.0
 kind: platform
 depends_on: [organisations, entitlements, audit]
+owns_tables:
+  - scheduled_runs
 docs: docs/architecture/decisions/0013-entitlement-enforcement.md
