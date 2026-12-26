@@ -1,0 +1,95 @@
+# Negotiation & Reverse Auction (`negotiation`) — screen 16
+
+Owner: **Aarya** (taken from the later pool, 25 Dec 2026). Built 25 Dec 2026.
+
+Sources: `founder-requirements/screen-specifications.md` §16, business rules **BR-304** and
+**BR-309 … BR-314**, `role-screen-access.md` (rows "Negotiation & Auction", "Propose a
+negotiation", "Technical OK for negotiation", "Procurement OK for negotiation", "Run a
+negotiation / auction"), and the reference prototype (`p-negotiation`, `startRound`,
+`liveAuction`, the vendor's "Submit revised rate").
+
+Where no document answers a question, the module follows the prototype and the answer is
+listed under **Founder questions** with the default that is built. Most defaults are company
+settings, so a different answer is a setting, not new code.
+
+## What it does
+
+| Step | Built |
+|---|---|
+| 1. Shortlist | `GET /negotiations/rfqs/{rfq_id}/suggestion` lists the RFQ's ranked quotes; technically compliant quotes less than 8 % above L1 are pre-selected (prototype). `POST /negotiations` proposes a shortlist of **at least two** quoting vendors (BR-310). Refused when the RFQ is already awarded, has fewer than two quotes, or already has a negotiation. |
+| 2. Approvals | `POST /{id}/approve-technical` (Engineering) and `/approve-commercial` (Procurement). The same person cannot give both (as every two-step approval, founder W5). The negotiation opens when both are in. On the **Simple** rule preset both are skipped (prototype "Simple flow"). |
+| 3. Rounds | `POST /{id}/rounds`: a **sealed** re-quote or a reverse **auction**, a deadline of 1, 24, 48 or 72 hours, at least two invited shortlisted vendors, and an internal **target note** that no vendor ever sees (BR-311). **One round at a time** (BR-312). A round past its deadline is over by itself; `POST /{id}/rounds/close` closes it early ("End auction now"). |
+| 4. Bids (vendor) | `GET /negotiations/me/requests` (the prototype's "Negotiation requests"), `POST /negotiations/me/rounds/{round_id}/bid` ("Submit revised rate"). A revised **basic** rate must be lower than the vendor's current rate, by at least the company's minimum drop. It is costed to a **landed** rate in the database with the vendor's own first-offer freight and other charges, and ranked on that (BR-305). In an auction a vendor sees **only its own rank** ("L2 of 3"), never another rate. |
+| 5. Finalise | `POST /{id}/finalise`: the vendor, the final rate (its latest offer, or a lower one agreed and typed in), remarks. The active round is closed. The detail shows the reduction from the first offer and the saving (first landed − final landed) × quantity. Nothing is awarded (BR-309). |
+| Cancel | `POST /{id}/cancel` with a reason; a new negotiation may then be proposed. |
+| Settings | `GET/PUT /negotiations/settings`: minimum drop per bid (basis points) and last-minute extension (minutes, and the window in which a bid extends the deadline). Defaults 0 and off. Changed by the Super Admin (`negotiation.settings`). |
+| Screen data | `GET /negotiations` (list and counts: waiting for approval, open, finalised, negotiated saving), `GET /{id}` (shortlist with the first offer, each round's bid, current rate, reduction, rank; rounds; approvals; the result; what this person may do). |
+
+**Switched off for the general-contractor business model** (BR-314): its profile already
+hides the `negotiation` module, so the screen is not there for such a company.
+
+## Who may do what (role defaults, `acc_0023`)
+
+| Permission | Roles (besides the Super Admin, who holds every permission) |
+|---|---|
+| `negotiation.view` | CEO, Procurement Manager, Procurement Officer, Engineering Head, Accounts & Finance |
+| `negotiation.propose` | Procurement Manager, Procurement Officer |
+| `negotiation.approve_technical` | Engineering Head |
+| `negotiation.approve_commercial` | Procurement Manager |
+| `negotiation.run` | Procurement Manager |
+| `negotiation.settings` | nobody by default |
+
+Everyone sees only negotiations on RFQs of projects they may see. The internal target is
+shown only to people who may propose or run negotiations.
+
+## How a vendor's bid is protected
+
+`org_id` is always the buying company. A vendor never reads these tables: two
+`SECURITY DEFINER` functions refuse any context that is not a vendor and narrow to that
+vendor themselves.
+
+- `negotiation_requests_for_vendor()` returns the rounds it was invited to, its own current
+  rate and, in an auction, its own rank. It never returns the target or another vendor's rate.
+- `negotiation_bid_submit()` checks that the vendor is invited, the round is still open and
+  before its deadline, and the rate is lower by the minimum drop. It then costs the landed rate
+  and applies the last-minute extension.
+
+Bids are append-only (a trigger refuses changes).
+
+## Tables (`neg_0001`, forced RLS on `org_id`)
+
+`negotiations` (one live per RFQ), `negotiation_vendors` (the shortlist with each first
+offer), `negotiation_rounds` (one open per negotiation), `negotiation_bids` (append-only),
+`negotiation_settings`.
+
+## For other modules
+
+| What | Who uses it |
+|---|---|
+| `negotiation.public.negotiated_rates(db, rfq_id)` — the finalised result: the chosen vendor and every shortlisted vendor's negotiated basic and landed rate | **Quotations (Ayush)**: redo the comparison and the award with these rates (BR-313) |
+| `negotiation.public.in_negotiation(db, rfq_id)` | **RFQ (Ayush)**: show the "Negotiation" stage; Analytics & Reports counts it in the funnel |
+| `negotiation.public.vendor_requests(db)` | Vendor Portal: the dashboard's "Negotiation requests" box and "Revised rate requested" tasks |
+| Event `negotiation.shortlist_proposed` | **Notification Center (Savitri)**: tell the Engineering and Procurement approvers |
+| Event `negotiation.round_started` (invited vendors, kind, deadline; no rate, no target) | **Notification Center (Savitri)**: tell the invited vendors |
+| Event `negotiation.finalised` (every negotiated rate and the chosen vendor) | **Quotations (Ayush)**, BR-313 |
+
+## Founder questions (asked at the end; the built default in brackets)
+
+1. Minimum drop per auction bid? (Any lower bid; company setting, 0.)
+2. Extend the auction for a last-minute bid? (No; company setting, off.)
+3. What does a vendor see in an auction? (Only its own rank, as in the prototype.)
+4. Vendors revise the basic rate and ranking is on the landed rate — correct? (Yes.)
+5. Maximum number of rounds per RFQ? (No limit; one open at a time.)
+6. May the Simple preset skip the two shortlist approvals? (Yes, as in the prototype.)
+7. Are vendors left off the shortlist told? (No.)
+8. Who inside the company sees the internal target? (Those who may propose or run negotiations.)
+
+## Not built
+
+| Part | Why |
+|---|---|
+| Comparison and award at the negotiated rate (BR-313) | `quotations` is Ayush's; the rates are published for it. |
+| Alerts to approvers and invited vendors | Notification Center events are Savitri's; the events are published. |
+| Deadline reminders | Need the scheduler the suite does not have yet. |
+| Live push of auction ranks | The vendor's screen asks again every few seconds; push can come later. |
+| The screens | The new front end (Ayush). |

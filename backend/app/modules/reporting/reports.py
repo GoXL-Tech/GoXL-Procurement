@@ -46,7 +46,7 @@ IMPORTED = "imported"  # PurchaseLine.source of an imported past purchase
 NOT_BUILT = {
     "receiving": "Needs Receive Material (goods receipt): nothing records what arrived.",
     "vendor_scores": "No vendor has a purchase order or a ranked quote yet.",
-    "negotiation": "Negotiation & Auction is not built (later pool).",
+    "negotiation": "Needs Negotiation & Auction, which this company does not have.",
     "ai_score": "No AI provider is approved (D24), so no quote carries an AI score.",
     "cycle_time_target": (
         "No target is recorded for requisition-to-PO time; the prototype's 15.5 days is a"
@@ -751,6 +751,7 @@ FUNNEL = (
     "submitted",
     "rfq_issued",
     "quotes_received",
+    "negotiation",
     "pending_approval",
     "po_issued",
     "delivered",
@@ -772,6 +773,8 @@ def _stage(b: Book, req: dict[str, Any], rfq_of: dict[str, dict[str, Any]]) -> s
     award = (cmp or {}).get("award")
     if award and award["status"] == "pending_approval":
         return "pending_approval"
+    if readers.in_negotiation(b.db, b.actor, rfq["id"]):
+        return "negotiation"
     if cmp and cmp["counts"]["quotes"]:
         return "quotes_received"
     return "rfq_issued"
@@ -880,7 +883,11 @@ def analytics(db: Session, actor: Principal, project_id: uuid.UUID | None = None
                 else {}
             ),
             "legacy_savings": NOT_BUILT["legacy_savings"],
-            "negotiation_stage": NOT_BUILT["negotiation"],
+            **(
+                {}
+                if readers.negotiation_wired(b.db, b.actor)
+                else {"negotiation_stage": NOT_BUILT["negotiation"]}
+            ),
             **(
                 {"savings_vs_tender_paise": "Needs Material Master (tender rates)."}
                 if b.materials is None

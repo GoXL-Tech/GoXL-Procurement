@@ -11,6 +11,7 @@ composition root (`app.main.wire_vendor_portal`) registers one reader each:
     received(db, company_org_id, po_ids)  -> {"<po_id>:<line_ref>": "qty"} | None
     invoiced(db, company_org_id, po_ids)  -> {"<po_id>:<line_ref>": "qty"} | None
     my_invoices(db)                       -> list of the vendor's invoices | None
+    negotiation_requests(db)              -> the vendor's negotiation rounds | None
     deliveries(db, company_org_id, po_ids) -> {po_id: [{received_on, received, accepted}]}
                                              | None, for the buyer rating (VP-1)
 
@@ -28,7 +29,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-READERS = ("received", "invoiced", "my_invoices", "deliveries")
+READERS = ("received", "invoiced", "my_invoices", "deliveries", "negotiation_requests")
 _READERS: dict[str, Callable[..., Any]] = {}
 
 
@@ -54,6 +55,11 @@ def deliveries(
 ) -> dict[str, list[dict[str, Any]]] | None:
     reader = _READERS.get("deliveries")
     return None if reader is None else reader(db, company_org_id, po_ids)
+
+
+def negotiation_requests(db: Session) -> list[dict[str, Any]] | None:
+    reader = _READERS.get("negotiation_requests")
+    return None if reader is None else reader(db)
 
 
 def my_invoices(db: Session) -> list[dict[str, Any]] | None:

@@ -28,9 +28,11 @@ stays as supplied.
 
 ## `notification-center/`
 
-The first screen connected to the real back end. Two tabs: the signed-in person's
-**notification inbox and unread badge** (14 Dec 2026) and the company's **reminder rules**
-(25 Dec 2026), reading `/api/v1/notifications` and `/api/v1/notifications/rules`. Plain
+The first screen connected to the real back end. Four tabs: the signed-in person's
+**notification inbox and unread badge** (14 Dec 2026), **upcoming events and sending
+reminders**, the **sent log with the dashboard counters**, and the company's **reminder
+rules** (25 Dec 2026), reading `/api/v1/notifications` and its `events`, `deliveries`,
+`dashboard` and `rules` routes. Plain
 HTML, CSS and JavaScript, no build step and no dependencies, with a small development
 server that serves it from the same origin as the API so the session cookie works. See
 `notification-center/README.md` for how to run it and what it deliberately leaves out.

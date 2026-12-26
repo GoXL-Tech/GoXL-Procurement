@@ -23,7 +23,8 @@
 'use strict';
 
 const API = '/api/v1';
-const PAGE = 20;
+const PAGE = 20;        // inbox rows per page
+const LOG_PAGE = 25;    // sent-log rows per page (the back end allows up to 200)
 
 const state = {
   // "My alerts"
@@ -41,6 +42,24 @@ const state = {
   draft: null,        // what the form holds now; compared with `rules` to find changes
   rulesLoaded: false,
   maySave: true,      // until a 403 proves otherwise; the back end is the authority
+  // "Upcoming events"
+  events: [],         // exactly what GET /notifications/events last returned
+  eventSummary: null,
+  channelStatus: [],
+  picked: new Set(),  // the keys the person ticked
+  kindFilter: '',
+  eventsLoaded: false,
+  sending: false,
+  maySend: true,      // until a 403 proves otherwise
+  lastSend: null,     // the counts the back end reported, never anything guessed
+  // "Sent log"
+  log: [],            // the rows read so far, oldest page last
+  logNext: null,      // the cursor the back end returned, or null at the end
+  logCounters: null,
+  dashboard: null,
+  filters: {},        // exactly what was sent as query parameters
+  logLoaded: false,
+  logBusy: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -99,6 +118,26 @@ const api = {
   summary: () => call('/notifications/summary'),
   markRead: (id) => call(`/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' }),
   markAllRead: () => call('/notifications/read-all', { method: 'POST' }),
+  deliveries: (filters, cursor) => {
+    const q = new URLSearchParams({ limit: String(LOG_PAGE) });
+    for (const [name, value] of Object.entries(filters ?? {})) {
+      if (value) q.set(name, value);
+    }
+    if (cursor) {
+      q.set('before', cursor.before);
+      q.set('before_id', cursor.before_id);
+    }
+    return call(`/notifications/deliveries${q.toString() ? `?${q}` : ''}`);
+  },
+  dashboard: () => call('/notifications/dashboard'),
+  events: (kinds) => {
+    const q = new URLSearchParams();
+    for (const kind of kinds ?? []) q.append('kind', kind);
+    return call(`/notifications/events${q.toString() ? `?${q}` : ''}`);
+  },
+  eventsSummary: () => call('/notifications/events/summary'),
+  channels: () => call('/notifications/channels'),
+  send: (body) => call('/notifications/events/send', { method: 'POST', body }),
   rules: () => call('/notifications/rules'),
   ruleOptions: () => call('/notifications/rules/options'),
   saveRules: (body) => call('/notifications/rules', { method: 'PUT', body }),
@@ -271,10 +310,32 @@ function showSignedOut() {
   state.draft = null;
   state.rulesLoaded = false;
   state.maySave = true;
+  state.events = [];
+  state.eventSummary = null;
+  state.channelStatus = [];
+  state.picked = new Set();
+  state.kindFilter = '';
+  state.eventsLoaded = false;
+  state.maySend = true;
+  state.lastSend = null;
+  state.log = [];
+  state.logNext = null;
+  state.logCounters = null;
+  state.dashboard = null;
+  state.filters = {};
+  state.logLoaded = false;
+  $('logBody').hidden = true;
+  $('logError').hidden = true;
   $('rulesBody').hidden = true;
-  // Wipe the company's settings out of the page, not just out of sight: the next person
+  $('eventsBody').hidden = true;
+  $('resultCard').hidden = true;
+  $('eventsError').hidden = true;
+  // Wipe the company's own data out of the page, not just out of sight: the next person
   // to sign in on this machine must never see the last one's.
-  for (const id of ['eventList', 'channelList', 'leadList', 'autoScanBox']) $(id).textContent = '';
+  for (const id of ['eventList', 'channelList', 'leadList', 'autoScanBox', 'upcomingList',
+    'logList']) {
+    $(id).textContent = '';
+  }
   $('rulesReadOnly').hidden = true;
   clearRulesMessages();
   $('signedIn').hidden = true;
@@ -718,11 +779,590 @@ async function saveRules() {
   }
 }
 
+/* ======================================================================
+ * Upcoming events, and sending the reminders (Phase 3)
+ *
+ * The Notification Center works this list out when asked, from each owning module's own
+ * data. Nothing is stored here and nothing is carried over between visits, so the list is
+ * re-read after every send rather than patched in place.
+ *
+ * Reading is open to any buyer user. Sending needs `notifications.send`; as with the
+ * rules, no endpoint says who holds it, so a 403 from the send is believed.
+ * ====================================================================== */
+
+const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 };
+
+/* A reference a person can use (an item code, a bill number) is worth showing; a bare
+   internal id identifies nothing to the reader, so it is left out rather than printed.
+   Used by both the upcoming-events list and the sent log, so the rule is one rule. */
+const OPAQUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const readableReference = (ref) => (ref && !OPAQUE_ID.test(ref) ? ref : null);
+
+function shown() {
+  return state.kindFilter
+    ? state.events.filter((e) => e.kind === state.kindFilter)
+    : state.events;
+}
+
+function pickedShown() {
+  return shown().filter((e) => state.picked.has(e.key));
+}
+
+function dueText(iso) {
+  if (!iso) return '';
+  const due = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(due.getTime())) return iso;
+  const days = Math.round((due - new Date().setHours(0, 0, 0, 0)) / 86400000);
+  const when = days === 0 ? 'today'
+    : days === 1 ? 'tomorrow'
+      : days > 0 ? `in ${days} days`
+        : `${-days} day${days === -1 ? '' : 's'} ago`;
+  return `due ${when} · ${due.toLocaleDateString()}`;
+}
+
+function eventRow(event) {
+  const row = document.createElement('div');
+  row.className = 'ev' + (state.picked.has(event.key) ? ' picked' : '');
+
+  const tick = document.createElement('input');
+  tick.type = 'checkbox';
+  tick.checked = state.picked.has(event.key);
+  tick.disabled = !state.maySend;
+  tick.setAttribute('aria-label', `Select ${event.title}`);
+  tick.addEventListener('change', () => {
+    if (tick.checked) state.picked.add(event.key);
+    else state.picked.delete(event.key);
+    renderEvents();
+  });
+
+  const main = document.createElement('div');
+  main.className = 'ev-main';
+  const title = document.createElement('div');
+  title.className = 't';
+  title.textContent = event.title;
+  const message = document.createElement('div');
+  message.className = 'm';
+  message.textContent = event.message;
+  main.append(title, message);
+
+  const meta = document.createElement('div');
+  meta.className = 'ev-meta';
+  const type = document.createElement('span');
+  type.className = 'pill';
+  type.textContent = event.label;
+  meta.appendChild(type);
+  if (event.project) {
+    const project = document.createElement('span');
+    project.className = 'pill';
+    project.textContent = event.project;
+    meta.appendChild(project);
+  }
+  if (readableReference(event.reference)) {
+    const reference = document.createElement('span');
+    reference.className = 'pill';
+    reference.textContent = event.reference;
+    meta.appendChild(reference);
+  }
+  // Who it is for, as the owning module named them.
+  for (const who of event.recipients ?? []) {
+    const pill = document.createElement('span');
+    pill.className = 'pill';
+    pill.textContent = who.name ? `${who.kind}: ${who.name}` : `${who.kind}: ${who.id}`;
+    meta.appendChild(pill);
+  }
+  // The channels the company allows for it, marked by what each really does.
+  for (const channel of event.channels ?? []) {
+    const status = state.channelStatus.find((c) => c.id === channel);
+    const pill = document.createElement('span');
+    pill.className = 'pill ch' + (status && status.delivers ? '' : ' dead');
+    pill.textContent = status && status.delivers
+      ? `${channel} · delivers`
+      : `${channel} · no provider`;
+    meta.appendChild(pill);
+  }
+  main.appendChild(meta);
+
+  const side = document.createElement('div');
+  side.className = 'ev-side';
+  const priority = document.createElement('span');
+  priority.className = `badge ${['high', 'medium', 'low'].includes(event.priority) ? event.priority : 'low'}`;
+  priority.textContent = event.priority;
+  side.appendChild(priority);
+  if (event.due_date) {
+    const due = document.createElement('span');
+    due.className = 'due';
+    due.textContent = dueText(event.due_date);
+    side.appendChild(due);
+  }
+
+  row.append(tick, main, side);
+  return row;
+}
+
+function renderKindFilter() {
+  const select = $('kindFilter');
+  const labels = new Map();
+  for (const event of state.events) labels.set(event.kind, event.label);
+  const counts = state.eventSummary?.by_kind ?? {};
+  const wanted = [...labels.keys()].sort((a, b) => labels.get(a).localeCompare(labels.get(b)));
+  const current = state.kindFilter;
+  select.textContent = '';
+  const all = document.createElement('option');
+  all.value = '';
+  all.textContent = `All types (${state.events.length})`;
+  select.appendChild(all);
+  for (const kind of wanted) {
+    const option = document.createElement('option');
+    option.value = kind;
+    option.textContent = `${labels.get(kind)} (${counts[kind] ?? state.events.filter((e) => e.kind === kind).length})`;
+    select.appendChild(option);
+  }
+  // A filter whose type no longer has anything is dropped rather than left stuck.
+  select.value = wanted.includes(current) ? current : '';
+  state.kindFilter = select.value;
+}
+
+function renderEvents() {
+  const list = shown();
+  const summary = state.eventSummary;
+
+  $('eTotal').textContent = String(summary ? summary.total : state.events.length);
+  const byPriority = summary?.by_priority ?? { high: 0, medium: 0, low: 0 };
+  $('eHigh').textContent = `${byPriority.high ?? 0} high priority`;
+  $('ePriority').textContent =
+    `${byPriority.high ?? 0} · ${byPriority.medium ?? 0} · ${byPriority.low ?? 0}`;
+  $('eSelected').textContent = String(pickedShown().length);
+
+  $('eventsSub').textContent = state.kindFilter
+    ? `${list.length} of ${state.events.length} shown`
+    : `${state.events.length} right now`;
+
+  const holder = $('upcomingList');
+  holder.textContent = '';
+  if (!list.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = state.events.length
+      ? 'Nothing of that type needs a reminder right now.'
+      : 'Nothing needs a reminder right now.';
+    if (!state.events.length) {
+      // Always true and easy to forget, so say it rather than leave a blank list to explain
+      // itself: an event type switched off in the rules never reaches this list.
+      const hint = document.createElement('div');
+      hint.className = 'muted sm';
+      hint.style.marginTop = '6px';
+      hint.textContent = 'An event type switched off under Reminder rules never appears here.';
+      empty.appendChild(hint);
+    }
+    holder.appendChild(empty);
+  } else {
+    for (const event of list) holder.appendChild(eventRow(event));
+  }
+
+  const picked = pickedShown().length;
+  const everyShownPicked = list.length > 0 && picked === list.length;
+  $('selectAll').checked = everyShownPicked;
+  $('selectAll').indeterminate = picked > 0 && !everyShownPicked;
+  $('selectAll').disabled = !list.length || !state.maySend;
+
+  const busy = state.sending;
+  $('sendSelected').disabled = busy || !state.maySend || picked === 0;
+  $('sendAll').disabled = busy || !state.maySend || list.length === 0;
+  $('sendSelected').textContent = picked ? `Send selected (${picked})` : 'Send selected';
+  $('sendAll').textContent = state.kindFilter && list.length !== state.events.length
+    ? `Send all shown (${list.length})`
+    : 'Send all';
+  $('sendNote').textContent = busy
+    ? 'Sending…'
+    : !state.maySend
+      ? 'Sending needs the notifications.send permission.'
+      : 'A reminder already sent today is not sent again.';
+}
+
+function renderChannelStrip() {
+  const live = state.channelStatus.filter((c) => c.delivers);
+  const dead = state.channelStatus.filter((c) => !c.delivers);
+  const strip = $('channelStrip');
+  strip.textContent = '';
+  const b = document.createElement('b');
+  b.textContent = live.length
+    ? `${live.map((c) => c.label).join(', ')} really delivers.`
+    : 'No channel delivers anything today.';
+  strip.appendChild(b);
+  if (dead.length) {
+    strip.append(
+      ` ${dead.map((c) => c.label).join(', ')}: no provider is connected, so a reminder on`
+      + ' those is recorded as waiting and nothing is sent.',
+    );
+  }
+}
+
+function renderSourceGap() {
+  const missing = state.eventSummary?.event_types_without_a_source ?? [];
+  const box = $('sourceGap');
+  if (!missing.length) {
+    box.hidden = true;
+    return;
+  }
+  box.className = 'note gap';
+  box.textContent =
+    `${missing.length} event type${missing.length === 1 ? '' : 's'} can never appear here yet,`
+    + ` because no module supplies ${missing.length === 1 ? 'it' : 'them'}: ${missing.join(', ')}.`;
+  box.hidden = false;
+}
+
+function eventsMessage(text) {
+  $('eventsError').textContent = text;
+  $('eventsError').hidden = false;
+}
+
+async function loadEvents({ keepPicked = false } = {}) {
+  $('eventsError').hidden = true;
+  $('eventsLoading').hidden = false;
+  try {
+    const [events, summary, channels] = await Promise.all([
+      api.events(),
+      api.eventsSummary(),
+      api.channels(),
+    ]);
+    state.events = [...events].sort((a, b) =>
+      (PRIORITY_ORDER[a.priority] ?? 9) - (PRIORITY_ORDER[b.priority] ?? 9)
+      || String(a.due_date ?? '').localeCompare(String(b.due_date ?? ''))
+      || a.key.localeCompare(b.key));
+    state.eventSummary = summary;
+    state.channelStatus = channels;
+    // A key that is no longer offered cannot stay selected.
+    const live = new Set(state.events.map((e) => e.key));
+    state.picked = new Set(
+      keepPicked ? [...state.picked].filter((k) => live.has(k)) : [],
+    );
+    state.eventsLoaded = true;
+    $('eventsBody').hidden = false;
+    renderChannelStrip();
+    renderSourceGap();
+    renderKindFilter();
+    renderEvents();
+  } catch (err) {
+    if (err instanceof Unauthenticated) return showSignedOut();
+    state.eventsLoaded = false;
+    $('eventsBody').hidden = true;
+    eventsMessage(err instanceof Forbidden
+      ? 'These reminders are not available to your account.'
+      : err.message);
+  } finally {
+    $('eventsLoading').hidden = true;
+  }
+}
+
+function renderResult(result) {
+  $('resultCard').hidden = false;
+  $('resultWhen').textContent = new Date().toLocaleTimeString();
+  const counts = $('resultCounts');
+  counts.textContent = '';
+  // Exactly the numbers the back end reported, under its own names.
+  const tiles = [
+    ['Events', result.events, ''],
+    ['Sent', result.sent, 'good'],
+    ['Waiting for a provider', result.pending_provider, 'wait'],
+    ['Failed', result.failed, 'bad'],
+    ['Already sent today', result.skipped, ''],
+    ['Attempts exhausted', result.attempts_exhausted, result.attempts_exhausted ? 'bad' : ''],
+  ];
+  for (const [label, value, kind] of tiles) {
+    const tile = document.createElement('div');
+    tile.className = `count${kind ? ` ${kind}` : ''}`;
+    const number = document.createElement('b');
+    number.textContent = String(value ?? 0);
+    const name = document.createElement('span');
+    name.textContent = label;
+    tile.append(number, name);
+    counts.appendChild(tile);
+  }
+  $('resultNote').textContent = result.note ?? '';
+}
+
+async function sendReminders(which) {
+  if (state.sending || !state.maySend) return;
+  const list = shown();
+  if (!list.length) return;
+  const body = which === 'selected'
+    ? { keys: pickedShown().map((e) => e.key) }
+    : state.kindFilter ? { kinds: [state.kindFilter] } : {};
+  if (which === 'selected' && !body.keys.length) return;
+
+  state.sending = true;              // no second submission while one is in flight
+  renderEvents();
+  $('eventsError').hidden = true;
+  try {
+    const result = await api.send(body);
+    state.lastSend = result;
+    renderResult(result);
+  } catch (err) {
+    if (err instanceof Unauthenticated) return showSignedOut();
+    if (err instanceof Forbidden) {
+      state.maySend = false;
+      state.picked = new Set();
+      eventsMessage(
+        'You may see what needs a reminder but not send one: that needs the'
+        + ' notifications.send permission. Nothing was sent.',
+      );
+      return;
+    }
+    eventsMessage(`${err.message} Nothing was sent.`);
+    return;
+  } finally {
+    state.sending = false;
+    renderEvents();
+  }
+  // Read the list again: what is still outstanding is the back end's to say, not ours.
+  await loadEvents();
+  // The send has just written to the log and moved the counters; if the Sent log has been
+  // opened, it must not keep showing what was true before.
+  if (state.logLoaded) await loadLog();
+}
+
+/* ======================================================================
+ * Sent log and the dashboard counters (Phase 4)
+ *
+ * What really went out, and what did not. The three outcomes are kept apart everywhere:
+ *
+ *   sent               it really went out (today that means the in-app inbox)
+ *   pending_provider   the company wants that channel but no provider is connected,
+ *                      so NOTHING was sent. Never shown or counted as delivered.
+ *   failed             it was tried and did not work; the reason is shown
+ *
+ * Both reads are open to any buyer user and return that company's rows only; the database
+ * enforces the same thing again.
+ * ====================================================================== */
+
+const STATUS_WORDS = {
+  sent: 'Sent',
+  pending_provider: 'Waiting for a provider',
+  failed: 'Failed',
+};
+
+function when(iso) {
+  if (!iso) return '';
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? '' : at.toLocaleString();
+}
+
+function deliveryRow(row) {
+  const el = document.createElement('div');
+  el.className = 'dl';
+
+  const main = document.createElement('div');
+  main.className = 'dl-main';
+  const title = document.createElement('div');
+  title.className = 't';
+  title.textContent = row.title;
+  main.appendChild(title);
+  if (row.message) {
+    const message = document.createElement('div');
+    message.className = 'm';
+    message.textContent = row.message;
+    main.appendChild(message);
+  }
+
+  const meta = document.createElement('div');
+  meta.className = 'dl-meta';
+  const bits = [
+    row.event_label || row.event_kind,
+    row.recipient
+      ? (row.recipient.name
+        ? `${row.recipient.kind}: ${row.recipient.name}`
+        : `${row.recipient.kind}: ${row.recipient.id}`)
+      : null,
+    row.channel,
+    row.project,
+    readableReference(row.reference),
+    row.attempts > 1 ? `${row.attempts} attempts` : '1 attempt',
+  ];
+  for (const bit of bits) {
+    if (!bit) continue;
+    const pill = document.createElement('span');
+    pill.className = 'pill';
+    pill.textContent = bit;
+    meta.appendChild(pill);
+  }
+  main.appendChild(meta);
+
+  // Why it failed, or why nothing was sent. The back end tells the two apart, so this does.
+  const reason = row.failure_reason ?? row.waiting_reason;
+  if (reason) {
+    const why = document.createElement('div');
+    why.className = `dl-why ${row.status === 'failed' ? 'failed' : 'waiting'}`;
+    why.textContent = reason;
+    main.appendChild(why);
+  }
+
+  const side = document.createElement('div');
+  side.className = 'dl-side';
+  const status = document.createElement('span');
+  status.className = `badge ${row.status in STATUS_WORDS ? row.status : 'failed'}`;
+  status.textContent = STATUS_WORDS[row.status] ?? row.status;
+  side.appendChild(status);
+  const at = document.createElement('span');
+  at.className = 'when';
+  at.textContent = when(row.sent_at);
+  side.appendChild(at);
+
+  el.append(main, side);
+  return el;
+}
+
+function renderDashboard() {
+  const d = state.dashboard;
+  if (!d) return;
+  $('dEvents').textContent = String(d.events_needing_reminders ?? 0);
+  $('dHigh').textContent = `${d.high_priority ?? 0} high priority`;
+  $('dSentToday').textContent = String(d.sent_today ?? 0);
+  // "Today" is the back end's business day, in its own timezone, not the browser's.
+  $('dDay').textContent = d.day ? `${d.day.date} · ${d.day.timezone}` : 'today';
+  $('dSentTotal').textContent = String(d.total_sent ?? 0);
+
+  const not = d.not_delivered ?? {};
+  $('dWaiting').textContent = String(not.pending_provider_total ?? 0);
+  $('dWaitingToday').textContent = `${not.pending_provider_today ?? 0} today · nothing was sent`;
+  $('dFailed').textContent = String(not.failed_total ?? 0);
+  $('dFailedToday').textContent = `${not.failed_today ?? 0} today`;
+
+  const auto = d.automatic_mode ?? {};
+  // Two different things: what the company asked for, and what actually happens.
+  $('dAuto').textContent = auto.running ? 'Running' : 'Not running';
+  $('dAutoNote').textContent = auto.configured
+    ? 'switched on in the rules'
+    : 'switched off in the rules';
+
+  const strip = $('autoStrip');
+  strip.className = auto.running ? 'note' : 'note gap';
+  strip.textContent = auto.note
+    ?? (auto.running ? 'Automatic reminders are running.' : 'Automatic reminders are not running.');
+}
+
+function renderLog() {
+  const holder = $('logList');
+  holder.textContent = '';
+  if (!state.log.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = Object.keys(state.filters).length
+      ? 'No reminder matches those filters.'
+      : 'Nothing has been sent yet.';
+    holder.appendChild(empty);
+  } else {
+    for (const row of state.log) holder.appendChild(deliveryRow(row));
+  }
+  $('logMore').hidden = !state.logNext;
+  $('logMore').disabled = state.logBusy;
+  $('logRefresh').disabled = state.logBusy;
+
+  const counters = state.logCounters;
+  const shown = `${state.log.length} row${state.log.length === 1 ? '' : 's'} shown`;
+  $('logSub').textContent = counters
+    ? `${shown} · ${counters.total_sent} really sent in all`
+    : shown;
+}
+
+function readFilters() {
+  // Only what was actually chosen is sent; an empty box is not a filter.
+  const picked = {
+    status: $('fStatus').value,
+    kind: $('fKind').value,
+    channel: $('fChannel').value,
+    recipient_kind: $('fRecipient').value,
+    reference: $('fReference').value.trim(),
+    date_from: $('fFrom').value,
+    date_to: $('fTo').value,
+  };
+  return Object.fromEntries(Object.entries(picked).filter(([, v]) => v));
+}
+
+function fillFilterChoices() {
+  // The event types and channels come from the back end, never from a list typed here.
+  const kinds = $('fKind');
+  if (kinds.options.length === 1 && state.options?.events) {
+    for (const { id, label } of state.options.events) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = label;
+      kinds.appendChild(option);
+    }
+  }
+  const channels = $('fChannel');
+  if (channels.options.length === 1 && state.channelStatus.length) {
+    for (const { id, label } of state.channelStatus) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = label;
+      channels.appendChild(option);
+    }
+  }
+}
+
+function logMessage(text) {
+  $('logError').textContent = text;
+  $('logError').hidden = false;
+}
+
+async function loadLog({ more = false } = {}) {
+  if (state.logBusy) return;
+  state.logBusy = true;
+  if (!more) $('logError').hidden = true;
+  $('logLoading').hidden = more;
+  renderLog();
+  try {
+    if (!more) state.filters = readFilters();
+    // The choices for the two drop-downs need the same lists the other tabs read.
+    if (!state.options) state.options = await api.ruleOptions();
+    if (!state.channelStatus.length) state.channelStatus = await api.channels();
+    const [page, dashboard] = await Promise.all([
+      api.deliveries(state.filters, more ? state.logNext : null),
+      more ? Promise.resolve(state.dashboard) : api.dashboard(),
+    ]);
+    state.log = more ? state.log.concat(page.items) : page.items;
+    state.logNext = page.next;
+    state.logCounters = page.counters;
+    state.dashboard = dashboard;
+    state.logLoaded = true;
+    $('logBody').hidden = false;
+    fillFilterChoices();
+    renderDashboard();
+    renderLog();
+  } catch (err) {
+    if (err instanceof Unauthenticated) return showSignedOut();
+    // Hide the panel only when there was never anything in it. Once it has loaded, the
+    // filters stay on screen: a refused filter is exactly what the person has to correct,
+    // and they cannot do that if the controls disappear with the rows.
+    if (!more && !state.logLoaded) $('logBody').hidden = true;
+    logMessage(
+      err instanceof Forbidden
+        ? 'This company\u2019s delivery log is not available to your account.'
+        : err instanceof Unprocessable
+          ? `The back end refused those filters: ${err.message}`
+          : err.message,
+    );
+  } finally {
+    state.logBusy = false;
+    $('logLoading').hidden = true;
+    renderLog();
+  }
+}
+
+function clearFilters() {
+  for (const id of ['fStatus', 'fKind', 'fChannel', 'fRecipient', 'fReference', 'fFrom', 'fTo']) {
+    $(id).value = '';
+  }
+  loadLog();
+}
+
 /* ---------- tabs ---------- */
 
 function showTab(name) {
   state.tab = name;
   $('inboxWrap').hidden = name !== 'inbox';
+  $('eventsWrap').hidden = name !== 'events';
+  $('logWrap').hidden = name !== 'log';
   $('rulesWrap').hidden = name !== 'rules';
   for (const button of document.querySelectorAll('#tabs button')) {
     const on = button.dataset.tab === name;
@@ -730,6 +1370,8 @@ function showTab(name) {
     button.setAttribute('aria-selected', String(on));
   }
   if (name === 'rules' && !state.rulesLoaded) loadRules();
+  if (name === 'events' && !state.eventsLoaded) loadEvents();
+  if (name === 'log' && !state.logLoaded) loadLog();
 }
 
 /* ---------- start ---------- */
@@ -769,6 +1411,25 @@ for (const button of document.querySelectorAll('#tabs button')) {
 }
 $('saveRules').addEventListener('click', saveRules);
 $('discardRules').addEventListener('click', discardRules);
+$('eventsRefresh').addEventListener('click', () => loadEvents({ keepPicked: true }));
+$('kindFilter').addEventListener('change', (e) => {
+  state.kindFilter = e.target.value;
+  renderEvents();
+});
+$('selectAll').addEventListener('change', (e) => {
+  for (const event of shown()) {
+    if (e.target.checked) state.picked.add(event.key);
+    else state.picked.delete(event.key);
+  }
+  renderEvents();
+});
+$('sendSelected').addEventListener('click', () => sendReminders('selected'));
+$('sendAll').addEventListener('click', () => sendReminders('all'));
+$('logRefresh').addEventListener('click', () => loadLog());
+$('logMore').addEventListener('click', () => loadLog({ more: true }));
+$('fApply').addEventListener('click', () => loadLog());
+$('fClear').addEventListener('click', clearFilters);
+$('fReference').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadLog(); });
 // Leaving with unsaved changes is almost always a mistake.
 window.addEventListener('beforeunload', (e) => {
   if (state.signedIn && state.rulesLoaded && isDirty()) e.preventDefault();
