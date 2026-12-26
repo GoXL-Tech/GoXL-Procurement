@@ -5,7 +5,10 @@ kind: platform
 # `relay` was added on 25 Dec 2026: the Negotiation alerts consume that module's
 # published events through it (`relay.public.on`). It is a hard dependency, declared
 # rather than imported quietly; relay does not depend on this module, so no cycle.
-depends_on: [organisations, identity, audit, access, relay]
+# `jobs` was added on 26 Dec 2026 for the automatic vendor certificate-expiry reminder
+# (`jobs.public.job`). Like relay it is a hard dependency, declared rather than imported
+# quietly; jobs does not depend on this module, so no cycle.
+depends_on: [organisations, identity, audit, access, relay, jobs]
 permissions:
   - id: notifications.setup
     description: Set the company's reminder rules - which events are watched, the channels and the lead times (Super Admin)

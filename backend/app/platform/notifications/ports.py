@@ -11,6 +11,7 @@ as "cannot be verified" — never as permission to go ahead.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -20,7 +21,13 @@ from sqlalchemy.orm import Session
 # Used to prove a vendor really was invited before any alert is written to its company.
 VendorRoundReader = Callable[[Session], list[dict[str, Any]]]
 
+# Vendors, in a buying company's context: the vendor organisations that company works
+# with, whatever the state of the relationship. Used by the automatic certificate-expiry
+# job to know which vendors to visit; it reads none of that module's tables itself.
+VendorDirectory = Callable[[Session, uuid.UUID], list[uuid.UUID]]
+
 _vendor_rounds: VendorRoundReader | None = None
+_vendor_directory: VendorDirectory | None = None
 
 
 def register_vendor_round_reader(read: VendorRoundReader) -> None:
@@ -43,3 +50,25 @@ def vendor_rounds(db: Session) -> list[dict[str, Any]] | None:
     if _vendor_rounds is None:
         return None
     return _vendor_rounds(db)
+
+
+def register_vendor_directory(read: VendorDirectory) -> None:
+    """Called once by the composition root when Vendor Management is installed."""
+    global _vendor_directory
+    _vendor_directory = read
+
+
+def unregister_vendor_directory() -> None:
+    global _vendor_directory
+    _vendor_directory = None
+
+
+def vendor_directory_available() -> bool:
+    return _vendor_directory is not None
+
+
+def vendor_directory(db: Session, buyer_org_id: uuid.UUID) -> list[uuid.UUID] | None:
+    """The vendors this buying company works with, or None when nothing is registered."""
+    if _vendor_directory is None:
+        return None
+    return _vendor_directory(db, buyer_org_id)
