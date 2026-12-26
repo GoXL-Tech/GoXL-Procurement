@@ -498,9 +498,7 @@ def create_everything(db: Session, actor: Principal, draft_id: uuid.UUID) -> dic
     return plan(db, project.id)
 
 
-def plan(
-    db: Session, project_id: uuid.UUID, actor: Principal | None = None
-) -> dict[str, Any]:
+def plan(db: Session, project_id: uuid.UUID, actor: Principal | None = None) -> dict[str, Any]:
     """A project's CAPEX plan with every department's allocation — what Projects & Budget
     and Department Views need in rupees."""
     row = db.execute(
