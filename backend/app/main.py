@@ -121,6 +121,28 @@ def wire_project_stores(registry: ModuleRegistry) -> None:
     register_store_directory(stores)
 
 
+def wire_negotiation_alerts(registry: ModuleRegistry) -> None:
+    """Let the Notification Center prove a vendor really was invited to a round.
+
+    Negotiation publishes `negotiation.round_started` with the vendors it invited, and the
+    Notification Center turns that into an alert in each vendor's own company. The payload
+    is the publisher's data, not proof, so the alert is sent only to a vendor whose own
+    context shows the round. That proof is Negotiation's `vendor_requests`, and
+    `notifications` is platform while `negotiation` is optional, so neither may import the
+    other (ADR-0013, boundary rule 2). The composition root joins them.
+
+    Where `negotiation` is not installed nothing is registered, and the handler then sends
+    nothing at all rather than trusting the payload. The reader runs in the vendor's own
+    tenant context, so Negotiation's row-level security decides what it can see.
+    """
+    if "negotiation" not in registry.modules:
+        return
+    from app.modules.negotiation.public import vendor_requests
+    from app.platform.notifications.public import register_vendor_round_reader
+
+    register_vendor_round_reader(vendor_requests)
+
+
 def wire_reference_rates(registry: ModuleRegistry) -> None:
     """Join the comparative statement to the project's tender, CAPEX and market rates.
 
@@ -712,6 +734,7 @@ def create_app(
     wire_project_directory(registry)
     wire_project_stores(registry)
     wire_reference_rates(registry)
+    wire_negotiation_alerts(registry)
     wire_analytics(registry)
     wire_negotiation(registry)
     wire_capex(registry)

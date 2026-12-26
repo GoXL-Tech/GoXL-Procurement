@@ -25,6 +25,7 @@ from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
 from app.platform.notifications import delivery, events, rules, service
+from app.platform.notifications import negotiation_alerts as _negotiation_alerts  # noqa: F401
 
 router = APIRouter(tags=["notifications"])
 

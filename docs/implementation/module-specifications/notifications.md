@@ -3,7 +3,8 @@
 Owner: Savitri · Consumers today: `workflow` (approval alerts and the `approval` reminder
 source), `payables` (the `bill_due` / `bill_overdue` reminder source), `vendors` (the
 `vendor_doc_expiry` reminder source), `purchase_orders` (acknowledgement notice) and
-`vendor_portal` (RFQ and purchase-order notices written in the vendor's own company) ·
+`vendor_portal` (RFQ and purchase-order notices written in the vendor's own company). It
+also consumes `negotiation`'s two events itself, through the relay (Phase 7) ·
 Sources: screen 29 "Notification Center",
 `docs/product/feature-catalogue.md` (`core.notifications`), requirement R-217
 (the right notice reaches the right person, once) and R-005 (no cross-tenant leak).
@@ -33,6 +34,7 @@ happens, inside the transaction that caused it.
 | `workflow` | a step becomes current → everyone who can act on it (the company's Super Admins when nobody holds the role); approved, rejected, sent back or withdrawn → the raiser |
 | `purchase_orders` | the vendor acknowledged an order → the buyer (`po_acknowledged`) |
 | `vendor_portal` | written **in the vendor's own company**, to its active users: a new RFQ, an RFQ closed, and a new purchase order to acknowledge |
+| `notifications` itself | the two Negotiation alerts (25 Dec 2026, below): a round started → the invited vendors, in each vendor's own company; a shortlist proposed → the buying company's Engineering Head and Procurement Manager |
 
 So the inbox is in real use, and vendor users do receive in-app alerts in their own
 company. That is a different path from a `vendor` recipient of a buyer's **reminder**,
@@ -400,6 +402,55 @@ cannot be **delivered**, for two reasons, and neither is fixed by this change:
 No message is claimed as sent on that path: with no delivery there is simply no row in the
 Sent Log for it. The decision needed is recorded in the Phase 3 table
 ("vendor-facing **reminder** delivery") and in "Not built yet".
+
+## Phase 7 — the two Negotiation alerts (25 Dec 2026)
+
+Negotiation publishes `negotiation.round_started` and `negotiation.shortlist_proposed`.
+Both are consumed here, through `relay.public.on`, and turned into instant in-app alerts.
+This module reads none of Negotiation's tables and never imports it.
+
+| Event | Who is told | What they are told |
+|---|---|---|
+| `negotiation.round_started` v1 | every vendor **invited to that round**, in the vendor's own company, to its **active** users | the RFQ number, the round number and kind, that a revised rate is asked for, and the deadline. Links to `/negotiations/me/requests`, the vendor's own list of requests — there is no per-round vendor screen to link to. |
+| `negotiation.shortlist_proposed` v1, **only** while `awaiting_approval` is true | the buying company's **Engineering Head** and **Procurement Manager**, active holders only | that the shortlist on that RFQ is waiting for the Engineering and Procurement approvals before a round can start. Links to the negotiation. |
+
+**What a vendor is never told.** No rate, no internal target note, no other vendor's name,
+id, rate or rank. The alert carries only what that vendor already knows from its own
+screen, and a test pins each of those words out of the title and body (BR-311).
+
+**Proof, not the payload's word.** The event names the invited vendors, but a payload is
+the publisher's data, never proof. An alert is written for a vendor only when that
+vendor's **own** context shows the round — Negotiation's `vendor_requests`, under its own
+row-level security. A forged or stale extra vendor id in a payload therefore reaches
+nobody, which a test pins.
+
+That proof needs a function this module may not import: `notifications` is platform and
+`negotiation` is optional, so neither may import the other (ADR-0013, boundary rule 2).
+The composition root joins them — `wire_negotiation_alerts` in `app/main.py` registers
+Negotiation's reader into `notifications/ports.py`, the same port pattern as Project Teams
+and its stores. **With nothing registered, nothing is sent**: the absence of proof is never
+read as permission.
+
+| Rule | How it is kept |
+|---|---|
+| Company isolation | a vendor's alert is written in the vendor's own company and the buying company's context is put back afterwards; the buyer gets no copy, and no other company is touched |
+| Retry-safe | each alert has a stable dedupe key (`negotiation_round_started:{round_id}`, `negotiation_shortlist_proposed:{negotiation_id}`), so a replayed delivery alerts nobody twice. A second round is a new key, so it is news again. |
+| Transactional | the alerts are written in the transaction the relay shares with the delivery record: if anything raises, both roll back and the event is retried |
+| Only real recipients | the recipients come from `identity.public.tenant_users` (active only) and `access.public.role_holders`; a vendor with no active user, or a company where nobody holds either role, is simply not alerted and nothing is invented |
+| Licence | the relay re-checks `negotiation.core` against the company at delivery time |
+
+`relay` is declared in this module's manifest `depends_on` as a result; it does not depend
+on this module, so there is no cycle.
+
+`backend/tests/test_negotiation_alerts.py` — 16 tests: both invited vendors told, with the
+deadline and nothing confidential; a vendor the payload names but the round never invited
+told nothing; replays alerting nobody twice; a second round being its own alert; a vendor
+with no active user; nothing registered meaning nothing sent; the two approvers told; no
+one else in the company told; `awaiting_approval` false alerting nobody; a disabled
+approver skipped while the active one is told; no alert reaching another company; the
+vendor's alert living in its own company; the vendor reading and marking it read through
+its own inbox while another vendor gets 404; and the vendor's own negotiation screen
+working exactly as before.
 
 ## Not built yet (next phases)
 
