@@ -521,6 +521,30 @@ def wire_bulk_orders(registry: ModuleRegistry) -> None:
         register_report_reader("bulk_utilisation", bulk)
 
 
+def wire_capex(registry: ModuleRegistry) -> None:
+    """Put what has been committed beside the CAPEX that was approved.
+
+    Projects & Budget and Department Views show both. The commitment is Purchase Orders',
+    an optional module, and `capex` depends on nothing, so the reader is registered here
+    and answers None for a company that has not licensed it - which makes the screen say
+    the figure is not recorded rather than draw an empty budget bar.
+    """
+    if "capex" not in registry.modules or "purchase_orders" not in registry.modules:
+        return
+    from app.modules.capex.public import register_committed
+    from app.modules.purchase_orders.public import CAPABILITY as ORDERS
+    from app.modules.purchase_orders.public import committed as po_committed
+    from app.platform.entitlements.public import is_available
+
+    def committed(db: Session, actor: Principal) -> dict[str, Any] | None:
+        if not is_available(db, actor.org_id, ORDERS):
+            return None
+        figures = po_committed(db, actor)
+        return {row["project_id"]: row for row in figures["projects"]}
+
+    register_committed(committed)
+
+
 def wire_requisitions(registry: ModuleRegistry) -> None:
     """Give the requisition's stock guard something to read (BR-202, BR-203).
 
@@ -634,6 +658,7 @@ def create_app(
     wire_project_stores(registry)
     wire_reference_rates(registry)
     wire_analytics(registry)
+    wire_capex(registry)
     wire_requisitions(registry)
     wire_purchase_orders(registry)
     wire_receiving(registry)

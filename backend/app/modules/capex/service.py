@@ -24,7 +24,7 @@ from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
 from app.core.money import split
 from app.core.principal import Principal
-from app.modules.capex import money
+from app.modules.capex import money, ports
 from app.platform.audit.public import record
 from app.platform.projects.public import (
     FULL_SHARE_BP,
@@ -498,7 +498,9 @@ def create_everything(db: Session, actor: Principal, draft_id: uuid.UUID) -> dic
     return plan(db, project.id)
 
 
-def plan(db: Session, project_id: uuid.UUID) -> dict[str, Any]:
+def plan(
+    db: Session, project_id: uuid.UUID, actor: Principal | None = None
+) -> dict[str, Any]:
     """A project's CAPEX plan with every department's allocation — what Projects & Budget
     and Department Views need in rupees."""
     row = db.execute(
@@ -517,7 +519,7 @@ def plan(db: Session, project_id: uuid.UUID) -> dict[str, Any]:
         ),
         {"plan": row.id},
     ).all()
-    return {
+    out = {
         "project_id": str(row.project_id),
         "tender_value_paise": row.tender_value_paise,
         "target_saving_bp": row.target_saving_bp,
@@ -533,9 +535,43 @@ def plan(db: Session, project_id: uuid.UUID) -> dict[str, Any]:
             for a in allocations
         ],
     }
+    if actor is None:
+        return out
+    # Per department there is deliberately no committed figure: a purchase order carries
+    # its project, not a department, and no module publishes the department behind one.
+    return _with_committed([out], ports.committed(db, actor))[0]
 
 
-def plans(db: Session) -> list[dict[str, Any]]:
+def _with_committed(
+    plan_rows: list[dict[str, Any]], committed: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """Put what has been committed beside what was approved.
+
+    `committed is None` means nobody records commitments for this company - no Purchase
+    Orders, or not licensed - and then every figure here is `None` and `committed_known`
+    is false. A project that simply has no orders yet gets a real zero, because that is a
+    true statement about it. The difference matters on a budget bar: *nothing bought* and
+    *nobody recording what is bought* must not look the same.
+    """
+    for row in plan_rows:
+        row["committed_known"] = committed is not None
+        entry = (committed or {}).get(str(row["project_id"]))
+        capex = int(row["capex_budget_paise"])
+        if committed is None:
+            row["committed_paise"] = None
+            row["orders"] = None
+            row["remaining_paise"] = None
+            row["capex_used_bp"] = None
+            continue
+        value = int(entry["committed_paise"]) if entry else 0
+        row["committed_paise"] = value
+        row["orders"] = int(entry["orders"]) if entry else 0
+        row["remaining_paise"] = capex - value
+        row["capex_used_bp"] = None if capex <= 0 else round(value * 10_000 / capex)
+    return plan_rows
+
+
+def plans(db: Session, actor: Principal | None = None) -> list[dict[str, Any]]:
     """Every project's plan in this company, for the Projects & Budget list.
 
     Without this the screen would ask for one project's plan at a time; a company with
@@ -547,7 +583,7 @@ def plans(db: Session) -> list[dict[str, Any]]:
             " planned_saving_paise, created_at FROM capex_plans ORDER BY created_at DESC"
         )
     ).all()
-    return [
+    out = [
         {
             "project_id": str(r.project_id),
             "tender_value_paise": r.tender_value_paise,
@@ -558,6 +594,9 @@ def plans(db: Session) -> list[dict[str, Any]]:
         }
         for r in rows
     ]
+    # Without an actor the caller is another module reading the plans themselves (the
+    # Dashboard, Analytics & Reports), and it fetches commitment from its own source.
+    return out if actor is None else _with_committed(out, ports.committed(db, actor))
 
 
 def plan_or_none(db: Session, project_id: uuid.UUID) -> dict[str, Any] | None:

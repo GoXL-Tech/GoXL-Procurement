@@ -111,6 +111,33 @@ instead, that is the one line that changes.
 the vendor says it sent is not a receipt, and no source asks for an alert, so none is
 invented.
 
+## The call-off order (26 Dec 2026)
+
+An order now comes into being in **two** ways. The first is BR-401: an award, approved on
+the `order` ladder. The second is a **site call-off** against a bulk order that was
+already placed and already approved. `bulk_orders` publishes `call_off_released` with
+everything the order needs at the bulk rate; this module raises it.
+
+- **No approval runs, and none is missing.** The bulk order was approved at its whole
+  value when it was placed, and a call-off draws on what was approved then. Sending every
+  call-off back up the ladder would ask the same question twice.
+- **Nothing is re-priced.** The rate, freight, GST, advance and credit days are copied as
+  the event gives them: what the company agreed when it placed the bulk order is what the
+  vendor is sent.
+- **One order per call-off** is a database constraint (`uq_po_call_off`), so a repeated
+  delivery of the event raises nothing new - the same guarantee the award side has.
+- **The need-by date is the due date.** A call-off names the day the site needs the
+  material. Where that day has already passed, the order is still issued and shows as
+  overdue from the start, rather than being quietly moved.
+- `purchase_orders.po_issued` now carries `call_off_id` (null for an award order), which
+  is what `bulk_orders` reads to replace "PO not issued yet" with the order's number.
+
+Because of this, the four columns that tie an order to its award are **nullable**, and a
+check keeps every row honest: an order carries either the whole award chain or a call-off,
+never both and never neither (migration `po_0003`). `source_reference` holds the one thing
+copied across the boundary - "CO-2026-0007 against bulk order BPO-2026-0003" - so a
+printed order can name where it came from without reading another module's tables.
+
 ## The received column (25 Dec 2026)
 
 Receive Material arrived and publishes `received_by_order` — accepted quantity per order
@@ -172,6 +199,7 @@ record_dispatch(db, actor, po_id, …)  vendor context: dispatch date, LR or doc
 |---|---|---|
 | `purchase_orders.po_issued.v1` | the approval generates the PO | materials (ordered quantity), vendor_portal, GRN, invoices |
 | `purchase_orders.po_cancelled.v1` | the company withdraws it | the same |
+| consumed: `bulk_orders.call_off_released.v1` | a site calls off part of a bulk order | this module raises the call-off order |
 | `purchase_orders.po_acknowledged.v1` | the vendor confirms the order | this module, for BR-402's notice |
 
 `po_acknowledged` is the one event this module both publishes and consumes, and it is not

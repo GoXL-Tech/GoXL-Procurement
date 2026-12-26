@@ -217,15 +217,16 @@ def create_project_and_plan(draft_id: uuid.UUID, ctx: ManagerCtx) -> dict[str, A
 
 @router.get("/plans", dependencies=[Licensed])
 def list_plans(ctx: ViewerCtx) -> list[dict[str, Any]]:
-    """Every project's plan, for the Projects & Budget table."""
-    return service.plans(ctx.db)
+    """Every project's plan, for the Projects & Budget table, with what has been
+    committed against each (Purchase Orders), or null figures where nobody records it."""
+    return service.plans(ctx.db, ctx.principal)
 
 
 @router.get("/projects/{project_id}/plan", dependencies=[Licensed])
 def project_plan(project_id: uuid.UUID, ctx: ViewerCtx) -> dict[str, Any]:
     """What Projects & Budget and Department Views show in rupees."""
     require_visible(ctx.db, ctx.principal, project_id)
-    return service.plan(ctx.db, project_id)
+    return service.plan(ctx.db, project_id, ctx.principal)
 
 
 # -- documents (tender copy, BOQ file, other) --------------------------------------------------
