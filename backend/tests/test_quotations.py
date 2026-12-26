@@ -697,9 +697,7 @@ def test_the_purchase_order_is_raised_at_the_negotiated_rate(negotiable: Quoting
     ).json()
     negotiable.decide(awarded["approval_id"])
 
-    with tenant_session(
-        org_id=negotiable.ready.buyer.org_id, org_kind=OrgKind.BUYER
-    ) as db:
+    with tenant_session(org_id=negotiable.ready.buyer.org_id, org_kind=OrgKind.BUYER) as db:
         award = public.approved_award(db, uuid.UUID(awarded["approval_id"]))
 
     assert award is not None
