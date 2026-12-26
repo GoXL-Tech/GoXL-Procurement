@@ -9,6 +9,7 @@ from importlib import import_module
 from typing import Any
 
 from fastapi import FastAPI
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings, validate_for_environment
@@ -539,6 +540,42 @@ def wire_bulk_orders(registry: ModuleRegistry) -> None:
         register_report_reader("bulk_utilisation", bulk)
 
 
+def wire_negotiation(registry: ModuleRegistry) -> None:
+    """Let the comparison and the RFQ queue see a negotiation (BR-313).
+
+    `negotiation` depends on `quotations` and `rfq`, so neither may import it back, and a
+    company can have both without having bought Negotiation. Two readers, each answering
+    None for a company without that licence: the rates a finalised negotiation settled,
+    which refresh the comparative statement and the award, and whether an RFQ is in its
+    Negotiation stage.
+    """
+    if "negotiation" not in registry.modules:
+        return
+    from app.modules.negotiation.public import CAPABILITY as NEGOTIATION
+    from app.modules.negotiation.public import in_negotiation, negotiated_rates
+    from app.platform.entitlements.public import is_available
+
+    def licensed(db: Session) -> bool:
+        org_id = db.scalar(text("SELECT app_current_org()"))
+        return org_id is not None and is_available(db, uuid.UUID(str(org_id)), NEGOTIATION)
+
+    if "quotations" in registry.modules:
+        from app.modules.quotations.public import register_negotiated
+
+        def rates(db: Session, rfq_id: uuid.UUID) -> dict[str, Any] | None:
+            return negotiated_rates(db, rfq_id) if licensed(db) else None
+
+        register_negotiated(rates)
+
+    if "rfq" in registry.modules:
+        from app.modules.rfq.public import register_stage
+
+        def stage(db: Session, rfq_id: uuid.UUID) -> bool | None:
+            return in_negotiation(db, rfq_id) if licensed(db) else None
+
+        register_stage(stage)
+
+
 def wire_capex(registry: ModuleRegistry) -> None:
     """Put what has been committed beside the CAPEX that was approved.
 
@@ -676,6 +713,7 @@ def create_app(
     wire_project_stores(registry)
     wire_reference_rates(registry)
     wire_analytics(registry)
+    wire_negotiation(registry)
     wire_capex(registry)
     wire_requisitions(registry)
     wire_purchase_orders(registry)

@@ -508,3 +508,201 @@ def test_a_refused_quote_publishes_nothing(q: Quoting) -> None:
 
     assert again.status_code == 409, again.text
     assert len(_submitted_events(q.ready.buyer.org_id)) == 1
+
+
+# -- BR-313: the statement refreshes with the negotiated rates ---------------------------------
+
+
+def _negotiated(rates: dict[str, dict[str, int]] | None, chosen: str | None = None) -> None:
+    """Stand in for Negotiation & Reverse Auction, which the composition root wires when a
+    company has licensed it. Keyed by vendor organisation, as `negotiated_rates` keys it."""
+    from app.modules.quotations.public import register_negotiated
+
+    if rates is None:
+        register_negotiated(None)
+        return
+    result = {
+        "negotiation_id": str(uuid.uuid4()),
+        "vendor_org_id": chosen or next(iter(rates)),
+        "basic_rate_paise": 0,
+        "landed_rate_paise": 0,
+        "rates": {
+            vendor: {
+                "quotation_id": str(uuid.uuid4()),
+                "basic_rate_paise": r["basic_rate_paise"],
+                "landed_rate_paise": r["landed_rate_paise"],
+            }
+            for vendor, r in rates.items()
+        },
+    }
+    register_negotiated(lambda db, rfq_id: result)
+
+
+@pytest.fixture
+def negotiable(q: Quoting) -> Any:
+    """Two live quotes, and the negotiation reader taken away again afterwards because it
+    is global to the process."""
+    q.quote(q.vendor_a, basic_rate_paise=40_000)
+    q.quote(q.vendor_b, basic_rate_paise=42_000)
+    yield q
+    _negotiated(None)
+
+
+def test_without_a_negotiation_nothing_on_the_statement_is_negotiated(negotiable: Quoting) -> None:
+    _negotiated(None)
+
+    body = negotiable.comparison().json()
+
+    assert body["negotiated"] is False
+    assert [quote["negotiated"] for quote in body["quotes"]] == [False, False]
+    assert {q["basic_rate_paise"] for q in body["quotes"]} == {40_000, 42_000}
+
+
+def test_the_statement_refreshes_with_what_the_negotiation_settled(
+    negotiable: Quoting,
+) -> None:
+    _negotiated(
+        {
+            str(negotiable.vendor_a.org_id): {
+                "basic_rate_paise": 39_000,
+                "landed_rate_paise": 39_000,
+            },
+            str(negotiable.vendor_b.org_id): {
+                "basic_rate_paise": 37_000,
+                "landed_rate_paise": 37_000,
+            },
+        }
+    )
+
+    body = negotiable.comparison().json()
+
+    assert body["negotiated"] is True
+    rates = {q["vendor_org_id"]: q["basic_rate_paise"] for q in body["quotes"]}
+    assert rates[str(negotiable.vendor_a.org_id)] == 39_000
+    assert rates[str(negotiable.vendor_b.org_id)] == 37_000
+    assert all(q["negotiated"] for q in body["quotes"])
+
+
+def test_the_ranking_follows_the_negotiated_rates(negotiable: Quoting) -> None:
+    """Vendor B quoted higher and negotiated lower: L1 is the rate the company can
+    actually buy at now, not the one first offered (BR-305 with BR-313)."""
+    before = {q["vendor_org_id"]: q["rank"] for q in negotiable.comparison().json()["quotes"]}
+    assert before[str(negotiable.vendor_a.org_id)] == 1
+
+    _negotiated(
+        {
+            str(negotiable.vendor_a.org_id): {
+                "basic_rate_paise": 39_000,
+                "landed_rate_paise": 39_000,
+            },
+            str(negotiable.vendor_b.org_id): {
+                "basic_rate_paise": 36_000,
+                "landed_rate_paise": 36_000,
+            },
+        }
+    )
+
+    after = {q["vendor_org_id"]: q["rank"] for q in negotiable.comparison().json()["quotes"]}
+
+    assert after[str(negotiable.vendor_b.org_id)] == 1
+    assert after[str(negotiable.vendor_a.org_id)] == 2
+
+
+def test_the_figures_follow_the_rate_so_the_row_still_adds_up(negotiable: Quoting) -> None:
+    _negotiated(
+        {
+            str(negotiable.vendor_a.org_id): {
+                "basic_rate_paise": 39_000,
+                "landed_rate_paise": 39_000,
+            }
+        }
+    )
+
+    row = next(
+        q
+        for q in negotiable.comparison().json()["quotes"]
+        if q["vendor_org_id"] == str(negotiable.vendor_a.org_id)
+    )
+
+    # 4000 bags at Rs 390, 18% GST
+    assert row["landed_value_paise"] == 156_000_000
+    assert row["gst_amount_paise"] == 28_080_000
+    assert row["total_paise"] == 184_080_000
+
+
+def test_a_vendor_who_was_not_shortlisted_keeps_the_rate_they_quoted(
+    negotiable: Quoting,
+) -> None:
+    """`negotiated_rates` carries the shortlisted vendors only. The others are not
+    rewritten and not hidden: their rate is what they offered, and the row says so."""
+    _negotiated(
+        {
+            str(negotiable.vendor_b.org_id): {
+                "basic_rate_paise": 36_000,
+                "landed_rate_paise": 36_000,
+            }
+        }
+    )
+
+    body = negotiable.comparison().json()
+    rows = {q["vendor_org_id"]: q for q in body["quotes"]}
+
+    assert body["negotiated"] is True
+    assert rows[str(negotiable.vendor_a.org_id)]["basic_rate_paise"] == 40_000
+    assert rows[str(negotiable.vendor_a.org_id)]["negotiated"] is False
+    assert rows[str(negotiable.vendor_b.org_id)]["negotiated"] is True
+
+
+def test_the_award_is_judged_on_the_negotiated_ranking(negotiable: Quoting) -> None:
+    """Vendor B is L1 after the negotiation, so awarding them needs no reason, and
+    awarding vendor A - L1 before it - now does."""
+    _negotiated(
+        {
+            str(negotiable.vendor_a.org_id): {
+                "basic_rate_paise": 39_000,
+                "landed_rate_paise": 39_000,
+            },
+            str(negotiable.vendor_b.org_id): {
+                "basic_rate_paise": 36_000,
+                "landed_rate_paise": 36_000,
+            },
+        }
+    )
+    negotiable.order_rule()
+    quotes = {q["vendor_org_id"]: q["id"] for q in negotiable.comparison().json()["quotes"]}
+
+    refused = negotiable.award(quotes[str(negotiable.vendor_a.org_id)])
+    assert refused.status_code == 409
+    assert "L1" in refused.json()["detail"]
+
+    awarded = negotiable.award(quotes[str(negotiable.vendor_b.org_id)])
+    assert awarded.status_code == 201, awarded.text
+    assert awarded.json()["awarded_rank"] == 1
+
+
+def test_the_purchase_order_is_raised_at_the_negotiated_rate(negotiable: Quoting) -> None:
+    """The one that reaches the vendor: what `purchase_orders` reads to write the PO."""
+    _negotiated(
+        {
+            str(negotiable.vendor_a.org_id): {
+                "basic_rate_paise": 39_000,
+                "landed_rate_paise": 39_000,
+            }
+        }
+    )
+    negotiable.order_rule()
+    quotes = {q["vendor_org_id"]: q["id"] for q in negotiable.comparison().json()["quotes"]}
+    awarded = negotiable.award(
+        quotes[str(negotiable.vendor_a.org_id)], reason="agreed in the negotiation"
+    ).json()
+    negotiable.decide(awarded["approval_id"])
+
+    with tenant_session(
+        org_id=negotiable.ready.buyer.org_id, org_kind=OrgKind.BUYER
+    ) as db:
+        award = public.approved_award(db, uuid.UUID(awarded["approval_id"]))
+
+    assert award is not None
+    assert award["basic_rate_paise"] == 39_000
+    assert award["landed_value_paise"] == 156_000_000
+    assert award["total_paise"] == 184_080_000

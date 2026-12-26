@@ -88,7 +88,7 @@ offer), `negotiation_rounds` (one open per negotiation), `negotiation_bids` (app
 
 | Part | Why |
 |---|---|
-| Comparison and award at the negotiated rate (BR-313) | `quotations` is Ayush's; the rates are published for it. |
+| ~~Comparison and award at the negotiated rate (BR-313)~~ | **Built 26 Dec 2026** (Ayush, `quotations`): the statement, the ranking, the award and the purchase order all take the rates a finalised negotiation settled; the RFQ queue and detail carry the Negotiation stage. |
 | Alerts to approvers and invited vendors | Notification Center events are Savitri's; the events are published. |
 | Deadline reminders | Need the scheduler the suite does not have yet. |
 | Live push of auction ranks | The vendor's screen asks again every few seconds; push can come later. |

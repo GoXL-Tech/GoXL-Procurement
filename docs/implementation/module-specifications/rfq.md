@@ -42,6 +42,18 @@ POST /rfq/{id}/remind                  chase the vendors             rfq.create
 POST /rfq/{id}/close                   close or cancel               rfq.create
 ```
 
+## The Negotiation stage (26 Dec 2026)
+
+An RFQ carries `in_negotiation`, from Negotiation & Reverse Auction, on the queue and on
+the detail. It is `true`, `false`, or **`null` where there is nobody to ask** - no
+Negotiation licence, or the module is not installed - and null is not false: the screen
+then shows no stage at all rather than claiming an RFQ is not in a negotiation nobody
+could have held.
+
+Negotiation publishes one RFQ at a time, so a listing asks once per row. If that becomes
+a cost on a long queue, the thing to ask for is a reader that takes many ids, not a copy
+of its tables here.
+
 ## Not built yet
 
 1. **The quotes themselves.** A vendor submitting a rate is the `quotations` module and the
