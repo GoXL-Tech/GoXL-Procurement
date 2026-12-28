@@ -1,9 +1,27 @@
 name: backend
 
+# This account's Actions minutes are a fixed monthly allowance and this repository is
+# private, so every run is spent from it. Three things keep the bill down without
+# weakening the check itself: a run that nobody is waiting for any more is cancelled, a
+# change that cannot affect the back end does not start one, and the dependencies are
+# cached between runs.
+
 on:
   push:
     branches: [main]
+    paths-ignore: &not_code
+      - "docs/**"
+      - "frontend/**"
+      - "**.md"
+      - ".gitignore"
   pull_request:
+    paths-ignore: *not_code
+
+# One run per branch. A new push makes the one before it pointless, so it is stopped -
+# but never on `main`, where every commit that lands is checked on its own.
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -29,6 +47,8 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
       - run: sudo apt-get update -q && sudo apt-get install -yq postgresql-client
       - run: scripts/create-db.sh goxl_test
       - run: uv sync --frozen
