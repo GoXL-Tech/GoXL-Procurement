@@ -452,6 +452,41 @@ vendor's alert living in its own company; the vendor reading and marking it read
 its own inbox while another vendor gets 404; and the vendor's own negotiation screen
 working exactly as before.
 
+## Phase 9 — a company's own automatic reminders (29 Dec 2026)
+
+`company_reminders.remind_company(db, org_id)` does for one company what pressing **Send**
+does, with nobody pressing it. It is written as a **company task** for the suite's
+scheduler (`jobs.public.company_task`, `docs/implementation/scheduler.md`).
+
+**It is built and tested, and not scheduled.** No time of day has been approved for a
+company's general reminders. Once one is, `company_reminders.py` gets the line below and
+`api.py` imports the module:
+
+```python
+company_task("notifications.company_reminders", Daily(at="HH:MM"), remind_company)
+```
+
+Until then nothing runs, so `automatic_reminders_run` and `automatic_mode.running` stay
+`false`. They, the note beside them and the two texts in
+`frontend/notification-center/app.js` change together with that line.
+
+| Rule | How |
+|---|---|
+| `auto_scan` off | nothing is read and nothing is sent |
+| Event types, channels, lead times | the company's own rules, through the same `events.collect` |
+| Right company | runs in that company's tenant context; an inactive company, or an id from another context, is left alone |
+| Licence | only sources of modules the company is licensed for are asked (`payables` and `vendors` rely on their screens for this check, and an automatic run has no screen). Manual sending is unchanged. |
+| Who sent it | `SystemPrincipal`: no user id, no permissions. `requested_by` is empty in the Sent Log; the `notifications.reminders_sent` history entry has no actor and says `"automatic": true`. A run with nothing new to do writes no entry. |
+| Once a day, three attempts | the same delivery rows as manual sending, so the two never repeat each other |
+| Same moment | if a person presses Send while the run is going, the second writer counts the reminder as skipped instead of failing on the unique key |
+| Channels | in-app delivers; e-mail, SMS and WhatsApp stay `pending_provider` |
+
+`backend/tests/test_company_reminders.py` covers each row, and runs the task through the
+real scheduler under a temporary name.
+
+**Decision needed:** the time of day. `auto_scan` is **on** by default for a company that
+never saved its rules, so scheduling this starts sending for every such company (B-3).
+
 ## Not built yet (next phases)
 
 | Gap | Note |
@@ -459,7 +494,7 @@ working exactly as before.
 | The remaining seven event sources | Three modules now register sources — `payables` (`bill_due`, `bill_overdue`), `workflow` (`approval`) and `vendors` (`vendor_doc_expiry`). The other seven event types find nothing until the module that owns the data registers one: `rfq_deadline`, `po_ack`, `invoice_issue`, `gst_risk` and `low_stock` need only the registration (the data is built), while `delivery` and `bulk_expiry` need the Delivery / GRN and Bulk Orders modules first. See the table in Phase 3. Not this module's work: it must not read another module's tables. |
 | Reminding a vendor's own team | `vendor_doc_expiry` is the first event whose recipients include the vendor's own staff (V10, second level). The source produces it, but no authorised path delivers it: the Notification Center's endpoints are buyer-only and nothing founder-approved authorises a vendor-facing one. Needs a founder decision, and then either a scheduler or an explicitly authorised vendor route. |
 | Project names in Upcoming Events | `projects.public` exists, but no source looks the name up: `payables` passes the project id as text and `workflow` passes none. |
-| Automatic scanning | Still nothing runs on a timer: a person presses send. `auto_scan` is only remembered. |
+| Automatic scanning | The handler is built (Phase 9) and waits for an approved time of day. Until it is scheduled a person presses send. |
 | Email, SMS and WhatsApp delivery | In-app only. The channel choice is stored and every attempt is logged as `pending_provider`; nothing is sent. `app.integrations.messaging` exists but has **only a simulated adapter** (no real provider is implemented, decision D07; a simulated provider is refused at production start-up) and no WhatsApp port at all, and the Notification Center does not use it yet. Sending out is planned through it and the `jobs` module (`docs/architecture/database-architecture.md`). |
 | Per-person preferences | `notification_preferences` (screen 68, Notification Configuration): which alerts a person wants, and by which channel. Phase 2 settings are company-wide. |
 | Listening to events instead of direct calls | Modules publish events (e.g. `workflow.approval_step_pending.v1`, `projects.members_changed.v1`); a subscriber would turn those into alerts so senders need no notification code at all. Phase 1 uses the direct call, which is simpler and already repeat-safe. |
