@@ -15,8 +15,8 @@ each vendor it works with in turn: into the vendor's own tenant context, ask the
 Notification Center's ordinary scan what that vendor needs to be told, write the alerts to
 that vendor's own team, and put the buyer's context back.
 
-**What it does not do.** It does not send the buying company's own reminders; those are
-still sent by a person with `notifications.send` from the Notification Center, unchanged.
+**What it does not do.** It does not send the buying company's own reminders; those have
+their own daily job (`company_reminders`) and can still be sent by a person.
 It writes no row in `notification_deliveries`: that log is the buying company's record of
 what **it** sent, and these alerts are not that. It makes no other event type automatic.
 

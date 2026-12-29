@@ -636,7 +636,7 @@ function renderRules() {
     checked: Boolean(draft.auto_scan),
     disabled: locked,
     note: running
-      ? 'scanning runs on its own'
+      ? 'due reminders go out every day at 9:00 AM India time, and vendors are reminded about expiring certificates'
       : 'reminds your vendors daily about their expiring certificates',
   });
   box.addEventListener('change', () => {

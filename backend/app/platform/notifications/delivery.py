@@ -7,7 +7,8 @@ What this module promises and what it does not:
 * **E-mail, SMS and WhatsApp** have no provider connected (decision D07 is open), so
   nothing leaves the system and the status is `pending_provider`. The system never says a
   message was delivered on those channels.
-* Nothing is sent automatically: a person with `notifications.send` asks for it.
+* `send` is a person with `notifications.send` asking for it. `send_automatically` is the
+  same pipeline run by the system for one company (`company_reminders`).
 
 The Sent Log and the dashboard counters read the same table, so a reminder is counted as
 sent only when it really was: a reminder waiting for a provider, or one that failed, is
@@ -22,14 +23,14 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
-from sqlalchemy import text
+from sqlalchemy import CursorResult, text
 from sqlalchemy.orm import Session
 
-from app.core.principal import Principal
+from app.core.principal import Principal, SystemPrincipal
 from app.platform.access.public import role_holders
 from app.platform.audit.public import record
 from app.platform.notifications import events as ev
@@ -49,6 +50,9 @@ FIELDS = (
     " status, notification_id, attempts, last_error, title, message, priority, project,"
     " reference, sent_on, requested_by, created_at, updated_at"
 )
+
+# Who a reminder is sent by: a signed-in person, or the system with no person at all.
+Actor = Principal | SystemPrincipal
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +74,7 @@ class Channel(Protocol):
     def deliver(
         self,
         db: Session,
-        principal: Principal,
+        principal: Actor,
         event: ev.ReminderEvent,
         recipient: ev.Recipient,
         user_id: uuid.UUID | None,
@@ -85,7 +89,7 @@ class InAppChannel:
     def deliver(
         self,
         db: Session,
-        principal: Principal,
+        principal: Actor,
         event: ev.ReminderEvent,
         recipient: ev.Recipient,
         user_id: uuid.UUID | None,
@@ -123,7 +127,7 @@ class NoProviderChannel:
     def deliver(
         self,
         db: Session,
-        principal: Principal,
+        principal: Actor,
         event: ev.ReminderEvent,
         recipient: ev.Recipient,
         user_id: uuid.UUID | None,
@@ -186,7 +190,7 @@ def _existing(
 
 def _write(
     db: Session,
-    principal: Principal,
+    principal: Actor,
     event: ev.ReminderEvent,
     recipient: ev.Recipient,
     channel: str,
@@ -195,7 +199,9 @@ def _write(
     today: dt.date,
     existing_id: uuid.UUID | None = None,
     attempts: int = 1,
-) -> None:
+) -> bool:
+    """Record the attempt. False when somebody else recorded the same reminder at the same
+    moment (a person pressing Send while the automatic run is going)."""
     if existing_id is not None:
         db.execute(
             text(
@@ -210,15 +216,15 @@ def _write(
                 "id": existing_id,
             },
         )
-        return
-    db.execute(
+        return True
+    inserted = db.execute(
         text(
             "INSERT INTO notification_deliveries (id, org_id, event_kind, event_key,"
             " recipient_kind, recipient_id, recipient_name, channel, status, notification_id,"
             " attempts, last_error, title, message, priority, project, reference, sent_on,"
             " requested_by)"
             " VALUES (:id, :o, :kind, :key, :rk, :ri, :rn, :c, :s, :n, :a, :e, :t, :msg, :p,"
-            " :proj, :ref, :d, :by)"
+            " :proj, :ref, :d, :by) ON CONFLICT DO NOTHING"
         ),
         {
             "id": uuid.uuid4(),
@@ -239,14 +245,16 @@ def _write(
             "proj": (event.project or None) and event.project[:64],
             "ref": (event.reference or None) and event.reference[:64],
             "d": today,
-            "by": principal.user_id,
+            # Empty means the system sent it. Never a made-up person.
+            "by": principal.user_id if isinstance(principal, Principal) else None,
         },
     )
+    return bool(cast("CursorResult[Any]", inserted).rowcount)
 
 
 def _deliver_one(
     db: Session,
-    principal: Principal,
+    principal: Actor,
     event: ev.ReminderEvent,
     recipient: ev.Recipient,
     channel: str,
@@ -273,7 +281,7 @@ def _deliver_one(
         result = next(t for t in tries if t.status == PENDING_PROVIDER)
     else:
         result = tries[0]
-    _write(
+    written = _write(
         db,
         principal,
         event,
@@ -284,7 +292,45 @@ def _deliver_one(
         existing_id=row.id if row is not None else None,
         attempts=(row.attempts + 1) if row is not None else 1,
     )
-    counts[result.status] += 1
+    counts[result.status if written else "skipped"] += 1
+
+
+def _deliver_all(
+    db: Session,
+    principal: Actor,
+    chosen: Sequence[tuple[ev.ReminderEvent, tuple[str, ...]]],
+    today: dt.date,
+) -> dict[str, int]:
+    counts = {SENT: 0, PENDING_PROVIDER: 0, FAILED: 0, "skipped": 0, "exhausted": 0}
+    for event, channels in chosen:
+        for recipient in event.recipients:
+            for channel in channels:
+                _deliver_one(db, principal, event, recipient, channel, today, counts)
+    return counts
+
+
+def send_automatically(
+    db: Session, system: SystemPrincipal, *, modules: Collection[str]
+) -> dict[str, int]:
+    """Send everything due for one company, with no person asking.
+
+    The same rules, channels, once-a-day key and attempt limit as `send`. `modules` are the
+    ones the company is licensed for. The history entry names no actor and says it was
+    automatic; a run that found nothing new to do writes none.
+    """
+    today = business_day()
+    chosen = ev.collect(db, system, modules=modules)
+    counts = _deliver_all(db, system, chosen, today)
+    if counts[SENT] or counts[PENDING_PROVIDER] or counts[FAILED]:
+        record(
+            db,
+            org_id=system.org_id,
+            action="notifications.reminders_sent",
+            subject_type="reminder_batch",
+            subject_id=today.isoformat(),
+            data={"events": len(chosen), "counts": counts, "automatic": True},
+        )
+    return counts
 
 
 def send(
@@ -301,17 +347,13 @@ def send(
     to three attempts in all.
     """
     today = business_day()
-    counts = {SENT: 0, PENDING_PROVIDER: 0, FAILED: 0, "skipped": 0, "exhausted": 0}
     asked = set(keys or [])
     chosen = [
         (event, channels)
         for event, channels in ev.collect(db, principal, kinds=kinds)
         if not asked or event.key in asked
     ]
-    for event, channels in chosen:
-        for recipient in event.recipients:
-            for channel in channels:
-                _deliver_one(db, principal, event, recipient, channel, today, counts)
+    counts = _deliver_all(db, principal, chosen, today)
 
     if any(counts.values()):
         record(
@@ -390,12 +432,14 @@ def dashboard(db: Session, principal: Principal) -> dict[str, Any]:
         "automatic_mode": {
             # What the company asked for in its rules...
             "configured": live["auto_scan"],
-            # ...and what really happens: the company's own reminders wait for a person.
-            "running": False,
+            # ...and what is scheduled for it (`company_reminders`).
+            "running": live["auto_scan"],
             "note": (
-                "Your company's own reminders are not sent automatically: a person has to"
-                " press send. Only your vendors are reminded daily about their own expiring"
-                " certificates, while automatic reminders are switched on in the rules."
+                "Reminders that are due are scheduled to go out every day at 9:00 AM India"
+                " time. A person can still press send at any time."
+                if live["auto_scan"]
+                else "Automatic reminders are switched off in the rules: a person has to press"
+                " send."
             ),
         },
         # What "today" means in the two counts above.

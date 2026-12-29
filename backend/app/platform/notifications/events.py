@@ -21,13 +21,13 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.core.principal import Principal
+from app.core.principal import Principal, SystemPrincipal
 from app.platform.notifications import rules
 from app.platform.notifications.clock import business_day
 
@@ -154,11 +154,16 @@ def _view(event: ReminderEvent, channels: tuple[str, ...]) -> dict[str, Any]:
 
 
 def collect(
-    db: Session, principal: Principal, *, kinds: Sequence[str] | None = None
+    db: Session,
+    principal: Principal | SystemPrincipal,
+    *,
+    kinds: Sequence[str] | None = None,
+    modules: Collection[str] | None = None,
 ) -> list[tuple[ReminderEvent, tuple[str, ...]]]:
     """Every event that needs a reminder now, with the channels the company allows.
 
-    Event types the company switched off in its rules are left out.
+    Event types the company switched off in its rules are left out. With `modules`, only
+    those modules are asked; a source named `payables.gst` belongs to `payables`.
     """
     live = rules.effective(db, principal.org_id)
     wanted = {k for k, on in live["events"].items() if on}
@@ -173,6 +178,8 @@ def collect(
     out: list[tuple[ReminderEvent, tuple[str, ...]]] = []
     for reg in sorted(_sources.values(), key=lambda r: r.module):
         if not reg.kinds & wanted:
+            continue
+        if modules is not None and reg.module.split(".")[0] not in modules:
             continue
         for event in reg.source(db, context):
             if event.kind not in wanted:

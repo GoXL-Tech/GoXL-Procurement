@@ -226,16 +226,16 @@ def test_newest_first(acx: Acx, source: FakeSource) -> None:
 # -- Part B: the dashboard ---------------------------------------------------------------
 
 
-def test_an_untouched_company_sees_zeros_and_automatic_mode_not_running(acx: Acx) -> None:
+def test_an_untouched_company_sees_zeros_and_automatic_mode_on(acx: Acx) -> None:
     b = acx.buyer()
     body = dash(acx, b.admin)
     assert body["events_needing_reminders"] == 0 and body["high_priority"] == 0
     assert body["sent_today"] == 0 and body["total_sent"] == 0
     # The company's rules say automatic reminders are on by default...
     assert body["automatic_mode"]["configured"] is True
-    # ...but its own reminders are not sent by themselves, and the answer says so.
-    assert body["automatic_mode"]["running"] is False
-    assert "a person has to press send" in body["automatic_mode"]["note"]
+    # ...and the daily run is scheduled, which the answer says with its time.
+    assert body["automatic_mode"]["running"] is True
+    assert "9:00 AM India" in body["automatic_mode"]["note"]
     # "approval" reminders come from the approval engine; bill and GST ones
     # from payables; low stock from inventory; certificate expiry from vendors.
     assert sorted(body["event_types_without_a_source"]) == sorted(
@@ -291,7 +291,7 @@ def test_an_event_type_switched_off_leaves_the_counter(acx: Acx, source: FakeSou
     assert dash(acx, b.admin)["events_needing_reminders"] == 0
 
 
-def test_automatic_mode_follows_the_saved_rule_but_still_does_not_run(acx: Acx) -> None:
+def test_automatic_mode_follows_the_saved_rule(acx: Acx) -> None:
     b = acx.buyer()
     acx.client.put(f"{API}/notifications/rules", json={"auto_scan": False}, headers=b.admin)
     body = dash(acx, b.admin)

@@ -94,7 +94,7 @@ Phase 3).
 | Events watched | The prototype's ten reminder events, each on or off: overdue bill payment, bill due soon, RFQ quotation deadline, delivery due, approval pending, PO acknowledgement pending, bulk order validity, invoice mismatch, GST filing / ITC risk, low stock — and, since 11 Dec 2026, vendor certificate expiry (`vendor_doc_expiry`, founder decision V10), which behaves exactly like the other ten. |
 | Channels | `inapp`, `email`, `sms`, `whatsapp`, each on or off. Only `inapp` delivers anything today (the Phase 1 inbox); the other three are stored as a preference and **send nothing**. `GET …/rules/options` says so per channel (`delivers`). |
 | Lead times (days) | `bill`, `delivery`, `rfq`, `approval` — how many days ahead a reminder should start. 0–90. |
-| Automatic reminders | `auto_scan` controls the daily vendor certificate reminder (Phase 8) and nothing else: the company's own reminders are not automatic, so `options.automatic_reminders_run` is `false`. |
+| Automatic reminders | `auto_scan` controls the two daily jobs: the vendor certificate reminder (Phase 8) and the company's own reminders (Phase 9). `options.automatic_reminders_run` is `true`. |
 | Defaults | A company that has never saved has no row and gets the prototype's values: every event on, `inapp`/`email`/`sms` on and `whatsapp` off, lead times 5 / 3 / 2 / 2, `auto_scan` true. `source` in the reply is `defaults` or `company`. |
 | Who may change | `notifications.setup`, declared in the manifest. A Super Admin holds every company-level permission of the installed modules, so a Super Admin has it and nobody else does unless it is granted. Everyone in the company may **read** the rules, so people can see which reminders they will get. |
 | Saving | A change saves only the parts that are sent; anything left out keeps its value. Every change is written to the history log as `notifications.rules_changed`, with what changed before and after. |
@@ -296,7 +296,7 @@ else had to change.
 | …of which high priority | `high_priority` (and `by_priority`) | the same list, counted by priority |
 | Sent today | `sent_today` | deliveries with `status = sent` and today's date |
 | Total sent | `total_sent` | deliveries with `status = sent` |
-| Automatic mode | `automatic_mode` | `configured` is the company's `auto_scan` rule; `running` is **always false** today, with a `note` saying the company's own reminders are sent by a person |
+| Automatic mode | `automatic_mode` | `configured` is the company's `auto_scan` rule; `running` is the same since both daily jobs are scheduled (Phase 9), with a `note` saying when |
 
 `not_delivered` reports the waiting and failed counts separately, for today and in total.
 **A reminder that is waiting for a provider, or that failed, is never added to `sent_today`
@@ -523,8 +523,7 @@ the `vendors.management` licence. The deployment must run `python -m app.cli run
   `main.wire_modules` itself. Without it the vendor list is missing and the job would
   report success while telling nobody; a test pins this.
 
-The company's **own** reminders are still sent by a person pressing **Send**, so
-`automatic_reminders_run` and `automatic_mode.running` stay `false`.
+The company's **own** reminders have their own job (Phase 9).
 
 `backend/tests/test_vendor_expiry_job.py` — 23 tests: a certificate 30 days out reaching
 the team; the weekly and daily rhythm left to her source (a document in the window but not
@@ -540,6 +539,36 @@ history; the vendor reading and marking it read while the buyer gets 404; every 
 reminder endpoint still answering 403 to a vendor; the daily schedule; the scheduler
 command reaching the vendor from an unwired process; and `auto_scan` off respected.
 
+## Phase 9 — a company's own automatic reminders (29 Dec 2026)
+
+`company_reminders.remind_company(db, org_id)` does for one company what pressing **Send**
+does, with nobody pressing it. It is written as a **company task** for the suite's
+scheduler (`jobs.public.company_task`, `docs/implementation/scheduler.md`).
+
+**Scheduled daily at 09:00 India time** (approved 29 Dec 2026), as
+`notifications.company_reminders`. The deployment must run `python -m app.cli
+run-scheduler`; without that command nothing happens.
+
+`automatic_reminders_run` is `true`, and `automatic_mode.running` follows the company's
+`auto_scan`. They say what is scheduled: the application cannot see whether the server
+runs the command (`python -m app.cli scheduler-status` shows the last run).
+
+| Rule | How |
+|---|---|
+| `auto_scan` off | nothing is read and nothing is sent |
+| Event types, channels, lead times | the company's own rules, through the same `events.collect` |
+| Right company | runs in that company's tenant context; an inactive company, or an id from another context, is left alone |
+| Licence | only sources of modules the company is licensed for are asked (`payables` and `vendors` rely on their screens for this check, and an automatic run has no screen). Manual sending is unchanged. |
+| Who sent it | `SystemPrincipal`: no user id, no permissions. `requested_by` is empty in the Sent Log; the `notifications.reminders_sent` history entry has no actor and says `"automatic": true`. A run with nothing new to do writes no entry. |
+| Once a day, three attempts | the same delivery rows as manual sending, so the two never repeat each other |
+| Same moment | if a person presses Send while the run is going, the second writer counts the reminder as skipped instead of failing on the unique key |
+| Channels | in-app delivers; e-mail, SMS and WhatsApp stay `pending_provider` |
+
+`backend/tests/test_company_reminders.py` covers each row, and runs the task through the
+real scheduler.
+
+`auto_scan` is **on** by default, so a company that never saved its rules is included (B-3).
+
 ## Not built yet (next phases)
 
 | Gap | Note |
@@ -547,7 +576,7 @@ command reaching the vendor from an unwired process; and `auto_scan` off respect
 | The remaining seven event sources | Three modules now register sources — `payables` (`bill_due`, `bill_overdue`), `workflow` (`approval`) and `vendors` (`vendor_doc_expiry`). The other seven event types find nothing until the module that owns the data registers one: `rfq_deadline`, `po_ack`, `invoice_issue`, `gst_risk` and `low_stock` need only the registration (the data is built), while `delivery` and `bulk_expiry` need the Delivery / GRN and Bulk Orders modules first. See the table in Phase 3. Not this module's work: it must not read another module's tables. |
 | Reminding a vendor's own team | **Delivered since 26 Dec 2026** by the job in Phase 8, into the vendor's own inbox, daily at 09:00 IST through the scheduler. A vendor-facing reminder *screen* is still not built and still needs a founder decision. |
 | Project names in Upcoming Events | `projects.public` exists, but no source looks the name up: `payables` passes the project id as text and `workflow` passes none. |
-| Automatic scanning | The company's **own** reminders still wait for a person to press send. `auto_scan` controls only the daily vendor certificate reminder (Phase 8). |
+| Automatic scanning | **Runs since 29 Dec 2026** (Phase 9), daily at 09:00 IST, where the server runs the scheduler. |
 | Email, SMS and WhatsApp delivery | In-app only. The channel choice is stored and every attempt is logged as `pending_provider`; nothing is sent. `app.integrations.messaging` exists but has **only a simulated adapter** (no real provider is implemented, decision D07; a simulated provider is refused at production start-up) and no WhatsApp port at all, and the Notification Center does not use it yet. Sending out is planned through it and the `jobs` module (`docs/architecture/database-architecture.md`). |
 | Per-person preferences | `notification_preferences` (screen 68, Notification Configuration): which alerts a person wants, and by which channel. Phase 2 settings are company-wide. |
 | Listening to events instead of direct calls | Modules publish events (e.g. `workflow.approval_step_pending.v1`, `projects.members_changed.v1`); a subscriber would turn those into alerts so senders need no notification code at all. Phase 1 uses the direct call, which is simpler and already repeat-safe. |
