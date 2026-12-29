@@ -24,6 +24,7 @@ __all__ = [
     "OrgStatus",
     "SourcingRules",
     "activate",
+    "active_buyer_ids",
     "business_model",
     "create_registered_organisation",
     "find_buyer_by_gstin",
@@ -33,6 +34,7 @@ __all__ = [
     "gst_settings",
     "hidden_modules",
     "match_tolerance_bp",
+    "platform_org_id",
     "rule_preset",
     "sourcing_rules",
     "suggest_company_size",
@@ -73,6 +75,23 @@ def get_status(db: Session, org_id: uuid.UUID) -> OrgStatus | None:
     """Status of an organisation visible in the current tenant context, else None."""
     status = db.scalar(select(Organisation.status).where(Organisation.id == org_id))
     return OrgStatus(status) if status else None
+
+
+def platform_org_id(db: Session) -> uuid.UUID | None:
+    """The provider (platform) organisation. Platform context only (the scheduler)."""
+    return db.scalar(select(Organisation.id).where(Organisation.kind == "platform"))
+
+
+def active_buyer_ids(db: Session) -> list[uuid.UUID]:
+    """Every active buying company, oldest first. Platform context only (the scheduler
+    runs a company job once for each)."""
+    return list(
+        db.scalars(
+            select(Organisation.id)
+            .where(Organisation.kind == "buyer", Organisation.status == "active")
+            .order_by(Organisation.created_at, Organisation.id)
+        )
+    )
 
 
 def get_kind(db: Session, org_id: uuid.UUID) -> str | None:
