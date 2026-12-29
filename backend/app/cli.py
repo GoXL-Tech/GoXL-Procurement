@@ -20,7 +20,7 @@ from sqlalchemy import text
 from app.core.db import owner_engine
 from app.core.modules import ModuleRegistry
 from app.core.registry_state import set_registry
-from app.main import build_registry
+from app.main import build_registry, wire_modules
 
 
 def sync_registry(registry: ModuleRegistry) -> None:
@@ -177,7 +177,9 @@ def run_scheduler(argv: Sequence[str]) -> int:
 
     from app.platform.jobs.public import run_due
 
-    set_registry(build_registry())  # modules schedule their jobs as they are imported
+    registry = build_registry()  # modules schedule their jobs as they are imported
+    set_registry(registry)
+    wire_modules(registry)  # the jobs read other modules through these ports
     only = argv[argv.index("--job") + 1] if "--job" in argv else None
     while True:
         report = run_due(only=only)

@@ -119,6 +119,32 @@ def wire_project_stores(registry: ModuleRegistry) -> None:
     register_store_directory(stores)
 
 
+def wire_vendor_expiry_reminders(registry: ModuleRegistry) -> None:
+    """Let the Notification Center find a buying company's vendors, for the automatic
+    certificate-expiry reminder job.
+
+    The job visits each vendor in turn and asks the ordinary scan what that vendor's own
+    team should be told (founder decision V10). It needs the list of vendors, which
+    belongs to `vendors`; `notifications` is platform and `vendors` is optional, so
+    neither may import the other (ADR-0013, boundary rule 2), and the composition root
+    joins them as it already does for Project Teams and for the Negotiation alerts.
+
+    `party_refs` is this company's vendors at **any** relationship status, read under the
+    company's own row-level security, so no status rule is copied into the Notification
+    Center. Where `vendors` is not installed nothing is registered and the job does
+    nothing at all.
+    """
+    if "vendors" not in registry.modules:
+        return
+    from app.modules.vendors.public import party_refs
+    from app.platform.notifications.public import register_vendor_directory
+
+    def vendors_of(db: Session, buyer_org_id: uuid.UUID) -> list[uuid.UUID]:
+        return list(party_refs(db, buyer_org_id))
+
+    register_vendor_directory(vendors_of)
+
+
 def wire_negotiation_alerts(registry: ModuleRegistry) -> None:
     """Let the Notification Center prove a vendor really was invited to a round.
 
@@ -593,6 +619,23 @@ def build_registry(extra_packages: Sequence[str] = ()) -> ModuleRegistry:
     return ModuleRegistry.from_packages([*PLATFORM_PACKAGES, *OPTIONAL_PACKAGES, *extra_packages])
 
 
+def wire_modules(registry: ModuleRegistry) -> None:
+    """Join the installed modules through their ports. Every process that runs module code
+    needs this, not only the API: a timed job run by the scheduler without it would find
+    its ports empty and quietly do nothing."""
+    wire_project_directory(registry)
+    wire_project_stores(registry)
+    wire_reference_rates(registry)
+    wire_negotiation_alerts(registry)
+    wire_vendor_expiry_reminders(registry)
+    wire_analytics(registry)
+    wire_receiving(registry)
+    wire_reports(registry)
+    wire_market_rates(registry)
+    wire_vendor_portal(registry)
+    wire_bulk_orders(registry)
+
+
 def create_app(
     *,
     extra_packages: Sequence[str] = (),
@@ -604,16 +647,7 @@ def create_app(
     validate_for_environment(settings)  # refuses dev secrets / simulated providers in prod
     registry = build_registry(extra_packages)
     set_registry(registry)
-    wire_project_directory(registry)
-    wire_project_stores(registry)
-    wire_reference_rates(registry)
-    wire_negotiation_alerts(registry)
-    wire_analytics(registry)
-    wire_receiving(registry)
-    wire_reports(registry)
-    wire_market_rates(registry)
-    wire_vendor_portal(registry)
-    wire_bulk_orders(registry)
+    wire_modules(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")
     app.state.registry = registry

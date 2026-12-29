@@ -26,6 +26,7 @@ from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
 from app.platform.notifications import delivery, events, rules, service
 from app.platform.notifications import negotiation_alerts as _negotiation_alerts  # noqa: F401
+from app.platform.notifications import vendor_expiry_job as _vendor_expiry_job  # noqa: F401
 
 router = APIRouter(tags=["notifications"])
 

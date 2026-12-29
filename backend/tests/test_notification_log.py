@@ -233,9 +233,9 @@ def test_an_untouched_company_sees_zeros_and_automatic_mode_not_running(acx: Acx
     assert body["sent_today"] == 0 and body["total_sent"] == 0
     # The company's rules say automatic reminders are on by default...
     assert body["automatic_mode"]["configured"] is True
-    # ...but nothing runs, and the answer says so plainly.
+    # ...but its own reminders are not sent by themselves, and the answer says so.
     assert body["automatic_mode"]["running"] is False
-    assert "no scheduler" in body["automatic_mode"]["note"]
+    assert "a person has to press send" in body["automatic_mode"]["note"]
     # "approval" reminders come from the approval engine; bill and GST ones
     # from payables; low stock from inventory; certificate expiry from vendors.
     assert sorted(body["event_types_without_a_source"]) == sorted(
