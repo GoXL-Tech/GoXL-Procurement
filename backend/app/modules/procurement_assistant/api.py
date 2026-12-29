@@ -1,4 +1,4 @@
-"""AI Procurement Assistant: ask a question, and the history of what was asked.
+"""AI Procurement Assistant: questions, their history, and small tasks to confirm.
 
 `procurement_assistant.use` opens the screen. It opens nothing behind it: each answer is
 checked again against the module it comes from (`sources.py`).
@@ -10,12 +10,20 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator, model_validator
+from fastapi.exceptions import RequestValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from app.core.errors import Forbidden
 from app.core.http import RequestContext
 from app.core.principal import OrgKind
-from app.modules.procurement_assistant import service
+from app.modules.procurement_assistant import actions, service
 from app.modules.procurement_assistant.questions import BY_ID
 from app.platform.entitlements.public import requires
 
@@ -105,3 +113,33 @@ def forget(conversation_id: uuid.UUID, ctx: Ctx) -> None:
 def answer_again(message_id: uuid.UUID, ctx: Ctx) -> dict[str, Any]:
     """An earlier question, answered as things stand now."""
     return service.answer_again(ctx.db, ctx.principal, message_id)
+
+
+# -- small tasks: shown first, done only on a yes ---------------------------------------------
+
+
+@router.get("/actions")
+def settled_and_waiting(ctx: Ctx) -> list[dict[str, Any]]:
+    return actions.listing(ctx.db)
+
+
+@router.post("/actions/{action_id}/prepare", status_code=201)
+def prepare(action_id: str, body: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
+    """What a yes would do. Nothing is done yet."""
+    try:
+        return actions.prepare(ctx.db, ctx.principal, action_id, body)
+    except ValidationError as exc:
+        raise RequestValidationError(
+            [{**e, "loc": ("body", *e["loc"])} for e in exc.errors(include_url=False)]
+        ) from exc
+
+
+@router.post("/actions/{proposal_id}/confirm")
+def confirm(proposal_id: uuid.UUID, ctx: Ctx) -> dict[str, Any]:
+    """The person's yes: done once, as them."""
+    return actions.confirm(ctx.db, ctx.principal, proposal_id)
+
+
+@router.post("/actions/{proposal_id}/decline")
+def decline(proposal_id: uuid.UUID, ctx: Ctx) -> dict[str, Any]:
+    return actions.decline(ctx.db, proposal_id)

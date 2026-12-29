@@ -4,8 +4,8 @@ The screen table's own row: Super Admin and the eight below. The CEO, the Engine
 Officer and the Department Head are **not** ticked there, so they are not given it here.
 The Super Admin needs no row, holding every company permission by rule (ADR-0016).
 
-This opens the screen and nothing behind it: every answer is checked again against the
-permission of the module it comes from.
+This opens the screen and nothing behind it: every answer and every small task is checked
+again against the permission of the module it comes from.
 
 Revision ID: acc_0025
 Revises: acc_0024

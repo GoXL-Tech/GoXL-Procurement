@@ -7,6 +7,7 @@ must never show a person what those modules' own screens would not.
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from typing import Any
 
@@ -16,12 +17,13 @@ from sqlalchemy import text
 from app.core.db import owner_engine
 from app.core.principal import OrgKind
 from app.core.registry_state import get_registry
-from app.modules.procurement_assistant.public import SOURCES, wired
+from app.modules.procurement_assistant.public import SOURCES, doors, wired
 from app.modules.procurement_assistant.questions import ABSENT, INSTRUCTION, QUESTIONS
 from tests.access_harness import Acx, put
-from tests.conftest import Org
+from tests.conftest import Org, World
 from tests.test_bulk_orders import Desk
 from tests.test_market_rates import load, wpi_csv
+from tests.test_planner import Planning
 from tests.test_purchase_orders import Ordered
 from tests.test_quotations import Quoting
 from tests.test_rfq import Ready
@@ -134,7 +136,7 @@ def test_the_gate_on_each_source_is_the_owning_modules_own(acx: Acx) -> None:
 )
 def test_an_instruction_is_refused_not_answered(acx: Acx, ready: Ready, words: str) -> None:
     reply = ask(acx, ready.h, words)["reply"]
-    assert (reply["outcome"], reply["answer"]) == ("read_only", None)
+    assert (reply["outcome"], reply["answer"]) == ("refused", None)
 
 
 @pytest.mark.parametrize("words", ["order status", "Release date of the RFQ?"])
@@ -454,3 +456,171 @@ def test_a_conversation_belongs_to_one_person(acx: Acx, ready: Ready) -> None:
             text("SELECT count(*) FROM assistant_messages WHERE id = :m"), {"m": made["id"]}
         ).scalar_one()
     assert left == 0
+
+
+# -- small tasks: only after a yes ------------------------------------------------------------
+
+
+def draft(ready: Ready, **over: Any) -> dict[str, Any]:
+    needed = (dt.date.today() + dt.timedelta(days=30)).isoformat()
+    return {
+        "project_id": ready.project_id,
+        "item_id": ready.item_id,
+        "quantity": "5",
+        "required_by": needed,
+        **over,
+    }
+
+
+def act(acx: Acx, h: dict[str, str], path: str, body: Any = None) -> Any:
+    return acx.client.post(f"{A}/actions/{path}", json=body or {}, headers=h)
+
+
+def rows(table: str, org_id: uuid.UUID) -> int:
+    with owner_engine().connect() as conn:
+        return int(
+            conn.execute(
+                text(f"SELECT count(*) FROM {table} WHERE org_id = :o"),  # noqa: S608
+                {"o": org_id},
+            ).scalar_one()
+        )
+
+
+def test_no_task_approves_awards_orders_or_pays(acx: Acx) -> None:
+    """SEC-AI01. Widening this list is a founder's decision, so it is written out."""
+    assert {name: set(d.permissions) for name, d in doors().items()} == {
+        "draft_requisition": {"requisitions.raise"},
+        "remind_vendors": {"rfq.create", "rfq.release"},
+        "tell_engineering": {"planner.notify"},
+    }
+
+
+def test_preparing_does_nothing_and_a_yes_does_it_once(acx: Acx, ready: Ready) -> None:
+    org = ready.buyer.org_id
+    before = {t: rows(t, org) for t in ("requisitions", "audit_events", "outbox_events")}
+    shown = act(acx, ready.h, "draft_requisition/prepare", draft(ready))
+    assert shown.status_code == 201, shown.text
+    lines = {line["label"]: line["value"] for line in shown.json()["preview"]}
+    assert (lines["Quantity"], lines["Material"]) == ("5.000", "OPC 53 cement")
+    assert before == {t: rows(t, org) for t in before}, "a preview leaves nothing behind"
+
+    done = act(acx, ready.h, f"{shown.json()['id']}/confirm")
+    assert done.status_code == 200, done.text
+    assert done.json()["result"] == shown.json()["preview"], "what was shown is what was done"
+    made = acx.client.get(
+        f"/api/v1/requisitions/{done.json()['subject_id']}", headers=ready.h
+    ).json()
+    assert made["status"] == "draft", "it is never submitted for approval"
+    assert made["raised_by"] == str(ready.buyer.admin_id)
+
+    assert act(acx, ready.h, f"{shown.json()['id']}/confirm").status_code == 409
+    assert act(acx, ready.h, f"{shown.json()['id']}/decline").status_code == 409
+    assert rows("requisitions", org) == before["requisitions"] + 1
+    names = [action for action, _ in acx.audit(org)]
+    assert names.count("procurement_assistant.action_confirmed") == 1
+    assert "requisitions.created" in names
+
+
+def test_a_no_is_final(acx: Acx, ready: Ready) -> None:
+    shown = act(acx, ready.h, "draft_requisition/prepare", draft(ready)).json()
+    assert act(acx, ready.h, f"{shown['id']}/decline").json()["status"] == "declined"
+    assert act(acx, ready.h, f"{shown['id']}/confirm").status_code == 409
+
+
+def test_the_owning_modules_refusal_comes_before_the_question(acx: Acx, ready: Ready) -> None:
+    too_much = act(acx, ready.h, "draft_requisition/prepare", draft(ready, quantity="999999"))
+    assert too_much.status_code == 409
+    assert "left on this project" in too_much.json()["detail"]
+    for wrong in ({"quantity": "0"}, {"quantity": "x"}, {"status": "approved"}):
+        r = act(acx, ready.h, "draft_requisition/prepare", draft(ready, **wrong))
+        assert r.status_code == 422, wrong
+    assert act(acx, ready.h, "approve_payment/prepare").status_code == 404
+
+
+def test_a_task_needs_the_persons_own_right_at_both_moments(acx: Acx, ready: Ready) -> None:
+    uid, h = person(acx, ready, "requisitions.view")
+    on_the_project(acx, ready, uid)
+    assert act(acx, h, "draft_requisition/prepare", draft(ready)).status_code == 404
+    assert acx.client.get(f"{A}/questions", headers=h).json()["actions"] == []
+
+    def rights(*perms: str) -> None:
+        put(acx, ready.h, f"users/{uid}/overrides", {"grant": [USE, *perms]})
+
+    rights("requisitions.raise")
+    shown = act(acx, h, "draft_requisition/prepare", draft(ready))
+    assert shown.status_code == 201, shown.text
+    # Taken away between the question and the yes.
+    rights()
+    assert act(acx, h, f"{shown.json()['id']}/confirm").status_code == 404
+
+
+def test_only_the_person_asked_can_say_yes(acx: Acx, ready: Ready) -> None:
+    uid, h = person(acx, ready, "requisitions.raise")
+    on_the_project(acx, ready, uid)
+    shown = act(acx, h, "draft_requisition/prepare", draft(ready)).json()
+    other = acx.buyer()
+    licensed(acx, other.org_id)
+    for stranger in (ready.h, other.admin):
+        assert act(acx, stranger, f"{shown['id']}/confirm").status_code == 404
+        assert act(acx, stranger, f"{shown['id']}/decline").status_code == 404
+        assert acx.client.get(f"{A}/actions", headers=stranger).json() == []
+    # And not for a project the person is not on.
+    _, outsider = person(acx, ready, "requisitions.raise")
+    assert act(acx, outsider, "draft_requisition/prepare", draft(ready)).status_code == 404
+
+
+def test_an_old_or_overtaken_preview_is_not_acted_on(acx: Acx, ready: Ready) -> None:
+    def prepared() -> str:
+        return str(act(acx, ready.h, "draft_requisition/prepare", draft(ready)).json()["id"])
+
+    def change(sql: str, value: str) -> None:
+        with owner_engine().begin() as conn:
+            assert conn.execute(text(sql), {"v": value}).rowcount == 1
+
+    old = prepared()
+    change("UPDATE assistant_actions SET valid_until = now() - interval '1 s' WHERE id = :v", old)
+    late = act(acx, ready.h, f"{old}/confirm")
+    assert (late.status_code, "too long ago" in late.json()["detail"]) == (409, True)
+
+    overtaken = prepared()
+    count = rows("requisitions", ready.buyer.org_id)
+    change("UPDATE material_items SET description = 'PPC cement' WHERE id = :v", ready.item_id)
+    changed = act(acx, ready.h, f"{overtaken}/confirm")
+    assert (changed.status_code, "changed" in changed.json()["detail"]) == (409, True)
+    assert rows("requisitions", ready.buyer.org_id) == count
+
+
+def test_reminding_the_vendors_on_a_named_rfq(acx: Acx, quoting: Quoting) -> None:
+    rfq = f"/api/v1/rfq/{quoting.rfq_id}"
+    number = acx.client.get(rfq, headers=quoting.h).json()["number"]
+    reply = ask(acx, quoting.h, f"Remind the vendors on RFQ {number}")["reply"]
+    assert reply["outcome"] == "action"
+    (task,) = reply["actions"]
+    assert (task["id"], task["filled"]) == ("remind_vendors", {"rfq_id": quoting.rfq_id})
+
+    def reminded() -> list[bool]:
+        vendors = acx.client.get(rfq, headers=quoting.h).json()["vendors"]
+        return [v["reminded_at"] is not None for v in vendors]
+
+    shown = act(acx, quoting.h, "remind_vendors/prepare", task["filled"]).json()
+    assert reminded() == [False, False], "asking for it does not do it"
+    assert act(acx, quoting.h, f"{shown['id']}/confirm").status_code == 200
+    assert reminded() == [True, True]
+
+
+def test_telling_engineering(world: World) -> None:
+    planning = Planning(world)
+    world.entitle(planning.org, CAP)
+    item = planning.add().json()["id"]
+    h = planning.planner
+    token = h["Authorization"].removeprefix("Bearer ")
+    who = world.auth.tokens[token]
+    world.auth.tokens[token] = type(who)(
+        who.user_id, who.org_id, who.org_kind, who.permissions | {USE}
+    )
+    post = world.client.post
+    shown = post(f"{A}/actions/tell_engineering/prepare", json={"plan_item_id": item}, headers=h)
+    assert shown.status_code == 201, shown.text
+    assert rows("notifications", planning.org.id) == 0
+    assert post(f"{A}/actions/{shown.json()['id']}/confirm", headers=h).status_code == 200
+    assert rows("notifications", planning.org.id) == 1

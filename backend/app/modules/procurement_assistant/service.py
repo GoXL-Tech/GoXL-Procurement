@@ -1,9 +1,10 @@
 """Asking, answering and the history of what was asked.
 
-The assistant is **read-only**: it answers a question and does nothing else. It approves
-nothing, sends nothing and changes no record but its own history.
+Asking changes nothing: a question is answered and kept, and no other record is touched. An
+instruction can at most offer one of the small tasks in `actions.py`, which the person then
+has to prepare and confirm.
 
-A question ends in one of six ways, and all six are ordinary replies rather than errors:
+What a person types ends in one of seven ways, all of them ordinary replies, not errors:
 
 - `answered`       one question was recognised and it is open to this person;
 - `unclear`        the words fit more than one question, so it asks which, and guesses at
@@ -13,7 +14,8 @@ A question ends in one of six ways, and all six are ordinary replies rather than
 - `not_open`       recognised, but not open to this person. It does not say whether the
                    licence or the permission is missing;
 - `not_connected`  recognised, but nothing publishes the figure to the assistant yet;
-- `read_only`      it was an instruction, not a question.
+- `action`         an instruction it can prepare for the person to confirm;
+- `refused`        an instruction it cannot, or may not, carry out.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import NotAvailable
 from app.core.principal import Principal
+from app.modules.procurement_assistant import actions
 from app.modules.procurement_assistant.questions import (
     ABSENT,
     BY_ID,
@@ -50,10 +53,10 @@ NEEDS_AI = (
     " AI provider, and none has been approved for this system yet."
 )
 NOT_OPEN = "This question is not open to you."
-READ_ONLY = (
-    "I only answer questions. I cannot approve, send, order or change anything; please do"
-    " that on its own screen."
+REFUSED = (
+    "I cannot do that for you. I never approve, award, order or pay; please use its own screen."
 )
+CAN_DO = "I can prepare this for you. Nothing happens until you have seen it and confirmed."
 UNCLEAR = "That could mean more than one question. Which one did you mean?"
 NO_ADVICE = {
     "id": "recommendation",
@@ -79,7 +82,7 @@ def questions(db: Session, actor: Principal) -> dict[str, Any]:
     return {
         "questions": [_brief(q) for q in QUESTIONS if _offered(reads, q)],
         "free_text": {"available": False, "reason": NEEDS_AI},
-        "read_only": True,
+        "actions": [actions.brief(a) for a in actions.offered(db, actor)],
     }
 
 
@@ -105,6 +108,7 @@ def _reply(outcome: str, message: str, **more: Any) -> dict[str, Any]:
         "outcome": outcome,
         "message": message,
         "candidates": [],
+        "actions": [],
         "answer": None,
         # Nothing here is written by a model, and the screen must not suggest otherwise.
         "label": "deterministic",
@@ -154,7 +158,10 @@ def _resolve(
         absent: list[str] = []
     else:
         if INSTRUCTION.search(asked):
-            return _reply("read_only", READ_ONLY)
+            tasks = actions.suggested(db, actor, asked)
+            if tasks:
+                return _reply("action", CAN_DO, actions=tasks)
+            return _reply("refused", REFUSED)
         matches = [q for q in QUESTIONS if q.pattern.search(asked)]
         absent = [reason for p, reason in ABSENT.values() if p and p.search(asked)]
 

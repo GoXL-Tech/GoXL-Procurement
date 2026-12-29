@@ -701,12 +701,13 @@ ABSENT: dict[str, tuple[re.Pattern[str] | None, str]] = {
     ),
 }
 
-# The assistant answers; it never does. An instruction is refused even when it also
-# mentions something the assistant could have looked up.
+# An instruction is never answered as if it were a question, even when it also mentions
+# something the assistant could have looked up. A few can be prepared for the person to
+# confirm (`actions.py`); the rest are refused.
 INSTRUCTION = re.compile(
     r"^\W*(please\s+|kindly\s+|can you\s+|could you\s+)*"
     r"(approve|reject|send|issue|release|award|cancel|pay|create|raise|delete|remind|notify"
-    r"|chase|place|order)\b"
+    r"|chase|place|order|draft|prepare|tell\s+(the\s+)?(engineer\w*|project team))\b"
     r"(?!\s+(date|status|value|number)s?\b)",
     re.IGNORECASE,
 )

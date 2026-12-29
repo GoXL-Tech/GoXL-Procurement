@@ -9,13 +9,14 @@ kind: optional
 depends_on: []
 capabilities:
   - id: procurement_assistant.chat
-    name: Questions and answers over what the person may already see
+    name: Questions, answers and small confirmed tasks within the person's own rights
     default: true
 permissions:
   - id: procurement_assistant.use
-    description: Ask the assistant; it answers only from what the person may already see
+    description: Ask the assistant; it sees and does only what the person already may
 owns_tables:
   - assistant_conversations
   - assistant_messages
+  - assistant_actions
 api_prefix: /assistant
 docs: docs/implementation/module-specifications/procurement-assistant.md

@@ -613,7 +613,7 @@ def wire_assistant(registry: ModuleRegistry) -> None:
     """
     if "procurement_assistant" not in registry.modules:
         return
-    from app.modules.procurement_assistant.public import register
+    from app.modules.procurement_assistant.public import register, register_action
     from app.platform.projects.public import listing as project_listing
     from app.platform.workflow.public import approvals_summary
 
@@ -725,6 +725,42 @@ def wire_assistant(registry: ModuleRegistry) -> None:
             bulk.utilisation,
             capability=bulk.CAPABILITY,
             permissions={"bulk_orders.view"},
+        )
+
+    # The small tasks, each the owning module's own function under its own permission.
+    if requisitions is not None:
+
+        def draft_requisition(db: Session, actor: Principal, asked: Any) -> dict[str, Any]:
+            return dict(requisitions.create(db, actor, kind="material", **asked.model_dump()))
+
+        register_action(
+            "draft_requisition",
+            draft_requisition,
+            capability=requisitions.CAPABILITY,
+            permissions={"requisitions.raise"},
+        )
+    if rfq is not None:
+
+        def remind_vendors(db: Session, actor: Principal, asked: Any) -> dict[str, Any]:
+            return dict(rfq.remind(db, actor, asked.rfq_id))
+
+        register_action(
+            "remind_vendors",
+            remind_vendors,
+            capability=rfq.CAPABILITY,
+            permissions={"rfq.create", "rfq.release"},
+        )
+    planner = public_of("planner")
+    if planner is not None:
+
+        def tell_engineering(db: Session, actor: Principal, asked: Any) -> dict[str, Any]:
+            return dict(planner.nudge(db, actor, asked.plan_item_id))
+
+        register_action(
+            "tell_engineering",
+            tell_engineering,
+            capability=planner.CAPABILITY,
+            permissions={"planner.notify"},
         )
 
 

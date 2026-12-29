@@ -12,7 +12,7 @@ Status: proposed. Provider not chosen (D24).
 | 4 | Quotation comparison | 5 | `quotation.extract.v1`, `comparison.advise.v1` | Vendor PDF/Excel quotes; computed comparative statement | Extracted lines with source/confidence; recommendation narrative | Reviewer accepts extraction; approver awards with justification | Landed cost, ranking, variance, savings, tender/CAPEX flags, weighted score |
 | 5 | Invoice 3-way match and GST checks | 6 | `invoice.extract.v1`, `gst.explain.v1` | Invoice documents; match and GSTR-2B results | Extracted invoice fields; plain-language explanation of mismatches | Finance verifies, overrides with comment, holds or releases | Match within tolerance; GSTR-2B reconciliation |
 
-Plus the AI Procurement Assistant ("Ask AI"), unspecified in the reference (M5): read-only,
+Plus the AI Procurement Assistant ("Ask AI"), unspecified in the reference (M5): it
 answers from the user's own permitted data through read models.
 
 ## Gateway contract
@@ -40,7 +40,8 @@ Five of the seven capabilities in the table above are registered:
 `tender.extract_conditions.v1`, `quotation.extract.v1`, `invoice.extract.v1`,
 `rfq.match_vendors.v1` and `comparison.advise.v1`. `planner.scan.v1` and `gst.explain.v1`
 are not, and neither is the Assistant's: `procurement_assistant` (29 Dec 2026) answers by rule and
-calls no model.
+calls no model. It may do three small tasks once the person confirms, as that person; none
+approves, awards, orders or pays.
 
 Not built, and each for a reason rather than an oversight:
 
