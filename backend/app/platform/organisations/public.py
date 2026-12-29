@@ -22,6 +22,7 @@ __all__ = [
     "CompanyProfile",
     "InvalidIdentifier",
     "OrgStatus",
+    "ReleaseRule",
     "SourcingRules",
     "activate",
     "active_buyer_ids",
@@ -35,8 +36,10 @@ __all__ = [
     "hidden_modules",
     "match_tolerance_bp",
     "platform_org_id",
+    "release_rule",
     "rule_preset",
     "sourcing_rules",
+    "stock_guard",
     "suggest_company_size",
 ]
 
@@ -143,6 +146,49 @@ def sourcing_rules(db: Session, org_id: uuid.UUID) -> SourcingRules:
         min_quotations=int(row.min_quotations),
         non_l1_reason_required=bool(row.non_l1_reason_required),
     )
+
+
+class ReleaseRule(NamedTuple):
+    """How this company decides when an RFQ has to go out (BRG-C3)."""
+
+    buffer_days: int | None
+    due_soon_days: int | None
+
+
+def release_rule(db: Session, org_id: uuid.UUID) -> ReleaseRule:
+    """The head-start this company wants before a vendor's lead time, and how near "due
+    soon" is. Both are the Super Admin's to set, and **null until they do** - the planner
+    then shows the plain subtraction and says that is what it is, rather than inventing a
+    buffer of its own.
+    """
+    row = db.execute(
+        text(
+            "SELECT rfq_buffer_days, plan_due_soon_days FROM organisation_settings"
+            " WHERE org_id = :o"
+        ),
+        {"o": org_id},
+    ).one_or_none()
+    if row is None:
+        return ReleaseRule(None, None)
+    return ReleaseRule(
+        buffer_days=None if row.rfq_buffer_days is None else int(row.rfq_buffer_days),
+        due_soon_days=None if row.plan_due_soon_days is None else int(row.plan_due_soon_days),
+    )
+
+
+def stock_guard(db: Session, org_id: uuid.UUID) -> str | None:
+    """How strictly this company guards against buying what it already holds (BR-203).
+
+    `"warn"`: tell the raiser and record their reason. `"block"`: refuse the requisition
+    unless they give one. `None`: the guard is off - the company turned it off, or has no
+    settings row yet - and nothing is checked. The founder's presets set it (Simple and
+    Small warn, Mid-size and Large block); a company may change it on Organisation Setup.
+    """
+    row = db.execute(
+        text("SELECT stock_guard FROM organisation_settings WHERE org_id = :o"),
+        {"o": org_id},
+    ).one_or_none()
+    return str(row.stock_guard) if row is not None and row.stock_guard else None
 
 
 def find_buyer_by_gstin(db: Session, gstin: str) -> tuple[uuid.UUID, str] | None:

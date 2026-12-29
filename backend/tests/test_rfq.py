@@ -371,3 +371,50 @@ def test_without_the_licence_the_module_is_not_there(acx: Acx) -> None:
     b = licensed_buyer(acx)  # vendors only; rfq.core withheld
 
     assert acx.client.get(f"{API}/rfq", headers=b.admin).status_code == 404
+
+
+# -- the Negotiation stage (Negotiation & Reverse Auction) -------------------------------------
+
+
+def _stage(answer: bool | None, *, wired: bool = True) -> None:
+    """Stand in for Negotiation, which the composition root wires when a company has
+    licensed it."""
+    from app.modules.rfq.public import register_stage
+
+    register_stage((lambda db, rfq_id: answer) if wired else None)
+
+
+@pytest.fixture
+def staged(ready: Ready) -> Any:
+    yield ready
+    _stage(None, wired=False)
+
+
+def test_an_rfq_shows_no_stage_where_nobody_can_be_asked(staged: Ready) -> None:
+    """No Negotiation licence is not the same as "not in a negotiation", so the screen is
+    told nothing rather than told something false."""
+    _stage(None, wired=False)
+    rfq_id = staged.create().json()["id"]
+
+    one = staged.acx.client.get(f"{API}/rfq/{rfq_id}", headers=staged.h).json()
+
+    assert one["in_negotiation"] is None
+
+
+def test_an_rfq_being_negotiated_says_so(staged: Ready) -> None:
+    _stage(True)
+    rfq_id = staged.create().json()["id"]
+
+    one = staged.acx.client.get(f"{API}/rfq/{rfq_id}", headers=staged.h).json()
+
+    assert one["in_negotiation"] is True
+
+
+def test_the_queue_carries_the_stage_too(staged: Ready) -> None:
+    _stage(False)
+    assert staged.create().status_code == 201
+
+    listed = staged.acx.client.get(f"{API}/rfq", headers=staged.h).json()
+
+    assert listed
+    assert all(row["in_negotiation"] is False for row in listed)

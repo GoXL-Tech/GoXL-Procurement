@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 
-from app.core.db import owner_engine
-from app.core.principal import Principal
+from app.core.db import owner_engine, tenant_session
+from app.core.principal import OrgKind, Principal
 from app.modules.capex import money
 from tests.conftest import Org, World
 
@@ -399,3 +399,95 @@ def test_one_company_s_plans_do_not_reach_another(wizard: Wizard, world: World) 
     outsider = Wizard(world)
 
     assert world.client.get(f"{API}/plans", headers=outsider.headers).json() == []
+
+
+# -- committed against the plan (Projects & Budget, Department Views) --------------------------
+
+
+def _committed(amounts: dict[str, dict[str, int]] | None) -> None:
+    """Stand in for Purchase Orders, which the composition root wires when a company has
+    licensed it."""
+    from app.modules.capex.public import register_committed
+
+    register_committed(None if amounts is None else (lambda db, actor: amounts))
+
+
+@pytest.fixture
+def planned(wizard: Wizard) -> Any:
+    """A live project with a plan; the commitment reader is taken away afterwards,
+    because it is global to the process."""
+    wizard.paste(BOQ)
+    wizard.departments([{"name": "Civil", "capex_share_bp": 10000}])
+    created = wizard.create()
+    assert created.status_code == 201, created.text
+    yield wizard, created.json()
+    _committed(None)
+
+
+def test_without_purchase_orders_the_plan_says_nothing_about_commitment(planned: Any) -> None:
+    """A company that does not record orders has not committed zero; the figures are null
+    and the screen is told the difference."""
+    wizard, plan = planned
+    _committed(None)
+
+    read = wizard.world.client.get(
+        f"{API}/projects/{plan['project_id']}/plan", headers=wizard.headers
+    ).json()
+
+    assert read["committed_known"] is False
+    assert read["committed_paise"] is None
+    assert read["remaining_paise"] is None
+    assert read["capex_used_bp"] is None
+
+
+def test_a_project_nobody_has_ordered_against_is_a_real_zero(planned: Any) -> None:
+    wizard, plan = planned
+    _committed({})
+
+    read = wizard.world.client.get(
+        f"{API}/projects/{plan['project_id']}/plan", headers=wizard.headers
+    ).json()
+
+    assert read["committed_known"] is True
+    assert read["committed_paise"] == 0
+    assert read["orders"] == 0
+    assert read["remaining_paise"] == plan["capex_budget_paise"]
+
+
+def test_the_plan_carries_what_has_been_committed_against_it(planned: Any) -> None:
+    wizard, plan = planned
+    budget = plan["capex_budget_paise"]
+    _committed({plan["project_id"]: {"orders": 3, "committed_paise": budget // 4}})
+
+    read = wizard.world.client.get(
+        f"{API}/projects/{plan['project_id']}/plan", headers=wizard.headers
+    ).json()
+
+    assert read["orders"] == 3
+    assert read["committed_paise"] == budget // 4
+    assert read["remaining_paise"] == budget - budget // 4
+    assert read["capex_used_bp"] == 2500, "a quarter of the approved CAPEX"
+
+
+def test_the_projects_and_budget_list_carries_it_too(planned: Any) -> None:
+    wizard, plan = planned
+    _committed({plan["project_id"]: {"orders": 1, "committed_paise": 100_000}})
+
+    rows = wizard.world.client.get(f"{API}/plans", headers=wizard.headers).json()
+
+    assert [r["committed_paise"] for r in rows] == [100_000]
+    assert all(r["committed_known"] for r in rows)
+
+
+def test_a_roll_up_reading_the_plans_itself_gets_no_commitment(planned: Any) -> None:
+    """The Dashboard and Analytics & Reports read `plans(db)` without a person and fetch
+    commitment from their own source; adding it here would be the same figure twice."""
+    wizard, plan = planned
+    _committed({plan["project_id"]: {"orders": 1, "committed_paise": 100_000}})
+
+    with tenant_session(org_id=wizard.org.id, org_kind=OrgKind.BUYER) as db:
+        from app.modules.capex.public import plans
+
+        rows = plans(db)
+
+    assert "committed_paise" not in rows[0]

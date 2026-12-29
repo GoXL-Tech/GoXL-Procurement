@@ -54,6 +54,8 @@ class RulesPatch(BaseModel):
     non_l1_reason_required: bool | None = None
     gst_hold_enabled: bool | None = None
     capex_justification_required: bool | None = None
+    rfq_buffer_days: int | None = Field(default=None, ge=0, le=365)
+    plan_due_soon_days: int | None = Field(default=None, ge=1, le=365)
 
 
 class PresetIn(BaseModel):

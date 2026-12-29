@@ -230,6 +230,34 @@ def _vendor_counts(db: Session, actor: Principal) -> dict[str, int] | None:
     }
 
 
+def _approvals(db: Session, actor: Principal) -> dict[str, Any] | None:
+    """What is waiting for a decision, company-wide and for this one person (O-11).
+
+    `workflow` scopes the summary exactly as it scopes the inbox: a person who may see
+    every request gets the company's figure, anybody else gets the requests they raised,
+    acted on, or can act on now. The "waiting for me" count is the person's own inbox,
+    so the same box reads correctly for a Super Admin and for an engineer.
+
+    It counts and values; it does not name who holds each approval, because `workflow`
+    does not publish that.
+    """
+    summary = _call("approvals", db, actor)
+    if summary is None:
+        return None
+    out = dict(summary)
+    mine = _call("approvals_mine", db, actor)
+    if mine is not None:
+        out["waiting_for_me"] = int(mine.get("count", 0))
+        out["waiting_for_me_value_paise"] = int(mine.get("value_paise", 0))
+        out["waiting_for_me_oldest_at"] = mine.get("oldest_at")
+    return out
+
+
+def _without(absent: tuple[str, ...], *served: str) -> tuple[str, ...]:
+    """Drop the keys a reader did serve, so no figure is both shown and named as missing."""
+    return tuple(key for key in absent if key not in served)
+
+
 # -- the dashboard ----------------------------------------------------------------------
 
 
@@ -277,6 +305,11 @@ def _management(
     pos = _po_summary(db, actor)
     rfqs = _rfq_counts(db, actor)
     panels: dict[str, Any] = {}
+    served: tuple[str, ...] = ()
+    approvals = _approvals(db, actor)
+    if approvals is not None:
+        panels["approvals"] = approvals
+        served = ("pending_approvals",)
     if money["has_plans"]:
         panels["budget"] = {
             "projects": len(money["plans"]),
@@ -297,15 +330,18 @@ def _management(
         panels["rfqs"] = rfqs
     if pos is not None:
         panels["purchase_orders"] = pos
-    return panels, (
-        "actual_spend",
-        "savings_achieved",
-        "pending_approvals",
-        "overdue_to_procure",
-        "cycle_time",
-        "vendor_performance",
-        "price_distribution",
-        "purchase_history",
+    return panels, _without(
+        (
+            "actual_spend",
+            "savings_achieved",
+            "pending_approvals",
+            "overdue_to_procure",
+            "cycle_time",
+            "vendor_performance",
+            "price_distribution",
+            "purchase_history",
+        ),
+        *served,
     )
 
 
@@ -313,6 +349,11 @@ def _procurement(
     db: Session, actor: Principal, projects: list[dict[str, Any]]
 ) -> tuple[dict[str, Any], tuple[str, ...]]:
     panels: dict[str, Any] = {}
+    served: tuple[str, ...] = ()
+    approvals = _approvals(db, actor)
+    if approvals is not None:
+        panels["approvals"] = approvals
+        served = ("pending_approvals",)
     awaiting = _awaiting_rfq(db, actor)
     if awaiting is not None:
         panels["requisitions_awaiting_rfq"] = awaiting
@@ -325,13 +366,16 @@ def _procurement(
     requisitions = _requisition_summary(db, actor)
     if requisitions is not None:
         panels["requisitions"] = requisitions
-    return panels, (
-        "negotiations",
-        "pending_approvals",
-        "savings_achieved",
-        "overdue_to_procure",
-        "price_distribution",
-        "cycle_time",
+    return panels, _without(
+        (
+            "negotiations",
+            "pending_approvals",
+            "savings_achieved",
+            "overdue_to_procure",
+            "price_distribution",
+            "cycle_time",
+        ),
+        *served,
     )
 
 
@@ -339,6 +383,11 @@ def _engineering(
     db: Session, actor: Principal, projects: list[dict[str, Any]]
 ) -> tuple[dict[str, Any], tuple[str, ...]]:
     panels: dict[str, Any] = {}
+    served: tuple[str, ...] = ()
+    approvals = _approvals(db, actor)
+    if approvals is not None:
+        panels["approvals"] = approvals
+        served = ("pending_approvals",)
     requisitions = _requisition_summary(db, actor)
     if requisitions is not None:
         panels["requisitions"] = requisitions
@@ -353,7 +402,7 @@ def _engineering(
             "due_soon": pos.get("due_soon"),
             "due_within_days": pos.get("due_within_days"),
         }
-    return panels, ("pending_approvals", "stock_on_hand", "overdue_to_procure")
+    return panels, _without(("pending_approvals", "stock_on_hand", "overdue_to_procure"), *served)
 
 
 def _finance(
@@ -364,6 +413,11 @@ def _finance(
     it is built. What a finance reader can have today is the commitment side, so that is
     what is served, and the rest is named."""
     panels: dict[str, Any] = {}
+    served: tuple[str, ...] = ()
+    approvals = _approvals(db, actor)
+    if approvals is not None:
+        panels["approvals"] = approvals
+        served = ("pending_approvals",)
     money = _money(db, actor, projects)
     if money["has_committed"]:
         panels["committed"] = {
@@ -374,11 +428,14 @@ def _finance(
     pos = _po_summary(db, actor)
     if pos is not None:
         panels["purchase_orders"] = pos
-    return panels, (
-        "invoices",
-        "pending_approvals",
-        "service_order_accrual",
-        "actual_spend",
+    return panels, _without(
+        (
+            "invoices",
+            "pending_approvals",
+            "service_order_accrual",
+            "actual_spend",
+        ),
+        *served,
     )
 
 
@@ -434,6 +491,7 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
     rfqs = _rfq_counts(db, actor)
     requisitions = _requisition_summary(db, actor)
     vendors = _vendor_counts(db, actor)
+    approvals = _approvals(db, actor)
     risk = _risk(db, projects)
 
     headline: dict[str, Any] = {"projects": len(projects)}
@@ -451,6 +509,11 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
         headline["orders_overdue"] = pos.get("overdue")
     if rfqs is not None:
         headline["open_rfqs"] = rfqs["open"]
+    if approvals is not None:
+        headline["approvals_open"] = approvals["open"]
+        headline["approvals_open_value_paise"] = approvals["open_value_paise"]
+        if "waiting_for_me" in approvals:
+            headline["approvals_waiting_for_me"] = approvals["waiting_for_me"]
     if vendors is not None:
         headline["vendors_registered"] = vendors["registered"]
         headline["vendors_approved"] = vendors["approved"]
@@ -468,14 +531,19 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
         "projects": _project_rows(db, actor, projects, money, pos),
         "departments": _department_rows(db, actor, projects, requisitions),
         "not_available": sources.absences(
-            "actual_spend",
-            "savings_achieved",
-            "overdue_to_procure",
-            "pending_approvals",
-            "committed_by_department",
-            "project_health",
-            "invoices",
-            "vendor_performance",
+            *_without(
+                (
+                    "actual_spend",
+                    "savings_achieved",
+                    "overdue_to_procure",
+                    "pending_approvals",
+                    "committed_by_department",
+                    "project_health",
+                    "invoices",
+                    "vendor_performance",
+                ),
+                *(("pending_approvals",) if approvals is not None else ()),
+            )
         ),
     }
 
@@ -541,6 +609,20 @@ def _summary_lines(
                 "method": METHOD,
             }
         )
+    open_approvals = headline.get("approvals_open")
+    if open_approvals is not None:
+        value = headline.get("approvals_open_value_paise")
+        if open_approvals:
+            sentence = (
+                f"{open_approvals} request{'s' if open_approvals != 1 else ''} are waiting"
+                " for a decision"
+            )
+            if value:
+                sentence += f", worth {_rupees(int(value))}"
+            sentence += "."
+        else:
+            sentence = "Nothing is waiting for a decision."
+        lines.append({"text": sentence, "method": METHOD})
     high = headline.get("tender_conditions_high_risk")
     if high is not None:
         waiting = int(headline.get("tender_conditions_awaiting_decision", 0))

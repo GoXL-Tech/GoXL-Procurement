@@ -8,6 +8,7 @@
     quotes_for_vendor(db)            vendor context: this vendor's own quotes
     submit(db, actor, rfq_id, ...)   vendor context: place the one quote
     register_reference_rates(fn)     the port the composition root wires
+    register_negotiated(reader)      wiring: who says what a negotiation settled (BR-313)
 
 Purchase orders (Y11) uses `approved_award`: it is woken by `workflow.approval_decided` on
 the `order` ladder and asks for the award that approval settled. The commercial terms come
@@ -20,6 +21,7 @@ and its own list of quotes.
 
 from __future__ import annotations
 
+from app.modules.quotations.negotiation import register_negotiated
 from app.modules.quotations.service import (
     CAPABILITY,
     ReferenceRates,
@@ -43,6 +45,7 @@ __all__ = [
     "quote_counts",
     "quotes_for_vendor",
     "reference_rates_available",
+    "register_negotiated",
     "register_reference_rates",
     "submit",
     "unregister_reference_rates",

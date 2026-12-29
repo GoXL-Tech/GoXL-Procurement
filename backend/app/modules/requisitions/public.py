@@ -7,6 +7,9 @@ RFQ management is the next consumer: a requisition may go to RFQ once it is appr
     for_order(db, id)              what a purchase order line copies from it
     listing(db, actor, ...)        the requisitions this person may see
     approved_for_rfq(db, actor)    approved requisitions not yet sent to RFQ
+    create(db, actor, ...)         raise a draft, as this person (the caller has checked
+                                   `requisitions.raise`); submitting it stays their own act
+    register_stock(reader)         wiring: who tells this module what is already in stock
 """
 
 from __future__ import annotations
@@ -19,13 +22,25 @@ from sqlalchemy.orm import Session
 from app.core.principal import Principal
 from app.modules.requisitions.service import (
     CAPABILITY,
+    create,
     for_order,
     get,
     listing,
     summary,
 )
+from app.modules.requisitions.stock import OnHand, register_stock
 
-__all__ = ["CAPABILITY", "approved_for_rfq", "for_order", "get", "listing", "summary"]
+__all__ = [
+    "CAPABILITY",
+    "OnHand",
+    "approved_for_rfq",
+    "create",
+    "for_order",
+    "get",
+    "listing",
+    "register_stock",
+    "summary",
+]
 
 
 def approved_for_rfq(

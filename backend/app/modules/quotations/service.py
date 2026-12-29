@@ -33,8 +33,9 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
+from app.core.money import to_paise
 from app.core.principal import OrgKind, Principal
-from app.modules.quotations import figures
+from app.modules.quotations import figures, negotiation
 from app.modules.rfq.public import get as get_rfq
 from app.modules.rfq.public import invitations_for_vendor
 from app.modules.vendors.public import approved_companies
@@ -258,6 +259,38 @@ def _quotes(db: Session, rfq_id: uuid.UUID) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def _negotiated(db: Session, rfq_id: uuid.UUID, quotes: list[dict[str, Any]]) -> bool:
+    """BR-313: refresh the quotes with the rates a finalised negotiation settled.
+
+    Every row gains `negotiated`, true or false, because a statement that silently mixes
+    negotiated and submitted rates is unreadable: the figure changed and nothing on the
+    page says why. A vendor who was not shortlisted keeps the rate they quoted - nothing
+    was negotiated with them, and that is a fact about their offer, not a gap.
+
+    The rates are taken as Negotiation settled them and are not re-derived here; what
+    follows from a rate - the values, the GST, the total - is recomputed so the row adds
+    up. Returns whether anything was refreshed at all.
+    """
+    result = negotiation.negotiated(db, rfq_id)
+    rates = (result or {}).get("rates") or {}
+    for quote in quotes:
+        agreed = rates.get(str(quote["vendor_org_id"]))
+        quote["negotiated"] = agreed is not None
+        if agreed is None:
+            continue
+        quantity = Decimal(str(quote["quantity"]))
+        landed_rate = int(agreed["landed_rate_paise"])
+        landed_value = to_paise(Decimal(landed_rate) * quantity)
+        gst_amount = to_paise(Decimal(landed_value) * Decimal(int(quote["gst_bp"])) / figures.BP)
+        quote["basic_rate_paise"] = int(agreed["basic_rate_paise"])
+        quote["basic_value_paise"] = to_paise(Decimal(agreed["basic_rate_paise"]) * quantity)
+        quote["landed_rate_paise"] = landed_rate
+        quote["landed_value_paise"] = landed_value
+        quote["gst_amount_paise"] = gst_amount
+        quote["total_paise"] = landed_value + gst_amount
+    return bool(rates)
+
+
 def _expired(quote: dict[str, Any], today: dt.date) -> bool:
     """Whether the quote has outlived its validity, reported as a fact.
 
@@ -277,7 +310,11 @@ def comparison(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, An
     rfq = _rfq_or_refuse(db, actor, rfq_id)
     references = _references(db, actor, rfq)
     today = dt.date.today()
-    rows = figures.ranked(_quotes(db, rfq_id))
+    quotes = _quotes(db, rfq_id)
+    refreshed = _negotiated(db, rfq_id, quotes)
+    # Ranked after the refresh, never before: L1 is the lowest rate the company can
+    # actually buy at, which after a negotiation is the negotiated one (BR-305, BR-313).
+    rows = figures.ranked(quotes)
 
     tender = references["tender_rate_paise"]
     capex = references["capex_rate_paise"]
@@ -327,6 +364,10 @@ def comparison(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, An
         },
         "quotes": rows,
         "counts": counts,
+        # BR-313: true when a finalised negotiation refreshed one or more of these rates.
+        # Each quote carries its own `negotiated` flag, because a statement can mix a
+        # negotiated rate with the rate a vendor who was not shortlisted quoted.
+        "negotiated": refreshed,
         "references": references,
         "not_available": missing,
         "minimum_quotations": rules.min_quotations,
@@ -394,7 +435,9 @@ def award(
     if existing and existing["status"] in ("pending_approval", "approved"):
         raise Conflict(f"this RFQ already has an award that is {existing['status']}")
 
-    rows = figures.ranked(_quotes(db, rfq_id))
+    quotes = _quotes(db, rfq_id)
+    _negotiated(db, rfq_id, quotes)  # BR-313: award at the rate the negotiation settled
+    rows = figures.ranked(quotes)
     chosen = next((r for r in rows if str(r["id"]) == str(quotation_id)), None)
     if chosen is None:
         raise NotFound()
@@ -502,8 +545,10 @@ def approved_award(db: Session, approval_id: uuid.UUID) -> dict[str, Any] | None
     """Everything purchase orders needs to raise the PO, for an award that was approved.
 
     Y11 is woken by `workflow.approval_decided` on the `order` ladder and calls this. It
-    gets the commercial terms as the vendor quoted them, so the purchase order is made from
-    the offer that was actually approved and not from anything re-entered by hand.
+    gets the commercial terms as the vendor quoted them - or, where a negotiation was
+    finalised on this RFQ, as the negotiation settled them (BR-313) - so the purchase
+    order is made from the offer that was actually approved and not from anything
+    re-entered by hand.
     """
     row = (
         db.execute(
@@ -525,6 +570,9 @@ def approved_award(db: Session, approval_id: uuid.UUID) -> dict[str, Any] | None
     if row is None:
         return None
     out = dict(row)
+    # BR-313 again, and this is the one that reaches the vendor: the purchase order must
+    # carry the rate the negotiation settled, not the rate first quoted.
+    _negotiated(db, uuid.UUID(str(out["rfq_id"])), [out])
     out["quantity"] = str(out["quantity"])
     return out
 

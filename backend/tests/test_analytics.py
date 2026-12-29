@@ -391,7 +391,7 @@ def test_each_dashboard_names_the_figures_it_cannot_show(company: Company) -> No
 
     assert {"actual_spend", "savings_achieved", "cycle_time"} <= absent("management")
     assert {"negotiations", "overdue_to_procure"} <= absent("procurement")
-    assert {"stock_on_hand", "pending_approvals"} <= absent("engineering")
+    assert {"stock_on_hand", "overdue_to_procure"} <= absent("engineering")
     assert {"invoices", "service_order_accrual"} <= absent("finance")
 
 
@@ -404,13 +404,40 @@ def test_spent_is_never_drawn_as_committed(company: Company) -> None:
     assert not any("spent" in key or "actual" in key for key in body["panels"])
 
 
-def test_the_approvals_figure_names_the_module_that_would_have_to_publish_it(
-    company: Company,
-) -> None:
-    reasons = {e["id"]: e["reason"] for e in company.view("procurement")["not_available"]}
+def test_every_dashboard_shows_what_is_waiting_for_a_decision(company: Company) -> None:
+    """O-11, answered 11 Dec 2026: the box belongs on every person's home page, so it is
+    on all four dashboards, not only the manager's."""
+    for name in service.VIEWS:
+        body = company.view(name)
 
+        assert "approvals" in body["panels"], name
+        assert body["panels"]["approvals"]["open"] == 0, "nothing has been raised yet"
+        assert body["panels"]["approvals"]["waiting_for_me"] == 0
+        assert "pending_approvals" not in {e["id"] for e in body["not_available"]}, (
+            "a figure that is shown is never also named as missing"
+        )
+
+
+def test_the_approvals_box_counts_and_does_not_name_an_approver(company: Company) -> None:
+    """`workflow` publishes counts and values, not who holds each request, so the box
+    carries no person."""
+    box = company.view("management")["panels"]["approvals"]
+
+    assert "scope" in box and "open_value_paise" in box
+    assert not any("approver" in key or "holder" in key for key in box)
+
+
+def test_without_the_approval_engine_the_figure_is_named_again(
+    company: Company, without: Any
+) -> None:
+    without("approvals", "approvals_mine")
+
+    body = company.view("procurement")
+
+    assert "approvals" not in body["panels"]
+    reasons = {e["id"]: e["reason"] for e in body["not_available"]}
     assert "workflow" in reasons["pending_approvals"]
-    assert "O-11" in reasons["pending_approvals"], "the ask is on the ownership register"
+    assert "O-11" in reasons["pending_approvals"]
 
 
 # -- the CEO summary -----------------------------------------------------------------------
@@ -444,6 +471,15 @@ def test_the_summary_claims_a_planned_saving_and_never_an_achieved_one(
     assert "planned saving" in sentences
     assert "not recorded" in sentences
     assert "savings_achieved" in {entry["id"] for entry in body["not_available"]}
+
+
+def test_the_summary_says_what_is_waiting_for_a_decision(company: Company) -> None:
+    body = company.ceo()
+
+    assert body["headline"]["approvals_open"] == 0
+    assert body["headline"]["approvals_waiting_for_me"] == 0
+    assert any("waiting for a decision" in line["text"] for line in body["summary"])
+    assert "pending_approvals" not in {e["id"] for e in body["not_available"]}
 
 
 def test_the_headline_counts_the_tender_conditions_a_person_rated(company: Company) -> None:

@@ -17,11 +17,12 @@ from sqlalchemy import text
 
 from app.core.db import owner_engine, tenant_session
 from app.core.errors import Forbidden
+from app.core.events import publish
 from app.core.principal import OrgKind, Principal
 from app.modules.purchase_orders import public, service
 from app.platform.relay.public import drain
 from tests.access_harness import Acx
-from tests.conftest import Org
+from tests.conftest import Org, World
 from tests.test_quotations import Quoting
 from tests.test_rfq import API
 from tests.vendor_helpers import register, staff
@@ -203,14 +204,60 @@ def test_the_counts_describe_the_live_orders(po: Ordered) -> None:
     assert counts["overdue"] == 0
 
 
-def test_an_order_nobody_has_received_does_not_claim_a_zero(po: Ordered) -> None:
-    """Receipts are Aarya's goods receipt, which is not built. A 0 would read as
-    *nothing has arrived*, which is a different statement from *nobody is recording it*."""
+def test_a_company_without_receipts_is_not_told_that_nothing_arrived(po: Ordered) -> None:
+    """This company has not licensed Receive Material, so nobody is recording receipts. A
+    0 would read as *nothing has arrived*, which is a different statement from *nobody is
+    recording it*."""
     order = po.only()
 
-    assert order["received_quantity"] is None
-    assert order["call_off_id"] is None
-    assert set(order["not_available"]) == {"received_quantity", "call_off_id"}
+    assert order["received"] is None
+    assert set(order["not_available"]) == {"received"}
+
+
+def _with_receipts(po: Ordered, accepted: dict[str, str]) -> dict[str, Any]:
+    """Serve the order with a receipts reader in place, as the composition root wires one
+    when the company has Receive Material."""
+    from app.modules.purchase_orders.public import register_receipts
+
+    register_receipts(lambda db, actor, po_ids=None: accepted)
+    try:
+        return dict(po.detail(po.only()["id"]).json())
+    finally:
+        register_receipts(None)
+
+
+def test_what_was_accepted_shows_against_the_order_and_its_line(po: Ordered) -> None:
+    line = po.only()
+    detail = po.detail(line["id"]).json()
+    ref = detail["lines"][0]["line_ref"]
+    ordered = detail["lines"][0]["quantity"]
+
+    order = _with_receipts(po, {f"{line['id']}:{ref}": ordered})
+
+    assert order["received"]["status"] == "full"
+    assert order["received"]["lines_received"] == order["received"]["lines_total"]
+    assert order["lines"][0]["received_quantity"] == ordered
+    assert order["not_available"] == [], "nothing on this order is unknown any more"
+
+
+def test_a_part_delivery_is_not_rounded_up_to_a_full_one(po: Ordered) -> None:
+    line = po.only()
+    detail = po.detail(line["id"]).json()
+    ref = detail["lines"][0]["line_ref"]
+
+    order = _with_receipts(po, {f"{line['id']}:{ref}": "1.000"})
+
+    assert order["received"]["status"] == "part"
+    assert order["received"]["lines_received"] == 0
+    assert order["lines"][0]["received_quantity"] == "1.000"
+
+
+def test_an_order_nothing_has_arrived_against_reads_as_none(po: Ordered) -> None:
+    """With a reader in place, zero is now a true statement and is shown as one."""
+    order = _with_receipts(po, {})
+
+    assert order["received"]["status"] == "none"
+    assert order["lines"][0]["received_quantity"] == "0"
 
 
 def test_the_tabs_separate_live_orders_from_finished_ones(po: Ordered) -> None:
@@ -589,3 +636,200 @@ def test_somebody_outside_the_project_sees_none_of_its_commitment(po: Ordered) -
 
     with tenant_session(org_id=po.ready.buyer.org_id, org_kind=OrgKind.BUYER) as db:
         assert public.committed(db, outsider)["total_committed_paise"] == 0
+
+
+# -- the call-off order (Bulk Orders, contract BO) ---------------------------------------------
+
+
+class CalledOff:
+    """A company with a project and an approved-vendor organisation, and one call-off
+    released against a bulk order. The event is published exactly as `bulk_orders` sends
+    it; nothing here reaches into that module."""
+
+    def __init__(self, world: World, **over: Any) -> None:
+        self.world = world
+        self.org = world.org()
+        world.entitle(self.org, *CAPS, "vendors.management")
+        self.vendor = world.org(OrgKind.VENDOR)
+        self.user_id = uuid.uuid4()
+        with owner_engine().begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, org_id, full_name, email, status)"
+                    " VALUES (:id, :o, 'Site', :e, 'active')"
+                ),
+                {"id": self.user_id, "o": self.org.id, "e": f"{self.user_id}@example.test"},
+            )
+        self.headers = world.user(
+            self.org, "purchase_orders.view", "purchase_orders.view_all", "projects.view_all"
+        )
+        admin = world.user(self.org, "projects.manage", "projects.view_all")
+        project = world.client.post(
+            "/api/v1/projects",
+            json={
+                "code": f"EPC-{uuid.uuid4().hex[:6].upper()}",
+                "name": "Dahej Utilities",
+                "business_model": "epc",
+            },
+            headers=admin,
+        )
+        assert project.status_code == 201, project.text
+        self.project_id = project.json()["id"]
+        self.call_off_id = str(uuid.uuid4())
+        self.payload: dict[str, Any] = {
+            "call_off_id": self.call_off_id,
+            "call_off_number": "CO-2026-0007",
+            "bulk_order_id": str(uuid.uuid4()),
+            "bulk_order_number": "BPO-2026-0003",
+            "vendor_org_id": str(self.vendor.id),
+            "project_id": self.project_id,
+            "project_line_id": str(uuid.uuid4()),
+            "department_id": None,
+            "item_id": str(uuid.uuid4()),
+            "item_code": "CEM-001",
+            "description": "OPC 53 cement",
+            "uom": "bag",
+            "quantity": "500.000",
+            "rate_paise": 41_000,
+            "freight_paise": 250_000,
+            "gst_bp": 2800,
+            "advance_bp": 1000,
+            "credit_days": 45,
+            "required_by": (dt.date.today() + dt.timedelta(days=12)).isoformat(),
+            "site_name": "Dahej site",
+            "store_id": None,
+            "terms": "CALL-OFF against bulk order BPO-2026-0003 - deliver to site: Dahej site",
+            "released_by": str(self.user_id),
+        }
+        self.payload.update(over)
+
+    def release(self) -> None:
+        with tenant_session(org_id=self.org.id, org_kind=OrgKind.BUYER) as db:
+            publish(
+                db,
+                org_id=self.org.id,
+                module="bulk_orders",
+                event_type="bulk_orders.call_off_released",
+                version=1,
+                payload=self.payload,
+            )
+        drain()
+
+    def orders(self) -> list[dict[str, Any]]:
+        r = self.world.client.get(f"{API}/purchase-orders", headers=self.headers)
+        assert r.status_code == 200, r.text
+        return list(r.json())
+
+    def only(self) -> dict[str, Any]:
+        rows = self.orders()
+        assert len(rows) == 1, rows
+        return dict(rows[0])
+
+
+@pytest.fixture
+def call_off(world: World) -> CalledOff:
+    site = CalledOff(world)
+    site.release()
+    return site
+
+
+def test_a_call_off_raises_the_order_at_the_bulk_rate(call_off: CalledOff) -> None:
+    order = call_off.only()
+
+    assert order["number"].startswith(f"PO-{dt.date.today().year}-")
+    assert order["status"] == "issued"
+    assert order["call_off_id"] == call_off.call_off_id
+    assert order["source_reference"] == "CO-2026-0007 against bulk order BPO-2026-0003"
+    # 500 bags at Rs 410 = Rs 205,000, plus Rs 2,500 freight, plus 28% GST
+    assert order["basic_value_paise"] == 20_500_000
+    assert order["landed_value_paise"] == 20_750_000
+    assert order["gst_amount_paise"] == 5_810_000
+    assert order["total_paise"] == 26_560_000
+
+
+def test_a_call_off_order_carries_no_award_chain(call_off: CalledOff) -> None:
+    """There is no award and no approval of its own, and none is missing: the bulk order
+    was approved at its whole value when it was placed."""
+    order = call_off.only()
+
+    assert order["rfq_id"] is None
+    assert order["quotation_id"] is None
+    assert order["award_id"] is None
+    assert order["approval_id"] is None
+
+
+def test_the_order_is_due_on_the_day_the_site_asked_for(call_off: CalledOff) -> None:
+    order = call_off.only()
+
+    assert order["delivery_due"] == call_off.payload["required_by"]
+    assert order["delivery_days"] == 12
+    assert order["overdue"] is False
+
+
+def test_the_line_is_the_material_the_site_called_off(call_off: CalledOff) -> None:
+    detail = call_off.world.client.get(
+        f"{API}/purchase-orders/{call_off.only()['id']}", headers=call_off.headers
+    ).json()
+
+    line = detail["lines"][0]
+    assert line["description"] == "OPC 53 cement"
+    assert line["uom"] == "bag"
+    assert line["quantity"] == "500.000"
+    assert line["basic_rate_paise"] == 41_000
+    assert line["item_ref"] == call_off.payload["item_id"]
+    assert line["project_line_id"] == call_off.payload["project_line_id"]
+
+
+def test_the_same_call_off_delivered_twice_raises_one_order(call_off: CalledOff) -> None:
+    first = call_off.only()["id"]
+
+    call_off.release()
+
+    assert [o["id"] for o in call_off.orders()] == [first]
+
+
+def test_bulk_orders_is_told_which_call_off_the_order_was_for(call_off: CalledOff) -> None:
+    """`bulk_orders` shows "PO not issued yet" until `po_issued` carries `call_off_id`."""
+    with owner_engine().begin() as conn:
+        payload = conn.execute(
+            text(
+                "SELECT payload FROM outbox_events WHERE event_type ="
+                " 'purchase_orders.po_issued' AND org_id = :o"
+            ),
+            {"o": call_off.org.id},
+        ).scalar_one()
+
+    assert payload["call_off_id"] == call_off.call_off_id
+    assert payload["rfq_id"] is None
+    assert payload["number"] == call_off.only()["number"]
+
+
+def test_an_award_order_says_it_is_not_a_call_off(po: Ordered) -> None:
+    order = po.only()
+
+    assert order["call_off_id"] is None
+    assert order["source_reference"] is None
+    assert "call_off_id" not in order["not_available"], "null here is a fact, not a gap"
+
+
+def test_a_call_off_order_prints_what_it_came_from(call_off: CalledOff) -> None:
+    document = call_off.world.client.get(
+        f"{API}/purchase-orders/{call_off.only()['id']}/document", headers=call_off.headers
+    ).json()
+
+    assert document["rfq_number"] is None, "a call-off order has no RFQ"
+    assert document["approval_id"] is None
+    assert document["source_reference"] == "CO-2026-0007 against bulk order BPO-2026-0003"
+    assert document["required_by"] == call_off.payload["required_by"]
+
+
+def test_a_site_that_asked_for_yesterday_still_gets_its_order(world: World) -> None:
+    """A need-by date already past is not quietly moved: the order is issued and shows as
+    overdue from the start, which is the truth the site and the vendor both need."""
+    late = CalledOff(world, required_by=(dt.date.today() - dt.timedelta(days=2)).isoformat())
+    late.release()
+
+    order = late.only()
+
+    assert order["delivery_days"] == 0
+    assert order["overdue"] is True
