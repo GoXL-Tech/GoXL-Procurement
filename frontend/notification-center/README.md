@@ -130,8 +130,9 @@ by the back end as waiting for a provider — never as sent.
 
 "Sent today" and the day beside it come from the back end's own **business day**
 (`Asia/Kolkata`), not from the browser's clock — the counter and the label always agree.
-"Automatic mode" shows what the company asked for and what actually happens, separately:
-it reads **Not running**, with the back end's own note, because there is no scheduler.
+"Automatic mode" follows the company's *Automatic reminders* rule, with the back end's own
+note saying when due reminders go out. It shows what is scheduled, not whether the server
+is running the scheduler.
 
 Pages are 25 rows. Filters are sent only when chosen — an empty box is not a filter — and
 a filter the back end refuses (**422**, such as a date range the wrong way round) is
