@@ -1,7 +1,7 @@
 """One company's automatic reminders (`company_reminders.remind_company`).
 
-The task is run the way the scheduler runs it, through `jobs.company_task`, under a
-temporary name: the product itself does not schedule it until a time is approved.
+Most tests call the task as the scheduler does, in the company's own tenant context; the
+last ones go through the scheduler itself.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from app.platform.jobs.public import Daily, company_task, run_due, scheduled, un
 from app.platform.notifications import delivery, events
 from app.platform.notifications import public as notif
 from app.platform.notifications.clock import business_day
-from app.platform.notifications.company_reminders import remind_company
+from app.platform.notifications.company_reminders import TASK, remind_company
 from tests.access_harness import Acx, Buyer
 from tests.test_notification_events import ALL_KINDS, FakeSource, event, inbox, log, send
 
@@ -270,5 +270,6 @@ def test_the_real_scheduler_can_run_it(acx: Acx, source: FakeSource) -> None:
     assert log(acx, b.admin)[0]["sent_on"] == business_day().isoformat()
 
 
-def test_it_is_not_scheduled_until_a_time_is_approved() -> None:
-    assert not [s for s in scheduled() if "company_reminders" in s["name"]]
+def test_it_is_scheduled_daily_at_nine_india_time() -> None:
+    [row] = [s for s in scheduled() if s["name"] == TASK]
+    assert (row["when"], row["kind"]) == ("daily at 09:00 IST", "company_task")

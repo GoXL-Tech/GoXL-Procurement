@@ -79,7 +79,7 @@ def test_only_in_app_delivers_in_this_phase(acx: Acx, buyer: Buyer) -> None:
     body = acx.client.get(f"{RULES}/options", headers=buyer.admin).json()
     delivers = {c["id"]: c["delivers"] for c in body["channels"]}
     assert delivers == {"inapp": True, "email": False, "sms": False, "whatsapp": False}
-    assert body["automatic_reminders_run"] is False
+    assert body["automatic_reminders_run"] is True
 
 
 def test_everybody_in_the_company_may_read_the_rules(acx: Acx, buyer: Buyer) -> None:

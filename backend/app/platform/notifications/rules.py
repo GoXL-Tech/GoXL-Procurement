@@ -8,8 +8,9 @@ A company that has never saved anything has no row and gets `DEFAULTS`, which ar
 reference values of the front-end prototype (`frontend/prototype/`, `settings.remind`).
 
 **Phase 2 stores the settings only.** Nothing scans bills, RFQs, deliveries or approvals,
-and nothing is sent by e-mail, SMS or WhatsApp. `auto_scan` is remembered for later and has
-no effect today.
+and nothing is sent by e-mail, SMS or WhatsApp. `auto_scan` switches the two daily
+jobs on or off for this company: its own reminders (`company_reminders`) and the
+certificate-expiry reminder to its vendors (`vendor_expiry_job`).
 """
 
 from __future__ import annotations
@@ -134,7 +135,7 @@ def options() -> dict[str, Any]:
         ],
         "lead_days": [{"id": k, "label": v} for k, v in LEADS.items()],
         "max_lead_days": MAX_LEAD_DAYS,
-        "automatic_reminders_run": False,  # no scanner in Phase 2
+        "automatic_reminders_run": True,  # scheduled daily: company_reminders
     }
 
 

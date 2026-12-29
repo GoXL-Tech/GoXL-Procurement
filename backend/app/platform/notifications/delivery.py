@@ -432,11 +432,14 @@ def dashboard(db: Session, principal: Principal) -> dict[str, Any]:
         "automatic_mode": {
             # What the company asked for in its rules...
             "configured": live["auto_scan"],
-            # ...and what really happens: nothing runs on its own in this phase.
-            "running": False,
+            # ...and what is scheduled for it (`company_reminders`).
+            "running": live["auto_scan"],
             "note": (
-                "Automatic reminders are not running: there is no scheduler yet, so a"
-                " person has to press send. The setting is only remembered."
+                "Reminders that are due are scheduled to go out every day at 9:00 AM India"
+                " time. A person can still press send at any time."
+                if live["auto_scan"]
+                else "Automatic reminders are switched off in the rules: a person has to press"
+                " send."
             ),
         },
         # What "today" means in the two counts above.

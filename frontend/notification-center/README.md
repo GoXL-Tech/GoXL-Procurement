@@ -41,7 +41,7 @@ no change to this page. Channels say per channel whether they deliver anything t
 three that do not are marked "stored only — nothing is sent", and this page implements no
 messaging provider. Lead times are the four the back end keeps, held to its 0–90 day limit
 in the form as well as by the back end. The automatic-scanning box shows the stored
-preference and says plainly that nothing scans on its own; nothing here starts a scheduler.
+preference and says when due reminders go out; nothing here starts a scheduler.
 
 **Only what changed is sent.** The form is compared field by field with what
 `GET /rules` returned, and the `PUT` carries only the parts that really differ, so saving
@@ -192,7 +192,7 @@ to build on.
 * `link_path` is shown as part of an alert's data but is not turned into navigation, because
   there is nowhere to navigate to yet.
 * Live updates. The counters refresh when you act or press Refresh; there is no polling and
-  no websocket. Nothing scans on its own either — a person presses send.
+  no websocket. Due reminders go out daily from the server's scheduler, or when a person presses send.
 * Anything that would let this page decide who may send or save. It asks, and believes the
   answer.
 * Any build, test runner or lint configuration for front-end code — none exists in this

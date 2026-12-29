@@ -4,11 +4,7 @@
 it is called once per active buying company, inside that company's own tenant context, and
 sends that company's due reminders through the ordinary pipeline (`delivery`).
 
-It is deliberately **not scheduled yet**. No time of day has been approved for a company's
-general reminders, and one is not invented here. Once it is, this line at the end of this
-module, and an import of the module in `api.py`, switch it on:
-
-    company_task("notifications.company_reminders", Daily(at="HH:MM"), remind_company)
+It runs every day at 09:00 India time, from `python -m app.cli run-scheduler`.
 
 What it holds to:
 
@@ -29,8 +25,12 @@ from sqlalchemy.orm import Session
 from app.core.principal import OrgKind, SystemPrincipal
 from app.core.registry_state import get_registry
 from app.platform.entitlements.public import available_capabilities
+from app.platform.jobs.public import Daily, company_task
 from app.platform.notifications import delivery, rules
 from app.platform.organisations.public import OrgStatus, get_kind, get_status
+
+TASK = "notifications.company_reminders"
+WHEN = Daily(at="09:00")  # India time
 
 
 def _licensed_sources(db: Session, org_id: uuid.UUID) -> set[str]:
@@ -58,3 +58,6 @@ def remind_company(db: Session, org_id: uuid.UUID) -> None:
         SystemPrincipal(org_id=org_id, org_kind=OrgKind.BUYER),
         modules=_licensed_sources(db, org_id),
     )
+
+
+company_task(TASK, WHEN, remind_company)
