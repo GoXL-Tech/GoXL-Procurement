@@ -26,7 +26,9 @@ Two kinds of timed job:
   organisation's context (for example the monthly price index every company reads).
 
 When: `Every(minutes=...)` or `Daily(at="HH:MM")`, India time (the suite's business day).
-A daily job that was missed (the server was off at that time) runs at the next check.
+A daily job that was missed (the server was off at that time) runs at the next check, also
+when that is after midnight. A run by hand earlier in the day does not replace the daily one.
+A daily job that failed is tried again an hour later, until it succeeds.
 """
 
 from __future__ import annotations
@@ -51,6 +53,10 @@ from app.platform.organisations.public import active_buyer_ids, platform_org_id
 IST = ZoneInfo("Asia/Kolkata")
 PlatformTask = Callable[[Session, uuid.UUID], dict[str, Any] | None]
 CompanyTask = Callable[[Session, uuid.UUID], None]
+# Cron and the worker loop never wake at exactly the same second. Without this allowance a
+# check a moment early would push an hourly job to the check after it, every time.
+EARLY = dt.timedelta(seconds=30)
+RETRY_FAILED_DAILY = dt.timedelta(hours=1)
 
 
 @dataclass(frozen=True)
@@ -62,7 +68,7 @@ class Every:
             raise ValueError("a timed job runs at most once a minute")
 
     def due(self, last: dt.datetime | None, now: dt.datetime) -> bool:
-        return last is None or now - last >= dt.timedelta(minutes=self.minutes)
+        return last is None or now - last >= dt.timedelta(minutes=self.minutes) - EARLY
 
     def describe(self) -> str:
         return f"every {self.minutes} min"
@@ -77,9 +83,12 @@ class Daily:
 
     def due(self, last: dt.datetime | None, now: dt.datetime) -> bool:
         local = now.astimezone(IST)
-        if local.time() < dt.time.fromisoformat(self.at):
-            return False
-        return last is None or last.astimezone(IST).date() < local.date()
+        planned = dt.datetime.combine(local.date(), dt.time.fromisoformat(self.at), IST)
+        if last is None:
+            return local >= planned  # a new job waits for its first time
+        if local < planned:
+            planned -= dt.timedelta(days=1)  # the latest time it should have run
+        return last < planned
 
     def describe(self) -> str:
         return f"daily at {self.at} IST"
@@ -145,6 +154,20 @@ class RunReport:
     details: dict[str, Any] = field(default_factory=dict)
 
 
+def _is_due(
+    when: When, last: dt.datetime | None, last_status: str | None, now: dt.datetime
+) -> bool:
+    if when.due(last, now):
+        return True
+    # Otherwise one bad moment at 09:00 would cost the whole day's reminders.
+    return (
+        isinstance(when, Daily)
+        and last_status == "failed"
+        and last is not None
+        and now - last >= RETRY_FAILED_DAILY - EARLY
+    )
+
+
 def _companies() -> list[uuid.UUID]:
     with tenant_session(org_id=None, org_kind=OrgKind.PLATFORM) as db:
         return active_buyer_ids(db)
@@ -200,7 +223,11 @@ def _run_platform(task: PlatformTask) -> tuple[bool, dict[str, Any]]:
 
 
 def run_due(now: dt.datetime | None = None, *, only: str | None = None) -> RunReport:
-    """Run every timed job that is due (or only `only`, due or not), once."""
+    """Run every timed job that is due (or only `only`, due or not), once.
+
+    Raises LookupError when `only` is not a timed job."""
+    if only is not None and only not in _SCHEDULED:
+        raise LookupError(f"no timed job named {only!r}")
     now = now or dt.datetime.now(dt.UTC)
     report = RunReport()
     for s in sorted(_SCHEDULED.values(), key=lambda s: s.name):
@@ -215,7 +242,7 @@ def run_due(now: dt.datetime | None = None, *, only: str | None = None) -> RunRe
             trans = conn.begin()
             row = conn.execute(
                 text(
-                    "SELECT last_started_at FROM scheduled_runs WHERE name = :n"
+                    "SELECT last_started_at, last_status FROM scheduled_runs WHERE name = :n"
                     " FOR UPDATE SKIP LOCKED"
                 ),
                 {"n": s.name},
@@ -224,7 +251,7 @@ def run_due(now: dt.datetime | None = None, *, only: str | None = None) -> RunRe
                 trans.rollback()
                 report.busy.append(s.name)
                 continue
-            if only is None and not s.when.due(row.last_started_at, now):
+            if only is None and not _is_due(s.when, row.last_started_at, row.last_status, now):
                 trans.rollback()
                 report.not_due.append(s.name)
                 continue
