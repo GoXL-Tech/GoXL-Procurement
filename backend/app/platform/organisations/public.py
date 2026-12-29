@@ -22,6 +22,7 @@ __all__ = [
     "CompanyProfile",
     "InvalidIdentifier",
     "OrgStatus",
+    "ReleaseRule",
     "SourcingRules",
     "activate",
     "business_model",
@@ -33,6 +34,7 @@ __all__ = [
     "gst_settings",
     "hidden_modules",
     "match_tolerance_bp",
+    "release_rule",
     "rule_preset",
     "sourcing_rules",
     "stock_guard",
@@ -124,6 +126,34 @@ def sourcing_rules(db: Session, org_id: uuid.UUID) -> SourcingRules:
     return SourcingRules(
         min_quotations=int(row.min_quotations),
         non_l1_reason_required=bool(row.non_l1_reason_required),
+    )
+
+
+class ReleaseRule(NamedTuple):
+    """How this company decides when an RFQ has to go out (BRG-C3)."""
+
+    buffer_days: int | None
+    due_soon_days: int | None
+
+
+def release_rule(db: Session, org_id: uuid.UUID) -> ReleaseRule:
+    """The head-start this company wants before a vendor's lead time, and how near "due
+    soon" is. Both are the Super Admin's to set, and **null until they do** - the planner
+    then shows the plain subtraction and says that is what it is, rather than inventing a
+    buffer of its own.
+    """
+    row = db.execute(
+        text(
+            "SELECT rfq_buffer_days, plan_due_soon_days FROM organisation_settings"
+            " WHERE org_id = :o"
+        ),
+        {"o": org_id},
+    ).one_or_none()
+    if row is None:
+        return ReleaseRule(None, None)
+    return ReleaseRule(
+        buffer_days=None if row.rfq_buffer_days is None else int(row.rfq_buffer_days),
+        due_soon_days=None if row.plan_due_soon_days is None else int(row.plan_due_soon_days),
     )
 
 

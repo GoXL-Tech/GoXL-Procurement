@@ -57,6 +57,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.receiving",
     "app.modules.invoices",
     "app.modules.analytics",
+    "app.modules.planner",
     "app.modules.bulk_orders",
     "app.modules.negotiation",
 )
@@ -562,6 +563,45 @@ def wire_bulk_orders(registry: ModuleRegistry) -> None:
         register_report_reader("bulk_utilisation", bulk)
 
 
+def wire_planner(registry: ModuleRegistry) -> None:
+    """Give the procurement plan the two things it reads but must not require.
+
+    Material Master says what materials a project has; Requisitions says what has already
+    been asked for, so a row somebody has acted on stops being chased. A company can plan
+    without either, so both are registered here and answer None without that licence.
+    """
+    if "planner" not in registry.modules:
+        return
+    from app.modules.planner.public import register_project_lines, register_requisitions
+    from app.platform.entitlements.public import is_available
+
+    if "materials" in registry.modules:
+        from app.modules.materials.public import CAPABILITY as MATERIALS
+        from app.modules.materials.public import project_items
+
+        def lines(
+            db: Session, actor: Principal, project_id: uuid.UUID
+        ) -> list[dict[str, Any]] | None:
+            if not is_available(db, actor.org_id, MATERIALS):
+                return None
+            return project_items(db, actor, project_id)
+
+        register_project_lines(lines)
+
+    if "requisitions" in registry.modules:
+        from app.modules.requisitions.public import CAPABILITY as REQUISITIONS
+        from app.modules.requisitions.public import listing as requisition_listing
+
+        def asked_for(
+            db: Session, actor: Principal, project_id: uuid.UUID
+        ) -> list[dict[str, Any]] | None:
+            if not is_available(db, actor.org_id, REQUISITIONS):
+                return None
+            return requisition_listing(db, actor, project_id=project_id)
+
+        register_requisitions(asked_for)
+
+
 def wire_negotiation(registry: ModuleRegistry) -> None:
     """Let the comparison and the RFQ queue see a negotiation (BR-313).
 
@@ -736,6 +776,7 @@ def create_app(
     wire_reference_rates(registry)
     wire_negotiation_alerts(registry)
     wire_analytics(registry)
+    wire_planner(registry)
     wire_negotiation(registry)
     wire_capex(registry)
     wire_requisitions(registry)

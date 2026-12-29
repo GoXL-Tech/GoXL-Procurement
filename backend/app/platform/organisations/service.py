@@ -121,6 +121,10 @@ RULE_FIELDS = {
     "business_model",
     "min_quotations",
     "stock_guard",
+    # The planner's release-RFQ-by rule (BRG-C3): the company's own head-start before a
+    # vendor's lead time, and how near "due soon" is.
+    "rfq_buffer_days",
+    "plan_due_soon_days",
     "match_tolerance_bp",
     "non_l1_reason_required",
     "gst_hold_enabled",
