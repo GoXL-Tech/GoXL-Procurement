@@ -13,11 +13,14 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app import cli
 from app.core.db import owner_engine
 from app.core.principal import OrgKind
+from app.core.registry_state import get_registry, set_registry
 from app.platform.jobs.public import (
     Daily,
     Every,
+    RunReport,
     company_task,
     each_company,
     job,
@@ -27,6 +30,8 @@ from app.platform.jobs.public import (
     unregister,
     unschedule,
 )
+from app.platform.notifications import ports
+from app.platform.relay.service import RelayReport
 from tests.conftest import World
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -47,10 +52,22 @@ def test_when_a_timed_job_is_due() -> None:
     every = Every(minutes=60)
     assert every.due(_at(26, 7), _at(26, 7, 59)) is False
     assert every.due(_at(26, 7), _at(26, 8)) is True
+    assert every.due(_at(26, 7), _at(26, 8) - dt.timedelta(seconds=5)) is True  # no drift
     with pytest.raises(ValueError):
         Daily(at="25:00")
     with pytest.raises(ValueError):
         Every(minutes=0)
+
+
+def test_a_missed_late_job_runs_after_midnight_and_only_once() -> None:
+    late = Daily(at="23:50")
+    assert late.due(_at(24, 23, 51), _at(26, 0, 10)) is True  # the 25th was missed
+    assert late.due(_at(26, 0, 10), _at(26, 0, 15)) is False
+    assert late.due(_at(26, 0, 10), _at(26, 23, 50)) is True
+
+
+def test_a_run_by_hand_does_not_replace_the_daily_run() -> None:
+    assert Daily(at="06:30").due(_at(26, 1), _at(26, 6, 30)) is True
 
 
 @pytest.fixture
@@ -172,3 +189,84 @@ def test_a_platform_module_runs_a_task_in_every_companys_own_context(world: Worl
         assert seen[a.id] == str(a.id) and seen[b.id] == str(b.id)
     finally:
         unschedule(name)
+
+
+def test_a_failed_daily_job_is_tried_again_after_an_hour(world: World) -> None:
+    world.org(OrgKind.PLATFORM)
+    results = [{"status": "failed"}, {"status": "ok"}]
+    name = f"test.retry.{uuid.uuid4().hex[:6]}"
+    platform_task(name, Daily(at="00:00"), lambda db, org_id: results.pop(0))
+    try:
+        assert name in run_due(only=name).failed
+        started = dt.datetime.fromisoformat(_row(name)["last_started_at"])
+        with owner_engine().begin() as conn:  # keep the clock clear of midnight
+            noon = started.astimezone(IST).replace(hour=12, minute=0)
+            conn.execute(
+                text("UPDATE scheduled_runs SET last_started_at = :t WHERE name = :n"),
+                {"t": noon, "n": name},
+            )
+        assert name in run_due(noon + dt.timedelta(minutes=10)).not_due
+        assert name in run_due(noon + dt.timedelta(minutes=60)).ran
+    finally:
+        unschedule(name)
+
+
+@pytest.fixture
+def own_process() -> Iterator[None]:
+    """The commands build and set their own registry, as in a fresh process."""
+    before = get_registry()
+    yield
+    cli.wire_modules(before)
+    set_registry(before)
+
+
+def test_a_wrong_job_name_is_refused(
+    world: World, own_process: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for argv in (
+        ["--job", "no.such.job"],
+        ["--job"],
+        ["--job", "market_rates.wpi_download", "--loop"],
+    ):
+        assert cli.main(["run-scheduler", *argv]) == 2
+    assert "market_rates.wpi_download" in capsys.readouterr().err
+    with pytest.raises(LookupError):
+        run_due(only="no.such.job")
+
+
+def test_the_worker_keeps_going_after_an_error(
+    world: World, own_process: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checks: list[int] = []
+
+    class Stop(BaseException):
+        pass
+
+    def check(**_: Any) -> RunReport:
+        checks.append(1)
+        if len(checks) == 1:
+            raise ConnectionError("database restarting")
+        raise Stop
+
+    monkeypatch.setattr("app.platform.jobs.public.run_due", check)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    with pytest.raises(Stop):
+        cli.main(["run-scheduler", "--loop"])
+    assert len(checks) == 2
+
+
+def test_the_relay_command_joins_the_modules(
+    world: World, own_process: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without this, a vendor invited to a negotiation is never told: the handler cannot
+    prove the invitation and skips it."""
+    ports.unregister_vendor_round_reader()
+    joined: list[bool] = []
+
+    def deliver(**_: Any) -> RelayReport:
+        joined.append(ports.vendor_round_reader_available())
+        return RelayReport()
+
+    monkeypatch.setattr("app.platform.relay.public.run_once", deliver)
+    assert cli.main(["relay"]) == 0
+    assert joined == [True]

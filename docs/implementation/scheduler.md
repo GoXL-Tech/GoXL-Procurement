@@ -23,7 +23,9 @@ a job twice:
 - a lock on the job's row means two schedulers running at the same moment cannot both start
   it (the second reports it as `busy`).
 
-A single run exits with 1 when a job failed, so a cron wrapper can alert on it.
+A single run exits with 1 when a job failed, so a cron wrapper can alert on it, and with 2
+when the command is wrong (an unknown `--job` name). With `--loop`, an error such as the
+database restarting is printed and the next check tries again.
 
 ## Registering a timed job
 
@@ -41,7 +43,9 @@ When:
 
 - `Every(minutes=...)`;
 - `Daily(at="HH:MM")` in India time, the suite's business day. A daily job missed because
-  the server was off runs at the next check.
+  the server was off runs at the next check, also after midnight. Running it by hand
+  earlier in the day does not replace that day's run. If it fails, it is tried again an
+  hour later until it succeeds.
 
 One company's failure is recorded and the other companies still run; one job's failure
 never stops the next job. A module registers its jobs when it is imported, in its `api.py`,

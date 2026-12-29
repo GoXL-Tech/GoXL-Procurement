@@ -171,18 +171,37 @@ def fetch_market_rates() -> int:
 
 def run_scheduler(argv: Sequence[str]) -> int:
     """Run what is due once, or keep checking every minute with --loop. Exits 1 when a job
-    failed on a single run, so a cron wrapper can alert on it."""
+    failed on a single run, so a cron wrapper can alert on it, and 2 on a wrong command.
+    With --loop an error (the database restarting, say) is printed and the next check
+    tries again: the worker never stops by itself."""
     import json
     import time
 
-    from app.platform.jobs.public import run_due
+    from app.platform.jobs.public import run_due, scheduled
 
     registry = build_registry()  # modules schedule their jobs as they are imported
     set_registry(registry)
     wire_modules(registry)  # the jobs read other modules through these ports
-    only = argv[argv.index("--job") + 1] if "--job" in argv else None
+    loop = "--loop" in argv
+    only = None
+    if "--job" in argv:
+        names = [s["name"] for s in scheduled()]
+        only = next(iter(argv[argv.index("--job") + 1 :]), None)
+        if only not in names:
+            print(f"--job needs one of: {', '.join(names)}", file=sys.stderr)
+            return 2
+        if loop:
+            print("--job runs one job once; leave out --loop", file=sys.stderr)
+            return 2
     while True:
-        report = run_due(only=only)
+        try:
+            report = run_due(only=only)
+        except Exception as exc:
+            if not loop:
+                raise
+            print(json.dumps({"error": f"{type(exc).__name__}: {exc}"[:500]}), flush=True)
+            time.sleep(60)
+            continue
         print(
             json.dumps(
                 {
@@ -195,7 +214,7 @@ def run_scheduler(argv: Sequence[str]) -> int:
             ),
             flush=True,
         )
-        if "--loop" not in argv:
+        if not loop:
             return 1 if report.failed else 0
         time.sleep(60)
 
@@ -239,7 +258,9 @@ def main(argv: Sequence[str]) -> int:
     if argv[0] == "relay" and len(argv) in (1, 2):
         from app.platform.relay.public import DEFAULT_BATCH, run_once
 
-        set_registry(build_registry())  # handlers register as their modules are imported
+        registry = build_registry()  # handlers register as their modules are imported
+        set_registry(registry)
+        wire_modules(registry)  # the handlers read other modules through these ports
         report = run_once(limit=int(argv[1]) if len(argv) == 2 else DEFAULT_BATCH)
         print(
             f"read {report.read}, delivered {report.delivered}, skipped {report.skipped},"
