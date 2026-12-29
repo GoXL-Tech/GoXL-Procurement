@@ -59,6 +59,9 @@ LD_PER_WEEK_BP = 50
 LD_CAP_BP = 500
 BP = Decimal(10_000)
 
+# A requisition in one of these came to nothing: nobody is buying the material on it.
+DEAD_REQUISITIONS = ("rejected", "withdrawn")
+
 _COLUMNS = (
     "id, project_id, project_line_id, item_id, item_code, description, uom, quantity,"
     " needed_on_site, lead_time_days, lead_time_source, note, added_by, added_at,"
@@ -168,11 +171,16 @@ def _status(release_by: dt.date, today: dt.date, due_soon_days: int | None) -> s
 def _requisitioned(db: Session, actor: Principal, project_id: uuid.UUID) -> set[str] | None:
     """The materials somebody has already asked for on this project, or None when nobody
     records requisitions - in which case no row is marked, because *not asked for* and
-    *nobody is recording what is asked for* are different statements."""
+    *nobody is recording what is asked for* are different statements.
+
+    A rejected or withdrawn requisition does not count: nothing will be bought on it, so
+    the row has to go back to being chased."""
     rows = ports.requisitions(db, actor, project_id)
     if rows is None:
         return None
-    return {str(r["item_id"]) for r in rows if r.get("item_id")}
+    return {
+        str(r["item_id"]) for r in rows if r.get("item_id") and r["status"] not in DEAD_REQUISITIONS
+    }
 
 
 def plan(db: Session, actor: Principal, project_id: uuid.UUID) -> dict[str, Any]:

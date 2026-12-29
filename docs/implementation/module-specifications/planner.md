@@ -81,7 +81,8 @@ asked for, so a row somebody has acted on stops being chased. A company can plan
 must buy without having bought either, so both are read through ports the composition root
 wires (`wire_planner`), and each answers `None` without that licence. When Requisitions
 cannot be asked, `requisition_raised` is **null, not false** — *nobody is recording
-requisitions* is not *nothing has been requested*.
+requisitions* is not *nothing has been requested*. A **rejected or withdrawn** requisition
+does not count: nothing will be bought on it, so the row is chased again.
 
 ## Access (acc_0024)
 

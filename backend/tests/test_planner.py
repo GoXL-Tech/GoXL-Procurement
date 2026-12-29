@@ -238,19 +238,36 @@ def test_a_material_already_requisitioned_is_not_chased(planning: Planning) -> N
     assert planning.plan().json()["counts"]["overdue_to_procure"] == 0
 
 
-def test_where_nobody_records_requisitions_no_row_claims_one_way_or_the_other(
-    planning: Planning,
+@pytest.mark.parametrize("status", ["withdrawn", "rejected"])
+def test_a_requisition_that_came_to_nothing_does_not_silence_the_row(
+    planning: Planning, status: str
 ) -> None:
-    from app.modules.planner.public import register_requisitions
+    """Nobody is buying the material, so its dates matter as much as they did before."""
+    planning.add(needed_on_site=(date.today() + timedelta(days=10)).isoformat(), lead_time_days=30)
+    raised = planning.setup.requisition()
+    assert raised.status_code == 201, raised.text
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE requisitions SET status = :s WHERE id = :r"),
+            {"s": status, "r": uuid.UUID(raised.json()["id"])},
+        )
+
+    row = planning.row()
+
+    assert row["requisition_raised"] is False
+    assert row["status"] == "overdue"
+    assert planning.plan().json()["counts"]["overdue_to_procure"] == 1
+
+
+def test_where_nobody_records_requisitions_no_row_claims_one_way_or_the_other(
+    planning: Planning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.modules.planner import ports
 
     planning.add()
-    register_requisitions(None)
-    try:
-        row = planning.row()
-    finally:
-        register_requisitions(lambda db, actor, project_id: [])
+    monkeypatch.setattr(ports, "_requisitions", None)
 
-    assert row["requisition_raised"] is None, "null, not False"
+    assert planning.row()["requisition_raised"] is None, "null, not False"
 
 
 # -- telling engineering -------------------------------------------------------------------

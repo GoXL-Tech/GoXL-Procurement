@@ -3,7 +3,8 @@
 Inventory may not read Material Requisitions itself (it depends only on materials), so this
 module, which already sits on the buying chain, hands them over. "Open" follows the
 prototype: anything not rejected, cancelled or already ordered. A requisition counts as
-ordered once a purchase order that is not cancelled exists for its RFQ.
+ordered once a purchase order that is not cancelled exists for its RFQ. An order raised from
+a bulk-order call-off has no RFQ, so it answers for no requisition and is passed over.
 """
 
 from __future__ import annotations
@@ -25,7 +26,11 @@ OPEN = ("draft", "pending_approval", "clarification", "approved")
 
 
 def _ordered(db: Session, principal: Principal) -> set[str]:
-    rfqs = {po["rfq_id"] for po in po_listing(db, principal) if po["status"] != "cancelled"}
+    rfqs = {
+        po["rfq_id"]
+        for po in po_listing(db, principal)
+        if po["status"] != "cancelled" and po["rfq_id"]
+    }
     return {str(rfq_for_order(db, uuid.UUID(r))["requisition_id"]) for r in rfqs}
 
 
