@@ -16,9 +16,11 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 
+from app import cli
 from app.core.db import owner_engine
+from app.core.registry_state import get_registry, set_registry
 from app.modules.vendors import expiry
-from app.platform.jobs.public import JobEnvelope, JobOutcome, run_job
+from app.platform.jobs.public import JobEnvelope, JobOutcome, run_job, scheduled
 from app.platform.notifications import ports
 from app.platform.notifications.vendor_expiry_job import JOB
 from tests.access_harness import Acx, Buyer
@@ -342,3 +344,46 @@ def test_the_vendor_cannot_reach_the_buyer_only_reminder_screens(
     for path in ("events", "events/summary", "rules", "deliveries", "dashboard"):
         r = acx.client.get(f"{API}/notifications/{path}", headers=v.h)
         assert r.status_code == 403, f"{path} -> {r.status_code}"
+
+
+# -- running by itself ----------------------------------------------------------------------------
+
+
+def test_the_job_is_scheduled_daily_for_every_company() -> None:
+    [row] = [s for s in scheduled() if s["name"] == JOB]
+    assert (row["when"], row["kind"]) == ("daily at 08:00 IST", "each_company")
+
+
+def test_the_scheduler_command_really_reaches_the_vendor(
+    acx: Acx, pair: tuple[Buyer, Vendor, str]
+) -> None:
+    """The command is its own process and never calls create_app, so it must join the
+    modules itself. Without that the job finds no vendors and still reports success."""
+    _, v, _ = pair
+    certificate(acx, v, "ISO 9001", 3)
+    before = get_registry()
+    ports.unregister_vendor_directory()  # as in a fresh process
+    try:
+        # Its exit code covers every company in the shared test database, so it is not
+        # asserted here: what matters is that this vendor was told.
+        cli.run_scheduler(["run-scheduler", "--job", JOB])
+        assert ports.vendor_directory_available()
+    finally:
+        cli.wire_modules(before)
+        set_registry(before)
+    assert len(inbox(acx, v)) == 1
+
+
+def test_a_company_that_switched_automatic_reminders_off_is_left_out(
+    acx: Acx, pair: tuple[Buyer, Vendor, str]
+) -> None:
+    b, v, _ = pair
+    certificate(acx, v, "ISO 9001", 3)
+    url = f"{API}/notifications/rules"
+    assert acx.client.put(url, json={"auto_scan": False}, headers=b.admin).status_code == 200
+    assert run(b) is JobOutcome.DONE
+    assert rows_for(v.org_id) == 0
+
+    assert acx.client.put(url, json={"auto_scan": True}, headers=b.admin).status_code == 200
+    assert run(b) is JobOutcome.DONE
+    assert rows_for(v.org_id) == 1

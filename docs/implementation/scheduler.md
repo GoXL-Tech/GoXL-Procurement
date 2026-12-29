@@ -52,12 +52,13 @@ as event handlers are.
 | Job | When | What |
 |---|---|---|
 | `market_rates.wpi_download` | daily 06:30 IST | Downloads the official price index and loads it if it is new (`market-rates.md`). |
+| `notifications.vendor_doc_expiry` | daily 08:00 IST | Reminds each licensed company's vendors, in their own inbox, about their expiring certificates (V10), unless the company switched `auto_scan` off (`notifications.md`, Phase 8). |
 
 ## Waiting to plug in
 
 | Job | Owner | What it unlocks |
 |---|---|---|
-| Automatic reminders (`notifications`) | Savitri | The company's `auto_scan` setting starts sending its reminders by itself, including the vendor certificate expiry alerts (founder decision V10). A `company_task` that sends for each company with `auto_scan` on. |
+| Automatic reminders (`notifications`) | Savitri | The company's `auto_scan` setting starts sending its **own** reminders by itself (the alerts to vendors about their certificates already run). A `company_task` that sends for each company with `auto_scan` on. |
 | Negotiation deadline reminders | Savitri | A reminder source for rounds closing soon. |
 
 `scheduled_runs` is the scheduler's own record: forced row-level security, no policy and

@@ -619,17 +619,10 @@ def build_registry(extra_packages: Sequence[str] = ()) -> ModuleRegistry:
     return ModuleRegistry.from_packages([*PLATFORM_PACKAGES, *OPTIONAL_PACKAGES, *extra_packages])
 
 
-def create_app(
-    *,
-    extra_packages: Sequence[str] = (),
-    authenticator: Authenticator | None = None,
-    messaging: Messaging | None = None,
-    settings: Settings | None = None,
-) -> FastAPI:
-    settings = settings or get_settings()
-    validate_for_environment(settings)  # refuses dev secrets / simulated providers in prod
-    registry = build_registry(extra_packages)
-    set_registry(registry)
+def wire_modules(registry: ModuleRegistry) -> None:
+    """Join the installed modules through their ports. Every process that runs module code
+    needs this, not only the API: a timed job run by the scheduler without it would find
+    its ports empty and quietly do nothing."""
     wire_project_directory(registry)
     wire_project_stores(registry)
     wire_reference_rates(registry)
@@ -641,6 +634,20 @@ def create_app(
     wire_market_rates(registry)
     wire_vendor_portal(registry)
     wire_bulk_orders(registry)
+
+
+def create_app(
+    *,
+    extra_packages: Sequence[str] = (),
+    authenticator: Authenticator | None = None,
+    messaging: Messaging | None = None,
+    settings: Settings | None = None,
+) -> FastAPI:
+    settings = settings or get_settings()
+    validate_for_environment(settings)  # refuses dev secrets / simulated providers in prod
+    registry = build_registry(extra_packages)
+    set_registry(registry)
+    wire_modules(registry)
 
     app = FastAPI(title=settings.product_name, version="0.1.0")
     app.state.registry = registry

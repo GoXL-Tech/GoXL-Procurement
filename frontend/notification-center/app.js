@@ -637,7 +637,7 @@ function renderRules() {
     disabled: locked,
     note: running
       ? 'scanning runs on its own'
-      : 'remembered only — nothing scans on its own yet, so a person presses send',
+      : 'reminds your vendors daily about their expiring certificates',
   });
   box.addEventListener('change', () => {
     draft.auto_scan = box.checked;
@@ -648,8 +648,8 @@ function renderRules() {
     const warn = document.createElement('p');
     warn.className = 'hint warn';
     warn.textContent =
-      'Automatic scanning is not running. Switching this on records the preference for'
-      + ' when a scheduler exists; it does not start one.';
+      'Your company\'s own reminders are not sent automatically yet: a person presses send.'
+      + ' This setting only controls the certificate reminders to your vendors.';
     auto.appendChild(warn);
   }
 

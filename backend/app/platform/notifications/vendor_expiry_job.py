@@ -20,10 +20,10 @@ still sent by a person with `notifications.send` from the Notification Center, u
 It writes no row in `notification_deliveries`: that log is the buying company's record of
 what **it** sent, and these alerts are not that. It makes no other event type automatic.
 
-**Nothing runs on its own yet.** This is the handler. No scheduler, queue or worker in
-this repository calls `jobs.run_job` for it — see the module specification; the trigger is
-a deployment task, and until it exists these reminders are automatic only in the sense
-that no person has to choose the recipients.
+**When it runs.** Every day at 08:00 India time, for every active buying company with the
+licence, by the suite's scheduler (`python -m app.cli run-scheduler`, `docs/implementation/
+scheduler.md`). A company that switched **Automatic reminders** off in its Rules
+(`auto_scan`) is left out: nothing goes to its vendors on its behalf by itself.
 """
 
 from __future__ import annotations
@@ -38,8 +38,8 @@ from app.core.principal import OrgKind, Principal
 from app.platform.access.public import role_holders
 from app.platform.audit.public import record
 from app.platform.identity.public import tenant_users
-from app.platform.jobs.public import job
-from app.platform.notifications import events
+from app.platform.jobs.public import Daily, each_company, job
+from app.platform.notifications import events, rules
 from app.platform.notifications.ports import vendor_directory, vendor_directory_available
 from app.platform.notifications.public import notify_many
 
@@ -49,6 +49,7 @@ JOB = "notifications.vendor_doc_expiry"
 # runner before the handler is entered, and never taken from the payload.
 CAPABILITY = "vendors.management"
 EVENT = "vendor_doc_expiry"
+WHEN = Daily(at="08:00")  # India time
 # Aarya's source addresses the vendor's own team by these two roles.
 VENDOR_TEAM_ROLES = ("vendor_admin", "vendor")
 
@@ -121,6 +122,8 @@ def remind_vendors(db: Session, org_id: uuid.UUID, payload: dict[str, Any]) -> N
         # Vendors is not installed in this deployment. There is nothing to scan, and a
         # vendor is never guessed at.
         return
+    if not rules.effective(db, org_id)["auto_scan"]:
+        return  # this company switched automatic reminders off
     vendors = vendor_directory(db, org_id) or []
     reached = 0
     visited = 0
@@ -141,3 +144,6 @@ def remind_vendors(db: Session, org_id: uuid.UUID, payload: dict[str, Any]) -> N
             subject_id=JOB,
             data={"vendors_scanned": visited, "people_alerted": reached},
         )
+
+
+each_company(JOB, WHEN)
