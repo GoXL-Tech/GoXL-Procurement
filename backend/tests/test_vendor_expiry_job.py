@@ -351,7 +351,7 @@ def test_the_vendor_cannot_reach_the_buyer_only_reminder_screens(
 
 def test_the_job_is_scheduled_daily_for_every_company() -> None:
     [row] = [s for s in scheduled() if s["name"] == JOB]
-    assert (row["when"], row["kind"]) == ("daily at 08:00 IST", "each_company")
+    assert (row["when"], row["kind"]) == ("daily at 09:00 IST", "each_company")
 
 
 def test_the_scheduler_command_really_reaches_the_vendor(

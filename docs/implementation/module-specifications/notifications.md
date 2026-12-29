@@ -513,7 +513,7 @@ keeps exactly the meaning it had. Each run that alerted anybody writes one
 ### It runs every day by itself
 
 Scheduled on 29 Dec 2026 with the suite's scheduler (`docs/implementation/scheduler.md`):
-**daily at 08:00 India time**, `each_company`, so once per active buying company that has
+**daily at 09:00 India time**, `each_company`, so once per active buying company that has
 the `vendors.management` licence. The deployment must run `python -m app.cli run-scheduler`
 (cron every five minutes, or `--loop`); without that command nothing happens.
 
@@ -545,7 +545,7 @@ command reaching the vendor from an unwired process; and `auto_scan` off respect
 | Gap | Note |
 |---|---|
 | The remaining seven event sources | Three modules now register sources — `payables` (`bill_due`, `bill_overdue`), `workflow` (`approval`) and `vendors` (`vendor_doc_expiry`). The other seven event types find nothing until the module that owns the data registers one: `rfq_deadline`, `po_ack`, `invoice_issue`, `gst_risk` and `low_stock` need only the registration (the data is built), while `delivery` and `bulk_expiry` need the Delivery / GRN and Bulk Orders modules first. See the table in Phase 3. Not this module's work: it must not read another module's tables. |
-| Reminding a vendor's own team | **Delivered since 26 Dec 2026** by the job in Phase 8, into the vendor's own inbox, daily at 08:00 IST through the scheduler. A vendor-facing reminder *screen* is still not built and still needs a founder decision. |
+| Reminding a vendor's own team | **Delivered since 26 Dec 2026** by the job in Phase 8, into the vendor's own inbox, daily at 09:00 IST through the scheduler. A vendor-facing reminder *screen* is still not built and still needs a founder decision. |
 | Project names in Upcoming Events | `projects.public` exists, but no source looks the name up: `payables` passes the project id as text and `workflow` passes none. |
 | Automatic scanning | The company's **own** reminders still wait for a person to press send. `auto_scan` controls only the daily vendor certificate reminder (Phase 8). |
 | Email, SMS and WhatsApp delivery | In-app only. The channel choice is stored and every attempt is logged as `pending_provider`; nothing is sent. `app.integrations.messaging` exists but has **only a simulated adapter** (no real provider is implemented, decision D07; a simulated provider is refused at production start-up) and no WhatsApp port at all, and the Notification Center does not use it yet. Sending out is planned through it and the `jobs` module (`docs/architecture/database-architecture.md`). |

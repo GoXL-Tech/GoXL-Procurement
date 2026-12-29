@@ -20,7 +20,7 @@ still sent by a person with `notifications.send` from the Notification Center, u
 It writes no row in `notification_deliveries`: that log is the buying company's record of
 what **it** sent, and these alerts are not that. It makes no other event type automatic.
 
-**When it runs.** Every day at 08:00 India time, for every active buying company with the
+**When it runs.** Every day at 09:00 India time, for every active buying company with the
 licence, by the suite's scheduler (`python -m app.cli run-scheduler`, `docs/implementation/
 scheduler.md`). A company that switched **Automatic reminders** off in its Rules
 (`auto_scan`) is left out: nothing goes to its vendors on its behalf by itself.
@@ -49,7 +49,7 @@ JOB = "notifications.vendor_doc_expiry"
 # runner before the handler is entered, and never taken from the payload.
 CAPABILITY = "vendors.management"
 EVENT = "vendor_doc_expiry"
-WHEN = Daily(at="08:00")  # India time
+WHEN = Daily(at="09:00")  # India time
 # Aarya's source addresses the vendor's own team by these two roles.
 VENDOR_TEAM_ROLES = ("vendor_admin", "vendor")
 

@@ -52,7 +52,7 @@ as event handlers are.
 | Job | When | What |
 |---|---|---|
 | `market_rates.wpi_download` | daily 06:30 IST | Downloads the official price index and loads it if it is new (`market-rates.md`). |
-| `notifications.vendor_doc_expiry` | daily 08:00 IST | Reminds each licensed company's vendors, in their own inbox, about their expiring certificates (V10), unless the company switched `auto_scan` off (`notifications.md`, Phase 8). |
+| `notifications.vendor_doc_expiry` | daily 09:00 IST | Reminds each licensed company's vendors, in their own inbox, about their expiring certificates (V10), unless the company switched `auto_scan` off (`notifications.md`, Phase 8). |
 
 ## Waiting to plug in
 
