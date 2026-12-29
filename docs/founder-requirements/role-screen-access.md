@@ -71,6 +71,10 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
     plan (`planner.manage`) has no row in the action table**: it is given to the five
     designations that raise requisitions and can open the screen, which is a reading and
     not an instruction (question P-1, see `docs/implementation/module-specifications/planner.md`).
+  - AI Procurement Assistant (acc_0025): Project Manager, Procurement Officer and Manager,
+    Engineer-in-charge, Engineering Head, Accounts / Finance, Store Manager, Store
+    In-charge (`procurement_assistant.use`), the ticks on that row. It opens the screen
+    only: every answer is checked again against the permission of the module it comes from.
   - History log, Approval Workflow Setup, notification rules: Super Admin only.
 
 ## Who sees every project (prototype "Create user" screen)

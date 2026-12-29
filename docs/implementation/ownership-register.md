@@ -48,7 +48,7 @@ both still have exactly 13.
 | AI Procurement Planner | AI that plans purchases from tenders and project plans. |
 | Market Rate Intelligence | **Taken by Aarya, 8 Dec 2026.** Source chosen: free and official only — the Office of the Economic Adviser's monthly WPI item index. Built 8 Dec. |
 | Negotiation & Auction | Live online bidding between vendors, with strict fairness rules. |
-| AI Procurement Assistant | An AI chat over all company data that must never show a person what they are not allowed to see. |
+| AI Procurement Assistant | **Taken by Ayush, 29 Dec 2026**; the part that needs no AI provider is built. An AI chat over all company data that must never show a person what they are not allowed to see. |
 
 ## 2. Module ownership (derived from the screen split)
 
@@ -107,7 +107,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | negotiation | **Aarya** (from the later pool, 25 Dec 2026) | Negotiation & Auction — built 25 Dec 2026 |
 | procurement_planner | **later pool** (was Aarya) | AI Procurement Planner |
 | market_rates | **Aarya** (from the later pool, 8 Dec 2026) | Market Rate Intelligence — built 8 Dec 2026 |
-| procurement_assistant | **later pool** (was Ayush) | AI Procurement Assistant |
+| procurement_assistant | **Ayush** (from the later pool, 29 Dec 2026) | AI Procurement Assistant — the part that needs no AI provider **built 29 Dec 2026** (`ast_0001`) |
 
 ## 3. Work that needs teamwork
 

@@ -60,6 +60,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.planner",
     "app.modules.bulk_orders",
     "app.modules.negotiation",
+    "app.modules.procurement_assistant",
 )
 
 API_PREFIX = "/api/v1"
@@ -602,6 +603,167 @@ def wire_planner(registry: ModuleRegistry) -> None:
         register_requisitions(asked_for)
 
 
+def wire_assistant(registry: ModuleRegistry) -> None:
+    """Give the AI Procurement Assistant what it may read, and the gate on each.
+
+    A public function scopes its rows to the person's projects, but whether they may open
+    that module's screen at all is checked in the module's own route, which a call from the
+    assistant does not pass. So each source is registered **with** the licence and the
+    permissions that route accepts, and the assistant checks both before every read.
+    """
+    if "procurement_assistant" not in registry.modules:
+        return
+    from app.modules.procurement_assistant.public import register, register_action
+    from app.platform.projects.public import listing as project_listing
+    from app.platform.workflow.public import approvals_summary
+
+    def projects(db: Session, actor: Principal) -> list[dict[str, Any]]:
+        return [
+            {"id": str(p.id), "code": p.code, "name": p.name} for p in project_listing(db, actor)
+        ]
+
+    register(
+        "projects",
+        projects,
+        capability=None,
+        permissions={"projects.view", "projects.view_all"},
+    )
+    # Scoped as the inbox is, which any signed-in person may open: no permission of its own.
+    register("approvals", approvals_summary, capability=None, permissions=set())
+
+    def public_of(module_id: str) -> Any:
+        if module_id not in registry.modules:
+            return None
+        return import_module(f"{registry.modules[module_id].package}.public")
+
+    requisitions = public_of("requisitions")
+    if requisitions is not None:
+        register(
+            "requisitions",
+            requisitions.listing,
+            capability=requisitions.CAPABILITY,
+            permissions={"requisitions.view", "requisitions.view_all"},
+        )
+
+    rfq = public_of("rfq")
+    if rfq is not None:
+        opens = {"rfq.view", "rfq.view_all", "rfq.create", "rfq.release"}
+        register("rfqs", rfq.listing, capability=rfq.CAPABILITY, permissions=opens)
+
+        def rfq_vendors(db: Session, actor: Principal, rfq_id: uuid.UUID) -> list[dict[str, Any]]:
+            # Through `get`, which refuses an RFQ on a project this person is not on.
+            return list(rfq.get(db, actor, rfq_id)["vendors"])
+
+        register("rfq_vendors", rfq_vendors, capability=rfq.CAPABILITY, permissions=opens)
+
+    quotations = public_of("quotations")
+    if quotations is not None:
+        opens = {"quotations.view", "quotations.view_all", "quotations.award"}
+
+        def quote_counts(db: Session, actor: Principal, rfq_ids: list[uuid.UUID]) -> dict[str, int]:
+            return dict(quotations.quote_counts(db, rfq_ids))
+
+        register("quote_counts", quote_counts, capability=quotations.CAPABILITY, permissions=opens)
+        register(
+            "comparison",
+            quotations.comparison,
+            capability=quotations.CAPABILITY,
+            permissions=opens,
+        )
+
+    orders = public_of("purchase_orders")
+    if orders is not None:
+        opens = {"purchase_orders.view", "purchase_orders.view_all", "purchase_orders.cancel"}
+        register("orders", orders.listing, capability=orders.CAPABILITY, permissions=opens)
+        register("committed", orders.committed, capability=orders.CAPABILITY, permissions=opens)
+
+    vendors = public_of("vendors")
+    if vendors is not None:
+
+        def vendor_names(db: Session, actor: Principal) -> dict[str, str]:
+            return {str(k): v.name for k, v in vendors.party_refs(db, actor.org_id).items()}
+
+        register(
+            "vendor_names",
+            vendor_names,
+            capability=vendors.CAPABILITY,
+            permissions={"vendors.view"},
+        )
+
+    capex = public_of("capex")
+    if capex is not None:
+
+        def capex_plans(db: Session, actor: Principal) -> list[dict[str, Any]]:
+            # `plans` returns the whole company's: a roll-up narrows it, so this does.
+            mine = {str(p.id) for p in project_listing(db, actor)}
+            return [p for p in capex.plans(db) if p["project_id"] in mine]
+
+        register(
+            "capex_plans",
+            capex_plans,
+            capability=capex.CAPABILITY,
+            permissions={"capex.view", "capex.manage"},
+        )
+
+    market = public_of("market_rates")
+    if market is not None:
+
+        def market_rates(db: Session, actor: Principal) -> dict[str, Any]:
+            return dict(market.overview(db))
+
+        register(
+            "market_rates",
+            market_rates,
+            capability=market.CAPABILITY,
+            permissions={"market_rates.view"},
+        )
+
+    bulk = public_of("bulk_orders")
+    if bulk is not None:
+        register(
+            "bulk_orders",
+            bulk.utilisation,
+            capability=bulk.CAPABILITY,
+            permissions={"bulk_orders.view"},
+        )
+
+    # The small tasks, each the owning module's own function under its own permission.
+    if requisitions is not None:
+
+        def draft_requisition(db: Session, actor: Principal, asked: Any) -> dict[str, Any]:
+            return dict(requisitions.create(db, actor, kind="material", **asked.model_dump()))
+
+        register_action(
+            "draft_requisition",
+            draft_requisition,
+            capability=requisitions.CAPABILITY,
+            permissions={"requisitions.raise"},
+        )
+    if rfq is not None:
+
+        def remind_vendors(db: Session, actor: Principal, asked: Any) -> dict[str, Any]:
+            return dict(rfq.remind(db, actor, asked.rfq_id))
+
+        register_action(
+            "remind_vendors",
+            remind_vendors,
+            capability=rfq.CAPABILITY,
+            permissions={"rfq.create", "rfq.release"},
+        )
+    planner = public_of("planner")
+    if planner is not None:
+
+        def tell_engineering(db: Session, actor: Principal, asked: Any) -> dict[str, Any]:
+            return dict(planner.nudge(db, actor, asked.plan_item_id))
+
+        register_action(
+            "tell_engineering",
+            tell_engineering,
+            capability=planner.CAPABILITY,
+            permissions={"planner.notify"},
+        )
+
+
 def wire_negotiation(registry: ModuleRegistry) -> None:
     """Let the comparison and the RFQ queue see a negotiation (BR-313).
 
@@ -777,6 +939,7 @@ def create_app(
     wire_negotiation_alerts(registry)
     wire_analytics(registry)
     wire_planner(registry)
+    wire_assistant(registry)
     wire_negotiation(registry)
     wire_capex(registry)
     wire_requisitions(registry)

@@ -1,0 +1,22 @@
+id: procurement_assistant
+name: AI Procurement Assistant
+version: 0.1.0
+kind: optional
+# It answers from what other modules publish, but requires none of them: a question whose
+# module a company has not bought is simply not offered. Every source is registered by the
+# composition root (`app.main.wire_assistant`) with the licence and the permission that
+# the owning module's own screen asks for.
+depends_on: []
+capabilities:
+  - id: procurement_assistant.chat
+    name: Questions, answers and small confirmed tasks within the person's own rights
+    default: true
+permissions:
+  - id: procurement_assistant.use
+    description: Ask the assistant; it sees and does only what the person already may
+owns_tables:
+  - assistant_conversations
+  - assistant_messages
+  - assistant_actions
+api_prefix: /assistant
+docs: docs/implementation/module-specifications/procurement-assistant.md

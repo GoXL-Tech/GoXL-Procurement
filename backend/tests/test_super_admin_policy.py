@@ -73,6 +73,7 @@ def test_only_a_super_admin_can_appoint_or_remove_super_admins(acx: Acx) -> None
         "access.manage",
         "organisations.configure",
         "inventory.view",
+        "procurement_assistant.use",
         "receiving.record",
         "receiving.view",
     )

@@ -9,13 +9,15 @@ must be able to ask which RFQs a vendor was invited to.
     listing(db, actor, ...)           the RFQs this person may see
     vendors_of(db, rfq_id)            who was invited
     invitations_for_vendor(db)        vendor context: the RFQs released to this vendor
+    remind(db, actor, rfq_id)         mark an open RFQ as reminded in its vendors' portals
+                                      (the caller has checked `rfq.create` / `rfq.release`)
     register_stage(reader)            wiring: who says an RFQ is in its Negotiation stage
 """
 
 from __future__ import annotations
 
 from app.modules.rfq.negotiation import register_stage
-from app.modules.rfq.service import CAPABILITY, for_order, get, listing, vendors_of
+from app.modules.rfq.service import CAPABILITY, for_order, get, listing, remind, vendors_of
 from app.modules.rfq.vendor_inbox import invitations_for_vendor
 
 __all__ = [
@@ -25,5 +27,6 @@ __all__ = [
     "invitations_for_vendor",
     "listing",
     "register_stage",
+    "remind",
     "vendors_of",
 ]
