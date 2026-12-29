@@ -3,7 +3,10 @@
 python -m app.cli sync-registry          # upsert module/capability catalogue
 python -m app.cli bootstrap-platform NAME # create the provider (platform) organisation
 python -m app.cli relay [BATCH]          # deliver outbox events to their consumers once
-python -m app.cli fetch-market-rates     # monthly: download and load the official price index
+python -m app.cli fetch-market-rates     # download and load the official price index now
+python -m app.cli run-scheduler [--loop] # run the timed jobs that are due (cron: every 5 min)
+python -m app.cli run-scheduler --job N  # run one timed job now, due or not
+python -m app.cli scheduler-status       # each timed job, its schedule and its last run
 """
 
 from __future__ import annotations
@@ -166,6 +169,45 @@ def fetch_market_rates() -> int:
     return 0
 
 
+def run_scheduler(argv: Sequence[str]) -> int:
+    """Run what is due once, or keep checking every minute with --loop. Exits 1 when a job
+    failed on a single run, so a cron wrapper can alert on it."""
+    import json
+    import time
+
+    from app.platform.jobs.public import run_due
+
+    set_registry(build_registry())  # modules schedule their jobs as they are imported
+    only = argv[argv.index("--job") + 1] if "--job" in argv else None
+    while True:
+        report = run_due(only=only)
+        print(
+            json.dumps(
+                {
+                    "ran": report.ran,
+                    "failed": report.failed,
+                    "busy": report.busy,
+                    "details": report.details,
+                },
+                default=str,
+            ),
+            flush=True,
+        )
+        if "--loop" not in argv:
+            return 1 if report.failed else 0
+        time.sleep(60)
+
+
+def scheduler_status() -> int:
+    import json
+
+    from app.platform.jobs.public import status
+
+    set_registry(build_registry())
+    print(json.dumps(status(), indent=2, default=str))
+    return 0
+
+
 def main(argv: Sequence[str]) -> int:
     if not argv:
         print(__doc__)
@@ -185,6 +227,10 @@ def main(argv: Sequence[str]) -> int:
     if argv[0] == "bootstrap-platform" and len(argv) == 2:
         print(bootstrap_platform(argv[1]))
         return 0
+    if argv[0] == "run-scheduler":
+        return run_scheduler(argv[1:])
+    if argv[0] == "scheduler-status" and len(argv) == 1:
+        return scheduler_status()
     if argv[0] == "fetch-market-rates" and len(argv) == 1:
         set_registry(build_registry())
         return fetch_market_rates()

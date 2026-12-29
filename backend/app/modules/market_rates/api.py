@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
 from app.modules.market_rates import benchmarks, links, service
+from app.modules.market_rates import jobs as _jobs  # noqa: F401 - schedules the download
 from app.modules.market_rates.basket import GROUPS
 from app.platform.entitlements.public import requires, requires_platform
 

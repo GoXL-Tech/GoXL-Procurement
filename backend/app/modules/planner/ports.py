@@ -6,10 +6,10 @@ Requisitions, so `planner` depends on neither and the composition root
 
 - **Project lines** (Material Master): what materials a project has, with their units and
   approved quantities — the list a plan row is picked from. `None` when nobody can be
-  asked, and then a row can still be added by hand with what it is called and its unit,
-  because a plan is about dates, not about a catalogue.
+  asked, and then a row cannot be added: it has to name a real project material.
 - **Requisitions**: what has already been asked for on this project, so a planned row
-  that somebody has acted on stops being nagged about. `None` means nobody is recording
+  that somebody has acted on stops being nagged about; each carries its `status`, because
+  a rejected or withdrawn one buys nothing. `None` means nobody is recording
   requisitions, and then no row is ever marked as raised — which is the truth, not a
   claim that nothing has been requested.
 """

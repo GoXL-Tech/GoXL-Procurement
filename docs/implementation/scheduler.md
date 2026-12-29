@@ -1,0 +1,64 @@
+# Scheduler — timed jobs that run by themselves
+
+Built 26 Dec 2026 (Aarya), in the shared `jobs` platform module (`app/platform/jobs/`).
+
+Until now nothing in the suite ran on its own. Reminders waited for a person to press
+"send", and the official price index waited for someone to download it. A module now
+registers a timed job, and one operational command runs whatever is due.
+
+## Running it
+
+```bash
+python -m app.cli run-scheduler            # once: run what is due, then stop
+python -m app.cli run-scheduler --loop     # keep running, checking every minute
+python -m app.cli run-scheduler --job N    # run one job now, due or not
+python -m app.cli scheduler-status         # every job, its schedule and its last run
+```
+
+On a server, run the first every five minutes from its own scheduler (cron
+`*/5 * * * *`), or the second as a long-running worker. Running it more often never runs
+a job twice:
+
+- each job's last run is kept in `scheduled_runs`;
+- a lock on the job's row means two schedulers running at the same moment cannot both start
+  it (the second reports it as `busy`).
+
+A single run exits with 1 when a job failed, so a cron wrapper can alert on it.
+
+## Registering a timed job
+
+```python
+from app.platform.jobs.public import Daily, Every, company_task, each_company, job, platform_task
+```
+
+| Kind | Use | Runs |
+|---|---|---|
+| `each_company(name, when)` with `@job(name, capability=...)` | optional modules | once per active buying company, in its own context, **only where it has the licence** (ADR-0013) |
+| `company_task(name, when, task)` | platform modules (no licence of their own) | `task(db, org_id)` once per active buying company, in its own context |
+| `platform_task(name, when, task)` | data every company shares | `task(db, platform_org_id)` once, in the platform context; return `{"status": "failed", ...}` to record a failure |
+
+When:
+
+- `Every(minutes=...)`;
+- `Daily(at="HH:MM")` in India time, the suite's business day. A daily job missed because
+  the server was off runs at the next check.
+
+One company's failure is recorded and the other companies still run; one job's failure
+never stops the next job. A module registers its jobs when it is imported, in its `api.py`,
+as event handlers are.
+
+## Timed jobs today
+
+| Job | When | What |
+|---|---|---|
+| `market_rates.wpi_download` | daily 06:30 IST | Downloads the official price index and loads it if it is new (`market-rates.md`). |
+
+## Waiting to plug in
+
+| Job | Owner | What it unlocks |
+|---|---|---|
+| Automatic reminders (`notifications`) | Savitri | The company's `auto_scan` setting starts sending its reminders by itself, including the vendor certificate expiry alerts (founder decision V10). A `company_task` that sends for each company with `auto_scan` on. |
+| Negotiation deadline reminders | Savitri | A reminder source for rounds closing soon. |
+
+`scheduled_runs` is the scheduler's own record: forced row-level security, no policy and
+no grant, so only the operational command (owner role) reads or writes it.
