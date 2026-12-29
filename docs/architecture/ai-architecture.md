@@ -39,7 +39,8 @@ module's licence, since a platform module declares no capability of its own.
 Five of the seven capabilities in the table above are registered:
 `tender.extract_conditions.v1`, `quotation.extract.v1`, `invoice.extract.v1`,
 `rfq.match_vendors.v1` and `comparison.advise.v1`. `planner.scan.v1` and `gst.explain.v1`
-are not, and neither is the Assistant's.
+are not, and neither is the Assistant's: `procurement_assistant` (29 Dec 2026) answers by rule and
+calls no model.
 
 Not built, and each for a reason rather than an oversight:
 

@@ -1,0 +1,429 @@
+"""AI Procurement Assistant: what it answers, and above all what it must not.
+
+The records are real ones - a requisition, an RFQ, quotes and an order raised the only way
+they can be - because the promise under test is about other modules' data: the assistant
+must never show a person what those modules' own screens would not.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+
+from app.core.db import owner_engine
+from app.core.principal import OrgKind
+from app.core.registry_state import get_registry
+from app.modules.procurement_assistant.public import SOURCES, wired
+from app.modules.procurement_assistant.questions import ABSENT, INSTRUCTION, QUESTIONS
+from tests.access_harness import Acx, put
+from tests.conftest import Org
+from tests.test_bulk_orders import Desk
+from tests.test_market_rates import load, wpi_csv
+from tests.test_purchase_orders import Ordered
+from tests.test_quotations import Quoting
+from tests.test_rfq import Ready
+
+A = "/api/v1/assistant"
+CAP = "procurement_assistant.chat"
+USE = "procurement_assistant.use"
+EVERY_VIEW = (
+    "requisitions.view",
+    "rfq.view",
+    "quotations.view",
+    "purchase_orders.view",
+    "projects.view",
+    "vendors.view",
+)
+
+
+def licensed(acx: Acx, org_id: uuid.UUID, *more: str) -> None:
+    acx.world.entitle(Org(org_id, OrgKind.BUYER), CAP, *more)
+
+
+def ask(acx: Acx, h: dict[str, str], question: str | None = None, **body: Any) -> dict[str, Any]:
+    r = acx.client.post(f"{A}/ask", json={"text": question, **body}, headers=h)
+    assert r.status_code == 200, r.text
+    return dict(r.json())
+
+
+def person(acx: Acx, ready: Ready, *perms: str) -> tuple[uuid.UUID, dict[str, str]]:
+    uid, h = acx.member(ready.buyer)
+    assert put(acx, ready.h, f"users/{uid}/overrides", {"grant": [USE, *perms]}) == 204
+    return uid, h
+
+
+def on_the_project(acx: Acx, ready: Ready, uid: uuid.UUID) -> None:
+    r = acx.client.post(
+        f"/api/v1/projects/{ready.project_id}/team",
+        json={"user_id": str(uid), "project_role": "engineer_in_charge"},
+        headers=ready.h,
+    )
+    assert r.status_code == 204, r.text
+
+
+def make_late(po_id: str, days: int = 5) -> None:
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE purchase_orders SET issued_at = now() - interval '60 days',"
+                " delivery_due = current_date - :d WHERE id = :p"
+            ),
+            {"d": days, "p": po_id},
+        )
+
+
+@pytest.fixture
+def ready(acx: Acx) -> Ready:
+    made = Ready(acx)
+    licensed(acx, made.buyer.org_id)
+    return made
+
+
+@pytest.fixture
+def quoting(acx: Acx) -> Quoting:
+    made = Quoting(acx)
+    licensed(acx, made.ready.buyer.org_id)
+    return made
+
+
+@pytest.fixture
+def ordered(acx: Acx) -> Ordered:
+    made = Ordered(acx)
+    licensed(acx, made.ready.buyer.org_id)
+    return made
+
+
+# -- understanding the question ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("question", QUESTIONS, ids=lambda q: q.id)
+def test_every_suggested_question_means_exactly_itself(question: Any) -> None:
+    """A suggestion typed instead of tapped must reach the same answer."""
+    assert [q.id for q in QUESTIONS if q.pattern.search(question.text)] == [question.id]
+    assert not [k for k, (p, _) in ABSENT.items() if p and p.search(question.text)]
+    assert not INSTRUCTION.search(question.text)
+
+
+def test_the_gate_on_each_source_is_the_owning_modules_own(acx: Acx) -> None:
+    """A permission misspelt here would close a source for ever; one of another module's
+    would open it to the wrong people."""
+    registry = get_registry()
+    known = registry.permissions()
+    assert set(wired()) == set(SOURCES)
+    for name, source in wired().items():
+        if source.capability is None:
+            continue
+        module = registry.module_of(source.capability)
+        prefix = source.capability.split(".")[0]
+        assert source.permissions, name
+        for permission in source.permissions:
+            assert permission in known, (name, permission)
+            assert permission.startswith(f"{prefix}."), (name, permission, module)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Send a reminder to every vendor with a delayed delivery",
+        "please approve the pending approvals",
+        "Can you cancel the late orders",
+    ],
+)
+def test_an_instruction_is_refused_not_answered(acx: Acx, ready: Ready, words: str) -> None:
+    reply = ask(acx, ready.h, words)["reply"]
+    assert (reply["outcome"], reply["answer"]) == ("read_only", None)
+
+
+@pytest.mark.parametrize("words", ["order status", "Release date of the RFQ?"])
+def test_a_question_that_starts_like_an_instruction_is_not_one(words: str) -> None:
+    assert not INSTRUCTION.search(words)
+
+
+def test_words_it_does_not_know_are_not_guessed_at(acx: Acx, ready: Ready) -> None:
+    reply = ask(acx, ready.h, "Write me a poem about cement")["reply"]
+    assert (reply["outcome"], reply["answer"]) == ("needs_ai", None)
+    assert reply["label"] == "deterministic"
+
+
+def test_words_that_fit_two_questions_ask_which(acx: Acx, ready: Ready) -> None:
+    reply = ask(acx, ready.h, "urgent approvals")["reply"]
+    assert (reply["outcome"], reply["answer"]) == ("unclear", None)
+    assert {c["id"] for c in reply["candidates"]} == {"urgent", "approvals"}
+
+
+def test_what_nobody_publishes_is_said_to_be_missing(acx: Acx, ready: Ready) -> None:
+    reply = ask(acx, ready.h, "How much stock do we have?")["reply"]
+    assert (reply["outcome"], reply["answer"]) == ("not_connected", None)
+    assert "Stock" in reply["message"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"text": "x", "question_id": "urgent"},
+        {"question_id": "made_up"},
+        {"text": "   "},
+        {"text": "x" * 1001},
+        {"text": "a\u0000b"},
+    ],
+)
+def test_a_malformed_request_is_refused(acx: Acx, ready: Ready, body: dict[str, Any]) -> None:
+    assert acx.client.post(f"{A}/ask", json=body, headers=ready.h).status_code == 422
+
+
+# -- the answers ------------------------------------------------------------------------------
+
+
+def test_a_requisition_is_pending_until_it_is_ordered(acx: Acx) -> None:
+    q = Quoting(acx)
+    licensed(acx, q.ready.buyer.org_id)
+    answer = ask(acx, q.h, "Which materials are pending procurement?")["reply"]["answer"]
+    assert answer["total_rows"] == 1
+    row = answer["rows"][0]
+    assert (row["requisition_status"], row["rfq_status"]) == ("approved", "open")
+    assert row["project"].startswith("EPC-")
+
+    q.order_rule()
+    q.quote(q.vendor_a, basic_rate_paise=40_000)
+    q.quote(q.vendor_b, basic_rate_paise=50_000)
+    award = q.award(q.rank(1)).json()
+    acx.world.entitle(Org(q.ready.buyer.org_id, OrgKind.BUYER), "purchase_orders.core")
+    assert ask(acx, q.h, question_id="pending_procurement")["reply"]["answer"]["total_rows"] == 1
+    q.decide(award["approval_id"])
+    assert ask(acx, q.h, question_id="pending_procurement")["reply"]["answer"]["total_rows"] == 0
+
+
+def test_quotes_over_the_capex_rate_and_the_lowest_one(acx: Acx, quoting: Quoting) -> None:
+    quoting.quote(quoting.vendor_a, basic_rate_paise=40_000, freight_paise=0)
+    quoting.quote(quoting.vendor_b, basic_rate_paise=50_000, freight_paise=0)
+    statement = {q["rank"]: q for q in quoting.comparison().json()["quotes"]}
+
+    over = ask(acx, quoting.h, question_id="over_capex")["reply"]["answer"]
+    capex = quoting.comparison().json()["references"]["capex_rate_paise"]
+    expected = [q for q in statement.values() if q["landed_rate_paise"] > capex]
+    assert expected and len(expected) < 2, "the fixture must have one on each side"
+    assert [r["landed_rate_paise"] for r in over["rows"]] == [expected[0]["landed_rate_paise"]]
+    assert over["rows"][0]["over_by_paise"] == expected[0]["landed_rate_paise"] - capex
+
+    low = ask(acx, quoting.h, "who is cheapest?")["reply"]["answer"]
+    assert low["question"]["id"] == "lowest_landed"
+    assert low["rows"][0]["landed_rate_paise"] == statement[1]["landed_rate_paise"]
+    assert low["rows"][0]["vendor"]
+    assert "recommendation" in {n["id"] for n in low["not_available"]}
+
+
+def test_an_rfq_waits_until_every_invited_vendor_has_quoted(acx: Acx, quoting: Quoting) -> None:
+    def waiting() -> dict[str, Any]:
+        return dict(ask(acx, quoting.h, question_id="no_quotations")["reply"]["answer"])
+
+    assert waiting()["figures"] == {"rfqs": 1, "with_no_quotation": 1}
+    quoting.quote(quoting.vendor_a)
+    assert waiting()["figures"] == {"rfqs": 1, "with_no_quotation": 0}
+    quoting.quote(quoting.vendor_b)
+    assert waiting()["figures"] == {"rfqs": 0, "with_no_quotation": 0}
+
+
+def test_the_order_questions(acx: Acx, ordered: Ordered) -> None:
+    po = ordered.only()
+    h = ordered.h
+    unack = ask(acx, h, "Which POs are pending acknowledgement?")["reply"]["answer"]
+    assert [r["order"] for r in unack["rows"]] == [po["number"]]
+    assert unack["figures"]["value_paise"] == po["total_paise"]
+
+    assert ask(acx, h, question_id="late_deliveries")["reply"]["answer"]["total_rows"] == 0
+    make_late(po["id"])
+    late = ask(acx, h, "Which vendors have delayed deliveries?")["reply"]["answer"]
+    assert (late["rows"][0]["days_late"], bool(late["rows"][0]["vendor"])) == (5, True)
+
+    money = ask(acx, h, question_id="committed")["reply"]["answer"]
+    assert money["figures"]["committed_paise"] == po["total_paise"]
+
+
+def test_the_saving_is_the_planned_one_and_only_on_their_projects(acx: Acx, ready: Ready) -> None:
+    licensed(acx, ready.buyer.org_id, "capex.setup")
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO capex_plans (id, org_id, project_id, tender_value_paise,"
+                " target_saving_bp, capex_budget_paise, planned_saving_paise)"
+                " VALUES (:i, :o, :p, 1000000, 1000, 900000, 100000)"
+            ),
+            {"i": uuid.uuid4(), "o": ready.buyer.org_id, "p": ready.project_id},
+        )
+    reply = ask(acx, ready.h, "What is our total procurement savings?")["reply"]
+    assert reply["answer"]["figures"] == {"planned_saving_paise": 100000}
+    # What was achieved is absent, never a zero.
+    assert "savings_achieved" in {n["id"] for n in reply["answer"]["not_available"]}
+    assert "not recorded" in reply["message"]
+
+    # `capex.plans` returns the whole company's, so the scope has to be applied here.
+    uid, h = person(acx, ready, "capex.view")
+    assert ask(acx, h, question_id="savings")["reply"]["answer"]["rows"] == []
+    on_the_project(acx, ready, uid)
+    assert len(ask(acx, h, question_id="savings")["reply"]["answer"]["rows"]) == 1
+
+
+def test_market_question_answers_for_the_material_named(acx: Acx, ready: Ready) -> None:
+    licensed(acx, ready.buyer.org_id, "market_rates.intelligence")
+    assert load(acx, wpi_csv()).status_code == 200
+
+    def names(words: str) -> list[str]:
+        return [r["name"] for r in ask(acx, ready.h, words)["reply"]["answer"]["rows"]]
+
+    assert names("current market benchmark for cement?") == ["Ordinary Portland cement (OPC)"]
+    assert names("market price of diesel") == ["High-speed diesel (HSD)"]
+    everything = ask(acx, ready.h, "what does the market look like")["reply"]
+    assert everything["answer"]["total_rows"] == 2
+    assert "No followed material was named" in everything["message"]
+
+
+def test_bulk_orders_show_a_site_team_its_own_sites(acx: Acx) -> None:
+    desk = Desk(acx)
+    licensed(acx, desk.b.org_id)
+    order = desk.place()
+    assert desk.call_off(order, desk.p1).status_code == 201
+
+    every = ask(acx, desk.manager, "How much of each bulk order has been called off?")
+    assert {r["project_id"] for r in every["reply"]["answer"]["rows"]} >= {desk.p1, desk.p2}
+    # An engineer-in-charge holds both permissions by default: no override needed here.
+    mine = ask(acx, desk.engineer, question_id="bulk_orders")["reply"]["answer"]
+    assert [(r["project_id"], r["called_off"]) for r in mine["rows"]] == [(desk.p1, "500.000")]
+    assert "projects" in {n["id"] for n in mine["not_available"]}, "a missing name is explained"
+
+
+# -- never what they may not see --------------------------------------------------------------
+
+
+def test_opening_the_assistant_opens_nothing_else(acx: Acx, ordered: Ordered) -> None:
+    """The person is on the project and may use the assistant. They may not open Purchase
+    Orders, so the assistant must not tell them about one."""
+    uid, h = person(acx, ordered.ready)
+    on_the_project(acx, ordered.ready, uid)
+    offered = acx.client.get(f"{A}/questions", headers=h).json()["questions"]
+    assert [q["id"] for q in offered] == ["approvals"]
+    for q in QUESTIONS:
+        if q.id != "approvals":
+            reply = ask(acx, h, q.text)["reply"]
+            assert (reply["outcome"], reply["answer"]) == ("not_open", None), q.id
+
+
+def test_a_project_they_are_not_on_is_not_there(acx: Acx, ordered: Ordered) -> None:
+    uid, h = person(acx, ordered.ready, *EVERY_VIEW)
+    number = ordered.only()["number"]
+    code = acx.client.get("/api/v1/projects", headers=ordered.h).json()[0]["code"]
+    for words in ("Which POs are pending acknowledgement?", f"unacknowledged orders on {code}"):
+        out = ask(acx, h, words)
+        assert out["reply"]["answer"]["rows"] == []
+        # Naming a project they cannot see is not confirmed either.
+        assert out["reply"]["answer"]["projects"] is None
+        assert "every project you may see" in out["reply"]["answer"]["notes"][0]
+        assert number not in str(out)
+    r = acx.client.post(
+        f"{A}/ask",
+        json={"question_id": "committed", "project_id": ordered.ready.project_id},
+        headers=h,
+    )
+    assert r.status_code == 404
+
+    on_the_project(acx, ordered.ready, uid)
+    seen = ask(acx, h, f"unacknowledged orders on {code}")["reply"]["answer"]
+    assert [r["order"] for r in seen["rows"]] == [number]
+    assert seen["projects"] == [code]
+
+
+def test_a_closed_part_of_an_answer_is_named_not_filled_in(acx: Acx, ordered: Ordered) -> None:
+    uid, h = person(acx, ordered.ready, "purchase_orders.view", "projects.view")
+    on_the_project(acx, ordered.ready, uid)
+    answer = ask(acx, h, question_id="unacknowledged_orders")["reply"]["answer"]
+    assert answer["rows"][0]["vendor"] is None
+    assert "vendor_names" in {n["id"] for n in answer["not_available"]}
+
+
+def test_a_module_the_company_has_not_bought_is_not_disclosed(acx: Acx, ordered: Ordered) -> None:
+    org = Org(ordered.ready.buyer.org_id, OrgKind.BUYER)
+    acx.world.switch_off(org, "purchase_orders.core")
+    offered = acx.client.get(f"{A}/questions", headers=ordered.h).json()["questions"]
+    assert "unacknowledged_orders" not in {q["id"] for q in offered}
+    unlicensed = ask(acx, ordered.h, question_id="unacknowledged_orders")["reply"]
+
+    acx.world.entitle(org, "purchase_orders.core")
+    _, h = person(acx, ordered.ready)
+    not_permitted = ask(acx, h, question_id="unacknowledged_orders")["reply"]
+    assert unlicensed == not_permitted
+
+
+def test_who_may_open_the_assistant(acx: Acx) -> None:
+    b = acx.buyer()
+    assert acx.client.get(f"{A}/questions", headers=b.admin).status_code == 404
+    licensed(acx, b.org_id)
+    assert acx.client.get(f"{A}/questions", headers=b.admin).status_code == 200
+    for role, expected in (("project_manager", 200), ("ceo", 403), ("department_head", 403)):
+        _, h = acx.member(b, role)
+        assert acx.client.get(f"{A}/questions", headers=h).status_code == expected, role
+
+
+# -- the history ------------------------------------------------------------------------------
+
+
+def test_the_history_keeps_the_question_and_answers_it_afresh(acx: Acx, ordered: Ordered) -> None:
+    uid, h = person(acx, ordered.ready, *EVERY_VIEW)
+    on_the_project(acx, ordered.ready, uid)
+    first = ask(acx, h, "Which POs are pending acknowledgement?")
+    conversation = first["message"]["conversation_id"]
+    ask(acx, h, question_id="late_deliveries", conversation_id=conversation)
+
+    listed = acx.client.get(f"{A}/conversations", headers=h).json()
+    assert [c["id"] for c in listed] == [conversation]
+    opened = acx.client.get(f"{A}/conversations/{conversation}", headers=h).json()
+    assert [m["outcome"] for m in opened["messages"]] == ["answered", "answered"]
+    assert ordered.only()["number"] not in str(opened), "an answer is never kept"
+
+    url = f"{A}/messages/{first['message']['id']}/answer"
+    assert acx.client.get(url, headers=h).json()["reply"]["answer"]["total_rows"] == 1
+    ordered.acknowledge(ordered.only()["id"])
+    assert acx.client.get(url, headers=h).json()["reply"]["answer"]["total_rows"] == 0
+
+
+def test_losing_the_permission_closes_the_old_answer_too(acx: Acx, ordered: Ordered) -> None:
+    uid, h = person(acx, ordered.ready, *EVERY_VIEW)
+    on_the_project(acx, ordered.ready, uid)
+    asked = ask(acx, h, question_id="committed", project_id=ordered.ready.project_id)
+    assert asked["reply"]["answer"]["total_rows"] == 1
+    url = f"{A}/messages/{asked['message']['id']}/answer"
+    put(acx, ordered.h, f"users/{uid}/overrides", {"grant": [USE, "projects.view"]})
+    reply = acx.client.get(url, headers=h).json()["reply"]
+    assert (reply["outcome"], reply["answer"]) == ("not_open", None)
+
+
+def test_a_conversation_belongs_to_one_person(acx: Acx, ready: Ready) -> None:
+    """Not to their Super Admin, not to a colleague, and not to another company."""
+    _, h = person(acx, ready)
+    made = ask(acx, h, question_id="approvals")["message"]
+    conversation = f"{A}/conversations/{made['conversation_id']}"
+    _, colleague = person(acx, ready)
+    other = acx.buyer()
+    licensed(acx, other.org_id)
+    for stranger in (ready.h, colleague, other.admin):
+        assert acx.client.get(f"{A}/conversations", headers=stranger).json() == []
+        assert acx.client.get(conversation, headers=stranger).status_code == 404
+        assert acx.client.delete(conversation, headers=stranger).status_code == 404
+        answer = acx.client.get(f"{A}/messages/{made['id']}/answer", headers=stranger)
+        assert answer.status_code == 404
+        joined = acx.client.post(
+            f"{A}/ask",
+            json={"question_id": "approvals", "conversation_id": made["conversation_id"]},
+            headers=stranger,
+        )
+        assert joined.status_code == 404
+
+    assert acx.client.delete(conversation, headers=h).status_code == 204
+    assert acx.client.get(conversation, headers=h).status_code == 404
+    with owner_engine().connect() as conn:
+        left = conn.execute(
+            text("SELECT count(*) FROM assistant_messages WHERE id = :m"), {"m": made["id"]}
+        ).scalar_one()
+    assert left == 0

@@ -270,6 +270,20 @@ def test_deny_by_default(acx: Acx) -> None:
         ("engineering_officer", "planner.manage"),
         ("department_head", "planner.view"),
         ("department_head", "planner.manage"),
+        # AI Procurement Assistant (acc_0025, role-screen-access.md)
+        *{
+            (r, "procurement_assistant.use")
+            for r in (
+                "project_manager",
+                "procurement_officer",
+                "procurement_manager",
+                "engineer_in_charge",
+                "engineering_head",
+                "accounts_finance",
+                "store_manager",
+                "store_in_charge",
+            )
+        },
         ("procurement_manager", "receiving.view"),
         ("procurement_manager", "receiving.record"),
         ("procurement_officer", "receiving.view"),
@@ -463,6 +477,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "payables.manage",
             "payables.pay",
             "payables.view",
+            "procurement_assistant.use",
             "reporting.reports.view",
             "reporting.view",
             "service_orders.view",
@@ -506,6 +521,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "invoices.view",
             "planner.manage",
             "planner.view",
+            "procurement_assistant.use",
             "receiving.confirm",
             "receiving.record",
             "receiving.view",
@@ -524,6 +540,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "negotiation.view",
             "planner.manage",
             "planner.view",
+            "procurement_assistant.use",
             "receiving.confirm",
             "receiving.record",
             "receiving.view",
@@ -562,6 +579,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "payables.view",
             "planner.notify",
             "planner.view",
+            "procurement_assistant.use",
             "receiving.record",
             "receiving.view",
             "reporting.reports.view",
@@ -586,6 +604,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "payables.view",
             "planner.notify",
             "planner.view",
+            "procurement_assistant.use",
             "receiving.record",
             "receiving.view",
             "reporting.view",
@@ -607,6 +626,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "planner.manage",
             "planner.notify",
             "planner.view",
+            "procurement_assistant.use",
             "receiving.confirm",
             "receiving.view",
             "service_orders.approve",
@@ -616,6 +636,7 @@ def test_deny_by_default(acx: Acx) -> None:
         ],
         "store_in_charge": [
             "inventory.view",
+            "procurement_assistant.use",
             "receiving.record",
             "receiving.view",
         ],
@@ -624,6 +645,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "inventory.stock.move",
             "inventory.view",
             "invoices.view",
+            "procurement_assistant.use",
             "receiving.record",
             "receiving.view",
         ],
@@ -661,6 +683,7 @@ def test_deny_by_default(acx: Acx) -> None:
         "planner.manage",
         "planner.notify",
         "planner.view",
+        "procurement_assistant.use",
         "receiving.confirm",
         "receiving.record",
         "receiving.view",
@@ -727,6 +750,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "payables.view",
         "planner.notify",
         "planner.view",
+        "procurement_assistant.use",
         "receiving.record",
         "receiving.view",
         "reporting.reports.view",
@@ -758,6 +782,7 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         "payables.view",
         "planner.notify",
         "planner.view",
+        "procurement_assistant.use",
         "receiving.record",
         "receiving.view",
         "reporting.reports.view",
@@ -784,6 +809,7 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "inventory.stock.move",
         "inventory.view",
         "invoices.view",
+        "procurement_assistant.use",
         "receiving.record",
         "receiving.view",
     ]
@@ -816,6 +842,7 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "payables.view",
         "planner.notify",
         "planner.view",
+        "procurement_assistant.use",
         "receiving.record",
         "receiving.view",
         "reporting.reports.view",
@@ -879,6 +906,14 @@ def test_nobody_changes_their_own_access(acx: Acx) -> None:
         assert put(acx, b.admin, path, body) == 403, path
 
 
+STORE_IN_CHARGE = [
+    "inventory.view",
+    "procurement_assistant.use",
+    "receiving.record",
+    "receiving.view",
+]
+
+
 def test_cannot_grant_or_assign_beyond_own_permissions(acx: Acx) -> None:
     b = acx.buyer()
     manager, mh = acx.member(b)
@@ -890,7 +925,7 @@ def test_cannot_grant_or_assign_beyond_own_permissions(acx: Acx) -> None:
         acx,
         b.admin,
         f"users/{manager}/overrides",
-        {"grant": ["access.manage", "inventory.view", "receiving.record", "receiving.view"]},
+        {"grant": ["access.manage", *STORE_IN_CHARGE]},
     )
     assert put(acx, mh, f"users/{target}/overrides", {"grant": ["organisations.configure"]}) == 403
     assert put(acx, mh, f"users/{target}/roles", {"roles": ["super_admin"]}) == 403
@@ -898,7 +933,7 @@ def test_cannot_grant_or_assign_beyond_own_permissions(acx: Acx) -> None:
     assert put(acx, mh, f"users/{target}/overrides", {"grant": ["access.manage"]}) == 204
     assert (
         put(acx, mh, f"users/{target}/roles", {"roles": ["store_in_charge"]}) == 204
-    )  # Store In-charge only sees Inventory and Receive Material, which the manager now holds
+    )  # Store In-charge sees Inventory, Receive Material and the Assistant, which the manager holds
 
 
 def test_platform_only_and_unknown_permissions_refused(acx: Acx) -> None:
@@ -993,6 +1028,7 @@ def test_every_permission_change_is_audited_with_before_and_after(acx: Acx) -> N
     assert events["access.role_defaults_changed"]["after"] == [
         "inventory.view",
         "organisations.configure",
+        "procurement_assistant.use",
         "receiving.record",
         "receiving.view",
     ]
@@ -1016,9 +1052,10 @@ def test_explanation_shows_sources(acx: Acx) -> None:
         "store_in_charge": [
             "inventory.view",
             "organisations.configure",
+            "procurement_assistant.use",
             "receiving.record",
             "receiving.view",
         ]
     }
     assert e["denied_overrides"] == ["organisations.configure"]
-    assert e["effective"] == ["inventory.view", "receiving.record", "receiving.view"]
+    assert e["effective"] == STORE_IN_CHARGE
