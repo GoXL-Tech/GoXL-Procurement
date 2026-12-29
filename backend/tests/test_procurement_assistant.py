@@ -366,6 +366,33 @@ def test_who_may_open_the_assistant(acx: Acx) -> None:
         assert acx.client.get(f"{A}/questions", headers=h).status_code == expected, role
 
 
+def test_the_super_admin_decides_what_it_can_do_for_each_person(acx: Acx, ordered: Ordered) -> None:
+    """Founder, 29 Dec 2026: the assistant can do what its owner's role and
+    responsibilities allow, and the Super Admin sets those. A change counts at once, for
+    everybody in the role, and an exception for one person beats the role."""
+    ready = ordered.ready
+    people = [acx.member(ready.buyer, "store_in_charge") for _ in range(2)]
+    for uid, _ in people:
+        on_the_project(acx, ready, uid)
+
+    def outcomes() -> list[str]:
+        return [
+            ask(acx, h, question_id="unacknowledged_orders")["reply"]["outcome"] for _, h in people
+        ]
+
+    role = "roles/store_in_charge/permissions"
+    assert outcomes() == ["not_open", "not_open"]
+    assert put(acx, ready.h, role, {"grant": ["purchase_orders.view"]}) == 204
+    assert outcomes() == ["answered", "answered"]
+    exception = f"users/{people[0][0]}/overrides"
+    assert put(acx, ready.h, exception, {"deny": ["purchase_orders.view"]}) == 204
+    assert outcomes() == ["not_open", "answered"]
+    assert put(acx, ready.h, role, {"revoke": ["purchase_orders.view"]}) == 204
+    assert outcomes() == ["not_open", "not_open"]
+    # And nobody but the Super Admin moves it.
+    assert put(acx, people[0][1], role, {"grant": ["purchase_orders.view"]}) == 403
+
+
 # -- the history ------------------------------------------------------------------------------
 
 

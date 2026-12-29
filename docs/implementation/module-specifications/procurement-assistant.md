@@ -36,6 +36,17 @@ as things stand now and under today's permissions. Somebody taken off a project 
 about it in an old conversation. A conversation is private to the person who had it, by
 row-level security: their Super Admin cannot open it either.
 
+## Whose powers it has
+
+**Founder, 29 Dec 2026: what the assistant can do depends on the roles and responsibilities
+of the person it works for, and the Super Admin sets those.** It has no rights of its own
+and no separate settings: the Super Admin changes a role, or makes an exception for one
+person, in Users & Access Control, and the assistant follows from the next question.
+
+This sets the most it may ever do, not that it does all of it. Today it only answers. If it
+is later to *act* for its owner, that person's own rights are the ceiling, and the standing
+rule still holds: AI never approves, awards, commits or pays (`ai-architecture.md`).
+
 ## The questions
 
 | id | Answers from |
@@ -92,6 +103,7 @@ results** - so the rule above, that an answer is never kept, needs deciding agai
 
 | # | Question | Now |
 |---|---|---|
-| A-1 | Most designations hold no default right to see projects, requisitions, RFQs, quotations or purchase orders (the open half of **D-16**, `permission-gap-register.md`). Which should they have? | The assistant follows it, so until a Super Admin grants them, most people are offered few questions. |
+| A-1 | Most designations hold no default right to see projects, requisitions, RFQs, quotations or purchase orders (the open half of **D-16**, `permission-gap-register.md`). Which should they have? | The Super Admin decides, per role or per person (founder, 29 Dec 2026). The **defaults** a new company starts with are still open, so until its Super Admin grants them most people are offered few questions. |
 | A-2 | How long is the history kept? | Until the person deletes it. |
+| A-4 | Beyond answering, may it ever do something for its owner - raise a requisition draft, send a reminder - and with whose confirmation? | It only answers. |
 | A-3 | May an AI-written answer be stored, and who may read it? | Nothing is stored. |
