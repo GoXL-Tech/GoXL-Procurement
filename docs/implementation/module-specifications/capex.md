@@ -136,6 +136,26 @@ tender_risk_counts(db)           Y12: per project, how many tender conditions a 
 system computes the risk of a clause. A project with no conditions has no row at all,
 rather than a row of zeros that would read as "nothing here is risky".
 
+## Committed against the plan (26 Dec 2026)
+
+`GET /capex/plans` and `GET /capex/projects/{id}/plan` now carry, beside the approved
+CAPEX, what has been **committed** against it: `committed_paise`, `orders`,
+`remaining_paise` and `capex_used_bp`. That is what Projects & Budget and Department
+Views were missing.
+
+The figure is Purchase Orders', read through a port the composition root wires
+(`wire_capex`), so `capex` still depends on nothing and a company without Purchase
+Orders is not forced to license it. For such a company every figure is `null` and
+`committed_known` is false - *nobody records commitments here* is not *nothing has been
+bought*. A project that simply has no orders yet gets a real zero.
+
+There is no committed figure **per department**: a purchase order carries its project,
+not a department, and no module publishes the department behind an order.
+
+`plan(db, project_id)` and `plans(db)` called without an actor leave all of it out, which
+is what the Dashboard and Analytics & Reports want - each reads commitment from its own
+source, and the same figure twice would be the figure to doubt.
+
 ## Not built yet
 
 1. ~~**Reading the tender.**~~ **Built 8 Dec 2026** (screen 5, above): the pack is

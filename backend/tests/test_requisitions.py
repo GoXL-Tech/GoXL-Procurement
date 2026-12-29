@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -670,3 +671,158 @@ def test_one_department_s_requisitions_can_be_listed(setup: Setup) -> None:
 
     assert len(listed) == 1
     assert listed[0]["department_id"] == department
+
+
+# -- the stock guard (BR-202, BR-203) ----------------------------------------------------------
+
+
+def _guard(setup: Setup, how: str | None) -> None:
+    """Set this company's stock guard, as Organisation Setup & Rules does."""
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO organisation_settings (org_id, business_model, stock_guard)"
+                " VALUES (:o, 'epc', :g)"
+                " ON CONFLICT (org_id) DO UPDATE SET stock_guard = :g"
+            ),
+            {"o": setup.org.id, "g": how},
+        )
+
+
+def _stock(on_hand: str, uom: str = "bag", spare: str = "0") -> Any:
+    """Stand in for Inventory & Assets, which the composition root wires in a company
+    that has licensed it."""
+    from app.modules.requisitions.public import OnHand, register_stock
+
+    register_stock(
+        lambda db, actor, item_code, project_id: OnHand(
+            own_qty=Decimal(on_hand), spare_elsewhere=Decimal(spare), uom=uom
+        )
+    )
+
+
+def _no_stock_module() -> None:
+    from app.modules.requisitions.public import register_stock
+
+    register_stock(None)
+
+
+@pytest.fixture
+def stocked(setup: Setup) -> Any:
+    """A company whose stores are readable; the reader is taken away again afterwards, as
+    it is global to the process."""
+    yield setup
+    _no_stock_module()
+
+
+def test_without_inventory_the_guard_says_so_rather_than_claiming_an_empty_store(
+    stocked: Setup,
+) -> None:
+    _guard(stocked, "block")
+
+    created = stocked.requisition(quantity="10")
+
+    assert created.status_code == 201, created.text
+    assert created.json()["stock"] == {
+        "checked": False,
+        "reason": "nobody keeps stock of this item for this company",
+    }
+
+
+def test_a_company_that_switched_the_guard_off_is_not_checked(stocked: Setup) -> None:
+    _guard(stocked, None)
+    _stock("500")
+
+    created = stocked.requisition(quantity="10")
+
+    assert created.status_code == 201
+    assert created.json()["stock"]["checked"] is False
+    assert "off" in created.json()["stock"]["reason"]
+
+
+def test_a_warning_company_is_told_and_the_requisition_still_goes_through(
+    stocked: Setup,
+) -> None:
+    """Simple and Small presets warn: the raiser is shown the stock and asked for a
+    reason, but nothing is refused."""
+    _guard(stocked, "warn")
+    _stock("40", spare="15")
+
+    created = stocked.requisition(quantity="10")
+
+    assert created.status_code == 201, created.text
+    stock = created.json()["stock"]
+    assert stock == {
+        "checked": True,
+        "guard": "warn",
+        "on_hand": "40",
+        "spare_elsewhere": "15",
+        "uom": "bag",
+        "covers_the_need": True,
+        "justification_required": True,
+    }
+
+
+def test_a_blocking_company_refuses_to_buy_what_the_project_already_holds(
+    stocked: Setup,
+) -> None:
+    _guard(stocked, "block")
+    _stock("40")
+
+    refused = stocked.requisition(quantity="10")
+
+    assert refused.status_code == 409
+    assert "40" in refused.json()["detail"]
+    assert "draw it from stock" in refused.json()["detail"]
+
+
+def test_the_same_request_is_allowed_once_the_raiser_says_why(stocked: Setup) -> None:
+    _guard(stocked, "block")
+    _stock("40")
+
+    created = stocked.requisition(
+        quantity="10", stock_justification="the stock at site is reserved for the DM plant"
+    )
+
+    assert created.status_code == 201, created.text
+    row = created.json()
+    assert row["stock_justification"] == "the stock at site is reserved for the DM plant"
+    assert row["stock_on_hand"] == "40.000", "the reading at the time, not a running figure"
+
+
+def test_stock_that_does_not_cover_the_need_asks_for_nothing(stocked: Setup) -> None:
+    _guard(stocked, "block")
+    _stock("9.5")
+
+    created = stocked.requisition(quantity="10")
+
+    assert created.status_code == 201, created.text
+    assert created.json()["stock"]["covers_the_need"] is False
+    assert created.json()["stock"]["justification_required"] is False
+    assert created.json()["stock_justification"] is None
+
+
+def test_a_service_request_names_no_stocked_item(stocked: Setup) -> None:
+    _guard(stocked, "block")
+    _stock("500")
+
+    created = stocked.requisition(
+        kind="service", item_id=None, description="Shuttering labour", uom="job", quantity="1"
+    )
+
+    assert created.status_code == 201, created.text
+    assert created.json()["stock"] == {
+        "checked": False,
+        "reason": "this request names no stocked item",
+    }
+
+
+def test_a_reason_nobody_asked_for_is_still_kept(stocked: Setup) -> None:
+    """The raiser may explain even where the guard is silent; what they wrote is theirs."""
+    _guard(stocked, "warn")
+    _stock("1")
+
+    created = stocked.requisition(quantity="10", stock_justification="site needs it by Friday")
+
+    assert created.status_code == 201
+    assert created.json()["stock_justification"] == "site needs it by Friday"

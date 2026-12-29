@@ -40,8 +40,8 @@ purchase order at the bulk rate. The vendor bills only what was called off.
 
 | Part | Waits for |
 |---|---|
-| The call-off PO itself | **Ayush** (`purchase_orders`): issue a PO from `bulk_orders.call_off_released` (today a PO can only come from an award, BR-401) and send `call_off_id` in `purchase_orders.po_issued`. Until then the call-off is recorded and shown with "PO not issued yet". |
+| ~~The call-off PO itself~~ | **Built 26 Dec 2026** (Ayush, `purchase_orders`): the call-off order is raised from `bulk_orders.call_off_released` at the bulk rate, with no second approval (the bulk order carried it), one order per call-off, and `call_off_id` in `purchase_orders.po_issued` — which is what this module's own handler was already waiting for. |
 | "Bulk RFQ (compare vendors)" | **Ayush** (`rfq`, `quotations`): a bulk flag on the RFQ and, on award, a bulk order instead of a PO (prototype `bulkFromRfq`). The bulk order would be created here from an award event. |
 | The automatic requisition per call-off | The prototype raises an already-approved requisition for each call-off. Needs Ayush's `requisitions` to accept one from the call-off event; whether it is wanted at all is a question (a call-off is already approved by the bulk order). |
-| Real invoiced / paid figures | Built, but they stay 0 until Ayush's call-off POs exist (an invoice is always against a PO). |
+| Real invoiced / paid figures | Unblocked 26 Dec: call-off POs now exist, so an invoice has something to be against. |
 | Expiry notice | A scheduler for "bulk order expires in N days" (later list). |

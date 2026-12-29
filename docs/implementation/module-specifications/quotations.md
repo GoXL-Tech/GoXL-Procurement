@@ -154,3 +154,28 @@ Y11 does **not** listen for the award: a purchase order is raised when the `orde
 approves it, so Y11 consumes `workflow.approval_decided.v1` and calls `approved_award`.
 That keeps the founder's rule — *final approval generates the purchase order* — in one
 place.
+
+## After a negotiation (BR-313, 26 Dec 2026)
+
+Negotiation & Reverse Auction publishes the rates a finalised negotiation settled. The
+comparative statement takes them, and so does everything downstream of it:
+
+- Each quote carries `negotiated`, true or false, and the statement carries one
+  `negotiated` of its own. A statement that silently mixed negotiated and submitted rates
+  would be unreadable: the figure changed and nothing on the page would say why.
+- **The ranking is redone on the negotiated rates**, so L1 is the rate the company can
+  actually buy at now (BR-305 with BR-313). A vendor who quoted higher and negotiated
+  lower becomes L1, and awarding anyone else then needs a reason.
+- **A vendor who was not shortlisted keeps the rate they quoted.** `negotiated_rates`
+  carries the shortlisted vendors only; the others are neither rewritten nor hidden, and
+  their row says `negotiated: false`. *(One to confirm with the founder: whether such a
+  vendor should still be comparable at all once a negotiation has been held.)*
+- **The purchase order follows.** `approved_award` applies the same refresh, so the order
+  that reaches the vendor carries the negotiated rate, not the rate first quoted.
+- The rates are taken as Negotiation settled them and are not re-derived here; what
+  follows from a rate - the values, the GST, the total - is recomputed so the row adds up.
+
+While a negotiation is still running, nothing changes: a statement is refreshed only by a
+negotiation that has been **finalised**. A company without the Negotiation licence has no
+reader at all and sees every rate as submitted.
+

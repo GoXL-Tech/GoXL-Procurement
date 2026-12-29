@@ -31,7 +31,9 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
+from app.core.money import to_paise
 from app.core.principal import OrgKind, Principal
+from app.modules.purchase_orders import ports
 from app.modules.requisitions.public import for_order as requisition_for_order
 from app.modules.rfq.public import for_order as rfq_for_order
 from app.platform.audit.public import record
@@ -49,12 +51,12 @@ _COLUMNS = (
     " credit_days, delivery_days, delivery_due, basic_value_paise, landed_value_paise,"
     " gst_amount_paise, total_paise, awarded_by, issued_at, acknowledged_at,"
     " acknowledged_by, dispatched_on, dispatch_reference, cancelled_at, cancelled_by,"
-    " cancel_reason, closed_at"
+    " cancel_reason, closed_at, call_off_id, source_reference"
 )
 
 # Figures Aarya's goods receipt will fill in. Returned as None and named, never as 0,
 # which would read as "nothing has arrived yet" when in fact nobody is recording it.
-NOT_AVAILABLE = ("received_quantity", "call_off_id")
+NOT_AVAILABLE = ("received",)
 
 
 class NotFound(NotAvailable):
@@ -62,15 +64,66 @@ class NotFound(NotAvailable):
     project's orders cannot be found by guessing identifiers."""
 
 
-def _view(row: Any, lines: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def _receipts_for(
+    db: Session, actor: Principal, po_ids: list[uuid.UUID]
+) -> dict[str, dict[str, Any]] | None:
+    """What has been accepted against each of these orders, from Receive Material.
+
+    `None` when no receipts reader is wired - the company has not bought Receive
+    Material, or it is not installed - and then the screen says so rather than showing a
+    zero, because *nothing received* and *nobody recording receipts* are different
+    statements about an order.
+
+    The status is per order and the quantity per line. There is deliberately no single
+    received quantity for a whole order: an order can carry cement in bags and steel in
+    kilograms, and one number across both units would mean nothing.
+    """
+    if not po_ids:
+        return {}
+    accepted = ports.receipts(db, actor, [str(i) for i in po_ids])
+    if accepted is None:
+        return None
+    rows = db.execute(
+        text("SELECT po_id, line_ref, quantity FROM purchase_order_lines WHERE po_id = ANY(:ids)"),
+        {"ids": po_ids},
+    ).all()
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        key = str(r.po_id)
+        got = Decimal(str(accepted.get(f"{key}:{r.line_ref}", "0")))
+        entry = out.setdefault(key, {"lines_total": 0, "lines_received": 0, "by_line": {}})
+        entry["lines_total"] += 1
+        entry["by_line"][r.line_ref] = str(got)
+        if got >= Decimal(str(r.quantity)):
+            entry["lines_received"] += 1
+    for entry in out.values():
+        received = entry["lines_received"]
+        entry["status"] = (
+            "full"
+            if received and received == entry["lines_total"]
+            else ("part" if any(Decimal(q) > 0 for q in entry["by_line"].values()) else "none")
+        )
+    return out
+
+
+def _view(
+    row: Any,
+    lines: list[dict[str, Any]] | None = None,
+    received: dict[str, Any] | None = None,
+    *,
+    receipts_known: bool = False,
+) -> dict[str, Any]:
     out = {
         "id": str(row.id),
         "number": row.number,
         "version": row.version,
-        "rfq_id": str(row.rfq_id),
-        "quotation_id": str(row.quotation_id),
-        "award_id": str(row.award_id),
-        "approval_id": str(row.approval_id),
+        # An order comes from an award or from a bulk-order call-off, never both, so one
+        # of these two chains is null on every row. See migration po_0003.
+        "rfq_id": str(row.rfq_id) if row.rfq_id else None,
+        "quotation_id": str(row.quotation_id) if row.quotation_id else None,
+        "award_id": str(row.award_id) if row.award_id else None,
+        "approval_id": str(row.approval_id) if row.approval_id else None,
+        "source_reference": row.source_reference,
         "project_id": str(row.project_id),
         "vendor_org_id": str(row.vendor_org_id),
         "status": row.status,
@@ -94,13 +147,19 @@ def _view(row: Any, lines: list[dict[str, Any]] | None = None) -> dict[str, Any]
         "cancel_reason": row.cancel_reason,
         "closed_at": row.closed_at.isoformat() if row.closed_at else None,
         "overdue": row.status in OPEN_STATUSES and row.delivery_due < dt.date.today(),
-        # Receipts are Aarya's goods receipt, which is not built. See NOT_AVAILABLE.
-        "received_quantity": None,
-        "call_off_id": None,
-        "not_available": list(NOT_AVAILABLE),
+        # Receive Material, when the company has it, says what has been accepted.
+        "received": received if receipts_known else None,
+        # Null on an order raised from an award: it is not a call-off, which is a fact,
+        # not a missing figure.
+        "call_off_id": str(row.call_off_id) if row.call_off_id else None,
+        "not_available": [] if receipts_known else ["received"],
     }
     if lines is not None:
-        out["lines"] = lines
+        by_line = (received or {}).get("by_line", {}) if receipts_known else {}
+        out["lines"] = [
+            {**line, "received_quantity": by_line.get(line["line_ref"]) if receipts_known else None}
+            for line in lines
+        ]
     return out
 
 
@@ -253,6 +312,7 @@ def issue_from_approval(db: Session, *, org_id: uuid.UUID, approval_id: uuid.UUI
             "vendor_org_id": str(award["vendor_org_id"]),
             "project_id": str(rfq["project_id"]),
             "rfq_id": str(award["rfq_id"]),
+            "call_off_id": None,  # this order came from an award, not from a call-off
             "total_paise": int(award["total_paise"]),
             "lines": [
                 {
@@ -263,6 +323,147 @@ def issue_from_approval(db: Session, *, org_id: uuid.UUID, approval_id: uuid.UUI
                     "quantity": str(quantity),
                     "unit_rate_paise": int(award["basic_rate_paise"]),
                     "gst_bp": int(award["gst_bp"]),
+                }
+            ],
+        },
+    )
+    return str(po_id)
+
+
+def issue_from_call_off(db: Session, *, org_id: uuid.UUID, call_off: dict[str, Any]) -> str | None:
+    """Write the purchase order a bulk-order call-off just asked for.
+
+    The second way an order comes into being, and the reason the first one's columns are
+    nullable (migration po_0003). There is **no approval here and none is missing**: the
+    bulk order was approved when it was placed, at its whole value, and a call-off draws
+    on what was approved then. Sending every call-off back up the ladder would ask the
+    same question twice.
+
+    Called by the relay handler inside the company's own tenant context, with no person in
+    the transaction: the order is raised by the release, and `awarded_by` is whoever
+    released it. Safe to call twice - one order per call-off is a database constraint.
+
+    The rate is the bulk rate, copied as the event gives it. Nothing here re-prices a
+    call-off: what the company agreed when it placed the bulk order is what the vendor is
+    sent.
+    """
+    call_off_id = call_off.get("call_off_id")
+    if not isinstance(call_off_id, str):
+        return None
+    existing = db.scalar(
+        text("SELECT id FROM purchase_orders WHERE call_off_id = :c"), {"c": call_off_id}
+    )
+    if existing is not None:
+        return str(existing)
+
+    today = dt.date.today()
+    required_by = dt.date.fromisoformat(str(call_off["required_by"]))
+    # A call-off names the day the site needs it, not a number of days. Where that day has
+    # already passed, the order is still issued - the site asked for it - and it simply
+    # shows as overdue from the start rather than being quietly moved.
+    delivery_days = max(0, (required_by - today).days)
+    quantity = Decimal(str(call_off["quantity"]))
+    rate = int(call_off["rate_paise"])
+    freight = int(call_off.get("freight_paise") or 0)
+    gst_bp = int(call_off["gst_bp"])
+    basic = to_paise(Decimal(rate) * quantity)
+    landed = basic + freight
+    gst_amount = to_paise(Decimal(landed) * Decimal(gst_bp) / Decimal(10_000))
+    number = db.scalar(text("SELECT po_next_number(:o, :y)"), {"o": org_id, "y": today.year})
+    po_id = uuid.uuid4()
+    reference = f"{call_off['call_off_number']} against bulk order {call_off['bulk_order_number']}"
+
+    db.execute(
+        text(
+            "INSERT INTO purchase_orders (id, org_id, number, call_off_id, source_reference,"
+            " project_id, vendor_org_id, gst_bp, freight_paise, other_charges_paise,"
+            " advance_bp, credit_days, delivery_days, delivery_due, basic_value_paise,"
+            " landed_value_paise, gst_amount_paise, total_paise, awarded_by)"
+            " VALUES (:id, :o, :no, :call, :ref, :project, :vendor, :gst, :freight, 0,"
+            " :advance, :credit, :days, :due, :basic, :landed, :gst_amount, :total, :by)"
+        ),
+        {
+            "id": po_id,
+            "o": org_id,
+            "no": number,
+            "call": call_off_id,
+            "ref": reference,
+            "project": call_off["project_id"],
+            "vendor": call_off["vendor_org_id"],
+            "gst": gst_bp,
+            "freight": freight,
+            "advance": int(call_off.get("advance_bp") or 0),
+            "credit": int(call_off.get("credit_days") or 0),
+            "days": delivery_days,
+            "due": required_by,
+            "basic": basic,
+            "landed": landed,
+            "gst_amount": gst_amount,
+            "total": landed + gst_amount,
+            "by": call_off["released_by"],
+        },
+    )
+    db.execute(
+        text(
+            "INSERT INTO purchase_order_lines (id, org_id, po_id, line_ref, item_kind,"
+            " item_ref, project_line_id, description, uom, quantity, basic_rate_paise,"
+            " gst_bp, basic_value_paise)"
+            " VALUES (:id, :o, :po, 1, 'material', :item, :line, :desc, :uom, :qty, :rate,"
+            " :gst, :value)"
+        ),
+        {
+            "id": uuid.uuid4(),
+            "o": org_id,
+            "po": po_id,
+            "item": call_off["item_id"],
+            "line": call_off.get("project_line_id"),
+            "desc": call_off["description"],
+            "uom": call_off["uom"],
+            "qty": quantity,
+            "rate": rate,
+            "gst": gst_bp,
+            "value": basic,
+        },
+    )
+    record(
+        db,
+        org_id=org_id,
+        action="purchase_orders.issued",
+        actor_user_id=uuid.UUID(str(call_off["released_by"])),
+        subject_type="purchase_order",
+        subject_id=str(po_id),
+        data={
+            "number": number,
+            "call_off_id": call_off_id,
+            "source_reference": reference,
+            "total_paise": landed + gst_amount,
+        },
+    )
+    publish(
+        db,
+        module=MODULE,
+        org_id=org_id,
+        event_type="purchase_orders.po_issued",
+        version=1,
+        payload={
+            "po_id": str(po_id),
+            "number": number,
+            "version": 1,
+            "vendor_org_id": str(call_off["vendor_org_id"]),
+            "project_id": str(call_off["project_id"]),
+            "rfq_id": None,
+            # Bulk Orders reads this to show the PO number against the call-off.
+            "call_off_id": call_off_id,
+            "total_paise": landed + gst_amount,
+            "lines": [
+                {
+                    "line_ref": 1,
+                    "item_kind": "material",
+                    "item_ref": call_off["item_id"],
+                    "project_line_id": call_off.get("project_line_id"),
+                    "quantity": str(quantity),
+                    "unit_rate_paise": rate,
+                    "gst_bp": gst_bp,
                 }
             ],
         },
@@ -329,7 +530,11 @@ def listing(
         f" WHERE true{where} ORDER BY issued_at DESC"
     )
     rows = db.execute(text(sql), params).all()
-    return [_view(row) for row in rows]
+    received = _receipts_for(db, actor, [r.id for r in rows])
+    return [
+        _view(row, received=(received or {}).get(str(row.id)), receipts_known=received is not None)
+        for row in rows
+    ]
 
 
 def counts(db: Session, actor: Principal) -> dict[str, Any]:
@@ -417,7 +622,13 @@ def committed(db: Session, actor: Principal) -> dict[str, Any]:
 
 def get(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any]:
     row = _po_or_refuse(db, actor, po_id)
-    return _view(row, _lines(db, po_id))
+    received = _receipts_for(db, actor, [po_id])
+    return _view(
+        row,
+        _lines(db, po_id),
+        received=(received or {}).get(str(po_id)),
+        receipts_known=received is not None,
+    )
 
 
 def print_view(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any]:
@@ -425,15 +636,22 @@ def print_view(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any
 
     No PDF is generated here: the front end already renders the screen, and a second
     document pipeline in the back end would be another thing to keep in step for nothing.
+
+    The document carries no receipts, whether or not the company records them: a purchase
+    order is what was ordered and agreed, and what has arrived since belongs on the screen
+    and on the goods receipt, not on the order the vendor was sent.
     """
     row = _po_or_refuse(db, actor, po_id)
-    rfq = rfq_for_order(db, uuid.UUID(str(row.rfq_id)))
+    # A call-off order has no RFQ and no approval of its own: it names the call-off and
+    # the bulk order it draws on, which is the whole of its provenance.
+    rfq = rfq_for_order(db, uuid.UUID(str(row.rfq_id))) if row.rfq_id else None
     return {
         "purchase_order": _view(row, _lines(db, po_id)),
-        "rfq_number": rfq["number"],
-        "required_by": rfq["required_by"].isoformat(),
+        "rfq_number": rfq["number"] if rfq else None,
+        "required_by": rfq["required_by"].isoformat() if rfq else row.delivery_due.isoformat(),
         # The approval chain itself belongs to the engine; the screen links to it by id.
-        "approval_id": str(row.approval_id),
+        "approval_id": str(row.approval_id) if row.approval_id else None,
+        "source_reference": row.source_reference,
     }
 
 

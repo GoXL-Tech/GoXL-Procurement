@@ -72,6 +72,9 @@ class NewRequisition(BaseModel):
     remarks: str | None = Field(default=None, max_length=4000)
     sac_code: str | None = Field(default=None, pattern=r"^[0-9]{4,8}$")
     scope: str | None = Field(default=None, max_length=4000)
+    # BR-203: why the company should buy although the project already holds enough. A
+    # company whose guard is set to `block` cannot raise such a requisition without one.
+    stock_justification: str | None = Field(default=None, min_length=3, max_length=500)
 
     @model_validator(mode="after")
     def _kind_fields(self) -> NewRequisition:

@@ -1,0 +1,25 @@
+id: planner
+name: AI Procurement Planner
+version: 0.1.0
+kind: optional
+# Material Master holds the project lines a plan row is built from, and Requisitions says
+# whether a row has already been acted on. Neither is a hard dependency: a company can
+# plan what it must buy without having bought either, and both are read through ports the
+# composition root wires (`app.main.wire_planner`). The projects module is platform.
+depends_on: []
+capabilities:
+  - id: planner.schedule
+    name: The procurement plan, its dates and the nudges to engineering
+    default: true
+permissions:
+  - id: planner.view
+    description: See a project's procurement plan, its dates and its exposure
+  - id: planner.manage
+    description: Add, change and remove the rows of a procurement plan
+  - id: planner.notify
+    description: Tell engineering that an item is due to be procured
+owns_tables:
+  - procurement_plan_items
+  - procurement_plan_nudges
+api_prefix: /planner
+docs: docs/implementation/module-specifications/planner.md

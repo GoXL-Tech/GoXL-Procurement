@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from decimal import Decimal
 from importlib import import_module
 from typing import Any
 
 from fastapi import FastAPI
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings, validate_for_environment
@@ -55,6 +57,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.receiving",
     "app.modules.invoices",
     "app.modules.analytics",
+    "app.modules.planner",
     "app.modules.bulk_orders",
     "app.modules.negotiation",
 )
@@ -254,6 +257,15 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     vendors = public_of("vendors")
     if vendors is not None:
         register("vendors", vendors.party_refs)
+
+    # `workflow` is a platform module, so it is always installed; the readers are
+    # registered here all the same, so that every figure on these two screens arrives
+    # the same way and an installation without the engine simply shows no box.
+    if "workflow" in registry.modules:
+        from app.platform.workflow.public import approvals_summary, waiting_for
+
+        register("approvals", approvals_summary)
+        register("approvals_mine", waiting_for)
 
 
 def wire_reports(registry: ModuleRegistry) -> None:
@@ -551,6 +563,161 @@ def wire_bulk_orders(registry: ModuleRegistry) -> None:
         register_report_reader("bulk_utilisation", bulk)
 
 
+def wire_planner(registry: ModuleRegistry) -> None:
+    """Give the procurement plan the two things it reads but must not require.
+
+    Material Master says what materials a project has; Requisitions says what has already
+    been asked for, so a row somebody has acted on stops being chased. A company can plan
+    without either, so both are registered here and answer None without that licence.
+    """
+    if "planner" not in registry.modules:
+        return
+    from app.modules.planner.public import register_project_lines, register_requisitions
+    from app.platform.entitlements.public import is_available
+
+    if "materials" in registry.modules:
+        from app.modules.materials.public import CAPABILITY as MATERIALS
+        from app.modules.materials.public import project_items
+
+        def lines(
+            db: Session, actor: Principal, project_id: uuid.UUID
+        ) -> list[dict[str, Any]] | None:
+            if not is_available(db, actor.org_id, MATERIALS):
+                return None
+            return project_items(db, actor, project_id)
+
+        register_project_lines(lines)
+
+    if "requisitions" in registry.modules:
+        from app.modules.requisitions.public import CAPABILITY as REQUISITIONS
+        from app.modules.requisitions.public import listing as requisition_listing
+
+        def asked_for(
+            db: Session, actor: Principal, project_id: uuid.UUID
+        ) -> list[dict[str, Any]] | None:
+            if not is_available(db, actor.org_id, REQUISITIONS):
+                return None
+            return requisition_listing(db, actor, project_id=project_id)
+
+        register_requisitions(asked_for)
+
+
+def wire_negotiation(registry: ModuleRegistry) -> None:
+    """Let the comparison and the RFQ queue see a negotiation (BR-313).
+
+    `negotiation` depends on `quotations` and `rfq`, so neither may import it back, and a
+    company can have both without having bought Negotiation. Two readers, each answering
+    None for a company without that licence: the rates a finalised negotiation settled,
+    which refresh the comparative statement and the award, and whether an RFQ is in its
+    Negotiation stage.
+    """
+    if "negotiation" not in registry.modules:
+        return
+    from app.modules.negotiation.public import CAPABILITY as NEGOTIATION
+    from app.modules.negotiation.public import in_negotiation, negotiated_rates
+    from app.platform.entitlements.public import is_available
+
+    def licensed(db: Session) -> bool:
+        org_id = db.scalar(text("SELECT app_current_org()"))
+        return org_id is not None and is_available(db, uuid.UUID(str(org_id)), NEGOTIATION)
+
+    if "quotations" in registry.modules:
+        from app.modules.quotations.public import register_negotiated
+
+        def rates(db: Session, rfq_id: uuid.UUID) -> dict[str, Any] | None:
+            return negotiated_rates(db, rfq_id) if licensed(db) else None
+
+        register_negotiated(rates)
+
+    if "rfq" in registry.modules:
+        from app.modules.rfq.public import register_stage
+
+        def stage(db: Session, rfq_id: uuid.UUID) -> bool | None:
+            return in_negotiation(db, rfq_id) if licensed(db) else None
+
+        register_stage(stage)
+
+
+def wire_capex(registry: ModuleRegistry) -> None:
+    """Put what has been committed beside the CAPEX that was approved.
+
+    Projects & Budget and Department Views show both. The commitment is Purchase Orders',
+    an optional module, and `capex` depends on nothing, so the reader is registered here
+    and answers None for a company that has not licensed it - which makes the screen say
+    the figure is not recorded rather than draw an empty budget bar.
+    """
+    if "capex" not in registry.modules or "purchase_orders" not in registry.modules:
+        return
+    from app.modules.capex.public import register_committed
+    from app.modules.purchase_orders.public import CAPABILITY as ORDERS
+    from app.modules.purchase_orders.public import committed as po_committed
+    from app.platform.entitlements.public import is_available
+
+    def committed(db: Session, actor: Principal) -> dict[str, Any] | None:
+        if not is_available(db, actor.org_id, ORDERS):
+            return None
+        figures = po_committed(db, actor)
+        return {row["project_id"]: row for row in figures["projects"]}
+
+    register_committed(committed)
+
+
+def wire_requisitions(registry: ModuleRegistry) -> None:
+    """Give the requisition's stock guard something to read (BR-202, BR-203).
+
+    Stock is Inventory & Assets', which a company buys separately, and `requisitions` must
+    not require it: a customer with Material Master alone still raises requisitions. So
+    the reader is registered here, and it answers None for a company that has not licensed
+    Inventory & Assets - which keeps the guard silent instead of claiming an empty store.
+    """
+    if "requisitions" not in registry.modules or "inventory" not in registry.modules:
+        return
+    from app.modules.inventory.public import CAPABILITY as INVENTORY
+    from app.modules.inventory.public import availability
+    from app.modules.requisitions.public import OnHand, register_stock
+    from app.platform.entitlements.public import is_available
+
+    def on_hand(
+        db: Session, actor: Principal, item_code: str, project_id: uuid.UUID
+    ) -> OnHand | None:
+        if not is_available(db, actor.org_id, INVENTORY):
+            return None
+        held = availability(db, item_code, project_id)
+        spare = sum((qty for _, _, qty in held.elsewhere), Decimal(0))
+        return OnHand(own_qty=held.own_qty, spare_elsewhere=spare, uom=held.uom)
+
+    register_stock(on_hand)
+
+
+def wire_purchase_orders(registry: ModuleRegistry) -> None:
+    """Tell Purchase Orders what has actually arrived.
+
+    `receiving` already depends on `purchase_orders`, so the order module may not import
+    it back, and a company can have orders without having bought Receive Material. The
+    reader is registered here and answers None for a company without that licence, which
+    is what makes the order screen say the *received* column is not available instead of
+    showing a zero against an order nobody is recording receipts for.
+    """
+    if "purchase_orders" not in registry.modules:
+        return
+    from app.modules.purchase_orders.public import register_receipts
+
+    if "receiving" not in registry.modules:
+        return
+    from app.modules.receiving.public import CAPABILITY as RECEIVING
+    from app.modules.receiving.public import received_by_order
+    from app.platform.entitlements.public import is_available
+
+    def receipts(
+        db: Session, actor: Principal, po_ids: list[str] | None = None
+    ) -> dict[str, Any] | None:
+        if not is_available(db, actor.org_id, RECEIVING):
+            return None
+        return received_by_order(db, po_ids)
+
+    register_receipts(receipts)
+
+
 def wire_receiving(registry: ModuleRegistry) -> None:
     """Join Receive Material to Service Orders (Service GRN) and to Bills & Payables (the
     bill of a site purchase goes to Accounts).
@@ -609,6 +776,11 @@ def create_app(
     wire_reference_rates(registry)
     wire_negotiation_alerts(registry)
     wire_analytics(registry)
+    wire_planner(registry)
+    wire_negotiation(registry)
+    wire_capex(registry)
+    wire_requisitions(registry)
+    wire_purchase_orders(registry)
     wire_receiving(registry)
     wire_reports(registry)
     wire_market_rates(registry)

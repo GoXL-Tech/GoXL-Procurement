@@ -1,6 +1,6 @@
 """What this module listens to.
 
-Two handlers, one for each half of the module's life.
+Three handlers.
 
 **BR-401** — *final award approval generates the PO automatically*. The approval engine
 publishes a decision on the `order` ladder, the relay delivers it inside the company's own
@@ -8,6 +8,11 @@ tenant context, and `approval_decided` raises the purchase order from the award 
 decision settled. Nothing here reads the engine's tables, and the engine knows nothing
 about purchase orders. It is idempotent: one purchase order per award is a database
 constraint, and a repeated delivery finds the order already there.
+
+**The call-off order.** Bulk Orders & Site Call-offs publishes `call_off_released` with
+everything the order needs at the bulk rate, and `call_off_released` raises it here. No
+approval runs: the bulk order was approved at its whole value when it was placed, and a
+call-off draws on that. Idempotent on the call-off, as the award side is on the award.
 
 **BR-402, second half** — *the buyer is notified*. The vendor's acknowledgement is written
 in the vendor's own tenant, which can reach neither the buyer's outbox nor its
@@ -51,6 +56,17 @@ def approval_decided(db: Session, event: Event) -> None:
     if not isinstance(request_id, str):
         return
     service.issue_from_approval(db, org_id=event.org_id, approval_id=uuid.UUID(request_id))
+
+
+@on(
+    "bulk_orders.call_off_released",
+    version=1,
+    consumer="purchase_orders",
+    capability=service.CAPABILITY,
+)
+def call_off_released(db: Session, event: Event) -> None:
+    """Raise the order a site's call-off asked for, at the bulk rate."""
+    service.issue_from_call_off(db, org_id=event.org_id, call_off=event.payload)
 
 
 @on(

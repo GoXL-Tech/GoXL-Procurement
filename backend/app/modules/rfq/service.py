@@ -29,6 +29,7 @@ from app.core.events import publish
 from app.core.principal import Principal
 from app.modules.requisitions.public import get as get_requisition
 from app.modules.requisitions.public import listing as requisition_listing
+from app.modules.rfq import negotiation
 from app.modules.vendors.public import VendorRef, eligible_vendors, is_eligible
 from app.platform.audit.public import record
 from app.platform.projects.public import projects_of, require_visible, sees_every_project
@@ -48,7 +49,12 @@ _COLUMNS = (
 )
 
 
-def _view(row: Any, vendors: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def _view(
+    row: Any,
+    vendors: list[dict[str, Any]] | None = None,
+    *,
+    in_negotiation: bool | None = None,
+) -> dict[str, Any]:
     out = {
         "id": str(row.id),
         "number": row.number,
@@ -65,6 +71,11 @@ def _view(row: Any, vendors: list[dict[str, Any]] | None = None) -> dict[str, An
         ),
         "send_via": row.send_via,
         "commercial_terms": row.commercial_terms,
+        # The "Negotiation" stage, from Negotiation & Reverse Auction. `None` means there
+        # is nobody to ask - no licence, or the module is not installed - which is not the
+        # same as "not in a negotiation", so the screen shows no stage rather than a false
+        # one.
+        "in_negotiation": in_negotiation,
         "created_by": str(row.created_by),
         "created_at": row.created_at.isoformat(),
         "released_by": str(row.released_by) if row.released_by else None,
@@ -145,7 +156,7 @@ def vendors_of(db: Session, rfq_id: uuid.UUID) -> list[dict[str, Any]]:
 def get(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
     row = _row(db, rfq_id)
     _require_may_see(db, actor, row.project_id)
-    return _view(row, vendors_of(db, rfq_id))
+    return _view(row, vendors_of(db, rfq_id), in_negotiation=negotiation.in_negotiation(db, rfq_id))
 
 
 def listing(
@@ -174,7 +185,11 @@ def listing(
         f"{_COLUMNS}"
         f" FROM rfqs WHERE {' AND '.join(where)} ORDER BY created_at DESC"
     )
-    return [_view(r) for r in db.execute(text(sql), params).all()]
+    # One ask per row: Negotiation publishes one RFQ at a time. See `negotiation.py`.
+    return [
+        _view(r, in_negotiation=negotiation.in_negotiation(db, uuid.UUID(str(r.id))))
+        for r in db.execute(text(sql), params).all()
+    ]
 
 
 def queue(db: Session, actor: Principal) -> list[dict[str, Any]]:
