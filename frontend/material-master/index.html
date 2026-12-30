@@ -56,6 +56,11 @@
 
   <p class="ok" id="notice" role="status"></p>
 
+  <nav class="views" id="views" aria-label="Material Master" hidden>
+    <button type="button" data-view="catalogue">Material catalogue</button>
+    <button type="button" data-view="project">Project materials</button>
+  </nav>
+
   <section class="card" id="catalogue" aria-labelledby="catalogueTitle" hidden>
     <div class="hd">
       <h2 id="catalogueTitle">Materials</h2>
@@ -85,7 +90,7 @@
       <button class="btn" id="fClear" type="button" disabled>Clear filters</button>
     </form>
 
-    <p class="warn" id="readOnlyNote" hidden>Read only: your account can view materials but not change them.</p>
+    <p class="warn read-only" id="readOnlyNote" hidden>Read only: your account can view materials but not change them.</p>
     <p class="warn" id="categoryWarning" hidden></p>
     <div class="err" id="listError" role="alert" hidden>
       <span id="listErrorText"></span>
@@ -112,7 +117,138 @@
     <div class="empty" id="empty" hidden></div>
     <div class="more" id="more" hidden><button class="btn" id="loadMore" type="button">Load more</button></div>
   </section>
+
+  <!-- One project's materials with the rates and quantity that belong to that project. -->
+  <section class="card" id="project" aria-labelledby="projectTitle" hidden>
+    <div class="hd">
+      <h2 id="projectTitle"></h2>
+      <span class="sub" id="pCount" role="status"></span>
+      <span class="hd-actions">
+        <button class="btn" id="pRefresh" type="button">Refresh</button>
+        <button class="btn em" id="assign" type="button" data-manage>Assign material</button>
+      </span>
+    </div>
+    <div class="bd filters">
+      <label class="fl grow">Project
+        <select class="in" id="pProject"></select>
+      </label>
+      <label class="fl grow" id="pFindField" hidden>Find on this project
+        <input class="in" id="pFind" type="search" autocomplete="off" placeholder="Item code, description or specification">
+      </label>
+    </div>
+    <p class="warn read-only" hidden>Read only: your account can view materials but not change them.</p>
+    <div class="err" id="pError" role="alert" hidden>
+      <span id="pErrorText"></span>
+      <button class="btn" id="pRetry" type="button">Try again</button>
+    </div>
+    <div class="loading" id="pLoading" role="status" hidden><span class="spin"></span> <span id="pLoadingText"></span></div>
+    <div class="scroll" id="pTableWrap" hidden>
+      <table class="compact">
+        <thead>
+          <tr>
+            <th scope="col">Item code</th>
+            <th scope="col">Description</th>
+            <th scope="col">Category</th>
+            <th scope="col">Unit</th>
+            <th scope="col" class="num">Tender rate</th>
+            <th scope="col" class="num">CAPEX rate</th>
+            <th scope="col" class="num">Benchmark rate</th>
+            <th scope="col" class="num">Approved quantity</th>
+            <th scope="col">Source</th>
+          </tr>
+        </thead>
+        <tbody id="lineRows"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="pEmpty" hidden></div>
+  </section>
 </main>
+
+<!-- One material on the chosen project. -->
+<dialog id="line" class="wide" aria-labelledby="lineTitle">
+  <div class="hd">
+    <h2 id="lineTitle"></h2>
+    <button class="btn" id="lineClose" type="button">Close</button>
+  </div>
+  <div class="bd">
+    <p class="ok" id="lineNotice" role="status"></p>
+    <p class="err" id="lineError" role="alert" hidden></p>
+    <dl id="lineFields"></dl>
+    <div class="actions">
+      <button class="btn" id="lineMaterial" type="button">Material details and prices</button>
+      <button class="btn em" id="lineEdit" type="button" data-manage data-write>Edit rates and quantity</button>
+    </div>
+    <section class="part" aria-labelledby="qTitle">
+      <h3 id="qTitle">Quantities on this project</h3>
+      <div class="loading" id="qLoading" role="status" hidden><span class="spin"></span> Loading quantities…</div>
+      <div class="err" id="qError" role="alert" hidden>
+        <span id="qErrorText"></span>
+        <button class="btn" id="qRetry" type="button">Try again</button>
+      </div>
+      <div id="qBody" hidden>
+        <dl class="totals" id="qTotals"></dl>
+        <p class="warn" id="qMinus" hidden>Below zero: more has been reported as received than as ordered.</p>
+        <p class="muted" id="qNone">No orders, receipts or cancellations are reported for this material yet.</p>
+        <table id="qTable"><thead><tr><th scope="col">Recorded</th><th scope="col">Movement</th><th scope="col" class=num>Quantity</th><th scope="col">Reported by</th><th scope="col">Reference</th></tr></thead><tbody id="qRows"></tbody></table>
+        <p class="hint" id="qMore" hidden>Only the newest 50 movements are listed. The totals count all of them.</p>
+      </div>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="picker" aria-labelledby="pickTitle">
+  <div class="hd">
+    <h2 id="pickTitle"></h2>
+    <button class="btn" id="pickClose" type="button">Close</button>
+  </div>
+  <div class="bd">
+    <label class="fl">Search the catalogue
+      <input class="in" id="pickSearch" type="search" maxlength="120" autocomplete="off" placeholder="Item code, description or specification">
+    </label>
+    <p class="err mt" id="pickError" role="alert" hidden></p>
+    <ul class="cat-list" id="pickRows"></ul>
+    <p class="hint" id="pickNote" role="status"></p>
+  </div>
+</dialog>
+
+<dialog id="lineForm" aria-labelledby="lineFormTitle">
+  <form id="lineEntry" novalidate autocomplete="off">
+    <div class="hd"><h2 id="lineFormTitle"></h2></div>
+    <div class="bd">
+      <p class="err" id="lineFormError" role="alert" tabindex="-1" hidden></p>
+      <p class="muted" id="lineFormAbout"></p>
+      <fieldset id="lineFormFields">
+        <div class="fld">
+          <label for="l_tender_rate_paise">Tender rate <span class="req">₹ <span data-unit></span></span></label>
+          <input class="in" id="l_tender_rate_paise" data-field="tender_rate_paise" inputmode="decimal" aria-describedby="e_tender_rate_paise">
+          <p class="why" id="e_tender_rate_paise"></p>
+        </div>
+        <div class="fld">
+          <label for="l_capex_rate_paise">CAPEX rate <span class="req">₹ <span data-unit></span></span></label>
+          <input class="in" id="l_capex_rate_paise" data-field="capex_rate_paise" inputmode="decimal" aria-describedby="e_capex_rate_paise">
+          <p class="why" id="e_capex_rate_paise"></p>
+        </div>
+        <div class="fld">
+          <label for="l_benchmark_rate_paise">Benchmark rate <span class="req">₹ <span data-unit></span></span></label>
+          <input class="in" id="l_benchmark_rate_paise" data-field="benchmark_rate_paise" inputmode="decimal" aria-describedby="h_benchmark_rate_paise e_benchmark_rate_paise">
+          <p class="hint" id="h_benchmark_rate_paise">Your own figure. It is saved as typed in by hand.</p>
+          <p class="why" id="e_benchmark_rate_paise"></p>
+        </div>
+        <div class="fld">
+          <label for="l_approved_qty">Approved quantity <span class="req" id="l_unit"></span></label>
+          <input class="in" id="l_approved_qty" data-field="approved_qty" inputmode="decimal" aria-describedby="h_approved_qty e_approved_qty">
+          <p class="hint" id="h_approved_qty">Up to 4 decimal places.</p>
+          <p class="why" id="e_approved_qty"></p>
+        </div>
+        <p class="hint wide">Leave a box empty if the value is not known. Empty is not the same as 0.</p>
+      </fieldset>
+      <div class="actions">
+        <button class="btn" id="lineFormCancel" type="button" data-write>Cancel</button>
+        <button class="btn em" id="lineFormSave" type="submit" data-write></button>
+      </div>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="detail" aria-labelledby="detailTitle">
   <div class="hd">
@@ -132,6 +268,23 @@
       <button class="btn" id="detailStatus" type="button" data-write></button>
       <button class="btn em" id="detailEdit" type="button" data-write>Edit</button>
     </div>
+    <section class="part" id="prices" aria-labelledby="priceTitle" hidden>
+      <h3 id="priceTitle">Purchase prices</h3>
+      <p class="hint">What the whole company has paid, on every project.</p>
+      <button class="btn mt" id="priceShow" type="button">Show purchase prices</button>
+      <div class="loading" id="priceLoading" role="status" hidden><span class="spin"></span> Loading prices…</div>
+      <div class="err mt" id="priceError" role="alert" hidden>
+        <span id="priceErrorText"></span>
+        <button class="btn" id="priceRetry" type="button">Try again</button>
+      </div>
+      <p class="muted" id="priceNote" role="status"></p>
+      <div id="priceBody" hidden>
+        <dl class="totals" id="priceTotals"></dl>
+        <table id="priceTable"><thead><tr><th scope="col">Recorded</th><th scope="col" class=num>Rate</th><th scope="col">Project</th><th scope="col">Order</th><th scope="col">Reported by</th></tr></thead><tbody id="priceRows"></tbody></table>
+        <p class="hint" id="priceCount"></p>
+        <button class="btn mt" id="priceMore" type="button">Show more</button>
+      </div>
+    </section>
   </div>
 </dialog>
 
@@ -237,5 +390,6 @@
 </dialog>
 
 <script src="app.js"></script>
+<script src="projects.js"></script>
 </body>
 </html>

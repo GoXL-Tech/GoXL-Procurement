@@ -2,7 +2,7 @@
 'use strict';
 const { suite, seed, sleep, sql } = require('./lib');
 
-suite('Phase 1', { apiPort: 8011, webPort: 5184 }, async (t) => {
+suite('Phase 1', async (t) => {
   const { check, up, down, open, watch, login, url, text, seen, codes, settle, shot } = t;
   const p=await open();
   await p.waitForSelector('#signinCard:visible');

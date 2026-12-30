@@ -1,36 +1,47 @@
 #!/usr/bin/env bash
 # Browser checks for Material Master against the real back end and a throwaway database.
 #
-#   frontend/material-master/tests/run.sh
+#   frontend/material-master/tests/run.sh              every phase
+#   frontend/material-master/tests/run.sh phase3       only that one
 #
 # Needs the local PostgreSQL (`make db` in backend/), Node with the `playwright` package and
-# its Chromium. Creates the database `goxl_material_ui_test` on localhost, fills it with
-# invented companies and drops it at the end. It never uses the development database.
-# Screenshots go to $SHOTS when that is set.
+# its Chromium. Each run makes its own database on localhost, fills it with invented
+# companies and deletes that one at the end (see database.sh). Ports are free ones picked per
+# suite, so runs side by side do not meet. Screenshots go to $SHOTS when that is set.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 backend="$(cd "$here/../../../backend" && pwd)"
-db=goxl_material_ui_test
-export PGHOST=localhost PGPORT="${PGPORT_LOCAL:-5433}" PGUSER=postgres
-export GOXL_ENVIRONMENT=development
-export GOXL_DATABASE_URL="postgresql+psycopg://goxl_app:goxl_app_dev@localhost:$PGPORT/$db"
-export GOXL_DATABASE_OWNER_URL="postgresql+psycopg://goxl_owner:goxl_owner_dev@localhost:$PGPORT/$db"
-work="$(mktemp -d)"
-export GOXL_STORAGE_LOCAL_DIR="$work/storage" SEED="$work/seed.json" TEST_DB="$db"
-drop() { psql -q -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" 2>/dev/null; }
-trap 'drop; rm -rf "$work"' EXIT
+source "$here/database.sh"
 
-drop
+work="$(mktemp -d)"
+kids=()
+finish() {
+  for kid in "${kids[@]}"; do kill "$kid" 2>/dev/null || true; done
+  wait || true
+  drop_database || true
+  rm -rf "$work"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
+
+make_database "$(new_name)"
+export GOXL_ENVIRONMENT=development TEST_DB="$created"
+export GOXL_DATABASE_URL="postgresql+psycopg://goxl_app:goxl_app_dev@localhost:$PGPORT/$created"
+export GOXL_DATABASE_OWNER_URL="postgresql+psycopg://goxl_owner:goxl_owner_dev@localhost:$PGPORT/$created"
+export GOXL_STORAGE_LOCAL_DIR="$work/storage" SEED="$work/seed.json"
+
 cd "$backend"
-scripts/create-db.sh "$db" >/dev/null
 uv run --quiet alembic upgrade heads >/dev/null
 uv run --quiet python -m app.cli sync-registry >/dev/null
 PYTHONPATH=. uv run --quiet python -W ignore "$here/seed.py" "$SEED"
 
-node "$here/phase1.js" >"$work/1" 2>&1 & one=$!
-node "$here/phase2.js" >"$work/2" 2>&1 & two=$!
+suites=("$@")
+[ $# -gt 0 ] || suites=(phase1 phase2 phase3)
+for suite in "${suites[@]}"; do
+  node "$here/$suite.js" >"$work/$suite" 2>&1 & kids+=($!)
+done
 result=0
-wait $one || result=1
-wait $two || result=1
-cat "$work/1" "$work/2"
+for kid in "${kids[@]}"; do wait "$kid" || result=1; done
+kids=()
+for suite in "${suites[@]}"; do cat "$work/$suite"; done
 exit $result

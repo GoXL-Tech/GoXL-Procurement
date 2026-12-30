@@ -1,8 +1,9 @@
-/* Shared by phase1.js and phase2.js: one real back end, one page server, one browser. */
+/* Shared by the phase files: one real back end, one page server and one browser each. */
 'use strict';
 const { chromium } = require('playwright');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 
 const BACKEND = path.resolve(__dirname, '../../../backend');
@@ -11,7 +12,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sql = (q) =>
   execFileSync('psql', ['-d', process.env.TEST_DB, '-Atc', q]).toString().trim();
 
-async function suite(name, { apiPort, webPort }, body) {
+/** A port nobody is using, so runs side by side never talk to each other's back end. */
+const freePort = () => new Promise((resolve, reject) => {
+  const probe = net.createServer().once('error', reject);
+  probe.listen(0, '127.0.0.1', () => {
+    const { port } = probe.address();
+    probe.close(() => resolve(port));
+  });
+});
+
+async function suite(name, body) {
+  const [apiPort, webPort] = [await freePort(), await freePort()];
   const url = `http://127.0.0.1:${webPort}/`;
   const base = `http://127.0.0.1:${apiPort}`;
   let api;
@@ -21,10 +32,15 @@ async function suite(name, { apiPort, webPort }, body) {
     if (good) passed += 1; else failed += 1;
     console.log(good ? 'PASS' : 'FAIL', what, good ? '' : JSON.stringify(seen));
   };
+  let web;
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.once(signal, () => { api?.kill(); web?.kill(); process.exit(1); });
+  }
   const up = async () => {
     api = spawn(`${BACKEND}/.venv/bin/uvicorn`, ['app.asgi:app', '--port', String(apiPort)],
       { cwd: BACKEND, stdio: 'ignore' });
     for (let i = 0; i < 150; i += 1) {
+      if (api.exitCode !== null) break;       // for example: somebody took the port
       try { await fetch(`${base}/api/v1/auth/session`); return; } catch { await sleep(200); }
     }
     throw new Error('the back end did not start');
@@ -32,7 +48,7 @@ async function suite(name, { apiPort, webPort }, body) {
   const down = () => new Promise((r) => { api.once('exit', r); api.kill(); });
 
   await up();
-  const web = spawn('python3', [path.resolve(__dirname, '../serve.py'),
+  web = spawn('python3', [path.resolve(__dirname, '../serve.py'),
     '--port', String(webPort), '--api', base], { stdio: 'ignore' });
   await sleep(700);
   const browser = await chromium.launch();
