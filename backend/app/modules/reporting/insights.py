@@ -1,0 +1,30 @@
+"""What Reporting tells another module: its own screens' figures, for one person.
+
+These are the functions behind the module's routes, so a figure read here is the figure on
+the screen. The caller has checked `reporting.view` (the forecast) or
+`reporting.reports.view` (the rest).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.core.principal import Principal
+from app.modules.reporting import live, reports
+from app.modules.reporting.forecast import forecast
+
+
+def purchase_forecast(db: Session, actor: Principal, category: str | None = None) -> dict[str, Any]:
+    return forecast(live.every_line(db), category=category, boq=reports.boq_balance(db, actor))
+
+
+def vendor_performance(db: Session, actor: Principal) -> dict[str, Any]:
+    return reports.report(db, actor, "vendor_performance")
+
+
+def savings_by_project(db: Session, actor: Principal) -> list[dict[str, Any]]:
+    """Saving against tender rates on live orders, per project code; None where no order
+    line has a tender rate."""
+    return list(reports.analytics(db, actor)["savings_by_project"])

@@ -183,6 +183,9 @@ def wire_reference_rates(registry: ModuleRegistry) -> None:
     project line, the rates come back empty and the statement names them as not available.
     It never shows a zero, which would read as a free item.
     """
+    if "quotations" not in registry.modules:
+        return
+    from app.modules.quotations.public import register_reference_rates
     from app.modules.requisitions.public import get as get_requisition
 
     def rates(db: Session, actor: Principal, rfq: dict[str, Any]) -> dict[str, int | None]:
@@ -209,10 +212,7 @@ def wire_reference_rates(registry: ModuleRegistry) -> None:
                 }
         return {}
 
-    if "quotations" in registry.modules:
-        from app.modules.quotations.public import register_reference_rates
-
-        register_reference_rates(rates)
+    register_reference_rates(rates)
 
 
 def wire_analytics(registry: ModuleRegistry) -> None:
@@ -511,12 +511,12 @@ def wire_vendor_portal(registry: ModuleRegistry) -> None:
             return invoiced_by_order(db, po_ids)
 
         register("invoiced", invoiced)
+        register("my_invoices", invoices_for_vendor)
 
     if "negotiation" in registry.modules:
         from app.modules.negotiation.public import vendor_requests
 
         register("negotiation_requests", vendor_requests)
-        register("my_invoices", invoices_for_vendor)
 
 
 def wire_bulk_orders(registry: ModuleRegistry) -> None:
@@ -753,6 +753,94 @@ def wire_assistant(registry: ModuleRegistry) -> None:
             permissions={"bulk_orders.view"},
         )
 
+    payables = public_of("payables")
+    if payables is not None:
+        for name, read, permission in (
+            ("bills", payables.pending_bills, "payables.view"),
+            ("gst_vendors", payables.gst_vendors, "payables.gst.view"),
+        ):
+            register(name, read, capability=payables.CAPABILITY, permissions={permission})
+
+    invoices = public_of("invoices")
+    if invoices is not None:
+        register(
+            "invoices",
+            invoices.listing,
+            capability=invoices.CAPABILITY,
+            permissions={"invoices.view", "invoices.verify"},
+        )
+
+    inventory = public_of("inventory")
+    if inventory is not None:
+        register(
+            "stock",
+            inventory.stock_items,
+            capability=inventory.CAPABILITY,
+            permissions={"inventory.view"},
+        )
+
+    receiving = public_of("receiving")
+    if receiving is not None:
+        register(
+            "deliveries",
+            receiving.deliveries,
+            capability=receiving.CAPABILITY,
+            permissions={"receiving.view", "receiving.record"},
+        )
+
+    service_orders = public_of("service_orders")
+    if service_orders is not None:
+
+        def works(db: Session, actor: Principal) -> list[dict[str, Any]]:
+            return list(service_orders.list_orders(db))
+
+        register(
+            "service_orders",
+            works,
+            capability=service_orders.CAPABILITY,
+            permissions={"service_orders.view"},
+        )
+
+    negotiation = public_of("negotiation")
+    if negotiation is not None:
+        register(
+            "negotiations",
+            negotiation.listing,
+            capability=negotiation.CAPABILITY,
+            permissions={"negotiation.view"},
+        )
+
+    reporting = public_of("reporting")
+    if reporting is not None:
+
+        def achieved(db: Session, actor: Principal) -> dict[str, int]:
+            """Project id -> saving against tender rates, where one is known."""
+            ids = {p.code: str(p.id) for p in project_listing(db, actor)}
+            return {
+                ids[r["project"]]: r["live_paise"]
+                for r in reporting.savings_by_project(db, actor)
+                if r["live_paise"] is not None and r["project"] in ids
+            }
+
+        for name, read, permission in (
+            ("forecast", reporting.purchase_forecast, "reporting.view"),
+            ("vendor_scores", reporting.vendor_performance, "reporting.reports.view"),
+            ("savings_achieved", achieved, "reporting.reports.view"),
+        ):
+            register(name, read, capability=reporting.CAPABILITY, permissions={permission})
+
+    planner = public_of("planner")
+    if planner is not None:
+
+        def plan(db: Session, actor: Principal) -> list[dict[str, Any]]:
+            return [
+                {**item, "project_id": str(p.id)}
+                for p in project_listing(db, actor)
+                for item in planner.plan(db, actor, p.id)["items"]
+            ]
+
+        register("plan", plan, capability=planner.CAPABILITY, permissions={"planner.view"})
+
     # The small tasks, each the owning module's own function under its own permission.
     if requisitions is not None:
 
@@ -776,7 +864,6 @@ def wire_assistant(registry: ModuleRegistry) -> None:
             capability=rfq.CAPABILITY,
             permissions={"rfq.create", "rfq.release"},
         )
-    planner = public_of("planner")
     if planner is not None:
 
         def tell_engineering(db: Session, actor: Principal, asked: Any) -> dict[str, Any]:

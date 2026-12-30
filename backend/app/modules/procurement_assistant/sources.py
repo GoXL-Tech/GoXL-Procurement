@@ -42,6 +42,17 @@ SOURCES = (
     "approvals",  # workflow: approvals open, scoped as the inbox is
     "market_rates",  # market_rates: official indices of the followed materials
     "bulk_orders",  # bulk_orders: allocated, called off and balance per site
+    "bills",  # payables: every unpaid bill of the company
+    "gst_vendors",  # payables: GST compliance and credit at risk per vendor
+    "invoices",  # invoices: purchase invoices, with the three-way match
+    "stock",  # inventory: stock lines of the stores this person may see
+    "deliveries",  # receiving: ordered material still to come
+    "service_orders",  # service_orders: work orders, billed and paid
+    "negotiations",  # negotiation: rounds on the RFQs this person may see
+    "forecast",  # reporting: the 12-month purchase forecast
+    "vendor_scores",  # reporting: the vendor score report
+    "savings_achieved",  # reporting: saving against tender rates per project
+    "plan",  # planner: planned materials and when their RFQ must go out
 )
 
 

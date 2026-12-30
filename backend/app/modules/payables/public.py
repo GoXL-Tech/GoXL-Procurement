@@ -18,6 +18,11 @@
     register_gst_invoice_source(module, source) / GstInvoice
                                                   a module's invoices for GST Verification
     register_retention_source(module, source)    retention held per vendor (party summary)
+    pending_bills(db, actor, *, project_id, vendor_org_id)
+                                                  every unpaid bill, most overdue first
+    gst_vendors(db, actor)                        GST compliance and credit at risk per vendor
+                                                  (the caller has checked `payables.view` /
+                                                  `payables.gst.view`)
     hold_reason(db, module, subject_type, subject_id) -> str | None
                                                   GST hold blocks payment approval (BR-504)
 
@@ -34,7 +39,9 @@ from app.modules.payables.bills import (
     register_accrual_source,
     register_bill_source,
 )
+from app.modules.payables.bills import pending as pending_bills
 from app.modules.payables.gst import GstInvoice, hold_reason, register_gst_invoice_source
+from app.modules.payables.gst_proofs import vendor_compliance as gst_vendors
 from app.modules.payables.service import (
     CAPABILITY,
     MODES,
@@ -53,8 +60,10 @@ __all__ = [
     "InvalidPayment",
     "PendingBill",
     "add_site_purchase_bill",
+    "gst_vendors",
     "hold_reason",
     "pay_bill",
+    "pending_bills",
     "post_bill",
     "register_accrual_source",
     "register_bill_source",

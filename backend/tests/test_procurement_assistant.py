@@ -22,10 +22,12 @@ from app.modules.procurement_assistant.questions import ABSENT, INSTRUCTION, QUE
 from tests.access_harness import Acx, put
 from tests.conftest import Org, World
 from tests.test_bulk_orders import Desk
+from tests.test_invoices import Billing
 from tests.test_market_rates import load, wpi_csv
 from tests.test_planner import Planning
 from tests.test_purchase_orders import Ordered
 from tests.test_quotations import Quoting
+from tests.test_receiving_part2 import Works
 from tests.test_rfq import Ready
 
 A = "/api/v1/assistant"
@@ -157,9 +159,9 @@ def test_words_that_fit_two_questions_ask_which(acx: Acx, ready: Ready) -> None:
 
 
 def test_what_nobody_publishes_is_said_to_be_missing(acx: Acx, ready: Ready) -> None:
-    reply = ask(acx, ready.h, "How much stock do we have?")["reply"]
+    reply = ask(acx, ready.h, "What is the depreciation on our assets?")["reply"]
     assert (reply["outcome"], reply["answer"]) == ("not_connected", None)
-    assert "Stock" in reply["message"]
+    assert "Fixed assets" in reply["message"]
 
 
 @pytest.mark.parametrize(
@@ -257,10 +259,12 @@ def test_the_saving_is_the_planned_one_and_only_on_their_projects(acx: Acx, read
             {"i": uuid.uuid4(), "o": ready.buyer.org_id, "p": ready.project_id},
         )
     reply = ask(acx, ready.h, "What is our total procurement savings?")["reply"]
-    assert reply["answer"]["figures"] == {"planned_saving_paise": 100000}
-    # What was achieved is absent, never a zero.
+    assert reply["answer"]["figures"] == {
+        "planned_saving_paise": 100000,
+        "achieved_saving_paise": None,
+    }
+    # Reporting is not bought here: what was achieved is absent, never a zero.
     assert "savings_achieved" in {n["id"] for n in reply["answer"]["not_available"]}
-    assert "not recorded" in reply["message"]
 
     # `capex.plans` returns the whole company's, so the scope has to be applied here.
     uid, h = person(acx, ready, "capex.view")
@@ -295,6 +299,91 @@ def test_bulk_orders_show_a_site_team_its_own_sites(acx: Acx) -> None:
     mine = ask(acx, desk.engineer, question_id="bulk_orders")["reply"]["answer"]
     assert [(r["project_id"], r["called_off"]) for r in mine["rows"]] == [(desk.p1, "500.000")]
     assert "projects" in {n["id"] for n in mine["not_available"]}, "a missing name is explained"
+
+
+def test_service_orders_and_what_was_billed(acx: Acx) -> None:
+    works = Works(acx)
+    licensed(acx, works.b.org_id)
+    answer = ask(acx, works.b.admin, "How are the work orders doing?")["reply"]["answer"]
+    [row] = answer["rows"]
+    assert (row["order_no"], row["billed_paise"]) == (works.order["order_no"], 0)
+    assert row["vendor"], "the contractor is named"
+    assert answer["figures"]["value_paise"] == works.order["value_paise"]
+
+
+def test_an_invoice_that_fails_the_match_says_why(acx: Acx) -> None:
+    bill = Billing(acx)
+    licensed(acx, bill.b.org_id)
+    made = bill.record(qty="1200", rate=42_000).json()
+    assert bill.act(made["id"], "verify").json()["status"] == "mismatch"
+    answer = ask(acx, bill.b.admin, "Which invoices fail the 3-way match?")["reply"]["answer"]
+    assert answer["figures"]["failed_match"] == 1
+    assert "exceeds GRN-accepted qty 1000" in answer["rows"][0]["problems"]
+    assert ask(acx, bill.b.admin, question_id="actual_spend")["reply"]["answer"]["rows"] == []
+
+
+def test_stock_names_the_material_asked_about(acx: Acx) -> None:
+    bill = Billing(acx)
+    licensed(acx, bill.b.org_id)
+    cement = ask(acx, bill.b.admin, "how much cement is in stock?")["reply"]["answer"]
+    assert [r["qty"] for r in cement["rows"]] == ["1000.000"]
+    # A store in-charge is shown their own store and nobody else's.
+    uid, h = acx.member(bill.b, "store_in_charge")
+    assert put(acx, bill.b.admin, f"users/{uid}/overrides", {"grant": [USE]}) == 204
+    assert ask(acx, h, question_id="stock")["reply"]["answer"]["rows"] == []
+
+
+def test_planned_material_that_is_late_to_procure(acx: Acx, ready: Ready) -> None:
+    licensed(acx, ready.buyer.org_id, "planner.schedule")
+    item = acx.client.post(
+        "/api/v1/materials/items",
+        json={"item_code": "STL-1", "description": "TMT bar 12 mm", "uom": "t"},
+        headers=ready.h,
+    ).json()
+    line = acx.client.put(
+        f"/api/v1/materials/projects/{ready.project_id}/items/{item['id']}",
+        json={"approved_qty": "50"},
+        headers=ready.h,
+    ).json()
+    made = acx.client.post(
+        f"/api/v1/planner/projects/{ready.project_id}/items",
+        json={
+            "project_line_id": line["id"],
+            "quantity": "50",
+            "needed_on_site": (dt.date.today() + dt.timedelta(days=10)).isoformat(),
+            "lead_time_days": 30,
+        },
+        headers=ready.h,
+    )
+    assert made.status_code == 201, made.text
+    answer = ask(acx, ready.h, "What does the procurement plan say?")["reply"]["answer"]
+    assert [(r["item_code"], r["delay_days"]) for r in answer["rows"]] == [("STL-1", 20)]
+
+
+def test_each_part_opens_with_its_own_right(acx: Acx) -> None:
+    """Bills, tax, invoices, stock and reports are separate rights: one never opens another."""
+    bill = Billing(acx)
+    caps = ("reporting.insights", "negotiation.core", "services.catalogue", "service_orders.orders")
+    licensed(acx, bill.b.org_id, *caps)
+    uid, h = acx.member(bill.b, "ceo")
+    rights = {
+        "payables.view": {"bills"},
+        "payables.gst.view": {"gst"},
+        "invoices.view": {"invoices", "actual_spend"},
+        "inventory.view": {"stock"},
+        "receiving.view": {"expected_deliveries"},
+        "service_orders.view": {"service_orders"},
+        "negotiation.view": {"negotiations"},
+        "reporting.view": {"forecast"},
+        "reporting.reports.view": {"vendor_performance"},
+    }
+    for right, opened in rights.items():
+        deny = [r for r in rights if r != right]
+        path = f"users/{uid}/overrides"
+        assert put(acx, bill.b.admin, path, {"grant": [USE, right], "deny": deny}) == 204
+        offered = acx.client.get(f"{A}/questions", headers=h).json()["questions"]
+        mine = {q["id"] for q in offered} & set().union(*rights.values())
+        assert mine == opened, right
 
 
 # -- never what they may not see --------------------------------------------------------------

@@ -485,16 +485,36 @@ def savings(ask: Ask) -> Answer:
             ("tender_value_paise", "Tender value", "paise"),
             ("capex_budget_paise", "CAPEX budget", "paise"),
             ("planned_saving_paise", "Planned saving", "paise"),
+            ("achieved_saving_paise", "Saving achieved so far", "paise"),
         ],
     )
+    achieved = ask.reads.get("savings_achieved")
+    if achieved is None:
+        out.without("savings_achieved")
     for p in ask.rows("capex_plans") or []:
-        out.rows.append({k: p[k] for k, _, _ in out.columns if k != "project"})
-        out.rows[-1]["project_id"] = p["project_id"]
-    out.figures = {"planned_saving_paise": sum(r["planned_saving_paise"] or 0 for r in out.rows)}
-    out.not_available.append({"id": "savings_achieved", "reason": ABSENT["savings_achieved"][1]})
-    out.summary = (
-        f"The saving planned on {_count(len(out.rows), 'project')}. The saving actually"
-        " achieved is not recorded."
+        out.rows.append(
+            {
+                "project_id": p["project_id"],
+                "tender_value_paise": p["tender_value_paise"],
+                "capex_budget_paise": p["capex_budget_paise"],
+                "planned_saving_paise": p["planned_saving_paise"],
+                "achieved_saving_paise": (achieved or {}).get(str(p["project_id"])),
+            }
+        )
+    known = [r["achieved_saving_paise"] for r in out.rows if r["achieved_saving_paise"] is not None]
+    out.figures = {
+        "planned_saving_paise": sum(r["planned_saving_paise"] or 0 for r in out.rows),
+        # Unknown is not zero.
+        "achieved_saving_paise": sum(known) if known else None,
+    }
+    out.notes.append(
+        "Achieved is the tender value less the landed value of the orders placed so far. An"
+        " order whose material has no tender rate is left out."
+    )
+    out.summary = f"The saving planned on {_count(len(out.rows), 'project')}, and" + (
+        f" what orders have achieved so far on {len(known)} of them."
+        if known
+        else " no achieved saving that can be shown yet."
     )
     return out
 
@@ -528,6 +548,16 @@ _COMMON = {"and", "the", "for", "other", "metal", "materials", "structures"}
 _SAME = {"rebar": "tmt", "rebars": "tmt", "diesel": "hsd", "aluminum": "aluminium"}
 
 
+def _named(ask: Ask, found: list[dict[str, Any]], *keys: str) -> list[dict[str, Any]]:
+    """The rows whose own words the question uses; none when it names nothing known."""
+    asked = {_SAME.get(w, w) for w in re.findall(r"[a-z]+", ask.text.lower())} - _COMMON
+    return [
+        r
+        for r in found
+        if asked & (set(re.findall(r"[a-z]+", " ".join(str(r[k]) for k in keys).lower())) - _COMMON)
+    ]
+
+
 def market_rates(ask: Ask) -> Answer:
     out = Answer(
         "",
@@ -542,13 +572,8 @@ def market_rates(ask: Ask) -> Answer:
         ],
     )
     found = ask.reads.get("market_rates") or {"materials": []}
-    asked = {_SAME.get(w, w) for w in re.findall(r"[a-z]+", ask.text.lower())} - _COMMON
     cards = found["materials"]
-    named = [
-        c
-        for c in cards
-        if asked & (set(re.findall(r"[a-z]+", f"{c['name']} {c['group']}".lower())) - _COMMON)
-    ]
+    named = _named(ask, cards, "name", "group")
     for c in named or cards:
         row = {key: c[key] for key, _, _ in out.columns}
         row["month"] = c["month"].isoformat()
@@ -564,6 +589,361 @@ def market_rates(ask: Ask) -> Answer:
             "No followed material was named, so this is the latest official index of all"
             f" {len(cards)}."
         )
+    return out
+
+
+# -- bills, invoices and tax ------------------------------------------------------------------
+
+
+def _cols(row: dict[str, Any], out: Answer) -> dict[str, Any]:
+    """The columns shown, taken from the owning module's own row."""
+    return {key: row.get(key) for key, _, _ in out.columns if key != "project"}
+
+
+def _company_wide(ask: Ask, out: Answer, what: str) -> None:
+    if ask.projects is not None:
+        out.notes.append(f"{what} are not split by project, so these cover every project.")
+
+
+def bills(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("ref", "Bill", "text"),
+            ("vendor_name", "Vendor", "text"),
+            ("project", "Project", "text"),
+            ("description", "For", "text"),
+            ("amount_paise", "Amount", "paise"),
+            ("due_date", "Due", "date"),
+            ("days_overdue", "Days overdue", "integer"),
+            ("status", "Status", "text"),
+        ],
+    )
+    for b in ask.rows("bills") or []:
+        out.rows.append(
+            {**_cols(b, out), "project_id": b["project_id"], "days_overdue": b["days_overdue"]}
+        )
+    late = [r for r in out.rows if r["days_overdue"] > 0]
+    out.figures = {
+        "bills": len(out.rows),
+        "unpaid_paise": sum(r["amount_paise"] for r in out.rows),
+        "overdue_bills": len(late),
+        "overdue_paise": sum(r["amount_paise"] for r in late),
+    }
+    if ask.projects is None:
+        out.notes.append("Bills are kept for the whole company, as on the Bills screen.")
+    else:
+        out.notes.append("A bill recorded without a project is left out.")
+    out.notes.append("Days overdue below zero are the days left.")
+    out.summary = f"{_count(len(out.rows), 'unpaid bill')}, {len(late)} of them overdue."
+    return out
+
+
+def invoices(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("invoice_no", "Invoice", "text"),
+            ("po_number", "Purchase order", "text"),
+            ("vendor_name", "Vendor", "text"),
+            ("project", "Project", "text"),
+            ("total_paise", "Total with GST", "paise"),
+            ("status", "Status", "text"),
+            ("problems", "What does not match", "text"),
+            ("due_date", "Due", "date"),
+        ],
+    )
+    for i in ask.rows("invoices") or []:
+        if i["status"] in ("submitted", "mismatch", "verified", "approved"):
+            out.rows.append(
+                {
+                    **_cols(i, out),
+                    "project_id": i["project_id"],
+                    "problems": "; ".join(map(str, i["match_issues"] or [])) or None,
+                }
+            )
+    out.rows.sort(key=lambda r: (r["status"] != "mismatch", r["due_date"]))
+    failed = sum(1 for r in out.rows if r["status"] == "mismatch")
+    out.figures = {
+        "invoices": len(out.rows),
+        "failed_match": failed,
+        "value_paise": sum(r["total_paise"] for r in out.rows),
+    }
+    out.summary = (
+        f"{_count(len(out.rows), 'invoice')} waiting for a step; {failed} failed the three-way"
+        " match."
+    )
+    return out
+
+
+def actual_spend(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("project", "Project", "text"),
+            ("invoices", "Invoices accepted", "integer"),
+            ("invoiced_paise", "Invoiced with GST", "paise"),
+            ("paid_paise", "Paid", "paise"),
+        ],
+    )
+    by_project: dict[str, dict[str, Any]] = {}
+    for i in ask.rows("invoices") or []:
+        if i["status"] not in ("verified", "approved", "paid"):
+            continue
+        row = by_project.setdefault(
+            i["project_id"],
+            {"project_id": i["project_id"], "invoices": 0, "invoiced_paise": 0, "paid_paise": 0},
+        )
+        row["invoices"] += 1
+        row["invoiced_paise"] += i["total_paise"]
+        row["paid_paise"] += i["total_paise"] if i["status"] == "paid" else 0
+    out.rows = sorted(by_project.values(), key=lambda r: -r["invoiced_paise"])
+    out.figures = {
+        key: sum(r[key] for r in out.rows) for key in ("invoices", "invoiced_paise", "paid_paise")
+    }
+    out.notes.append(
+        "Counted from purchase invoices that passed verification. Service order bills and"
+        " bills entered by hand are not in it."
+    )
+    out.summary = (
+        f"{_count(out.figures['invoices'], 'purchase invoice')} accepted on"
+        f" {_count(len(out.rows), 'project')}."
+    )
+    return out
+
+
+def gst(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("vendor_name", "Vendor", "text"),
+            ("vendor_gstin", "GSTIN", "text"),
+            ("gstin_status", "GSTIN status", "text"),
+            ("invoices", "Invoices", "integer"),
+            ("itc_at_risk_paise", "Credit at risk", "paise"),
+            ("proofs_to_verify", "Proofs to verify", "integer"),
+        ],
+    )
+    found = ask.reads.get("gst_vendors") or []
+    out.rows = [_cols(v, out) for v in found if v["itc_at_risk_paise"] or v["proofs_to_verify"]]
+    out.figures = {
+        "vendors": len(out.rows),
+        "itc_at_risk_paise": sum(r["itc_at_risk_paise"] for r in out.rows),
+    }
+    _company_wide(ask, out, "GST figures")
+    out.notes.append(
+        "At risk means the invoice's tax is not confirmed in the GSTR-2B you uploaded, or no"
+        " GSTR-2B has been checked for it yet."
+    )
+    out.summary = f"GST credit is at risk or waiting on {_count(len(out.rows), 'vendor')}."
+    return out
+
+
+# -- goods and work ---------------------------------------------------------------------------
+
+
+def stock(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("item_code", "Item", "text"),
+            ("description", "Material", "text"),
+            ("store_name", "Store", "text"),
+            ("project", "Project", "text"),
+            ("qty", "In stock", "quantity"),
+            ("uom", "Unit", "text"),
+            ("min_qty", "Minimum", "quantity"),
+            ("status", "Status", "text"),
+            ("value_paise", "Value", "paise"),
+        ],
+    )
+    held = ask.rows("stock") or []
+    named = _named(ask, held, "description")
+    order = {"out_of_stock": 0, "low": 1, "ok": 2, "excess": 3}
+    for s in sorted(named or held, key=lambda s: (order.get(s["status"], 9), s["item_code"])):
+        out.rows.append({**_cols(s, out), "project_id": s["project_id"]})
+    short = sum(1 for r in out.rows if r["status"] in ("out_of_stock", "low"))
+    out.figures = {
+        "stock_lines": len(out.rows),
+        "low_or_finished": short,
+        "value_paise": sum(r["value_paise"] for r in out.rows),
+    }
+    out.notes.append("Only the stores you may see. Low means under the minimum set for the item.")
+    out.summary = f"{_count(len(out.rows), 'stock line')}, {short} low or finished."
+    return out
+
+
+def expected(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("po_number", "Purchase order", "text"),
+            ("vendor_name", "Vendor", "text"),
+            ("project", "Project", "text"),
+            ("description", "Material", "text"),
+            ("ordered", "Ordered", "quantity"),
+            ("received", "Received", "quantity"),
+            ("pending", "Still to come", "quantity"),
+            ("uom", "Unit", "text"),
+            ("delivery_due", "Delivery due", "date"),
+            ("overdue", "Past due", "boolean"),
+        ],
+    )
+    for d in ask.rows("deliveries") or []:
+        out.rows.append({**_cols(d, out), "project_id": d["project_id"]})
+    late = sum(1 for r in out.rows if r["overdue"])
+    out.figures = {"deliveries": len(out.rows), "past_due": late}
+    out.summary = (
+        f"{_count(len(out.rows), 'delivery', 'deliveries')} still to come, {late} past due."
+    )
+    return out
+
+
+def service_orders(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("order_no", "Service order", "text"),
+            ("title", "Work", "text"),
+            ("vendor", "Contractor", "text"),
+            ("project", "Project", "text"),
+            ("status", "Status", "text"),
+            ("value_paise", "Order value", "paise"),
+            ("billed_paise", "Billed", "paise"),
+        ],
+    )
+    for o in ask.rows("service_orders") or []:
+        if o["status"] not in ("draft", "rejected", "cancelled"):
+            out.rows.append(
+                {
+                    **_cols(o, out),
+                    "project_id": o["project_id"],
+                    "vendor_org_id": str(o["vendor_org_id"]),
+                }
+            )
+    _vendor_names(ask, out, out.rows)
+    out.figures = {
+        "service_orders": len(out.rows),
+        "value_paise": sum(r["value_paise"] for r in out.rows),
+        "billed_paise": sum(r["billed_paise"] for r in out.rows),
+    }
+    if ask.projects is None:
+        out.notes.append("Every service order of the company, as on its own screen.")
+    out.summary = f"{_count(len(out.rows), 'service order')} and what has been billed on each."
+    return out
+
+
+def negotiations(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("rfq_number", "RFQ", "text"),
+            ("description", "Material or service", "text"),
+            ("status", "Status", "text"),
+            ("vendors", "Vendors shortlisted", "integer"),
+            ("rounds", "Rounds", "integer"),
+            ("round_open", "Round open now", "boolean"),
+        ],
+    )
+    found = ask.reads.get("negotiations") or {"counts": {}, "negotiations": []}
+    out.rows = [
+        _cols(n, out) for n in found["negotiations"] if n["status"] in ("shortlist_pending", "open")
+    ]
+    out.figures = {
+        "going_on": len(out.rows),
+        "finalised": found["counts"].get("finalised", 0),
+        "negotiated_saving_paise": found["counts"].get("negotiated_saving_paise", 0),
+    }
+    _company_wide(ask, out, "Negotiations")
+    out.summary = (
+        f"{_count(len(out.rows), 'negotiation')} going on; {out.figures['finalised']} finalised."
+    )
+    return out
+
+
+# -- planning and looking back ----------------------------------------------------------------
+
+
+def to_procure(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("item_code", "Item", "text"),
+            ("description", "Material", "text"),
+            ("project", "Project", "text"),
+            ("quantity", "Quantity", "quantity"),
+            ("uom", "Unit", "text"),
+            ("needed_on_site", "Needed on site", "date"),
+            ("release_rfq_by", "Send the RFQ by", "date"),
+            ("status", "Status", "text"),
+            ("delay_days", "Days it will be late", "integer"),
+        ],
+    )
+    for i in ask.rows("plan") or []:
+        if i["status"] in ("overdue", "due_soon"):
+            out.rows.append({**_cols(i, out), "project_id": i["project_id"]})
+    out.rows.sort(key=lambda r: r["release_rfq_by"])
+    late = sum(1 for r in out.rows if r["status"] == "overdue")
+    out.figures = {"materials": len(out.rows), "overdue": late}
+    out.summary = (
+        f"{_count(len(out.rows), 'planned material')} due to be procured, {late} already past"
+        " the date to send the RFQ."
+    )
+    return out
+
+
+def forecast(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("category", "Category", "text"),
+            ("uom", "Unit", "text"),
+            ("last12_qty", "Last 12 months", "quantity"),
+            ("forecast_qty", "Next 12 months", "quantity"),
+            ("forecast_amount_paise", "Forecast value", "paise"),
+            ("vs_last12_pct", "Change in value", "percent"),
+        ],
+    )
+    found = ask.reads.get("forecast") or {"by_category": [], "kpis": {}}
+    out.rows = [_cols(c, out) for c in found["by_category"]]
+    out.figures = {
+        "forecast_12_months_paise": found["kpis"].get("forecast_12m_paise", 0),
+        "last_12_months_paise": found["kpis"].get("last_12m_paise", 0),
+    }
+    _company_wide(ask, out, "Forecasts")
+    out.notes.append(
+        "Worked out by season and trend from the last 24 complete months, so this month's orders"
+        " are not in it yet. It is an estimate, not a budget."
+    )
+    out.summary = (
+        f"The next 12 months for {_count(len(out.rows), 'category', 'categories')}."
+        if out.rows
+        else "There are no past purchases to forecast from yet."
+    )
+    return out
+
+
+def vendor_performance(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("vendor", "Vendor", "text"),
+            ("score", "Score", "integer"),
+            ("orders", "Purchase orders", "integer"),
+            ("price_pct", "Price", "percent"),
+            ("on_time_pct", "On time", "percent"),
+            ("quality_pct", "Quality", "percent"),
+            ("terms_pct", "Terms", "percent"),
+        ],
+    )
+    found = ask.reads.get("vendor_scores") or {"rows": []}
+    out.rows = [_cols(v, out) for v in found["rows"] or []]
+    for key, reason in (found.get("not_shown") or {}).items():
+        out.not_available.append({"id": key, "reason": reason})
+    out.figures = {"vendors": len(out.rows)}
+    _company_wide(ask, out, "Vendor scores")
+    out.notes.append("Best score first. A vendor with no order yet has no score.")
+    out.summary = f"The score of {_count(len(out.rows), 'vendor')} you have ordered from."
     return out
 
 
@@ -660,44 +1040,98 @@ QUESTIONS: tuple[Question, ...] = (
         r"\bbulk\b|\bcall(ed)?.?offs?\b",
         bulk_orders,
     ),
+    _q(
+        "bills",
+        "Which vendor bills are unpaid or overdue?",
+        ("bills",),
+        r"\b(bills?|payables?|outstanding|dues|unpaid)\b",
+        bills,
+    ),
+    _q(
+        "invoices",
+        "Which invoices need action or fail the three-way match?",
+        ("invoices",),
+        r"\binvoices?\b|\b(three|3).?way\b|\bmismatch\w*",
+        invoices,
+    ),
+    _q(
+        "actual_spend",
+        "How much have we actually spent on each project?",
+        ("invoices",),
+        r"\b(spent|spend|spending)\b",
+        actual_spend,
+    ),
+    _q(
+        "gst",
+        "How much GST credit is at risk, and with which vendors?",
+        ("gst_vendors",),
+        r"\b(gst|itc|gstr\w*)\b",
+        gst,
+    ),
+    _q(
+        "stock",
+        "What stock do we hold, and what is running low?",
+        ("stock",),
+        r"\b(stock|inventory|on hand|reorder)\b",
+        stock,
+    ),
+    _q(
+        "expected_deliveries",
+        "What material is still to be delivered?",
+        ("deliveries",),
+        r"\bto (be delivered|arrive|come)\b|\b(expected|pending|upcoming) deliver\w*",
+        expected,
+    ),
+    _q(
+        "service_orders",
+        "How much of each service order has been billed?",
+        ("service_orders",),
+        r"\b(service|work) orders?\b|\bcontractors?\b",
+        service_orders,
+    ),
+    _q(
+        "negotiations",
+        "Which negotiations are going on?",
+        ("negotiations",),
+        r"\bnegotiat\w*|\bauctions?\b",
+        negotiations,
+    ),
+    _q(
+        "to_procure",
+        "Which planned materials are due to be procured?",
+        ("plan",),
+        r"\bplanned materials?\b|\bprocurement plan\b|\bdue to be procured\b",
+        to_procure,
+    ),
+    _q(
+        "forecast",
+        "What is the purchase forecast for the next year?",
+        ("forecast",),
+        r"\b(forecast|predict\w*|projection|next year)\b",
+        forecast,
+    ),
+    _q(
+        "vendor_performance",
+        "Which vendors perform best?",
+        ("vendor_scores",),
+        r"\b(best|top|worst)\b.*\bvendors?\b|\bvendors?\b.*\b(perform\w*|scores?)\b",
+        vendor_performance,
+    ),
 )
 BY_ID = {q.id: q for q in QUESTIONS}
 
 
 # -- what is asked and cannot be answered yet, and why ----------------------------------------
 
-ABSENT: dict[str, tuple[re.Pattern[str] | None, str]] = {
-    "savings_achieved": (
-        None,
-        "The saving achieved against tender rates is not recorded anywhere. Only the saving"
-        " planned on a project's CAPEX plan is.",
+ABSENT: dict[str, tuple[re.Pattern[str], str]] = {
+    "past_purchases": (
+        re.compile(r"\b(purchased|bought|last year|previous years?)\b", re.IGNORECASE),
+        "What was bought in past years is not connected to the assistant yet. It can give the"
+        " forecast made from it, and what has been spent on purchase invoices.",
     ),
-    "actual_spend": (
-        re.compile(r"\b(spent|spend|purchased|bought)\b", re.IGNORECASE),
-        "What has actually been spent is not connected to the assistant yet. It can tell you"
-        " what has been committed on purchase orders.",
-    ),
-    "bills": (
-        re.compile(r"\b(bills?|invoices?|payables?|outstanding|dues?|unpaid)\b", re.IGNORECASE),
-        "Bills, invoices and payments are not connected to the assistant yet.",
-    ),
-    "gst": (
-        re.compile(r"\b(gst|itc|gstr\w*|hsn)\b", re.IGNORECASE),
-        "GST verification is not connected to the assistant yet.",
-    ),
-    "stock": (
-        re.compile(
-            r"\b(stock|inventory|on hand|assets?|depreciation|reusable|reorder)\b", re.IGNORECASE
-        ),
-        "Stock and assets are not connected to the assistant yet.",
-    ),
-    "forecast": (
-        re.compile(r"\b(forecast|predict\w*|projection|next year|last year)\b", re.IGNORECASE),
-        "Past purchases and the forecast are not connected to the assistant yet.",
-    ),
-    "vendor_performance": (
-        re.compile(r"\b(best|top|worst)\b.*\bvendors?\b|\bvendors?\b.*\bperform\w*", re.IGNORECASE),
-        "Vendor scores are not connected to the assistant yet.",
+    "assets": (
+        re.compile(r"\b(assets?|depreciation|reusable)\b", re.IGNORECASE),
+        "Fixed assets and reusable material are not connected to the assistant yet.",
     ),
 }
 

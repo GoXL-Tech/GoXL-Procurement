@@ -6,6 +6,8 @@
     availability(db, item_code, project_id)
                                         on hand in the project and spare elsewhere (the
                                         requisition stock guard, BR-202 / BR-203)
+    stock_items(db, principal, ...)     stock lines of the stores this person may see (the
+                                        caller has checked `inventory.view`)
     receive(db, *, org_id, store_id, item_code, description, uom, qty, rate_paise,
             source_module, source_event_id, ...)
                                         stock in from a goods receipt or site purchase, once
@@ -27,6 +29,7 @@ from app.modules.inventory.access import store_limited, visible_store_ids
 from app.modules.inventory.api import CAPABILITY
 from app.modules.inventory.demand import DemandSource, register_demand_source
 from app.modules.inventory.ports import Availability, StoreInfo, availability, stores_of
+from app.modules.inventory.stock import list_items as stock_items
 from app.modules.inventory.stock import receive
 from app.modules.inventory.stores import SiteGuard, register_site_guard
 
@@ -40,6 +43,7 @@ __all__ = [
     "receive",
     "register_demand_source",
     "register_site_guard",
+    "stock_items",
     "store_limited",
     "stores_of",
     "visible_store_ids",

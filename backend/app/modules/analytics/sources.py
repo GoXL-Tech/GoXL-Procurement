@@ -73,15 +73,14 @@ def wired() -> tuple[str, ...]:
 
 ABSENT: dict[str, str] = {
     "actual_spend": (
-        "What was actually received and invoiced, in money. `receiving` records material"
-        " receipts but publishes accepted **quantity** per purchase-order line and no"
-        " value, and invoices are not built, so nothing here is money spent -"
-        " 'committed' is an order placed."
+        "What was invoiced and paid, in money. `invoices` publishes it"
+        " (`invoiced_spend`), and this dashboard does not read it yet, so nothing here is"
+        " money spent - 'committed' is an order placed."
     ),
     "savings_achieved": (
-        "Saving achieved against tender rates. Only the **planned** saving is recorded,"
-        " on the CAPEX plan; comparing every awarded rate with its tender rate needs an"
-        " aggregate `quotations` does not publish (it publishes one comparison per RFQ)."
+        "Saving achieved against tender rates. `reporting` works it out (Reports &"
+        " Analytics), and this dashboard does not read it yet; the saving shown here is"
+        " the **planned** one, from the CAPEX plan."
     ),
     "committed_by_department": (
         "Committed value per department. A purchase order carries its project, not a"
@@ -89,9 +88,8 @@ ABSENT: dict[str, str] = {
     ),
     "overdue_to_procure": (
         "Items past their release-RFQ-by date, and the liquidated-damage exposure that"
-        " follows. No lead time or need-by date is recorded anywhere in this system:"
-        " where lead times come from is BRG-C1 and the release-by rule is BRG-C3, both"
-        " unanswered. The procurement schedule itself is the AI Procurement Planner."
+        " follows. `planner` works both out for one project (AI Procurement Planner);"
+        " this dashboard does not read it yet."
     ),
     "cycle_time": (
         "Average days per procurement stage against a target. No target is recorded for"
@@ -99,8 +97,8 @@ ABSENT: dict[str, str] = {
         " own code, and copying them would be inventing this company's service levels."
     ),
     "vendor_performance": (
-        "Vendor score and on-time percentage. Nothing in this system records either:"
-        " `vendors` keeps a relationship and its eligibility, not a rating."
+        "Vendor score and on-time percentage. `reporting` works both out (Reports &"
+        " Analytics, VP-1), and this dashboard does not read them yet."
     ),
     "pending_approvals": (
         "Approvals waiting, their value, and the person they wait for. `workflow` owns"
@@ -111,25 +109,28 @@ ABSENT: dict[str, str] = {
     ),
     "invoices": (
         "Invoices to verify, three-way-match failures and what is ready for payment."
-        " Material receipts are recorded from 9 Dec, but the three-way match and invoice"
-        " registration are not built, so none of these figures exists yet."
+        " `invoices` publishes the counts (`summary`), and this dashboard does not read"
+        " them yet."
     ),
     "service_order_accrual": (
-        "Service orders, bills and what is accrued but unpaid. `service_orders`"
-        " publishes only its capability, so none of those figures is readable."
+        "Service orders, bills and what is accrued but unpaid. `service_orders` publishes"
+        " its orders and `payables` its unpaid bills; this dashboard reads neither yet."
     ),
-    "negotiations": "Negotiation rounds. There is no negotiation module.",
+    "negotiations": (
+        "Negotiation rounds. `negotiation` publishes them (`listing`), and this dashboard"
+        " does not read them yet."
+    ),
     "stock_on_hand": (
-        "Stock and asset totals. `inventory` publishes availability for one item at a"
-        " time, not a total for a store or a project."
+        "Stock and asset totals. `inventory` publishes its stock lines, and this"
+        " dashboard does not read them yet."
     ),
     "price_distribution": (
         "L1 / L2 / L3 landed rates as a share of the tender rate. `quotations`"
         " publishes a comparison per RFQ; a distribution across RFQs is not published."
     ),
     "purchase_history": (
-        "Previous years' purchases. They are held by `reporting`, which publishes no"
-        " series; the monthly figures here are only the orders this system has issued."
+        "Previous years' purchases. They are held by `reporting` (Past Data & Forecast);"
+        " the monthly figures here are only the orders this system has issued."
     ),
     "project_health": (
         "A red / amber / green health mark per project. No rule says what makes a project"

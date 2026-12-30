@@ -1,6 +1,8 @@
 """Public interface of Negotiation & Reverse Auction (every module may use it).
 
     CAPABILITY                       the licence this module needs
+    listing(db, actor)               the negotiations on RFQs this person may see, and their
+                                     counts (the caller has checked `negotiation.view`)
     negotiated_rates(db, rfq_id)     the finalised result on an RFQ (rate per shortlisted
                                      vendor and the chosen vendor), or None - for the
                                      comparison and the award (BR-313, Quotations)
@@ -19,8 +21,9 @@ from __future__ import annotations
 from app.modules.negotiation.service import (
     CAPABILITY,
     in_negotiation,
+    listing,
     negotiated_rates,
     vendor_requests,
 )
 
-__all__ = ["CAPABILITY", "in_negotiation", "negotiated_rates", "vendor_requests"]
+__all__ = ["CAPABILITY", "in_negotiation", "listing", "negotiated_rates", "vendor_requests"]

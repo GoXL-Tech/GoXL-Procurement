@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
-from app.modules.reporting import analysis, forecast, history, live, reports
+from app.modules.reporting import analysis, history, insights, live, reports
 from app.platform.audit.public import record
 from app.platform.entitlements.public import requires
 
@@ -41,11 +41,7 @@ def history_analysis(
 def purchase_forecast(
     ctx: ViewCtx, category: Annotated[str | None, Query(max_length=100)] = None
 ) -> dict[str, Any]:
-    return forecast.forecast(
-        live.every_line(ctx.db),
-        category=category,
-        boq=reports.boq_balance(ctx.db, ctx.principal),
-    )
+    return insights.purchase_forecast(ctx.db, ctx.principal, category)
 
 
 @router.post("/history/import")
