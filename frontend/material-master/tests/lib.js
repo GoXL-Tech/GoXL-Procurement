@@ -1,0 +1,93 @@
+/* Shared by phase1.js and phase2.js: one real back end, one page server, one browser. */
+'use strict';
+const { chromium } = require('playwright');
+const { spawn, execFileSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const BACKEND = path.resolve(__dirname, '../../../backend');
+const seed = JSON.parse(fs.readFileSync(process.env.SEED));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sql = (q) =>
+  execFileSync('psql', ['-d', process.env.TEST_DB, '-Atc', q]).toString().trim();
+
+async function suite(name, { apiPort, webPort }, body) {
+  const url = `http://127.0.0.1:${webPort}/`;
+  const base = `http://127.0.0.1:${apiPort}`;
+  let api;
+  let passed = 0;
+  let failed = 0;
+  const check = (what, good, seen = '') => {
+    if (good) passed += 1; else failed += 1;
+    console.log(good ? 'PASS' : 'FAIL', what, good ? '' : JSON.stringify(seen));
+  };
+  const up = async () => {
+    api = spawn(`${BACKEND}/.venv/bin/uvicorn`, ['app.asgi:app', '--port', String(apiPort)],
+      { cwd: BACKEND, stdio: 'ignore' });
+    for (let i = 0; i < 150; i += 1) {
+      try { await fetch(`${base}/api/v1/auth/session`); return; } catch { await sleep(200); }
+    }
+    throw new Error('the back end did not start');
+  };
+  const down = () => new Promise((r) => { api.once('exit', r); api.kill(); });
+
+  await up();
+  const web = spawn('python3', [path.resolve(__dirname, '../serve.py'),
+    '--port', String(webPort), '--api', base], { stdio: 'ignore' });
+  await sleep(700);
+  const browser = await chromium.launch();
+  const pages = [];
+  const watch = (page) => {
+    page.errs = [];
+    page.on('pageerror', (e) => page.errs.push(`JS ${e}`));
+    page.on('console', (m) => m.type() === 'error' && page.errs.push(`${m.text()} ${m.location().url}`));
+    pages.push(page);
+    return page;
+  };
+  const open = async (options = {}) => {
+    const context = await browser.newContext(
+      { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, ...options });
+    context.setDefaultTimeout(6000);
+    const page = watch(await context.newPage());
+    await page.goto(url);
+    return page;
+  };
+  const login = async (page, who, password = seed.pw) => {
+    await page.fill('#identifier', who);
+    await page.fill('#password', password);
+    await page.click('#signinBtn');
+  };
+  const t = {
+    check, up, down, open, watch, login, url,
+    text: (p, s) => p.locator(s).textContent(),
+    seen: (p, s) => p.locator(s).isVisible(),
+    codes: (p) => p.locator('#rows .link').allTextContents(),
+    /** Longer than the typing pause, then wait for the list to finish. */
+    settle: async (p) => {
+      await sleep(450);
+      await p.waitForFunction(() => document.getElementById('loading').hidden
+        && !document.getElementById('catalogue').hidden);
+    },
+    shot: (p, file) => (process.env.SHOTS
+      ? p.screenshot({ path: path.join(process.env.SHOTS, file) }) : undefined),
+  };
+  try {
+    await body(t);
+    check('no JavaScript exceptions on any page',
+      pages.every((p) => !p.errs.some((e) => /^JS|Refused|Content Security/.test(e))),
+      pages.flatMap((p) => p.errs));
+  } catch (err) {
+    failed += 1;
+    console.log('STOPPED', err.stack);
+    for (const page of pages) {
+      console.log('  page:', JSON.stringify((await page.innerText('body').catch(() => '')).slice(0, 400)));
+    }
+  }
+  console.log(`${name}: ${passed} passed, ${failed} failed`);
+  await browser.close();
+  web.kill();
+  await down();
+  process.exit(failed ? 1 : 0);
+}
+
+module.exports = { suite, seed, sleep, sql };
