@@ -80,7 +80,7 @@ async def import_wpi(
         raise HTTPException(413, "the file is larger than 10 MB")
     try:
         return service.import_wpi(
-            ctx.db, ctx.principal, data=data, filename=file.filename or "wpi.xls", confirm=confirm
+            ctx.db, ctx.principal, data=data, filename=file.filename or "wpi.xlsx", confirm=confirm
         )
     except service.InvalidFile as exc:
         raise HTTPException(422, str(exc)) from exc

@@ -147,6 +147,11 @@ def _read_xlsx(data: bytes) -> list[list[str]]:
     return rows
 
 
+def read_xlsx_rows(data: bytes) -> list[list[str]]:
+    """The first worksheet's rows as text, for a file with its own fixed layout."""
+    return _read_xlsx(data)
+
+
 def read_table(data: bytes, filename: str) -> list[dict[str, str]]:
     """One dictionary per row, keyed by the column names on the first line.
 

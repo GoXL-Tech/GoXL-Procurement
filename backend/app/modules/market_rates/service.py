@@ -1,11 +1,12 @@
 """Market Rate Intelligence: official price movement of construction materials.
 
 Loading (Platform Administrator only): the Office of the Economic Adviser's monthly WPI file
-("Monthly Index Files - From APR-2012 Onwards", an .xls), or the same table saved as CSV.
-Columns COMM_NAME, COMM_CODE, COMM_WT, then one column per month named INDXmmyyyy. A preview
-saves nothing; confirm keeps the months of the materials in `basket.BASKET`. Each monthly
-file repeats the whole history with the provisional months revised, so the newest file still
-in force is the one everyone reads. The same file twice: 409.
+(2022-23 series, "Monthly Index - APR-2023 Onwards", an .xlsx), or the same table saved as
+CSV. Columns Level, Commodity Name, Commodity Code, Commodity Weight, then one column per
+month named like Apr-23. A file of the old 2011-12 series is refused. A preview saves
+nothing; confirm keeps the months of the materials in `basket.BASKET`. Each monthly file
+repeats the whole history with the provisional months revised, so the newest file still in
+force is the one everyone reads. The same file twice: 409.
 
 Reading (every company with the licence and `market_rates.view`): one card per material
 (latest index, change on the month and over 12 months, the 12-month low and high), one
@@ -24,7 +25,7 @@ import hashlib
 import io
 import re
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -33,13 +34,24 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import Conflict, NotAvailable
 from app.core.principal import Principal
-from app.modules.market_rates.basket import BASKET, BY_CODE, GROUPS, SOURCES, WPI, Commodity
+from app.core.sheets import InvalidSheet, read_xlsx_rows
+from app.modules.market_rates.basket import (
+    BASKET,
+    BY_CODE,
+    GROUPS,
+    OFFICIAL_ITEM,
+    SOURCES,
+    WPI,
+    Commodity,
+)
 from app.platform.audit.public import record
 
 MODULE = "market_rates"
 CAPABILITY = "market_rates.intelligence"
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # an old-style Excel (.xls) file
-MONTH_COLUMN = re.compile(r"^INDX(0[1-9]|1[0-2])(\d{4})$")
+XLSX_MAGIC = b"PK"
+MONTH_COLUMN = re.compile(r"^([A-Z][a-z]{2})-(\d{2})$")
+EXCEL_DAY = re.compile(r"^\d{5}(\.0)?$")  # a month Excel kept as a date: days since 1899-12-30
 PROVISIONAL_MONTHS = 2
 FORECAST_MONTHS = 12
 TREND_MONTHS = 18
@@ -63,8 +75,13 @@ def _cell(value: Any) -> str:
 def _rows(data: bytes) -> list[list[str]]:
     if not data:
         raise InvalidFile("the file is empty")
+    if data[:2] == XLSX_MAGIC:
+        try:
+            return [[c.strip() for c in row] for row in read_xlsx_rows(data)]
+        except InvalidSheet as exc:
+            raise InvalidFile(str(exc)) from exc
     if data[:8] == OLE_MAGIC:
-        import xlrd  # type: ignore[import-untyped]  # the official file is an old .xls
+        import xlrd  # type: ignore[import-untyped]  # an old-style .xls
 
         try:
             sheet = xlrd.open_workbook(file_contents=data, on_demand=True).sheet_by_index(0)
@@ -74,8 +91,24 @@ def _rows(data: bytes) -> list[list[str]]:
     try:
         body = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise InvalidFile("the file is neither the official .xls nor a CSV") from exc
+        raise InvalidFile("the file is neither the official Excel file nor a CSV") from exc
     return [[c.strip() for c in row] for row in csv.reader(io.StringIO(body))]
+
+
+def _month(head: str) -> date | None:
+    m = MONTH_COLUMN.match(head)
+    if m and m.group(1) in MONTHS:
+        return date(2000 + int(m.group(2)), MONTHS.index(m.group(1)) + 1, 1)
+    if EXCEL_DAY.match(head):
+        return (date(1899, 12, 30) + timedelta(days=int(head[:5]))).replace(day=1)
+    return None
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+SOURCE_ITEMS = {ours: (code, _plain(name)) for ours, (code, name) in OFFICIAL_ITEM.items()}
 
 
 def parse_wpi(data: bytes) -> dict[str, Any]:
@@ -83,23 +116,25 @@ def parse_wpi(data: bytes) -> dict[str, Any]:
     rows = _rows(data)
     if not rows:
         raise InvalidFile("the file is empty")
-    head = [h.upper() for h in rows[0]]
-    if "COMM_CODE" not in head:
-        raise InvalidFile("no COMM_CODE column: this is not the WPI monthly index file")
-    code_at = head.index("COMM_CODE")
-    months: list[tuple[int, date]] = []
-    for i, h in enumerate(head):
-        m = MONTH_COLUMN.match(h)
-        if m:
-            months.append((i, date(int(m.group(2)), int(m.group(1)), 1)))
+    head = rows[0]
+    titles = [" ".join(h.lower().split()) for h in head]
+    if "comm_code" in titles:
+        raise InvalidFile(
+            "this is the old 2011-12 series, which ends at April 2026: load the 2022-23 series"
+        )
+    if "commodity code" not in titles or "commodity name" not in titles:
+        raise InvalidFile("no Commodity Code column: this is not the WPI monthly index file")
+    code_at, name_at = titles.index("commodity code"), titles.index("commodity name")
+    months = [(i, m) for i, h in enumerate(head) if (m := _month(h)) is not None]
     if not months:
-        raise InvalidFile("no month columns (INDXmmyyyy): this is not the WPI monthly file")
-    points: dict[str, dict[date, Decimal]] = {}
+        raise InvalidFile("no month columns (like Apr-23): this is not the WPI monthly file")
+    wanted = set(SOURCE_ITEMS.values())
+    found: dict[tuple[str, str], dict[date, Decimal]] = {}
     for row in rows[1:]:
-        if len(row) <= code_at:
+        if len(row) <= max(code_at, name_at):
             continue
-        code = row[code_at].split(".")[0]
-        if code not in BY_CODE or code in points:
+        item = (row[code_at].split(".")[0], _plain(row[name_at]))
+        if item not in wanted or item in found:
             continue
         series: dict[date, Decimal] = {}
         for i, month in months:
@@ -110,7 +145,9 @@ def parse_wpi(data: bytes) -> dict[str, Any]:
             if value is not None and value > 0:
                 series[month] = value.quantize(Decimal("0.1"))
         if series:
-            points[code] = series
+            found[item] = series
+    # Kept under this suite's own codes, so links and the API never see the source's codes.
+    points = {ours: found[item] for ours, item in SOURCE_ITEMS.items() if item in found}
     if not points:
         raise InvalidFile("none of the followed materials is in the file")
     all_months = sorted({m for s in points.values() for m in s})
@@ -296,12 +333,14 @@ def imports(db: Session) -> list[dict[str, Any]]:
 
 
 def _current(db: Session) -> Any:
-    """The newest file still in force, or None."""
+    """The newest file still in force, or None. A file of the 2022-23 series always comes
+    before one of the old series; the old one is read only until the first new one."""
     return db.execute(
         text(
-            "SELECT id, last_month, imported_at FROM market_rate_imports i WHERE source = :s"
-            " AND NOT EXISTS (SELECT 1 FROM market_rate_import_removals r"
-            " WHERE r.import_id = i.id) ORDER BY imported_at DESC, id LIMIT 1"
+            "SELECT id, source, last_month, imported_at FROM market_rate_imports i"
+            " WHERE NOT EXISTS (SELECT 1 FROM market_rate_import_removals r"
+            " WHERE r.import_id = i.id)"
+            " ORDER BY (source = :s) DESC, imported_at DESC, id LIMIT 1"
         ),
         {"s": WPI},
     ).one_or_none()
@@ -331,7 +370,7 @@ def _shift(m: date, by: int) -> date:
 
 
 def _source(current: Any) -> dict[str, Any]:
-    s = SOURCES[WPI]
+    s = SOURCES[current.source if current else WPI]
     return {
         "key": s.key,
         "name": s.name,

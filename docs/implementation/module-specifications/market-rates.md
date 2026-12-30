@@ -16,9 +16,9 @@ different numbers and are kept on different screens.
 ## Source (free and official only)
 | Source | What it gives | Where |
 |---|---|---|
-| Wholesale Price Index, item-wise monthly index (base 2011-12 = 100) | Monthly price movement per item since April 2012 | Office of the Economic Adviser, DPIIT, Ministry of Commerce & Industry — https://eaindustry.nic.in/download_data_1112.asp, "Monthly Index Files — From APR-2012 Onwards" (.xls) |
+| Wholesale Price Index, item-wise monthly index (base 2022-23 = 100) | Monthly price movement per item since April 2023 | Office of the Economic Adviser, DPIIT, Ministry of Commerce & Industry — https://eaindustry.nic.in/download_data_2223.asp, WPI "Monthly Index — APR-2023 Onwards" (.xlsx) |
 
-An index is **not a rupee rate**. 132.7 means 32.7 % above the 2011-12 average price. The
+An index is **not a rupee rate**. 132.7 means 32.7 % above the 2022-23 average price. The
 screen shows movement (month on month, over 12 months, low and high), which is what the
 founder asked for. The latest two months are provisional and are revised in the next file;
 the screen marks them.
@@ -32,13 +32,33 @@ Reinforcement Steel (mild steel long products, wire rods, bright bars), Structur
 (angles/channels/sections, flats and sheets, steel structures, pipes and poles), Aluminium
 & Copper, Cables & Conductors, Piping & Fittings, Valves, Pumps, Transformers & Switchgear,
 Fuel & Lubricants (HSD, furnace oil, bitumen), Civil Materials (bricks, stone chips,
-concrete blocks, tiles, paint, plywood, sheet glass). Codes are the source's COMM_CODE;
-all 33 were checked against the official file of 15 Jul 2026.
+concrete blocks, tiles, paint, plywood, sheet glass). The codes are this suite's
+own (they were the 2011-12 series' COMM_CODE) and do not change; `OFFICIAL_ITEM` says which
+item of the source gives each one its figures (next section).
+
+## New official series, 2022-23 = 100 (30 Dec 2026)
+The source stopped the 2011-12 series at April 2026 and publishes a new one, base 2022-23,
+from April 2023. Only the figures changed here: the 33 materials, their names, groups and
+codes, the API and companies' links are as before.
+
+- **Codes were reused.** In the new series 1313020003 is refractory cement, not plain bricks,
+  and the PPC and slag cement codes were exchanged. So every material is matched by the new
+  item's code **and** its official name. An item that is renamed or moved is reported as
+  missing (upload preview, and `missing` in the download's result), never read as another.
+- **Nearest items.** All 33 are matched and all 33 were found in the official file of
+  December 2026. No item of the same name exists for: TMT / mild steel long products (mild
+  steel bars and rods), copper wire (copper bars, rods and wire rods), centrifugal pumps (all
+  pumps), and three pairs that share one item: aluminium metal and ingot, electric wires and
+  PVC cable, steel pipes and GI pipes.
+- **Old files.** An old-series file is refused (422). One loaded before the change is read,
+  with its own label, only until the first new file is loaded.
+- **History starts at April 2023.** A link whose starting month is earlier has no rupee rate
+  until a later month is chosen; the line then shows the Material Master benchmark.
 
 ## Built (8 Dec 2026)
 | Area | What it does |
 |---|---|
-| Loading (GoXL only) | `POST /platform/market-rates/wpi/import` (`market_rates.publish`, Platform Administrator; companies get 404): the official .xls, or the same table as CSV. `confirm=false` previews (months, materials found and missing, latest figures) and saves nothing; `confirm=true` loads it. The same file twice: 409. Not the official layout: 422. |
+| Loading (GoXL only) | `POST /platform/market-rates/wpi/import` (`market_rates.publish`, Platform Administrator; companies get 404): the official .xlsx, or the same table as CSV. `confirm=false` previews (months, materials found and missing, latest figures) and saves nothing; `confirm=true` loads it. The same file twice: 409. Not the official layout: 422. |
 | One copy for everyone | The figures are public and the same for every company, so they are kept once (no `org_id`): every company may read, only the platform may write (forced RLS). Each new monthly file repeats the whole history with the provisional months revised, so the newest file still in force is what everyone reads. |
 | Wrong file | `POST /platform/market-rates/imports/{id}/remove` with a reason: the file before it is read again; nothing is deleted. `GET /platform/market-rates/imports` lists the files, which one is in use, and removals. |
 | Cards | `GET /market-rates?group=`: per material the latest index and month, provisional or not, change on the month, change over 12 months, 12-month low and high; the source, its publisher, link and the month it reaches. |
@@ -62,8 +82,7 @@ The official file comes out once a month, around the 14th. `python -m app.cli
 fetch-market-rates` (owner role, like `relay`) does what a Platform Administrator did by
 hand:
 
-1. reads the download page and finds the link to "Monthly Index Files - From APR-2012
-   Onwards" (`market_rates/fetch.py`, `find_file_url`);
+1. reads the download page and finds the link to `wpi_monthly_index_yyyymm.xlsx` (`market_rates/fetch.py`, `find_file_url`);
 2. downloads the file (https only, at most 10 MB, as an upload);
 3. stops with `"status": "unchanged"` if exactly that file was loaded before (SHA-256);
 4. otherwise checks it exactly as an upload is checked and loads it; every company reads it
