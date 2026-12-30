@@ -79,6 +79,9 @@ class ProjectsUnavailable(RuntimeError):
     """No project directory is registered, so a project cannot be confirmed."""
 
 
+PROJECTS_VIEW_ALL = "projects.view_all"
+
+
 class NoProjectAccess(PermissionError):
     """The person may not work on that project."""
 
@@ -599,13 +602,16 @@ def set_item_status(
 # -- a material on a project -------------------------------------------------------------
 
 
-def ensure_project(db: Session, actor: Principal, project_id: uuid.UUID) -> None:
+def ensure_project(
+    db: Session, actor: Principal, project_id: uuid.UUID, *, reading: bool = False
+) -> None:
     """Two checks before a project is used, and no guessing in between.
 
     1. The registered project directory must confirm the project exists in this company.
        If no directory is registered - the `projects` module is not built - the work is
        refused. An unchecked project id is never stored.
     2. The person must have access to that project (`access.public.in_scope`).
+       To read, `projects.view_all` ("see every project of the company") is enough.
     """
     if not directory.project_directory_available():
         raise ProjectsUnavailable(
@@ -614,6 +620,8 @@ def ensure_project(db: Session, actor: Principal, project_id: uuid.UUID) -> None
         )
     if not directory.check_project(db, actor.org_id, project_id):
         raise InvalidMaterial("unknown project")
+    if reading and PROJECTS_VIEW_ALL in actor.permissions:
+        return
     if not in_scope(db, actor, "project", project_id):
         raise NoProjectAccess("you do not have access to that project")
 
@@ -641,7 +649,7 @@ def list_project_lines(
     db: Session, actor: Principal, project_id: uuid.UUID
 ) -> list[dict[str, Any]]:
     """Every material assigned to one project, with its rates and approved quantity."""
-    ensure_project(db, actor, project_id)
+    ensure_project(db, actor, project_id, reading=True)
     rows = (
         db.execute(
             text(

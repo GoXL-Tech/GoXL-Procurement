@@ -13,11 +13,26 @@ from sqlalchemy.orm import Session
 
 from app.core.principal import Principal
 from app.modules.reporting import live, reports
+from app.modules.reporting.analysis import analysis
 from app.modules.reporting.forecast import forecast
 
 
 def purchase_forecast(db: Session, actor: Principal, category: str | None = None) -> dict[str, Any]:
     return forecast(live.every_line(db), category=category, boq=reports.boq_balance(db, actor))
+
+
+def purchases_by_year(db: Session, actor: Principal) -> list[dict[str, Any]]:
+    """What was bought each year, oldest first: imported history and this system's orders.
+    Needs `reporting.view`, as the Past Data screen does."""
+    found = analysis(live.every_line(db))["monthly_value_by_year"]
+    return [
+        {"year": year, "value_paise": sum(m or 0 for m in found[year])} for year in sorted(found)
+    ]
+
+
+def management_figures(db: Session, actor: Principal) -> dict[str, Any]:
+    """The Analytics tab: savings, delivery and cycle time on the projects in view."""
+    return reports.analytics(db, actor)
 
 
 def vendor_performance(db: Session, actor: Principal) -> dict[str, Any]:

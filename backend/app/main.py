@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from decimal import Decimal
 from importlib import import_module
 from typing import Any
@@ -293,6 +293,60 @@ def wire_analytics(registry: ModuleRegistry) -> None:
 
         register("approvals", approvals_summary)
         register("approvals_mine", waiting_for)
+
+    # The figures below are company-wide or commercial on their own screens, so holding the
+    # dashboard permission is not enough: each needs its owner's licence and permission too.
+    from app.core.errors import NotAvailable
+    from app.platform.entitlements.public import available_capabilities
+
+    def gated(name: str, module: Any, read: Callable[..., Any], *permissions: str) -> None:
+        def reader(db: Session, actor: Principal) -> Any:
+            if not actor.permissions.intersection(permissions):
+                raise NotAvailable()
+            if module.CAPABILITY not in available_capabilities(db, actor.org_id):
+                raise NotAvailable()
+            return read(db, actor)
+
+        register(name, reader)
+
+    invoices = public_of("invoices")
+    if invoices is not None:
+        gated("invoices", invoices, invoices.listing, "invoices.view", "invoices.verify")
+
+    payables = public_of("payables")
+    if payables is not None:
+        gated("payables", payables, payables.bills_summary, "payables.view")
+
+    service_orders = public_of("service_orders")
+    if service_orders is not None:
+        gated(
+            "service_orders",
+            service_orders,
+            lambda db, actor: service_orders.list_orders(db),
+            "service_orders.view",
+        )
+
+    inventory = public_of("inventory")
+    if inventory is not None:
+        gated("stock", inventory, inventory.stock_overview, "inventory.view")
+
+    negotiation = public_of("negotiation")
+    if negotiation is not None:
+        gated("negotiations", negotiation, negotiation.listing, "negotiation.view")
+
+    reporting = public_of("reporting")
+    if reporting is not None:
+        see = "reporting.reports.view"
+        gated("performance", reporting, reporting.management_figures, see)
+        gated("past_purchases", reporting, reporting.purchases_by_year, "reporting.view")
+
+    planner = public_of("planner")
+    if planner is not None:
+
+        def plan(db: Session, actor: Principal) -> list[dict[str, Any]]:
+            return [planner.plan(db, actor, p.id)["counts"] for p in project_listing(db, actor)]
+
+        gated("plan", planner, plan, "planner.view")
 
 
 def wire_reports(registry: ModuleRegistry) -> None:

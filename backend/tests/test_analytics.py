@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind, Principal
+from app.core.registry_state import get_registry
 from app.modules.analytics import service, sources
 from tests.conftest import Org, World
 from tests.test_capex import BOQ, Wizard
@@ -440,6 +441,30 @@ def test_without_the_approval_engine_the_figure_is_named_again(
     assert "O-11" in reasons["pending_approvals"]
 
 
+def test_the_dashboard_permission_alone_opens_no_other_modules_figures(company: Company) -> None:
+    """Bills, stock and the rest are company-wide on their own screens. Each needs its own
+    screen's permission here too, and the licence behind it."""
+    closed = {
+        "invoices.view": ("finance", {"spend", "invoices"}, "invoices.core"),
+        "payables.view": ("finance", {"payables"}, "payables.ledger"),
+        "service_orders.view": ("finance", {"service_orders"}, "service_orders.orders"),
+        "inventory.view": ("engineering", {"stock"}, "inventory.core"),
+        "negotiation.view": ("procurement", {"negotiations"}, "negotiation.core"),
+    }
+    world, every = company.world, {p for _, panels, _ in closed.values() for p in panels}
+    capabilities = get_registry().closure({c for _, _, c in closed.values()})
+    for permission, (view, _, _) in closed.items():
+        reader = world.user(company.org, *PERMS, permission)
+        before = company.dashboard(headers=reader, view=view).json()
+        assert not every & set(before["panels"]), "not licensed"
+    world.entitle(company.org, *capabilities)
+    for permission, (view, panels, _) in closed.items():
+        assert not every & set(company.view(view)["panels"]), "licensed, not permitted"
+        reader = world.user(company.org, *PERMS, permission)
+        body = company.dashboard(headers=reader, view=view).json()
+        assert every & set(body["panels"]) == panels, permission
+
+
 # -- the CEO summary -----------------------------------------------------------------------
 
 
@@ -469,7 +494,7 @@ def test_the_summary_claims_a_planned_saving_and_never_an_achieved_one(
     sentences = " ".join(line["text"] for line in body["summary"])
 
     assert "planned saving" in sentences
-    assert "not recorded" in sentences
+    assert "cannot be shown here" in sentences
     assert "savings_achieved" in {entry["id"] for entry in body["not_available"]}
 
 

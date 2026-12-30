@@ -6,6 +6,8 @@
                                              orders) offers them; fn(db) -> PurchaseLine[]
     unregister_purchase_source(module)
     purchase_forecast(db, actor)             the 12-month forecast, as its screen shows it
+    management_figures(db, actor)            the Analytics tab: savings, delivery, cycle time
+    purchases_by_year(db, actor)             what was bought each year
     vendor_performance(db, actor)            the vendor score report
     savings_by_project(db, actor)            saving against tender rates on live orders
                                              (the caller has checked the permission)
@@ -23,7 +25,9 @@ from app.modules.reporting.history import (
     unregister_purchase_source,
 )
 from app.modules.reporting.insights import (
+    management_figures,
     purchase_forecast,
+    purchases_by_year,
     savings_by_project,
     vendor_performance,
 )
@@ -31,7 +35,9 @@ from app.modules.reporting.insights import (
 __all__ = [
     "CAPABILITY",
     "PurchaseLine",
+    "management_figures",
     "purchase_forecast",
+    "purchases_by_year",
     "register_purchase_source",
     "savings_by_project",
     "unregister_purchase_source",

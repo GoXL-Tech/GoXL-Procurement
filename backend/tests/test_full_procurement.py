@@ -173,7 +173,7 @@ def test_one_purchase_from_need_to_payment(acx: Acx) -> None:
     assert verified["status"] == "verified", verified["match_issues"]
     assert answer("bills")["figures"]["unpaid_paise"] == total
     # Above Rs 5 lakh the default ladder asks for the Super Admin and then the CEO.
-    ceo_user = acx.member(n.b, "ceo")[1]
+    ceo_id, ceo_user = acx.member(n.b, "ceo")
     payment = f"approvals/{verified['payment_request_id']}/approve"
     call("POST", payment, admin, json={})
     drain()
@@ -210,7 +210,32 @@ def test_one_purchase_from_need_to_payment(acx: Acx) -> None:
     assert figures["savings_vs_tender_paise"] == saving
     assert figures["live_committed_paise"] == landed * CEMENT_QTY
     assert answer("committed")["figures"]["committed_paise"] == po["total_paise"]
+    # The CEO is on no project yet, so spend is named as missing and not shown as nothing.
+    ceo = call("GET", "analytics/ceo-summary", ceo_user)
+    assert "invoiced_paise" not in ceo["headline"]
+    assert "actual_spend" in {a["id"] for a in ceo["not_available"]}
+    grant = {"grant": ["projects.view_all"]}
+    call("PUT", f"access/users/{ceo_id}/overrides", admin, ok=204, json=grant)
+    head = call("GET", "analytics/ceo-summary", ceo_user)["headline"]
+    assert (head["invoiced_paise"], head["paid_paise"]) == (total, total)
+    assert head["stock_value_paise"] == held["value_paise"]
+    assert head["bills_overdue"] == 0
     ceo = call("GET", "analytics/ceo-summary", admin)
+    assert ceo["headline"]["achieved_saving_paise"] == saving
+    assert ceo["projects"][0]["achieved_saving_paise"] == saving
+    assert ceo["figures"]["negotiations"]["finalised"] == 1
+    assert {a["id"] for a in ceo["not_available"]} == {"committed_by_department", "project_health"}
+    boards = {
+        name: call("GET", "analytics/dashboard", admin, params={"view": name})
+        for name in ("management", "procurement", "engineering", "finance")
+    }
+    assert boards["management"]["panels"]["spend"]["paid_paise"] == total
+    assert boards["management"]["panels"]["past_purchases"][-1]["value_paise"] > 0
+    assert boards["procurement"]["panels"]["savings"]["achieved_paise"] == saving
+    assert boards["engineering"]["panels"]["stock"]["stock_value_paise"] == held["value_paise"]
+    assert boards["finance"]["panels"]["payables"]["total_pending_paise"] == 0
+    left = {a["id"] for board in boards.values() for a in board["not_available"]}
+    assert left == {"cycle_time", "price_distribution"}
     assert str(po["total_paise"]) in json.dumps(ceo), "the CEO sees the order placed"
 
     # -- and it is all on the record, and none of it another company's
