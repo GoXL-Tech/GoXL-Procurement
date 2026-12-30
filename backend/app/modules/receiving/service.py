@@ -155,8 +155,13 @@ class _Scope:
         return self.store_ids is None or store_id in self.store_ids
 
 
+# What a store can take in. A small-store item is in no catalogue, so it is received and
+# billed like any other delivery but moves no stock. Work is received by a Service GRN.
+GOODS = ("material", "small_store")
+
+
 def _material_lines(db: Session, po_id: str) -> list[dict[str, Any]]:
-    return [x for x in po_lines(db, uuid.UUID(po_id)) if x["item_kind"] == "material"]
+    return [x for x in po_lines(db, uuid.UUID(po_id)) if x["item_kind"] in GOODS]
 
 
 def _names(db: Session, org_id: uuid.UUID, vendor_ids: set[str]) -> dict[str, str]:
@@ -271,6 +276,7 @@ def record_challan(
 ) -> dict[str, Any]:
     _require(actor, RECORD)
     scope = _Scope(db, actor)
+    _lock(db, f"receiving:{po_id}")  # before reading its status: it may be being cancelled
     order = _order(db, actor.org_id, po_id)
     project_id = uuid.UUID(order["project_id"])
     if not scope.project(project_id):
@@ -285,7 +291,6 @@ def record_challan(
     if store_id not in {s.id for s in scope.stores(project_id)}:
         raise InvalidReceipt("choose one of this project's stores that you receive for")
     q = _qty(qty, "the challan quantity")
-    _lock(db, f"receiving:{po_id}")
     line = _line(db, str(po_id), line_ref)
     pending = Decimal(line["quantity"]) - _accepted(db, [str(po_id)]).get(
         (str(po_id), line_ref), Decimal(0)
@@ -699,6 +704,16 @@ def summary(db: Session, actor: Principal) -> dict[str, Any]:
 def received_by_order(db: Session, po_ids: list[str] | None = None) -> dict[str, Any]:
     """Accepted quantity per purchase order line, for other modules (own company)."""
     return {f"{k[0]}:{k[1]}": str(v) for k, v in _accepted(db, po_ids).items()}
+
+
+def goods_arrived(db: Session, po_id: uuid.UUID) -> bool:
+    """Has the vendor delivered against this order (own company)? Yes when any quantity was
+    accepted, or a challan still waits for its GRN. Goods that were all rejected do not
+    count. A delivery being recorded at this moment is waited for."""
+    _lock(db, f"receiving:{po_id}")
+    if any(q > 0 for q in _accepted(db, [str(po_id)]).values()):
+        return True
+    return _challan_counts(db, [str(po_id)]).get(str(po_id), (0, 0))[1] > 0
 
 
 def deliveries_by_order(

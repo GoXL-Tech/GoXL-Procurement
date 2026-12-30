@@ -45,7 +45,7 @@ tabs stay in `vendors`; service orders and the statement stay in their own modul
 | Which orders | Every order issued to the vendor, **even if the company later suspends it**: a PO is an issued contract, the goods are still owed and paid for. (RFQs and quotes leave the portal with the company; orders do not.) |
 | Acknowledge, dispatch | Ayush's vendor routes: `POST /purchase-orders/vendor/{id}/acknowledge` (BR-402) and `.../dispatch` (date, LR / docket no.). The portal says when each button applies, as the prototype: `can_acknowledge` (issued), `can_dispatch` ("Mark dispatched": acknowledged and not yet dispatched). |
 | Dashboard | "Awarded POs" (count and value, cancelled left out), "Deliveries scheduled" (open orders), and "Acknowledge PO-…" in Action required. |
-| Notice | On `purchase_orders.po_issued` every active user of the vendor's team gets "New purchase order … from …" (kind action, link to the order), once per order. |
+| Notice | On `purchase_orders.po_issued` every active user of the vendor's team gets "New purchase order … from …" (kind action, link to the order), once per order. On `po_cancelled` the team is told not to deliver, with the reason; on `service_orders.order_released` it is asked to acknowledge the service order. |
 
 ## Built (10 Dec 2026): received, invoiced and "Invoice due"
 

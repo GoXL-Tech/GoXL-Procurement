@@ -6,8 +6,8 @@ certified quantity, retention released after completion), journey PDF p.29 (vend
 RA bills for service orders in the Vendor Portal), role-screen-access.md (rights).
 
 ## Decided (Aarya, 3 Dec 2026)
-- A company may raise a service order directly to an approved vendor; the from-award path
-  is added with Ayush's RFQ module.
+- A company may raise a service order directly to an approved vendor, or it comes from an
+  approved award (see "From an award").
 - TDS and retention %: entered on each order (no fixed default) until the client gives
   standard rates.
 - Retention release: as in the prototype — after the order is completed and every bill paid
@@ -56,6 +56,18 @@ Payables gained `post_bill`, `reverse_bill` and `pay_bill` (pay_0003: payment ki
 | Project | An order may name a project only if it is one of this company's (`projects.public.get`) and not closed; checked on create and on edit. |
 | Awarded quantity | On **release**, each line whose service is on the order's project is reported to Service Master's quantity ledger (`services.public.record_awarded_quantity`, kind `awarded`), once per order line (`service_order:<id>:line:<n>`), in the release's own transaction. This fills the prototype's "Awarded" column. A service not on the project's list, or an order with no project, counts nowhere. Drafts and cancelled orders never count: an order can be cancelled only before release. |
 | Cancelled quantity | Not reported yet: a released order cannot be cancelled or short-closed. When that is added, it reports kind `cancelled`. |
+
+## From an award — built (30 Dec 2026)
+A service requisition ends in a Service Order after its award is approved (founder,
+screen 12; the prototype's `genPO`). Purchase Orders hands the award to
+`service_orders.public.create_from_award`, joined through `app/main.py`.
+- Already approved on the order ladder, so it starts `approved` and is **released at once**
+  with the company's standard TDS and retention. If those are not set yet (S1 / S2) it waits,
+  and whoever awarded it is told; it takes the standard when it is released.
+- One line, in the requisition's own words, at the approved landed rate, with the RFQ number
+  as its code: it names no Service Master item, so it does not count in "Awarded" there.
+- Cancelled before release: the award no longer stands and the work can be awarded again.
+- Release, of any order, is refused when the vendor is not approved (founder, PO-3).
 
 ## Receive Material — Service GRN (9 Dec 2026)
 `service_orders.public.orders_for_receipt(db)` gives Receive Material the orders whose work

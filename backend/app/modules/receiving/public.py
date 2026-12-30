@@ -5,6 +5,7 @@
                                        stores this person sees (it checks their permission)
     received_by_order(db, po_ids=None) accepted quantity per purchase order line,
                                        {"<po_id>:<line_ref>": "qty"} (own company)
+    goods_arrived(db, po_id)           has the vendor delivered against this order?
     deliveries_by_order(db, po_ids=None) received / accepted quantity per order and receipt
                                        date, for the vendor score (own company)
 
@@ -19,7 +20,14 @@ from app.modules.receiving.service import (
     CAPABILITY,
     deliveries,
     deliveries_by_order,
+    goods_arrived,
     received_by_order,
 )
 
-__all__ = ["CAPABILITY", "deliveries", "deliveries_by_order", "received_by_order"]
+__all__ = [
+    "CAPABILITY",
+    "deliveries",
+    "deliveries_by_order",
+    "goods_arrived",
+    "received_by_order",
+]

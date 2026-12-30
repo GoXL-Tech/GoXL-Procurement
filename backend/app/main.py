@@ -265,11 +265,14 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     requisitions = public_of("requisitions")
     if requisitions is not None:
         register("requisitions", requisitions.summary)
-        register("awaiting_rfq", requisitions.approved_for_rfq)
 
     rfq = public_of("rfq")
     if rfq is not None:
         register("rfqs", rfq.listing)
+        # The same list as the "Requisition queue" tab, so the two never disagree.
+        register("awaiting_rfq", rfq.queue)
+    elif requisitions is not None:
+        register("awaiting_rfq", requisitions.approved_for_rfq)
 
     quotations = public_of("quotations")
     if quotations is not None:
@@ -1018,8 +1021,24 @@ def wire_requisitions(registry: ModuleRegistry) -> None:
     register_stock(on_hand)
 
 
+def wire_rfq(registry: ModuleRegistry) -> None:
+    """Tell RFQ Management which RFQs have an award that still stands, so a requisition
+    that is already bought is not sent out a second time. `quotations` depends on `rfq`,
+    so `rfq` may not import it back. A company that never had Quotations has no awards."""
+    if "rfq" not in registry.modules or "quotations" not in registry.modules:
+        return
+    from app.modules.quotations.public import standing_awards
+    from app.modules.rfq.public import register_awards
+
+    register_awards(standing_awards)
+
+
 def wire_purchase_orders(registry: ModuleRegistry) -> None:
-    """Tell Purchase Orders what has actually arrived.
+    """Tell Purchase Orders what has actually arrived, and give it Service Orders' desk.
+
+    An approved award for work ends in a service order (founder, screen 12). Service Orders
+    is bought separately, so the desk answers None for a company without it, and Purchase
+    Orders then tells the buyer that no order could be issued.
 
     `receiving` already depends on `purchase_orders`, so the order module may not import
     it back, and a company can have orders without having bought Receive Material. The
@@ -1029,13 +1048,34 @@ def wire_purchase_orders(registry: ModuleRegistry) -> None:
     """
     if "purchase_orders" not in registry.modules:
         return
-    from app.modules.purchase_orders.public import register_receipts
+    from app.modules.purchase_orders.public import (
+        register_arrivals,
+        register_receipts,
+        register_service_desk,
+    )
+    from app.platform.entitlements.public import is_available
+
+    if "service_orders" in registry.modules:
+        from app.modules.service_orders.public import CAPABILITY as SERVICE_ORDERS
+        from app.modules.service_orders.public import create_from_award
+
+        def desk(db: Session, org_id: uuid.UUID, award: dict[str, Any]) -> dict[str, Any] | None:
+            if not is_available(db, org_id, SERVICE_ORDERS):
+                return None
+            return create_from_award(db, org_id, award)
+
+        register_service_desk(desk)
 
     if "receiving" not in registry.modules:
         return
     from app.modules.receiving.public import CAPABILITY as RECEIVING
-    from app.modules.receiving.public import received_by_order
-    from app.platform.entitlements.public import is_available
+    from app.modules.receiving.public import goods_arrived, received_by_order
+
+    def arrivals(db: Session, org_id: uuid.UUID, po_id: uuid.UUID) -> bool:
+        # Whatever the licence says today: goods recorded earlier still arrived.
+        return goods_arrived(db, po_id)
+
+    register_arrivals(arrivals)
 
     def receipts(
         db: Session, actor: Principal, po_ids: list[str] | None = None
@@ -1104,6 +1144,7 @@ def wire_modules(registry: ModuleRegistry) -> None:
     wire_negotiation(registry)
     wire_capex(registry)
     wire_requisitions(registry)
+    wire_rfq(registry)
     wire_purchase_orders(registry)
     wire_receiving(registry)
     wire_reports(registry)

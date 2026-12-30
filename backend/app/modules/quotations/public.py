@@ -5,6 +5,8 @@
     quote_counts(db, rfq_ids)        live quotes per RFQ, for the RFQ queue
     award_of(db, actor, rfq_id)      the award on an RFQ, or None
     approved_award(db, approval_id)  what purchase orders needs to raise the PO
+    standing_awards(db, rfq_ids)     which of these RFQs have a pending or approved award
+    withdraw_award(db, ...)          its order was cancelled or could not be issued
     quotes_for_vendor(db)            vendor context: this vendor's own quotes
     submit(db, actor, rfq_id, ...)   vendor context: place the one quote
     register_reference_rates(fn)     the port the composition root wires
@@ -32,8 +34,10 @@ from app.modules.quotations.service import (
     quotes_for_vendor,
     reference_rates_available,
     register_reference_rates,
+    standing_awards,
     submit,
     unregister_reference_rates,
+    withdraw_award,
 )
 
 __all__ = [
@@ -47,6 +51,8 @@ __all__ = [
     "reference_rates_available",
     "register_negotiated",
     "register_reference_rates",
+    "standing_awards",
     "submit",
     "unregister_reference_rates",
+    "withdraw_award",
 ]

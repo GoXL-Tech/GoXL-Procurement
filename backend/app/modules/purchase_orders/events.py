@@ -1,6 +1,6 @@
 """What this module listens to.
 
-Three handlers.
+Three handlers, and what happens when an order may not be issued.
 
 **BR-401** — *final award approval generates the PO automatically*. The approval engine
 publishes a decision on the `order` ladder, the relay delivers it inside the company's own
@@ -13,6 +13,10 @@ constraint, and a repeated delivery finds the order already there.
 everything the order needs at the bulk rate, and `call_off_released` raises it here. No
 approval runs: the bulk order was approved at its whole value when it was placed, and a
 call-off draws on that. Idempotent on the call-off, as the award side is on the award.
+
+**Not issued.** Nothing goes to a vendor who is not approved (founder, PO-3) or beyond the
+project's approved quantity. The award is then withdrawn (or the call-off given back to its
+site), and whoever awarded or released it is told why, so nothing disappears silently.
 
 **BR-402, second half** — *the buyer is notified*. The vendor's acknowledgement is written
 in the vendor's own tenant, which can reach neither the buyer's outbox nor its
@@ -29,6 +33,7 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from app.core.events import publish
 from app.modules.purchase_orders import service
 from app.platform.identity.public import user_status
 from app.platform.notifications.public import notify
@@ -55,7 +60,29 @@ def approval_decided(db: Session, event: Event) -> None:
     request_id = payload.get("request_id")
     if not isinstance(request_id, str):
         return
-    service.issue_from_approval(db, org_id=event.org_id, approval_id=uuid.UUID(request_id))
+    approval_id = uuid.UUID(request_id)
+    try:
+        service.issue_from_approval(db, org_id=event.org_id, approval_id=approval_id)
+    except service.NotIssued as exc:
+        told = service.award_not_issued(
+            db, org_id=event.org_id, approval_id=approval_id, reason=str(exc)
+        )
+        if told is not None and user_status(db, told["recipient"]) == "active":
+            notify(
+                db,
+                org_id=event.org_id,
+                recipient_user_id=told["recipient"],
+                source_module=service.MODULE,
+                event_type="po_not_issued",
+                kind="action",
+                title=f"No order was issued for {told['rfq_number']}",
+                body=f"The award was approved, but no order was issued: {exc}. Award another"
+                " vendor, or close the RFQ.",
+                subject_type="rfq",
+                subject_id=told["rfq_id"],
+                link_path=f"/rfq/{told['rfq_id']}",
+                dedupe_key=f"po_not_issued:{approval_id}",
+            )
 
 
 @on(
@@ -66,7 +93,34 @@ def approval_decided(db: Session, event: Event) -> None:
 )
 def call_off_released(db: Session, event: Event) -> None:
     """Raise the order a site's call-off asked for, at the bulk rate."""
-    service.issue_from_call_off(db, org_id=event.org_id, call_off=event.payload)
+    call_off = event.payload
+    try:
+        service.issue_from_call_off(db, org_id=event.org_id, call_off=call_off)
+    except service.NotIssued as exc:
+        publish(
+            db,
+            module=service.MODULE,
+            org_id=event.org_id,
+            event_type="purchase_orders.call_off_refused",
+            version=1,
+            payload={"call_off_id": call_off["call_off_id"], "reason": str(exc)},
+        )
+        released_by = uuid.UUID(str(call_off["released_by"]))
+        if user_status(db, released_by) == "active":
+            notify(
+                db,
+                org_id=event.org_id,
+                recipient_user_id=released_by,
+                source_module=service.MODULE,
+                event_type="po_not_issued",
+                kind="action",
+                title=f"No order was issued for call-off {call_off['call_off_number']}",
+                body=f"{exc}. The quantity is back in the site's balance.",
+                subject_type="bulk_call_off",
+                subject_id=call_off["call_off_id"],
+                link_path="/bulk-orders",
+                dedupe_key=f"po_not_issued:{call_off['call_off_id']}",
+            )
 
 
 @on(

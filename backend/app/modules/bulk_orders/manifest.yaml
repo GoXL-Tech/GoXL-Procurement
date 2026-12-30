@@ -25,4 +25,6 @@ events_published:
   - bulk_orders.call_off_released
 events_consumed:
   - purchase_orders.po_issued
+  - purchase_orders.po_cancelled
+  - purchase_orders.call_off_refused
 docs: docs/implementation/module-specifications/bulk-orders.md

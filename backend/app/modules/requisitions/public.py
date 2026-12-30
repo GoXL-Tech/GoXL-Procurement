@@ -5,6 +5,7 @@ RFQ management is the next consumer: a requisition may go to RFQ once it is appr
     CAPABILITY                     the licence this module needs
     get(db, actor, id)             one requisition, with its live approval
     for_order(db, id)              what a purchase order line copies from it
+    approved_left_for(db, id)      approved project quantity still free; None: no limit
     listing(db, actor, ...)        the requisitions this person may see
     approved_for_rfq(db, actor)    approved requisitions not yet sent to RFQ
     create(db, actor, ...)         raise a draft, as this person (the caller has checked
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.core.principal import Principal
 from app.modules.requisitions.service import (
     CAPABILITY,
+    approved_left_for,
     create,
     for_order,
     get,
@@ -34,6 +36,7 @@ __all__ = [
     "CAPABILITY",
     "OnHand",
     "approved_for_rfq",
+    "approved_left_for",
     "create",
     "for_order",
     "get",
