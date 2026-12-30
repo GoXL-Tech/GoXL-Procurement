@@ -4,6 +4,7 @@
  * GET /materials/items/{id}, plus the same sign-in calls as the Notification Center.
  * Phase 2, changing: POST and PATCH /materials/items, activate and deactivate, POST and
  * PATCH /materials/categories. There is no delete, here or in the back end.
+ * Phase 3, a material on a project, its quantities and its prices, is in projects.js.
  *
  * Rules this file keeps to (the same as ../notification-center/app.js):
  *  - No demo data. If the back end cannot be reached or refuses, the page says so.
@@ -23,6 +24,7 @@ const MAX_PAGE = 200;
 const TYPING_PAUSE = 300;   // ms to wait after a key press before searching
 
 const state = {
+  view: 'catalogue',        // or 'project'
   session: null,
   categories: new Map(),    // id -> { code, name }
   filters: {},              // what `items` was read with; the form may already say more
@@ -246,10 +248,13 @@ function renderCategoryChoices() {
 
 /** Show or hide everything that changes something. */
 function renderAccess() {
+  const waiting = {                   // there is nothing to change yet
+    detailActions: !state.detailItem, assign: !state.linesLoaded, lineEdit: !state.line,
+  };
   for (const node of document.querySelectorAll('[data-manage]')) {
-    node.hidden = !state.mayManage || (node.id === 'detailActions' && !state.detailItem);
+    node.hidden = !state.mayManage || Boolean(waiting[node.id]);
   }
-  $('readOnlyNote').hidden = state.mayManage;
+  for (const note of document.querySelectorAll('.read-only')) note.hidden = state.mayManage;
   renderCategoryRows();
 }
 
@@ -264,9 +269,15 @@ function complain(id, message) {
 
 /* ---------- which part of the page is on screen ---------- */
 
+/** 'catalogue' means the working page: whichever of its two views is open. */
 function show(name) {
-  for (const id of ['connectCard', 'signinCard', 'deniedCard', 'catalogue']) {
-    $(id).hidden = id !== name;
+  for (const id of ['connectCard', 'signinCard', 'deniedCard']) $(id).hidden = id !== name;
+  const working = name === 'catalogue';
+  $('views').hidden = !working;
+  $('catalogue').hidden = !working || state.view !== 'catalogue';
+  $('project').hidden = !working || state.view !== 'project';
+  for (const button of document.querySelectorAll('[data-view]')) {
+    button.setAttribute('aria-current', button.dataset.view === state.view ? 'page' : 'false');
   }
 }
 
@@ -282,6 +293,7 @@ function wipe() {
   closeForm();
   closeCategories();
   closeDetail();
+  forgetProjects();
   say('notice', '');
   $('filters').reset();
   $('categoryWarning').hidden = true;
@@ -439,6 +451,8 @@ async function openDetail(id, code) {
   renderAccess();
   $('detailTitle').textContent = code;
   $('detailFields').hidden = true;
+  $('prices').hidden = true;
+  forgetPrices();
   $('detailError').hidden = true;
   $('detailLoading').hidden = false;
   if (!$('detail').open) $('detail').showModal();
@@ -447,6 +461,7 @@ async function openDetail(id, code) {
     if (run !== state.detailRun) return;
     renderDetail(item);
     $('detailFields').hidden = false;
+    $('prices').hidden = false;
   } catch (err) {
     if (run !== state.detailRun) return;
     if (err instanceof Unauthenticated) return showSignedOut({ ended: true });
@@ -469,6 +484,7 @@ function forgetDetail() {
   state.detailRun += 1;
   state.detailId = null;
   state.detailItem = null;
+  forgetPrices();
   $('detailTitle').textContent = '';
   $('detailFields').replaceChildren();
 }
@@ -477,8 +493,9 @@ function forgetDetail() {
 
 /** Send one change, but only as the person this page was loaded for. The cookie is shared
  *  by every window, so somebody may have signed in to another company next door; without
- *  this check the change would be written there. */
-async function write(send) {
+ *  this check the change would be written there. `before` reads whatever the change depends
+ *  on: if that fails, nothing was sent. */
+async function write(send, before) {
   const mine = state.session;
   const now = await api.session();
   if (state.session !== mine) throw new Superseded();
@@ -487,6 +504,8 @@ async function write(send) {
     say('notice', 'Somebody else signed in from another window, so your change was not saved.');
     throw new Superseded();
   }
+  if (before) await before();
+  if (state.session !== mine) throw new Superseded();
   let result;
   try {
     result = await send();
@@ -696,7 +715,7 @@ async function saveMaterial(event) {
     if (item) {
       if (state.detailId === saved.id) renderDetail(saved);
       say('detailNotice', 'Changes saved.');
-      loadItems({ keep: true });
+      reloadLists();
     } else {
       say('notice', `${saved.item_code} was added.`);
       await loadItems({ keep: true });
@@ -718,6 +737,12 @@ async function saveMaterial(event) {
     $('formFields').disabled = false;
     if (state.form) $('formSave').textContent = item ? 'Save changes' : 'Add material';
   }
+}
+
+/** A material shows in the catalogue and, when one is open, in the project's list. */
+function reloadLists() {
+  loadItems({ keep: true });
+  if (state.projectId) loadLines({ keep: true });
 }
 
 function closeForm() {
@@ -781,7 +806,7 @@ async function changeStatus() {
     } else {
       say('notice', `${saved.item_code} is now ${saved.status}.`);
     }
-    loadItems({ keep: true });
+    reloadLists();
   } catch (err) {
     const message = failure(err, 'Not changed: this material is no longer available.');
     if (message !== null) complain('detailActionError', message);
@@ -1059,9 +1084,9 @@ document.addEventListener('input', ({ target }) => {
 $('openCategories').addEventListener('click', openCategories);
 $('categoryForm').addEventListener('submit', addCategory);
 $('categoriesClose').addEventListener('click', leaveCategories);
-for (const [id, leave] of [['form', leaveForm], ['categories', leaveCategories]]) {
-  // Escape is caught as a key press as well: browsers let a second Escape through
-  // whatever a `cancel` listener says, and that would throw the typing away.
+/** Escape is caught as a key press as well: browsers let a second Escape through
+ *  whatever a `cancel` listener says, and that would throw the typing away. */
+function guardEscape(id, leave) {
   $(id).addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     e.preventDefault();
@@ -1069,10 +1094,11 @@ for (const [id, leave] of [['form', leaveForm], ['categories', leaveCategories]]
   });
   $(id).addEventListener('cancel', (e) => { e.preventDefault(); leave(); });
 }
+guardEscape('form', leaveForm);
+guardEscape('categories', leaveCategories);
 window.addEventListener('beforeunload', (e) => {
-  if (formChanged() || categoriesChanged()) e.preventDefault();
+  if (formChanged() || categoriesChanged() || lineFormChanged()) e.preventDefault();
 });
 document.addEventListener('visibilitychange', recheckSession);
+window.addEventListener('focus', recheckSession);    // two windows side by side
 window.addEventListener('pageshow', (e) => { if (e.persisted) recheckSession(); });
-
-start();

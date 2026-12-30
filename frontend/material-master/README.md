@@ -1,8 +1,9 @@
 # Material Master — on the real API
 
 The company's material catalogue on the real back end. **Phase 1** reads it; **phase 2**
-adds and edits materials, switches them off and on, and manages categories. Plain HTML,
-CSS and JavaScript with no build step and no dependencies, following
+adds and edits materials, switches them off and on, and manages categories. **Phase 3**
+puts materials on projects, with their rates and quantities, and shows what was paid.
+Plain HTML, CSS and JavaScript with no build step and no dependencies, following
 `../notification-center/`. The prototype in `../prototype/` is only the reference and is
 not touched.
 
@@ -44,6 +45,14 @@ All under `/api/v1`.
 | Edit a material | `PATCH /materials/items/{item_id}`, with only the changed fields |
 | Deactivate, activate | `POST /materials/items/{item_id}/deactivate` and `/activate` |
 | Add a category, rename one | `POST /materials/categories`, `PATCH /materials/categories/{category_id}` |
+| Choose a project | `GET /projects` |
+| The materials on a project | `GET /materials/projects/{project_id}/items` |
+| Assign a material, edit its rates or approved quantity | `PUT /materials/projects/{project_id}/items/{item_id}` |
+| Ordered, received, cancelled, movements | `GET /materials/projects/{project_id}/items/{item_id}/quantities` |
+| Purchase prices | `GET /materials/items/{item_id}/prices` with `limit=50`, then `200` |
+
+A project line comes without specification or category. The page completes it from
+`GET /materials/items`, up to 2,000 materials, and says "Not loaded" beyond that.
 
 "Load more" sends back the `next` cursor from the last reply, and ends when it is `null`.
 The count is the back end's `total`.
@@ -56,6 +65,15 @@ The count is the back end's `total`.
 * The company needs the **`materials.catalogue`** licence. Without it the back end answers
   404 on purpose, so the page says Material Master is not available for the company and
   does not claim to know why.
+
+* **Projects:** `projects.view` shows the projects a person is on the team of, and
+  `projects.view_all` lists every project. To open a project's materials the person must
+  also be on it (a Super Admin is on all).
+* **Purchase prices:** `materials.view` and the separate **`materials.price_history`**
+  licence.
+
+A refusal stays where it happened. No prices, or one closed project, does not switch off
+anything else. Only a refused *change* makes the page read only.
 
 A Super Admin holds both permissions by default.
 
@@ -95,6 +113,26 @@ expired-session states.
 * Unsaved typing is never dropped without asking.
 * One change is sent at a time, so a double click cannot save twice.
 
+**Phase 3** (`projects.js`)
+
+* Projects come only from the back end, and none is chosen for the person.
+* Changing project clears the rows at once. A late answer for the old project is dropped.
+* **Rates** are typed in rupees and sent as whole paise. The text is cut at the decimal
+  point and never becomes a fraction, so nothing is rounded: `72,000.50` is `7200050`. More
+  than two decimals, or an unclear number such as `1,5`, is refused.
+* **Approved quantity** stays decimal text, with at most 4 decimals.
+* **Empty is not zero.** Empty shows "—" and is sent as `null`; zero shows 0.
+* **Editing one value keeps the others.** The back end replaces the whole line and resets
+  whatever is left out, the source included. So the page reads the line again just before
+  saving and sends back everything the person did not touch, `source` and `source_ref` too.
+  If a colleague changed the same value, it shows theirs and asks for a second Save.
+* **No duplicates.** A material already on the project cannot be chosen, and this is checked
+  again just before saving, because the back end would take a second assignment as an edit.
+* **Quantities** are read only and every total is the back end's own:
+  net ordered = ordered − cancelled; awaiting delivery = net ordered − received.
+* **Purchase prices** load when asked for and are labelled as the whole company's, not the
+  project's.
+
 Rules it keeps:
 
 * No sample data and no fallback. A field with no value shows "—".
@@ -110,8 +148,11 @@ Rules it keeps:
 
 ## Left out on purpose
 
-* Project rates, approved, ordered and pending quantities (`/materials/projects/...`).
-* Purchase price history (its own licence, `materials.price_history`).
+* **"Pending to order" (approved − ordered).** The prototype shows it. The back end does not
+  send it, and orders are not reported to Material Master yet (see below), so it would always
+  say that everything is still to be ordered.
+* **Remaining budget.** The rule is not decided (BRG-M6).
+* Taking a material off a project: the back end has no way to do it.
 * Bulk upload from Excel or CSV.
 * "Raise requisition", which is another module's screen.
 
@@ -125,25 +166,46 @@ cd backend && make db
 frontend/material-master/tests/run.sh
 ```
 
-About 25 seconds. It needs Node with the `playwright` package and its Chromium, which this
-repository does not install. It creates its own database (`goxl_material_ui_test`), fills
-it with invented companies, runs the real back end and drops the database at the end; the
-development database is never used. The project's CI does not run it, and skips changes
-that only touch `frontend/`.
+About 30 seconds; add `phase1`, `phase2` or `phase3` to run only that one. It needs Node
+with the `playwright` package and its Chromium, which this repository does not install.
+The project's CI does not run it, and skips changes that only touch `frontend/`.
+
+Each run makes its own database on `localhost` under a new random name, fills it with
+invented companies and deletes that one at the end. It cannot reuse or delete a database
+that was there before: making one under a taken name fails, and cleaning up is switched on
+only after the run's own database was made. Settings that point to another server are
+ignored. Ports are free ones, so runs side by side do not meet. This checks that promise:
+
+```bash
+frontend/material-master/tests/database_test.sh
+```
+
+If a run is killed outright (`kill -9`), its `goxl_material_ui_...` database stays behind.
 
 Results on 30 December 2026, Chromium:
 
 | Suite | Passed | Failed | Blocked |
 |---|---|---|---|
-| `tests/phase2.js`: adding, editing, status, categories, permissions, isolation, failures, phone, keyboard | 64 | 0 | 0 |
+| `tests/phase3.js`: projects, rates, quantities, prices, licences, isolation, failures, phone | 80 | 0 | 0 |
+| `tests/database_test.sh`: the test database is safe | 9 | 0 | 0 |
+| `tests/phase2.js`: every phase 2 check, as regression | 64 | 0 | 0 |
 | `tests/phase1.js`: every phase 1 check, as regression | 43 | 0 | 0 |
 | The back end's own four `test_material*.py` files | 108 | 0 | 0 |
+
+In these tests the orders, receipts, cancellations and prices are written through the back
+end's own `ledger` functions, because no module reports most of them yet.
 
 Not tested: Firefox, Safari, screen readers and very large catalogues.
 
 ## Known limits, all in the back end
 
-* **Two people editing the same field:** the last save wins. The back end has no version
+* **Orders and prices are not reported yet.** Only goods receipts call `record_quantity`.
+  Purchase orders report neither orders nor cancellations, and nothing calls `record_price`.
+  Until they do, "Ordered" stays 0, "Awaiting delivery" goes below zero after a receipt (the
+  page explains it), and price history is empty.
+* **Project lines have no version check** either. The page reads just before it writes, so
+  only two saves within the same moment can still overwrite each other.
+* **Two people editing the same catalogue field:** the last save wins. The back end has no version
   check, so this page cannot warn about it.
 * **Reference categories:** the back end lets a manager rename any category and has no
   separate rule for reference ones. None exist yet (BRG-O2). The page labels them, if they

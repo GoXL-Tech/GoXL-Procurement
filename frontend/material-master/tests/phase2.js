@@ -7,7 +7,7 @@ const row = (code) => JSON.parse(sql(
   `select row_to_json(i) from material_items i where org_id='${org}' and item_code='${code}'`) || 'null');
 const count = (table = 'material_items') => +sql(`select count(*) from ${table} where org_id='${org}'`);
 
-suite('Phase 2', { apiPort: 8012, webPort: 5185 }, async (t) => {
+suite('Phase 2', async (t) => {
   const { check, up, down, open, watch, login, url, text, seen, codes, settle, shot } = t;
   const value = (p, s) => p.inputValue(s);
   const add = async (p, fields) => {
