@@ -91,6 +91,7 @@ suite('journey', async (t) => {
   await shot(officer, '5-comparison');
   const lowest = officer.locator('#main tbody tr').first();
   t.check('the lowest comes first', /Bharat Cement Agency/.test(await lowest.innerText()), await lowest.innerText());
+  t.check('Award is in sight without scrolling the table', await lowest.getByRole('button', { name: 'Award' }).evaluate((b) => b.getBoundingClientRect().right <= b.closest('.scroll').getBoundingClientRect().right));
   await lowest.getByRole('button', { name: 'Award' }).click();
   await fill(officer, { reason: 'Lowest rate' });
   if (await officer.locator('dialog [name=below_min_quotes_reason]').count()) await fill(officer, { below_min_quotes_reason: 'Two vendors serve this site' });
