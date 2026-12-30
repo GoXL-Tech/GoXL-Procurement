@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Material Master — Go Procurement Suite</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <h1 class="crumb">Material Master<small>The company's controlled item list · live from the back end</small></h1>
+  <div class="top-right">
+    <span class="who" id="whoami">not signed in</span>
+    <button class="btn" id="signOut" type="button" hidden>Sign out</button>
+  </div>
+</header>
+
+<main class="content">
+
+  <!-- Shown only when the page cannot even find out whether anybody is signed in. -->
+  <section class="card signin" id="connectCard" hidden>
+    <div class="hd"><h2>Cannot reach the back end</h2></div>
+    <div class="bd">
+      <p class="err" id="connectError" role="alert"></p>
+      <button class="btn em mt" id="connectRetry" type="button">Try again</button>
+    </div>
+  </section>
+
+  <!-- Sign in: shown whenever the back end answers 401. -->
+  <section class="card signin" id="signinCard" hidden>
+    <div class="hd"><h2>Sign in</h2></div>
+    <div class="bd">
+      <p class="muted narrow" id="signinNote">Use your company account to see its materials.</p>
+      <form id="signinForm" class="row" autocomplete="on">
+        <label class="f">E-mail or phone
+          <input class="in" id="identifier" name="username" type="text" autocomplete="username" required>
+        </label>
+        <label class="f">Password
+          <input class="in" id="password" name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <button class="btn em" id="signinBtn" type="submit">Sign in</button>
+      </form>
+      <p class="err mt" id="signinError" role="alert" hidden></p>
+    </div>
+  </section>
+
+  <!-- Signed in, but the back end will not show this person or this company the list. -->
+  <section class="card" id="deniedCard" hidden>
+    <div class="empty" role="alert">
+      <h2 id="deniedTitle"></h2>
+      <p class="narrow" id="deniedText"></p>
+      <button class="btn" id="deniedRetry" type="button">Check again</button>
+    </div>
+  </section>
+
+  <section class="card" id="catalogue" aria-labelledby="catalogueTitle" hidden>
+    <div class="hd">
+      <h2 id="catalogueTitle">Materials</h2>
+      <span class="sub" id="count" role="status"></span>
+      <button class="btn" id="refresh" type="button">Refresh</button>
+    </div>
+
+    <form class="bd filters" id="filters" role="search">
+      <label class="fl grow">Search
+        <input class="in" id="fSearch" type="search" maxlength="120" autocomplete="off"
+               placeholder="Item code, description or specification">
+      </label>
+      <label class="fl">Category
+        <select class="in" id="fCategory"><option value="">All categories</option></select>
+      </label>
+      <label class="fl">Status
+        <select class="in" id="fStatus">
+          <option value="">Active and inactive</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
+      </label>
+      <button class="btn" id="fClear" type="button" disabled>Clear filters</button>
+    </form>
+
+    <p class="warn" id="categoryWarning" hidden></p>
+    <div class="err" id="listError" role="alert" hidden>
+      <span id="listErrorText"></span>
+      <button class="btn" id="listRetry" type="button">Try again</button>
+    </div>
+    <div class="loading" id="loading" role="status" hidden><span class="spin"></span> Loading materials…</div>
+
+    <div class="scroll" id="tableWrap" hidden>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Item code</th>
+            <th scope="col">Description</th>
+            <th scope="col">Category</th>
+            <th scope="col">HSN code</th>
+            <th scope="col">Unit</th>
+            <th scope="col">Approved brands</th>
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="empty" hidden></div>
+    <div class="more" id="more" hidden><button class="btn" id="loadMore" type="button">Load more</button></div>
+  </section>
+</main>
+
+<dialog id="detail" aria-labelledby="detailTitle">
+  <div class="hd">
+    <h2 id="detailTitle"></h2>
+    <button class="btn" id="detailClose" type="button">Close</button>
+  </div>
+  <div class="bd">
+    <div class="loading" id="detailLoading" role="status" hidden><span class="spin"></span> Loading material…</div>
+    <div class="err" id="detailError" role="alert" hidden>
+      <span id="detailErrorText"></span>
+      <button class="btn" id="detailRetry" type="button">Try again</button>
+    </div>
+    <dl id="detailFields" hidden></dl>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
