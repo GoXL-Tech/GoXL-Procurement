@@ -54,11 +54,17 @@
     </div>
   </section>
 
+  <p class="ok" id="notice" role="status"></p>
+
   <section class="card" id="catalogue" aria-labelledby="catalogueTitle" hidden>
     <div class="hd">
       <h2 id="catalogueTitle">Materials</h2>
       <span class="sub" id="count" role="status"></span>
-      <button class="btn" id="refresh" type="button">Refresh</button>
+      <span class="hd-actions">
+        <button class="btn" id="refresh" type="button">Refresh</button>
+        <button class="btn" id="openCategories" type="button">Categories</button>
+        <button class="btn em" id="addMaterial" type="button" data-manage>Add material</button>
+      </span>
     </div>
 
     <form class="bd filters" id="filters" role="search">
@@ -79,6 +85,7 @@
       <button class="btn" id="fClear" type="button" disabled>Clear filters</button>
     </form>
 
+    <p class="warn" id="readOnlyNote" hidden>Read only: your account can view materials but not change them.</p>
     <p class="warn" id="categoryWarning" hidden></p>
     <div class="err" id="listError" role="alert" hidden>
       <span id="listErrorText"></span>
@@ -118,8 +125,115 @@
       <span id="detailErrorText"></span>
       <button class="btn" id="detailRetry" type="button">Try again</button>
     </div>
+    <p class="ok" id="detailNotice" role="status"></p>
+    <p class="err" id="detailActionError" role="alert" hidden></p>
     <dl id="detailFields" hidden></dl>
+    <div class="actions" id="detailActions" data-manage hidden>
+      <button class="btn" id="detailStatus" type="button" data-write></button>
+      <button class="btn em" id="detailEdit" type="button" data-write>Edit</button>
+    </div>
   </div>
+</dialog>
+
+<!-- Add or edit one material. -->
+<dialog id="form" aria-labelledby="formTitle">
+  <form id="materialForm" novalidate autocomplete="off">
+    <div class="hd"><h2 id="formTitle"></h2></div>
+    <div class="bd">
+      <p class="err" id="formError" role="alert" tabindex="-1" hidden></p>
+      <fieldset id="formFields">
+        <div class="fld">
+          <label for="m_item_code">Item code <span class="req">required</span></label>
+          <input class="in" id="m_item_code" data-field="item_code" aria-describedby="h_item_code e_item_code">
+          <p class="hint" id="h_item_code"></p>
+          <p class="why" id="e_item_code"></p>
+        </div>
+        <div class="fld">
+          <label for="m_uom">Unit of measurement <span class="req">required</span></label>
+          <input class="in" id="m_uom" data-field="uom" aria-describedby="h_uom e_uom">
+          <p class="hint" id="h_uom">For example MT, Nos, Bag or m.</p>
+          <p class="why" id="e_uom"></p>
+        </div>
+        <div class="fld wide">
+          <label for="m_description">Description <span class="req">required</span></label>
+          <input class="in" id="m_description" data-field="description" aria-describedby="e_description">
+          <p class="why" id="e_description"></p>
+        </div>
+        <div class="fld wide">
+          <label for="m_specification">Specification</label>
+          <textarea class="in" id="m_specification" data-field="specification" rows="3" aria-describedby="h_specification e_specification"></textarea>
+          <p class="hint" id="h_specification">Saved as one paragraph: line breaks become spaces.</p>
+          <p class="why" id="e_specification"></p>
+        </div>
+        <div class="fld">
+          <label for="m_category_id">Category</label>
+          <select class="in" id="m_category_id" data-field="category_id" aria-describedby="e_category_id"></select>
+          <p class="why" id="e_category_id"></p>
+        </div>
+        <div class="fld">
+          <label for="m_hsn_code">HSN code</label>
+          <input class="in" id="m_hsn_code" data-field="hsn_code" inputmode="numeric" aria-describedby="h_hsn_code e_hsn_code">
+          <p class="hint" id="h_hsn_code">Harmonized System of Nomenclature: up to 8 digits.</p>
+          <p class="why" id="e_hsn_code"></p>
+        </div>
+        <div class="fld wide">
+          <label for="m_brand">Approved brands</label>
+          <ul class="chips" id="brandList" aria-label="Approved brands added"></ul>
+          <div class="join">
+            <input class="in" id="m_brand" data-field="approved_brands" aria-describedby="h_brand e_approved_brands">
+            <button class="btn" id="addBrand" type="button">Add brand</button>
+          </div>
+          <p class="hint" id="h_brand">One brand at a time, up to 20.</p>
+          <p class="why" id="e_approved_brands"></p>
+        </div>
+      </fieldset>
+      <div class="actions">
+        <button class="btn" id="formCancel" type="button" data-write>Cancel</button>
+        <button class="btn em" id="formSave" type="submit" data-write>Save</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<!-- The company's categories: seen by everybody who sees materials, changed by managers. -->
+<dialog id="categories" aria-labelledby="categoriesTitle">
+  <div class="hd">
+    <h2 id="categoriesTitle">Categories</h2>
+    <button class="btn" id="categoriesClose" type="button" data-write>Close</button>
+  </div>
+  <div class="bd">
+    <p class="ok" id="categoriesNotice" role="status"></p>
+    <p class="err" id="categoriesError" role="alert" tabindex="-1" hidden></p>
+    <form id="categoryForm" class="cat-form" data-manage novalidate autocomplete="off">
+      <div class="fld">
+        <label for="c_code">New category code</label>
+        <input class="in" id="c_code" data-field="code" aria-describedby="h_code e_code">
+        <p class="hint" id="h_code">Cannot be changed later.</p>
+        <p class="why" id="e_code"></p>
+      </div>
+      <div class="fld">
+        <label for="c_name">New category name</label>
+        <input class="in" id="c_name" data-field="name" aria-describedby="e_name">
+        <p class="why" id="e_name"></p>
+      </div>
+      <button class="btn em" type="submit" data-write>Add category</button>
+    </form>
+    <p class="empty" id="categoriesEmpty" hidden></p>
+    <ul class="cat-list" id="categoryRows"></ul>
+  </div>
+</dialog>
+
+<dialog id="confirm" class="small" role="alertdialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+  <form method="dialog">
+    <div class="hd"><h2 id="confirmTitle"></h2></div>
+    <div class="bd">
+      <p id="confirmText"></p>
+      <div class="actions">
+        <button class="btn" id="confirmNo" value="" autofocus></button>
+        <button class="btn em" id="confirmYes" value="yes"></button>
+      </div>
+    </div>
+  </form>
 </dialog>
 
 <script src="app.js"></script>
