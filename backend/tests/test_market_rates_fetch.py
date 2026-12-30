@@ -21,14 +21,13 @@ from app.modules.market_rates.fetch import (
 from tests.access_harness import Acx
 from tests.test_market_rates import API, PLATFORM, company, wpi_csv
 
-FILE = "https://eaindustry.nic.in/uploads/monthly_index_2012.xls"
-PAGE = """<html><body>
-<h3>Download data</h3>
-<p>Annual Index Files <a href="uploads/annual.xls">Download</a></p>
-<p>Monthly Index Files - From APR-2012 Onwards <a href="uploads/monthly_index_2012.xls">
-Download</a></p>
-<p>Old series 2004-05 <a href="uploads/old_2004.xls">Download</a></p>
-</body></html>"""
+FILE = "https://eaindustry.nic.in/indx_download_2223/wpi_monthly_index_202612.xlsx"
+PAGE = """<html><body><a href="download_data_1112.asp">Download Data (2011-12 Series)</a>
+<table><tr><th>WPI</th><th>OPPI</th></tr><tr><td>Monthly Index</td>
+<td><a href="indx_download_2223/oppi_monthly_index_202612.xlsx">APR-2023 Onwards</a></td>
+<td><a href="indx_download_2223/wpi_monthly_index_202612.xlsx">APR-2023 Onwards</a></td></tr>
+<tr><td><a href="indx_download_2223/wpi_yearly_index_202606.xlsx">Yearly</a></td></tr>
+</table></body></html>"""
 
 
 def _run(acx: Acx, files: dict[str, bytes]) -> dict:
@@ -40,7 +39,7 @@ def _run(acx: Acx, files: dict[str, bytes]) -> dict:
 def test_the_link_to_the_monthly_index_file_is_found_on_the_page() -> None:
     assert find_file_url(PAGE) == FILE
     with pytest.raises(FetchError):
-        find_file_url("<p>Annual Index Files <a href='annual.xls'>Download</a></p>")
+        find_file_url("<a href='indx_download_2223/wpi_yearly_index_202606.xlsx'>Yearly</a>")
 
 
 def test_the_monthly_download_loads_a_new_file_once(acx: Acx) -> None:

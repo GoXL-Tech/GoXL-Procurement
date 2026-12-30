@@ -8,15 +8,21 @@ still in force is what everyone reads).
 from __future__ import annotations
 
 import itertools
+import uuid
 from datetime import date
 from typing import Any
 
+from sqlalchemy import text
+
+from app.core.db import owner_engine
+from app.modules.market_rates import service
+from app.modules.market_rates.basket import BASKET, BY_CODE, OFFICIAL_ITEM
 from tests.access_harness import Acx, Buyer
 from tests.test_service_orders import licence
 
 API = "/api/v1/market-rates"
 PLATFORM = "/api/v1/platform/market-rates"
-OPC, HSD, BRICKS = "1313050003", "1202000005", "1313020003"
+OPC, HSD, BRICKS = "1313050003", "1202000005", "1313020003"  # this suite's own codes
 _salt = itertools.count(1)
 
 
@@ -29,16 +35,18 @@ def _months(first: date, last: date) -> list[date]:
 
 
 def wpi_csv(last: date = date(2025, 6, 1), *, opc_step: float = 1.0) -> bytes:
-    """The official layout: COMM_NAME, COMM_CODE, COMM_WT, then INDXmmyyyy per month.
-    OPC cement climbs from 100 by `opc_step` a month; diesel is flat at 150; a row the
-    screen does not follow carries a fresh number so every file is a new file."""
+    """The official layout (2022-23 series): Level, Commodity Name, Commodity Code, Commodity
+    Weight, then one column per month (Apr-23). OPC cement climbs from 100 by `opc_step` a
+    month; diesel is flat at 150; a row the screen does not follow carries a fresh number so
+    every file is a new file."""
     months = _months(date(2023, 1, 1), last)
-    head = ["COMM_NAME", "COMM_CODE", "COMM_WT"] + [f"INDX{m.month:02d}{m.year}" for m in months]
+    head = ["Level", "Commodity Name", "Commodity Code", "Commodity Weight"]
+    head += [f"{m:%b-%y}" for m in months]
     rows = [
-        ["All commodities", "1000000000", "100"] + [str(100 + next(_salt))] * len(months),
-        ["Ordinary Portland cement", OPC, "0.5"]
+        ["ALL", "All Commodities", "1000000000", "100"] + [str(100 + next(_salt))] * len(months),
+        ["Item", "Ordinary Portland Cement (OPC)", "1313050003", "1.1"]
         + [f"{100 + i * opc_step:.1f}" for i in range(len(months))],
-        ["HSD", HSD, "3.1"] + ["150.0"] * len(months),
+        ["Item", "High Speed Diesel (HSD)", "1202010005", "3.1"] + ["150.0"] * len(months),
     ]
     return ("\n".join(",".join(r) for r in [head, *rows]) + "\n").encode()
 
@@ -149,9 +157,9 @@ def test_a_wrong_file_is_taken_out_and_the_one_before_is_read_again(acx: Acx) ->
 def test_files_that_are_not_the_official_index_are_refused(acx: Acx) -> None:
     assert load(acx, b"", confirm=False).status_code == 422
     assert load(acx, b"Date,Description\n2025-01-01,cement\n", confirm=False).status_code == 422
-    no_months = b"COMM_NAME,COMM_CODE,COMM_WT\nOPC,1313050003,0.5\n"
+    no_months = b"Commodity Name,Commodity Code\nOrdinary Portland Cement (OPC),1313050003\n"
     assert load(acx, no_months, confirm=False).status_code == 422
-    nothing_followed = b"COMM_NAME,COMM_CODE,COMM_WT,INDX012025\nGold,1100000001,1,90\n"
+    nothing_followed = b"Commodity Name,Commodity Code,Jan-25\nGold,1100000001,90\n"
     assert load(acx, nothing_followed, confirm=False).status_code == 422
 
 
@@ -167,3 +175,62 @@ def test_who_may_read_and_who_may_load(acx: Acx) -> None:
     # A company, even its Super Admin, cannot load the shared figures: the door is not there.
     assert load(acx, wpi_csv(), headers=b.admin).status_code == 404
     assert acx.client.get(f"{PLATFORM}/imports", headers=b.admin).status_code == 404
+
+
+def _file(*rows: tuple[str, str, str]) -> bytes:
+    lines = ["Level,Commodity Name,Commodity Code,Commodity Weight,Oct-26,Nov-26"]
+    return "\n".join(lines + [f"Item,{n},{c},1,{v},{v}" for n, c, v in rows]).encode()
+
+
+def test_a_reused_code_never_gives_a_material_another_materials_figures() -> None:
+    """The 2022-23 series gave old codes to other items: 1313020003 was plain bricks and is
+    refractory cement now; the PPC and slag cement codes were exchanged."""
+    parsed = service.parse_wpi(
+        _file(
+            ("Refractory cements mortars concretes", "1313020003", "105.7"),
+            ("Plain bricks", "1313020004", "108.7"),
+            ("Portland Pozzolana Cement (PPC)", "1313050004", "95.1"),
+            ("Dry slag/slag Cement", "1313050005", "97.2"),
+        )
+    )
+    latest = {BY_CODE[c].name: float(s[date(2026, 11, 1)]) for c, s in parsed["points"].items()}
+    assert latest == {"Plain bricks": 108.7, "Pozzolana cement (PPC)": 95.1, "Slag cement": 97.2}
+
+    # A code whose item changes again is reported missing, not read.
+    changed = service.parse_wpi(
+        _file(("Marble", "1313020004", "50"), ("Plywood board", "1307020002", "123.1"))
+    )
+    assert BRICKS in changed["missing"] and BRICKS not in changed["points"]
+
+
+def test_the_materials_and_codes_companies_use_did_not_change() -> None:
+    assert len(BASKET) == len(BY_CODE) == 33
+    assert BY_CODE["1314040004"].name == "Angles, channels and sections"
+    assert set(OFFICIAL_ITEM) == set(BY_CODE), "every material has an official item"
+
+
+def test_a_month_excel_keeps_as_a_date_is_read_too() -> None:
+    data = b"Commodity Name,Commodity Code,46327\nPlain bricks,1313020004,108.7\n"
+    assert service.parse_wpi(data)["last_month"] == date(2026, 11, 1)
+
+
+def test_the_old_series_is_refused_and_never_replaces_the_new_one(acx: Acx) -> None:
+    b = company(acx)
+    old = b"COMM_NAME,COMM_CODE,COMM_WT,INDX042026\nOPC,1313050003,0.5,132.7\n"
+    r = load(acx, old, confirm=False)
+    assert r.status_code == 422 and "2011-12" in r.text
+
+    assert load(acx, wpi_csv()).status_code == 200
+    # An old-series file loaded later, as a database from before the change could hold.
+    with owner_engine().begin() as conn:
+        i = uuid.uuid4()
+        conn.execute(
+            text(
+                "INSERT INTO market_rate_imports (id, source, sha256, filename, first_month,"
+                " last_month, commodities, imported_by, imported_at) VALUES (:i, 'wpi', :h,"
+                " 'old.xls', '2026-04-01', '2026-04-01', 1, :i, now() + interval '1 second')"
+            ),
+            {"i": i, "h": i.bytes * 2},
+        )
+    source = acx.client.get(API, headers=b.admin).json()["source"]
+    assert (source["measure"], source["latest_month"]) == ("index (2022-23 = 100)", "2025-06-01")

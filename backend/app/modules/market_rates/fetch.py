@@ -1,11 +1,11 @@
 """The monthly download of the official price index (Market Rate Intelligence).
 
 The Office of the Economic Adviser publishes the Wholesale Price Index once a month, around
-the 14th, as one file that repeats the whole history since April 2012 with the provisional
+the 14th, as one file that repeats the whole history since April 2023 with the provisional
 months revised. Until now a Platform Administrator downloaded it by hand and uploaded it
 (`POST /platform/market-rates/wpi/import`). This does the same by itself:
 
-1. read the download page and find the link to "Monthly Index Files - From APR-2012 Onwards";
+1. read the download page and find the link to the WPI "Monthly Index - APR-2023 Onwards";
 2. download that file;
 3. if this exact file was loaded before (same SHA-256), stop: nothing has changed;
 4. otherwise check it exactly as an upload is checked (`service.parse_wpi`) and load it.
@@ -44,8 +44,9 @@ PAGE_URL = SOURCES[WPI].url
 MAX_BYTES = 10 * 1024 * 1024  # the same limit as an upload
 TIMEOUT_SECONDS = 60
 FILE_LINK = re.compile(r"\.(xls|xlsx|csv)(\?.*)?$", re.IGNORECASE)
-# The link's own words, or the words just before it, name the 2011-12 series from April 2012.
-SERIES = re.compile(r"apr\w*[\s\-\u2013]*2012|2012[\s\-\u2013]*onwards|from\s+apr", re.IGNORECASE)
+# The page (2022-23 series) also links producer price indices and yearly averages with the
+# same words beside them, so the file is known by its name: wpi_monthly_index_yyyymm.xlsx.
+MONTHLY_WPI = re.compile(r"(^|/)wpi_monthly_index[^/]*$", re.IGNORECASE)
 
 Getter = Callable[[str], bytes]
 # eaindustry.nic.in sends only its own certificate, not the Let's Encrypt intermediate
@@ -61,41 +62,23 @@ class FetchError(RuntimeError):
 
 
 class _Links(HTMLParser):
-    """Every link on the page with its own text and the text just before it."""
+    """Every link on the page."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.links: list[tuple[str, str]] = []
-        self._href: str | None = None
-        self._text: list[str] = []
-        self._before: list[str] = []
+        self.links: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "a":
-            self._href = dict(attrs).get("href")
-            self._text = []
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "a" and self._href is not None:
-            context = " ".join(self._before[-12:] + self._text)
-            self.links.append((self._href.strip(), context))
-            self._before.extend(self._text)
-            self._href = None
-
-    def handle_data(self, data: str) -> None:
-        words = data.split()
-        if self._href is not None:
-            self._text.extend(words)
-        else:
-            self._before.extend(words)
+        href = dict(attrs).get("href") if tag == "a" else None
+        if href:
+            self.links.append(href.strip())
 
 
 def find_file_url(page: str, base: str = PAGE_URL) -> str:
     """The address of the monthly index file on the download page."""
     parser = _Links()
     parser.feed(page)
-    files = [(href, ctx) for href, ctx in parser.links if FILE_LINK.search(href)]
-    named = [href for href, ctx in files if SERIES.search(ctx) or SERIES.search(href)]
+    named = [h for h in parser.links if FILE_LINK.search(h) and MONTHLY_WPI.search(h)]
     if not named:
         raise FetchError("the download page has no link to the monthly index file")
     return urljoin(base, named[0])
@@ -152,7 +135,7 @@ def fetch_and_load(db: Session, *, org_id: uuid.UUID, get: Getter = download) ->
         db,
         parsed=parsed,
         sha=sha,
-        filename=url.rsplit("/", 1)[-1] or "wpi.xls",
+        filename=url.rsplit("/", 1)[-1] or "wpi.xlsx",
         org_id=org_id,
         imported_by=None,
         fetched_from=url,
@@ -163,4 +146,5 @@ def fetch_and_load(db: Session, *, org_id: uuid.UUID, get: Getter = download) ->
         "import_id": str(import_id),
         "last_month": parsed["last_month"].isoformat(),
         "materials": len(parsed["points"]),
+        "missing": parsed["missing"],
     }
