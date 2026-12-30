@@ -1,0 +1,212 @@
+import { del, get, patch, post, put, save, upload } from '../api.js';
+import { can, has } from '../me.js';
+import { lines as projectLines, pick } from '../lookups.js';
+import { absent, act, anyTable, badge, boxes, card, details, dialog, filters, go, h, link, maybe, muted, page, report, table, tabs } from '../ui.js';
+import { human, short, value } from '../format.js';
+import { MODELS, PRIORITY, back, departmentField, forProject, projectField, reason } from './common.js';
+import { departmentFields } from './overview.js';
+import { approvalTrail } from './buy.js';
+
+/* ---------- Tender & AI Extraction ---------- */
+
+const RISKS = ['high', 'medium', 'low'];
+const CONDITION = ['completion_period', 'liquidated_damages', 'defect_liability', 'price_variation', 'earnest_money_deposit'];
+export const tender = (route) => page('Tender & AI Extraction', 'The tender papers and the clauses that matter, each checked by a person.', null,
+  forProject(route, async (project) => {
+    const base = `capex/projects/${project.id}/tender`;
+    const [state, papers, found] = await Promise.all([get(base), get(`${base}/documents`), get(`${base}/conditions`)]);
+    const manage = can('capex.manage');
+    const review = can('capex.tender.review');
+    const ai = state.extraction;
+    const decide = (c, decision) => patch(`${base}/conditions/${c.id}`, { decision });
+    return [
+      boxes([['Papers', String(state.documents.total)], ['Papers read', String(state.documents.reviewed)], ['Clauses', String(state.conditions.total)],
+        ['Waiting for a decision', String(state.conditions.pending)], ['Suggested by AI', String(state.conditions.from_ai)]]),
+      card('Tender papers', await table(papers, [['filename', 'File'], 'purpose', ['uploaded_at', 'Received'], ['status', 'Status'], ['reviewed_at', 'Read'], ['reviewed_by', 'Read by']], {
+        empty: 'No tender paper yet.',
+        acts: (d) => [review && d.status !== 'reviewed' && act('Mark as read', { run: () => post(`${base}/documents/${d.id}/reviewed`) })],
+      }), manage && act('Add a paper', { fields: [{ name: 'purpose', type: 'select', required: true, options: ['tender', 'boq', 'other'], value: 'tender' }, { name: 'file', type: 'file', required: true }],
+        run: (v) => upload(`${base}/documents`, v) })),
+      card('Clauses', [
+        ai.simulated && muted('No AI provider is connected yet: extraction runs on a stand-in and finds nothing real. Add clauses by hand until then.'),
+        await table(found, [['kind', 'Clause'], ['quoted_text', 'Wording'], ['risk', 'Risk'], 'note', ['source', 'From'], ['decision', 'Decision'], ['decided_by', 'Decided by']], {
+          empty: 'No clause recorded yet.',
+          acts: (c) => review && [
+            !c.decision && act('Accept', { run: () => decide(c, 'accepted') }),
+            !c.decision && act('Reject', { run: () => decide(c, 'rejected') }),
+            act('Edit', { fields: [{ name: 'quoted_text', label: 'Wording', type: 'area', value: c.quoted_text, required: true }, { name: 'risk', type: 'select', options: RISKS, value: c.risk }, { name: 'note', type: 'area', value: c.note }],
+              run: (v) => patch(`${base}/conditions/${c.id}`, { risk: v.risk, note: v.note ?? '', ...(v.quoted_text !== c.quoted_text ? { quoted_text: v.quoted_text, decision: 'corrected' } : {}) }), submit: 'Save' }),
+            act('Delete', { ask: 'Delete this clause?', danger: true, run: () => del(`${base}/conditions/${c.id}`) }),
+          ],
+        }),
+      ], review && [
+        ai.available && !ai.simulated && act('Extract with AI', { run: () => post(`${base}/extract`) }),
+        act('Add a clause', { fields: [{ name: 'kind', label: 'Clause', type: 'select', required: true, options: CONDITION }, { name: 'risk', type: 'select', options: RISKS }, { name: 'quoted_text', label: 'Wording in the tender', type: 'area', required: true }, { name: 'note', type: 'area' }],
+          run: (v) => post(`${base}/conditions`, { ...v, note: v.note ?? '' }), submit: 'Add' }),
+      ]),
+      absent(state.not_available),
+    ];
+  }));
+
+/* ---------- Procurement Planner ---------- */
+
+export const planner = (route) => page('Procurement Planner', 'When each item must be ordered to reach the site in time.', null, tabs(route, [
+  ['plan', 'Plan', () => forProject(route, async (project) => {
+    const d = await get(`planner/projects/${project.id}`);
+    const manage = can('planner.manage');
+    return [
+      boxes(d.counts),
+      card('Items', await table(d.items, [['item_code', 'Code'], 'description', ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], ['needed_on_site', 'Needed on site'], ['lead_time_days', 'Lead time (days)'],
+        ['release_rfq_by', 'Release RFQ by'], ['days_to_release', 'Days left'], ['delay_days', 'Days late'], 'status'], {
+        empty: 'Nothing planned yet.',
+        acts: (r) => [
+          can('planner.notify') && !r.requisition_raised && act('Remind', { ask: 'Tell the people responsible about this item?', run: () => post(`planner/items/${r.id}/notify`), done: 'Reminder sent.' }),
+          manage && act('Edit', { fields: [{ name: 'quantity', type: 'qty', required: true, value: value('quantity', r.quantity).replaceAll(',', '') }, { name: 'needed_on_site', type: 'date', required: true, value: r.needed_on_site }, { name: 'lead_time_days', label: 'Lead time (days)', type: 'number', required: true, value: r.lead_time_days }, { name: 'note', type: 'area', value: r.note }],
+            run: (v) => patch(`planner/items/${r.id}`, v), submit: 'Save' }),
+          manage && act('Remove', { ask: `Take ${r.description} out of the plan?`, danger: true, run: () => del(`planner/items/${r.id}`) }),
+        ],
+      }), manage && act('Add an item', { primary: true, fields: [{ name: 'project_line_id', label: 'Item', type: 'select', required: true, wide: true, help: 'From the project’s approved items in Material Master.',
+        options: async () => (await projectLines(project.id)).map((l) => [l.id, `${l.item_code} · ${l.description} (${l.uom})`]) },
+      { name: 'quantity', type: 'qty', required: true }, { name: 'needed_on_site', type: 'date', required: true }, { name: 'lead_time_days', label: 'Lead time (days)', type: 'number', required: true }, { name: 'note', type: 'area' }],
+      run: (v) => post(`planner/projects/${project.id}/items`, v) })),
+      absent(d.not_available),
+    ];
+  })],
+  ['log', 'Reminders sent', () => forProject(route, async (project) => card('Reminders sent', await anyTable(await get(`planner/projects/${project.id}/log`))))],
+]));
+
+/* ---------- Projects & Budget ---------- */
+
+const projectFields = (p = {}) => [
+  { name: 'name', required: true, value: p.name }, { name: 'client', value: p.client },
+  { name: 'contract_value_paise', label: 'Contract value (₹)', type: 'money', value: p.contract_value_paise }, { name: 'duration_months', label: 'Duration (months)', type: 'number', value: p.duration_months },
+  { name: 'start_date', type: 'date', value: p.start_date }, { name: 'state', value: p.state }, { name: 'location', value: p.location },
+];
+export async function budget(route) {
+  const manage = can('projects.manage');
+  const plans = has('capex.setup') && can('capex.view') ? await maybe('capex/plans') : null;
+  if (route.id) {
+    const [p, depts, team] = await Promise.all([get(`projects/${route.id}`), get(`projects/${route.id}/departments`), maybe(`project-teams/${route.id}`)]);
+    const plan = plans && await maybe(`capex/projects/${p.id}/plan`);
+    return page(`${p.code} · ${p.name}`, null, [back('Projects', '#/budget'),
+      manage && act('Edit', { fields: projectFields(p), run: (v) => patch(`projects/${p.id}`, v), submit: 'Save' }),
+      manage && act('Change status', { fields: [{ name: 'status', type: 'select', required: true, value: p.status, options: ['draft', 'active', 'on_hold', 'closed'] }], run: (v) => post(`projects/${p.id}/status`, v) })],
+    card('Project', await details(p)),
+    plan ? card('CAPEX plan', await details(plan)) : muted('No approved CAPEX plan for this project, or you may not see it.'),
+    card('Departments', await table(depts, [['name', 'Department'], ['head_user_id', 'Head'], ['capex_share_bp', 'Budget share']]),
+      manage && act('Edit departments', { fields: departmentFields(depts), run: (v) => put(`projects/${p.id}/departments`, v), submit: 'Save' })),
+    team && card('Team', await table(team.members, [['full_name', 'Name'], ['Roles', (m) => m.roles.map((r) => human(r.project_role)).join(', ')], 'status']), link('Manage the team', `#/teams?project=${p.id}`)));
+  }
+  const all = await get('projects', { status: route.params.get('status') });
+  const of = new Map((plans ?? []).map((x) => [x.project_id, x]));
+  const total = (k) => (plans?.length ? plans.reduce((s, x) => s + (x[k] ?? 0), 0) : null);
+  return page('Projects & Budget', 'Every project with its approved budget and what has been ordered.', manage && [
+    act('New project', { primary: true, fields: [{ name: 'code', required: true, help: 'A short unique code.' }, ...projectFields(), { name: 'business_model', type: 'select', required: true, options: MODELS }],
+      run: (v) => post('projects', v), after: (p) => go(`#/budget/${p.id}`) }),
+    has('capex.setup') && can('capex.manage') && link('Set up from a tender', '#/setup', '.btn')],
+  boxes([['Projects', String(all.length)], ['Tender value', short(total('tender_value_paise'))], ['CAPEX budget', short(total('capex_budget_paise'))], ['Ordered', short(total('committed_paise'))]]),
+  filters(route, [['status', 'Status', ['draft', 'active', 'on_hold', 'closed']]]),
+  card(null, await table(all.map((p) => ({ ...of.get(p.id), ...p })), ['code', 'name', ['business_model', 'Kind'], 'status', 'client', 'start_date', ['contract_value_paise', 'Contract'], ['capex_budget_paise', 'CAPEX budget'], ['committed_paise', 'Ordered']],
+    { open: (p) => `#/budget/${p.id}` })));
+}
+
+/* ---------- Material Master: the screen already connected, shown here ---------- */
+
+export function materialMaster() {
+  document.getElementById('main').className = 'frame';
+  return h('iframe', { src: '/material-master/index.html', title: 'Material Master' });
+}
+
+/* ---------- Service Master ---------- */
+
+const serviceFields = (s = {}) => [
+  { name: 'title', required: true, value: s.title }, { name: 'unit', required: true, value: s.unit },
+  { name: 'category_id', label: 'Category', type: 'select', value: s.category_id, options: async () => (await get('services/categories')).map((c) => [c.id, c.name]) },
+  { name: 'sac_code', label: 'SAC code', value: s.sac_code }, { name: 'scope_of_work', type: 'area', value: s.scope_of_work },
+];
+export function serviceMaster(route) {
+  const manage = can('services.manage');
+  return page('Service Master', 'The services your company buys, and their approved rates on each project.', null, tabs(route, [
+    ['items', 'Services', async () => {
+      const cats = await get('services/categories');
+      const after = route.params.get('after');
+      const found = await get('services/items', { search: route.params.get('q'), category_id: route.params.get('category'), status: route.params.get('status'), after_code: after, limit: 100 });
+      const cat = new Map(cats.map((c) => [c.id, c.name]));
+      return [filters(route, [['q', 'Search', 'text'], ['category', 'Category', cats.map((c) => [c.id, c.name])], ['status', 'Status', ['active', 'inactive']]]),
+        card(`${found.total} services`, await table(found.items, [['service_code', 'Code'], 'title', ['Category', (s) => cat.get(s.category_id) ?? '—'], 'unit', ['sac_code', 'SAC'], 'scope_of_work', 'status'], {
+          acts: (s) => manage && [act('Edit', { fields: serviceFields(s), run: (v) => patch(`services/items/${s.id}`, v), submit: 'Save' }),
+            s.status === 'active' ? act('Deactivate', { ask: `Stop using ${s.title} on new orders?`, run: () => post(`services/items/${s.id}/deactivate`) }) : act('Activate', { run: () => post(`services/items/${s.id}/activate`) })],
+        }), manage && act('Add a service', { primary: true, fields: [{ name: 'service_code', label: 'Code', required: true }, ...serviceFields()], run: (v) => post('services/items', v) })),
+        after && link('First page', route.link({ after: null })), ' ', found.next && link('Next page', route.link({ after: found.next.after_code }))];
+    }],
+    ['categories', 'Categories', async () => card('Categories', await table(await get('services/categories'), ['code', 'name'], {
+      acts: (c) => manage && [act('Rename', { fields: [{ name: 'name', required: true, value: c.name }], run: (v) => patch(`services/categories/${c.id}`, v), submit: 'Save' })] }),
+    manage && act('Add a category', { fields: [{ name: 'code', required: true }, { name: 'name', required: true }], run: (v) => post('services/categories', v) }))],
+    ['rates', 'Project rates', () => forProject(route, async (project) => {
+      const rate = (r = {}) => [{ name: 'tender_rate_paise', label: 'Tender rate (₹)', type: 'money', value: r.tender_rate_paise }, { name: 'capex_rate_paise', label: 'CAPEX rate (₹)', type: 'money', value: r.capex_rate_paise }, { name: 'approved_qty', label: 'Approved quantity', type: 'qty', value: r.approved_qty }];
+      const set = (item, v) => put(`services/projects/${project.id}/items/${item}`, v);
+      return card('Approved rates', await table(await get(`services/projects/${project.id}/items`), [['service_code', 'Code'], 'title', 'unit', ['tender_rate_paise', 'Tender rate'], ['capex_rate_paise', 'CAPEX rate'], 'approved_qty', 'source'],
+        { acts: (r) => manage && [act('Edit', { fields: rate(r), run: (v) => set(r.item_id, v), submit: 'Save' })] }),
+      manage && act('Add a service to this project', { fields: [{ name: 'item_id', label: 'Service', type: 'select', required: true, options: pick.services, wide: true }, ...rate()], run: ({ item_id, ...v }) => set(item_id, v) }));
+    })],
+    manage && ['imports', 'Import a file', () => imports('services')],
+  ]));
+}
+async function imports(module) {
+  const [past, columns] = await Promise.all([get(`${module}/imports`), get(`${module}/imports/columns`)]);
+  return [muted(`Columns for the list: ${columns.items.join(', ')}. For project rates: ${columns.project_lines.join(', ')}.`),
+    card('Files', await table(past, ['filename', 'kind', 'status', ['rows_total', 'Rows'], ['rows_accepted', 'Accepted'], ['rows_rejected', 'Rejected'], ['created_at', 'Uploaded'], ['created_by', 'By']], {
+      acts: (i) => [act('See rows', { run: () => get(`${module}/imports/${i.id}`), after: showImport }),
+        i.status === 'checked' && act('Save its rows', { ask: `Save ${i.rows_accepted} accepted rows?`, run: () => post(`${module}/imports/${i.id}/confirm`) }),
+        i.status === 'checked' && act('Drop', { run: () => post(`${module}/imports/${i.id}/cancel`) })],
+    }), act('Upload a file', { fields: [{ name: 'kind', type: 'select', required: true, value: 'items', options: [['items', 'The list of services'], ['project_lines', 'A project’s rates']] }, projectField({ required: false, help: 'Only for a project’s rates.' }), { name: 'file', type: 'file', required: true, accept: '.csv,.xlsx' }],
+      run: (v) => upload(`${module}/imports`, v), done: 'Checked. Nothing is saved until you choose “Save its rows”.' }))];
+}
+async function showImport(i) {
+
+  dialog({ title: i.filename, body: h('div', null, await details({ errors: i.errors.map((e) => (typeof e === 'string' ? { error: e } : e)), accepted_rows: i.accepted_rows })) });
+}
+
+/* ---------- Requisitions ---------- */
+
+const KINDS = [['material', 'Material'], ['service', 'Service'], ['small_store', 'Small store item']];
+const STATUS = ['draft', 'pending_approval', 'clarification', 'approved', 'rejected', 'withdrawn'];
+const COMMON = () => [{ name: 'quantity', type: 'qty', required: true }, { name: 'required_by', type: 'date', required: true },
+  { name: 'priority', type: 'select', required: true, value: 'normal', options: PRIORITY }, departmentField(), { name: 'location' }];
+const LAST = () => [{ name: 'remarks', type: 'area' }];
+const raise = (kind, name, fields) => act(name, { fields: [projectField({ wide: true }), ...fields, ...COMMON(), ...LAST()], submit: 'Save as draft',
+  run: (v) => post('requisitions', { kind, ...v }), after: (r) => go(`#/requisitions/${r.id}`), primary: kind === 'material' });
+
+export async function requisitions(route) {
+  const raiser = can('requisitions.raise');
+  if (route.id) return requisition(route.id);
+  const f = Object.fromEntries(['project_id', 'department_id', 'status'].map((k) => [k, route.params.get(k)]));
+  const mine = route.params.get('mine') === 'true';
+  const [rows, sums] = await Promise.all([get('requisitions', { ...f, mine }), get('requisitions/summary', { project_id: f.project_id })]);
+  const sum = (k) => sums.projects.reduce((s, p) => s + p[k], 0);
+  return page('Requisitions', 'What the sites need, and where each request stands.', raiser && [
+    raise('material', 'Request a material', [{ name: 'item_id', label: 'Material', type: 'select', required: true, wide: true, depends: 'project_id', help: 'From the project’s approved items.',
+      options: async (v) => (v.project_id ? (await projectLines(v.project_id)).map((l) => [l.item_id, `${l.item_code} · ${l.description} (${l.uom})`]) : []) },
+    { name: 'stock_justification', label: 'Why buy, if stores already have it', type: 'area' }]),
+    raise('service', 'Request a service', [{ name: 'description', required: true, wide: true }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }, { name: 'sac_code', label: 'SAC code' }, { name: 'scope', type: 'area' }]),
+    raise('small_store', 'Small item', [{ name: 'description', required: true, wide: true }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }]),
+    act('Upload many', { ask: 'One sheet for one project. Every row is checked; if any is wrong, none is saved.', fields: [projectField(), { name: 'file', type: 'file', required: true, accept: '.csv,.xlsx' }], run: (v) => upload('requisitions/bulk', v), done: 'Saved as drafts.' }),
+    h('button.btn', { type: 'button', onclick: () => get('requisitions/template').then((t) => save('goxl-requisitions.csv', `${t.columns.join(',')}\n`), report) }, 'Sheet template')],
+  boxes([['Raised', String(sum('raised'))], ['Waiting for approval', String(sum('awaiting_approval'))], ['Approved', String(sum('approved'))], ['Rejected', String(sum('rejected'))], ['Approved value', short(sum('approved_value_paise'))]]),
+  filters(route, [['project_id', 'Project', pick.projects], ['department_id', 'Department', () => pick.departments(f.project_id)], ['status', 'Status', STATUS], ['mine', 'Raised by', [['true', 'Me']]]]),
+  card(null, await table(rows, ['number', 'description', ['project_id', 'Project'], ['department_id', 'Department'], ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], 'required_by', 'priority', ['estimated_value_paise', 'Estimate'], 'status', ['raised_by', 'Raised by']],
+    { open: (r) => `#/requisitions/${r.id}`, empty: 'No requisition matches.' })));
+}
+async function requisition(id) {
+  const [r, papers] = await Promise.all([get(`requisitions/${id}`), get(`requisitions/${id}/documents`)]);
+  const raiser = can('requisitions.raise');
+  const live = ['draft', 'pending_approval', 'clarification'].includes(r.status);
+  return page(r.number, r.description, [back('Requisitions', '#/requisitions'), badge(r.status),
+    raiser && r.status === 'draft' && act('Send for approval', { primary: true, run: () => post(`requisitions/${id}/submit`), done: 'Sent for approval.' }),
+    raiser && live && act('Withdraw', { danger: true, fields: [reason(false)], run: (v) => post(`requisitions/${id}/withdraw`, v) }),
+    r.status === 'approved' && has('rfq.core') && can('rfq.create') && link('Make an RFQ', '#/rfq?tab=queue', '.btn')],
+  card('Request', await details(r, { skip: ['approval', 'number', 'status'] })),
+  card('Drawings and papers', await table(papers, [['filename', 'File'], 'purpose', ['uploaded_at', 'Added']], { empty: 'No file attached.' }),
+    raiser && live && act('Attach a file', { fields: [{ name: 'purpose', type: 'select', required: true, options: ['drawing', 'specification', 'other'] }, { name: 'file', type: 'file', required: true }], run: (v) => upload(`requisitions/${id}/documents`, v) })),
+  r.approval && card('Approval', await approvalTrail(r.approval), r.status !== 'draft' && link('Open the approval', `#/approvals/${r.approval.id}`)));
+}

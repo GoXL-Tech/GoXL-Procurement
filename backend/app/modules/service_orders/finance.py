@@ -488,7 +488,7 @@ def _pending_bills(db: Session) -> list[PendingBill]:
     days (prototype), for its net payable."""
     rows = db.execute(
         text(
-            "SELECT b.bill_no, b.bill_date, b.status, b.net_paise, o.vendor_org_id,"
+            "SELECT b.order_id, b.bill_no, b.bill_date, b.status, b.net_paise, o.vendor_org_id,"
             " o.project_id, o.title, o.order_no, o.pay_days, (SELECT l.sac_code FROM"
             " service_order_lines l WHERE l.order_id = o.id ORDER BY l.line_no LIMIT 1) AS sac"
             " FROM ra_bills b JOIN service_orders o ON o.id = b.order_id"
@@ -508,6 +508,7 @@ def _pending_bills(db: Session) -> list[PendingBill]:
             due_date=r.bill_date + timedelta(days=r.pay_days),
             status=r.status,
             order_ref=r.order_no,
+            record_id=r.order_id,
         )
         for r in rows
     ]

@@ -233,6 +233,7 @@ def test_one_purchase_from_need_to_payment(acx: Acx) -> None:
     assert boards["management"]["panels"]["past_purchases"][-1]["value_paise"] > 0
     assert boards["procurement"]["panels"]["savings"]["achieved_paise"] == saving
     assert boards["engineering"]["panels"]["stock"]["stock_value_paise"] == held["value_paise"]
+    assert boards["procurement"]["panels"]["requisitions_awaiting_rfq"] == 0, "it has its RFQ"
     assert boards["finance"]["panels"]["payables"]["total_pending_paise"] == 0
     left = {a["id"] for board in boards.values() for a in board["not_available"]}
     assert left == {"cycle_time", "price_distribution"}

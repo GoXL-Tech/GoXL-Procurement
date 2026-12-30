@@ -367,3 +367,31 @@ def test_code_and_business_model_cannot_be_edited(world: World, field: str) -> N
         f"/api/v1/projects/{project['id']}", json={field: "other"}, headers=headers
     )
     assert refused.status_code == 422
+
+
+def test_a_person_without_projects_view_can_still_name_their_own_projects(world: World) -> None:
+    """The requisition form needs the project's name; an engineer has no `projects.view`."""
+    org = world.org()
+    mine = _create(world, org)
+    _create(world, org, code="EPC-002", name="Somebody else's project")
+    admin = world.user(org, "projects.manage", "projects.view_all", "projects.team.manage")
+    url = f"/api/v1/projects/{mine['id']}"
+    departments = [{"name": "Civil", "capex_share_bp": 10_000}]
+    r = world.client.put(f"{url}/departments", json={"departments": departments}, headers=admin)
+    assert r.status_code == 200, r.text
+    engineer_id = _user_row(org)
+    r = world.client.post(
+        f"{url}/team",
+        json={"user_id": str(engineer_id), "project_role": "engineer_in_charge"},
+        headers=admin,
+    )
+    assert r.status_code < 300, r.text
+
+    engineer = _acting_as(world, org, engineer_id)
+    assert world.client.get("/api/v1/projects", headers=engineer).status_code == 403
+    [seen] = world.client.get("/api/v1/projects/mine", headers=engineer).json()
+    assert (seen["code"], seen["name"]) == ("EPC-001", PROJECT["name"])
+    assert [d["name"] for d in seen["departments"]] == ["Civil"]
+    assert "contract_value_paise" not in str(seen) and "capex_share_bp" not in str(seen)
+    stranger = _acting_as(world, org, _user_row(org))
+    assert world.client.get("/api/v1/projects/mine", headers=stranger).json() == []

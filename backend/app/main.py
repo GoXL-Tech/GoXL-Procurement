@@ -270,6 +270,8 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     rfq = public_of("rfq")
     if rfq is not None:
         register("rfqs", rfq.listing)
+        # With RFQs in the suite, "awaiting" means approved and not yet in one.
+        register("awaiting_rfq", rfq.queue)
 
     quotations = public_of("quotations")
     if quotations is not None:

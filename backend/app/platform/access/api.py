@@ -297,6 +297,14 @@ def accept(
 
 router.include_router(tenant)
 
+
+@router.get("/me/access", tags=["access"])
+def my_access(ctx: ContextDep) -> dict[str, Any]:
+    """Who is signed in and what they may do, so a page can offer only what will work. Of
+    the caller and nobody else; every route still checks for itself."""
+    return service.own_access(ctx.db, ctx.principal)
+
+
 # -- Super Admin recovery: platform side (explicit recovery authority only) --------------
 
 RecoveryCtx = Annotated[RequestContext, Depends(requires_platform("access.recover_super_admin"))]

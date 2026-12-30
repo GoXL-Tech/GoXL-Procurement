@@ -1,0 +1,98 @@
+/* What must hold on every screen: the menu follows the person's permissions, text from the
+ * back end is never run as HTML, a refusal keeps what was typed, a session that ended or
+ * changed leaves nothing on the page, and it all works on a phone. */
+'use strict';
+const { suite, seed, sleep, sql } = require('./lib');
+
+suite('rules', async (t) => {
+  // -- signing in
+  const page = await t.open();
+  await t.login(page, seed.admin, 'wrong-password-1');
+  await page.waitForSelector('.formError:not([hidden])');
+  t.check('a wrong password is refused with nothing shown behind it', !(await page.locator('#side').count()));
+  t.check('the e-mail stays typed', await page.inputValue('[name=identifier]') === seed.admin);
+  await t.login(page, seed.admin);
+  await page.waitForSelector('#side a');
+  await t.settle(page);
+  t.check('nothing is kept in the browser', await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length) === 0);
+
+  // -- the menu is the person's own
+  const store = await t.as(seed.store_manager);
+  const menu = await store.innerText('#side');
+  t.check('a store manager gets the stores', /Inventory/.test(menu) && /Receiving/.test(menu), menu);
+  t.check('and not the money or the settings', !/Payables|Users & Access|CEO Summary/.test(menu), menu);
+  await t.go(store, '#/payables');
+  t.check('typing the address does not open it', /Not available/.test(await store.innerText('#main')));
+  const vendor = await t.as(seed.vendorA);
+  t.check('a vendor sees only the vendor side', !/Requisitions|Vendors|Approvals/.test(await vendor.innerText('#side')), await vendor.innerText('#side'));
+
+  // -- text is only text
+  const evil = '<img src=x onerror="window.hacked=1"><b>bold</b>';
+  sql(`UPDATE requisitions SET description = '${evil}' WHERE id = (SELECT id FROM requisitions LIMIT 1)`);
+  await t.go(page, '#/requisitions');
+  t.check('HTML in a description is shown as typed', (await page.innerText('#main')).includes(evil));
+  t.check('and never run', await page.evaluate(() => window.hacked === undefined && !document.querySelector('#main img')));
+
+  // -- a refusal
+  await t.go(page, '#/access');
+  await page.getByRole('button', { name: 'Add a person' }).click();
+  await page.fill('dialog [name=full_name]', 'Nobody');
+  await page.click('dialog button[type=submit]');
+  t.check('a missing field is named', /This is needed/.test(await page.innerText('dialog')));
+  await page.fill('dialog [name=email]', seed.officer);
+  await page.waitForFunction(() => document.querySelector('dialog [name=roles]').options.length > 3);
+  await page.selectOption('dialog [name=roles]', 'ceo');
+  await page.click('dialog button[type=submit]');
+  await page.waitForSelector('dialog .formError:not([hidden])');
+  t.check('the back end’s refusal is shown and the typing kept', await page.inputValue('dialog [name=full_name]') === 'Nobody', await page.innerText('dialog'));
+  await page.evaluate(() => document.querySelectorAll('dialog').forEach((d) => d.close()));
+
+  // -- rupees are read digit by digit
+  await t.go(page, '#/payables');
+  await page.getByRole('button', { name: 'Add an old bill' }).click();
+  await page.fill('dialog [name=amount_paise]', '12.345');
+  await page.click('dialog button[type=submit]');
+  t.check('a third decimal of a rupee is refused, not rounded', await page.locator('dialog [name=amount_paise]').getAttribute('aria-invalid') === 'true');
+  await page.evaluate(() => document.querySelectorAll('dialog').forEach((d) => d.close()));
+
+  // -- another person signs in, in another tab of the same browser
+  const other = t.watch(await page.context().newPage());
+  await other.goto(t.url);
+  await other.waitForSelector('#side a');
+  await other.getByRole('button', { name: 'Sign out' }).click();
+  await other.waitForSelector('[name=identifier]');
+  await t.login(other, seed.pm);
+  await other.waitForSelector('#side a');
+  let written = 0;
+  page.on('request', (r) => { if (r.method() !== 'GET') written += 1; });
+  await t.go(page, '#/requisitions');
+  await page.getByRole('button', { name: 'Request a service' }).click().catch(() => {});
+  if (await page.locator('dialog').count()) {
+    await page.waitForFunction(() => document.querySelector('dialog [name=project_id]').options.length > 1);
+    await page.selectOption('dialog [name=project_id]', { index: 1 });
+    await page.fill('dialog [name=description]', 'Typed by the person before');
+    await page.fill('dialog [name=uom]', 'nos');
+    await page.fill('dialog [name=quantity]', '1');
+    await page.fill('dialog [name=required_by]', '2030-01-01');
+    await page.click('dialog button[type=submit]');
+    await sleep(900);
+  }
+  t.check('nothing is saved in the next person’s name', written === 0 && sql("SELECT count(*) FROM requisitions WHERE description = 'Typed by the person before'") === '0', written);
+  t.check('and the first person’s page is gone', !/Request a service/.test(await page.innerText('body')), (await page.innerText('body')).slice(0, 200));
+
+  // -- the session ends
+  sql(`DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = '${seed.pm}')`);
+  await other.evaluate(() => { location.hash = '#/approvals'; });
+  await other.waitForSelector('[name=identifier]');
+  t.check('when the session ends the figures go and sign-in comes', /session has ended/.test(await other.innerText('body')) && !(await other.locator('table').count()));
+
+  // -- a phone
+  const phone = await t.as(seed.officer, { viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true });
+  for (const at of ['#/dashboard', '#/requisitions', '#/vendors', '#/rfq', '#/orders', '#/approvals', '#/services']) {
+    await t.go(phone, at);
+    t.check(`${at} fits a phone`, await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), await phone.evaluate(() => document.documentElement.scrollWidth));
+  }
+  await phone.click('#menuBtn');
+  t.check('the menu opens on a phone', await phone.locator('#side a').first().isVisible());
+  await t.shot(phone, 'phone.png');
+});

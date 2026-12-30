@@ -33,6 +33,7 @@ from app.platform.identity.public import (
     tenant_users,
     user_status,
 )
+from app.platform.organisations.public import get_name
 
 SUPER_ADMIN = "super_admin"
 SCOPE_TYPES = ("project", "department", "site", "store")
@@ -662,6 +663,26 @@ def _scopes_by_user(db: Session) -> dict[uuid.UUID, list[dict[str, str | None]]]
             {"type": row.scope_type, "id": str(row.scope_id) if row.scope_id else None}
         )
     return out
+
+
+def own_access(db: Session, actor: Principal) -> dict[str, Any]:
+    """The caller's own name, company, roles and effective permissions."""
+    roles = user_roles(db, actor.user_id)
+    renamed = designation_names(db)
+    names = db.execute(
+        text("SELECT code, name FROM system_roles WHERE code = ANY(:r) ORDER BY name"),
+        {"r": sorted(roles)},
+    ).all()
+    me = next((u for u in tenant_users(db) if u["user_id"] == actor.user_id), None)
+    return {
+        "user_id": actor.user_id,
+        "full_name": me["full_name"] if me else None,
+        "org_id": actor.org_id,
+        "org_kind": actor.org_kind.value,
+        "org_name": get_name(db, actor.org_id),
+        "roles": [{"code": r.code, "name": renamed.get(r.code, r.name)} for r in names],
+        "permissions": sorted(actor.permissions),
+    }
 
 
 def org_users(db: Session) -> list[dict[str, Any]]:
