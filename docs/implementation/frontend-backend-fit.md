@@ -86,8 +86,10 @@ end.** Each row says what is still open on its screen. `tests/test_full_procurem
 one material purchase from requisition to payment through every module on the way, and
 `tests/test_modules_alone.py` starts the app with each module alone and with each one left out.
 
-The dashboard and CEO Summary (rows 2 and 3) do not yet read actual spend, invoices, stock,
-negotiations, vendor scores or achieved savings, although the owning modules now have them.
+Since 30 Dec the dashboard and CEO Summary (rows 2 and 3) also read spend, invoices, bills,
+service orders, stock, negotiations, savings, vendor performance, the plan and past purchases,
+each behind its own screen's permission. Still absent: cycle time against a target, the
+L1/L2/L3 distribution, committed per department and a project health mark.
 
 The rest of this section was written on 9 Dec and is kept as the record of that day.
 

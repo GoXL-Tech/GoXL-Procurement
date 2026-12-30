@@ -42,6 +42,16 @@ READERS = (
     "sourcing_rules",  # platform: how many quotations this company compares
     "approvals",  # workflow: approvals open, counted and valued, scoped as the inbox is
     "approvals_mine",  # workflow: how many wait for this one person (O-11)
+    # Each of these also needs the owning screen's own permission (`wire_analytics`): most
+    # are company-wide there, and the dashboard permission alone must not open them.
+    "invoices",  # invoices: purchase invoices with their status
+    "payables",  # payables: unpaid, overdue and accrued bills
+    "service_orders",  # service_orders: work orders, billed and waiting
+    "stock",  # inventory: stock and asset totals
+    "negotiations",  # negotiation: rounds and what they saved
+    "performance",  # reporting: savings, vendor delivery and cycle time
+    "past_purchases",  # reporting: what was bought each year
+    "plan",  # planner: planned materials and when their RFQ must go out
 )
 
 _registered: dict[str, Callable[..., Any]] = {}
@@ -71,25 +81,26 @@ def wired() -> tuple[str, ...]:
 
 # -- what cannot be shown, and why ------------------------------------------------------
 
+# One sentence for both reasons: which of the two it is would tell a person what the company
+# has or has not bought.
+ASK = " It is shown when the company uses that module and you may open its screen."
+
 ABSENT: dict[str, str] = {
     "actual_spend": (
-        "What was invoiced and paid, in money. `invoices` publishes it"
-        " (`invoiced_spend`), and this dashboard does not read it yet, so nothing here is"
-        " money spent - 'committed' is an order placed."
+        "What was invoiced and paid, from Purchase Invoices. It is not shown as 'committed',"
+        " which is an order placed." + ASK
     ),
     "savings_achieved": (
-        "Saving achieved against tender rates. `reporting` works it out (Reports &"
-        " Analytics), and this dashboard does not read it yet; the saving shown here is"
-        " the **planned** one, from the CAPEX plan."
+        "Saving achieved against tender rates, from Reports & Analytics. It needs a tender"
+        " rate on the materials ordered; the **planned** saving is on the CAPEX plan." + ASK
     ),
     "committed_by_department": (
         "Committed value per department. A purchase order carries its project, not a"
         " department, and no module publishes the department behind an order."
     ),
     "overdue_to_procure": (
-        "Items past their release-RFQ-by date, and the liquidated-damage exposure that"
-        " follows. `planner` works both out for one project (AI Procurement Planner);"
-        " this dashboard does not read it yet."
+        "Planned materials past the date to send their RFQ, and the liquidated damages that"
+        " could follow, from the AI Procurement Planner. It needs materials in the plan." + ASK
     ),
     "cycle_time": (
         "Average days per procurement stage against a target. No target is recorded for"
@@ -97,8 +108,8 @@ ABSENT: dict[str, str] = {
         " own code, and copying them would be inventing this company's service levels."
     ),
     "vendor_performance": (
-        "Vendor score and on-time percentage. `reporting` works both out (Reports &"
-        " Analytics, VP-1), and this dashboard does not read them yet."
+        "Vendor scores and on-time percentage, from Reports & Analytics. They need orders"
+        " that have been delivered or have fallen due." + ASK
     ),
     "pending_approvals": (
         "Approvals waiting, their value, and the person they wait for. `workflow` owns"
@@ -108,30 +119,23 @@ ABSENT: dict[str, str] = {
         " still not published: the box counts, it does not name people."
     ),
     "invoices": (
-        "Invoices to verify, three-way-match failures and what is ready for payment."
-        " `invoices` publishes the counts (`summary`), and this dashboard does not read"
-        " them yet."
+        "Invoices to verify, three-way-match failures and what is ready to pay, from"
+        " Purchase Invoices." + ASK
     ),
     "service_order_accrual": (
-        "Service orders, bills and what is accrued but unpaid. `service_orders` publishes"
-        " its orders and `payables` its unpaid bills; this dashboard reads neither yet."
+        "Service orders and what is billed on them, from Service Orders." + ASK
     ),
-    "negotiations": (
-        "Negotiation rounds. `negotiation` publishes them (`listing`), and this dashboard"
-        " does not read them yet."
+    "payables": (
+        "Unpaid and overdue bills and what is delivered but not invoiced, from Bills &"
+        " Payables." + ASK
     ),
-    "stock_on_hand": (
-        "Stock and asset totals. `inventory` publishes its stock lines, and this"
-        " dashboard does not read them yet."
-    ),
+    "negotiations": ("Negotiation rounds and what they saved, from Negotiation & Auction." + ASK),
+    "stock_on_hand": ("Stock and asset totals, from Inventory & Assets." + ASK),
     "price_distribution": (
         "L1 / L2 / L3 landed rates as a share of the tender rate. `quotations`"
         " publishes a comparison per RFQ; a distribution across RFQs is not published."
     ),
-    "purchase_history": (
-        "Previous years' purchases. They are held by `reporting` (Past Data & Forecast);"
-        " the monthly figures here are only the orders this system has issued."
-    ),
+    "purchase_history": ("What was bought in each year, from Past Data & Forecast." + ASK),
     "project_health": (
         "A red / amber / green health mark per project. No rule says what makes a project"
         " red, and the reference prototype decides it with a formula of its own; a"

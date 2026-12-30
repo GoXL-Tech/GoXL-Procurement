@@ -21,9 +21,9 @@ or a figure of a different kind standing in: a budget column showing 0 committed
 *nothing has been bought*, which is a false statement about the company when the truth is
 *goods receipts are not built*.
 
-**Committed is not spent.** `committed` is the value of purchase orders placed. What was
-received and invoiced is nowhere in this system, so "actual" is absent on every screen
-here rather than quietly equal to committed.
+**Committed is not spent.** `committed` is the value of purchase orders placed. `spend`
+(30 Dec 2026) is purchase invoices accounts has accepted, with how much of it is paid. The
+two are never mixed.
 
 ## Why it depends on nothing
 
@@ -51,6 +51,19 @@ typo would otherwise show as a permanently absent panel nobody could explain.
 | `po_counts`, `po_committed`, `po_listing` | `purchase_orders` | the four count boxes, committed value per project and month, the orders themselves |
 | `vendors` | `vendors` | this company's vendors and their relationship status |
 | `approvals`, `approvals_mine` | `workflow` | what is open, counted and valued, and how much waits for this one person (O-11) |
+| `invoices` | `invoices` | purchase invoices with their status: spend, what to verify, what is ready to pay |
+| `payables` | `payables` | unpaid, overdue and accrued bills |
+| `service_orders` | `service_orders` | live work orders, billed and waiting |
+| `stock` | `inventory` | stock and asset totals |
+| `negotiations` | `negotiation` | rounds and what they saved |
+| `performance`, `past_purchases` | `reporting` | savings against tender rates, vendor delivery and scores; what was bought each year |
+| `plan` | `planner` | planned materials past the date to send their RFQ |
+
+**The rows from `invoices` down need more than the dashboard permission** (30 Dec 2026).
+Those figures are company-wide or commercial on their own screens, and any reader may ask
+for any view, so each needs its owner's licence **and** its own screen's permission. A
+person without it finds the figure in `not_available`, in words that do not say which of the
+two is missing.
 
 Two of these were added for this module, each in its owner's module and each useful beyond
 this screen: `purchase_orders.public.committed` (per project and per month, which Projects
@@ -82,12 +95,12 @@ one is asked for.
 
 | View | Panels |
 |---|---|
-| `management` | budget (tender value, approved CAPEX, planned saving), committed and its share of CAPEX with a monthly series, one row per project, RFQ counts, purchase-order counts |
-| `procurement` | requisitions awaiting RFQ, RFQ counts against the company's own minimum, purchase orders, requisition counts and values |
-| `engineering` | requisitions by project and department, awaiting RFQ, deliveries (live, overdue, due within 10 days) |
+| `management` | budget (tender value, approved CAPEX, planned saving), committed and its share of CAPEX with a monthly series, one row per project, RFQ counts, purchase-order counts, spend, achieved savings, vendor performance, the plan, past purchases |
+| `procurement` | requisitions awaiting RFQ, RFQ counts against the company's own minimum, purchase orders, requisition counts and values, negotiations, achieved savings, the plan |
+| `engineering` | requisitions by project and department, awaiting RFQ, deliveries (live, overdue, due within 10 days), stock and assets, the plan |
 
 Every one of the four also carries **approvals**: what is open, what it is worth, and how many wait for the person reading it. `workflow` scopes that exactly as it scopes the inbox, so the same box is right for a Super Admin and for an engineer.
-| `finance` | committed and its share of CAPEX, the monthly series, purchase orders |
+| `finance` | committed and its share of CAPEX, the monthly series, purchase orders, spend, invoices, bills, service orders |
 
 `ready_to_compare` counts RFQs that have reached **this company's** `min_quotations`
 (organisation settings), never a fixed 2. A project's `elapsed_bp` is how much of its own
@@ -117,16 +130,18 @@ person reading it knows the difference between a nil figure and an unbuilt one.
 
 | id | Why |
 |---|---|
-| `actual_spend` | `receiving` publishes accepted **quantity** per purchase-order line and no value, and invoices are not built. Nothing here is money spent. |
-| `savings_achieved` | Only the *planned* saving is recorded. Comparing every awarded rate with its tender rate needs an aggregate `quotations` does not publish. |
 | `committed_by_department` | An order carries its project, not a department. |
-| `overdue_to_procure` | No lead time or need-by date exists anywhere: **BRG-C1** and **BRG-C3** are unanswered, and the schedule itself is screen 6. |
 | `cycle_time` | No target is recorded for any stage; the prototype carries fixed numbers in its own code, and copying them would be inventing this company's service levels. |
-| `vendor_performance` | Nothing records a vendor score or on-time percentage. |
-| `pending_approvals` | Served since 25 Dec 2026: `workflow` publishes `approvals_summary` and `waiting_for` (**O-11**, answered 11 Dec). Named only where the approval engine is not installed. Who *holds* each approval is still not published — the box counts, it does not name people. |
-| `invoices`, `service_order_accrual` | Material receipts are recorded from 9 Dec, but the three-way match, invoice registration and bill accrual are not built or not published. |
-| `negotiations`, `stock_on_hand`, `price_distribution`, `purchase_history` | No negotiation module; `inventory` publishes one item at a time; `quotations` publishes one comparison per RFQ; `reporting` publishes no series. |
+| `price_distribution` | `quotations` publishes one comparison per RFQ. |
 | `project_health` | No rule says what makes a project red, and a traffic light invented here would be read as the company's own judgement. |
+
+Every other figure is named here only when it is closed to the reader, its module is not
+used, or there is nothing to work it out from (no tender rate, an empty plan, no order due).
+Who *holds* each approval is still not published: that box counts, it does not name people.
+
+The CEO holds the other screens by default but **not** `projects.view_all`, so until the
+Super Admin grants it (or puts them on projects) a CEO's summary covers no project. Spend is
+then named as missing, not shown as nothing.
 
 ## Endpoints (`/api/v1/analytics`)
 

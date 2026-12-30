@@ -9,10 +9,9 @@ module's public interface (`sources.py`). Two consequences are deliberate:
   out and `not_available` says which figure and why (`sources.ABSENT`). No panel is filled
   with a zero, an estimate or a figure of a different kind standing in for the one asked
   for - a budget column showing zero committed reads as "nothing bought", which is a lie
-  when the truth is "goods receipts are not built".
-* **Committed is not spent.** `committed` is the value of purchase orders placed. What was
-  received and invoiced is not recorded anywhere, so "actual" is absent on every screen
-  here rather than quietly equal to committed.
+  when the truth is "this figure is not to be had".
+* **Committed is not spent.** `committed` is the value of purchase orders placed. `spend` is
+  what vendors have invoiced and accounts has accepted, and the two are never mixed.
 
 The four dashboards are the reference prototype's four, and so is the mapping from a
 person's designation to the one they land on (`ROLE_VIEW`, taken from its `viewOf`): the
@@ -253,6 +252,148 @@ def _approvals(db: Session, actor: Principal) -> dict[str, Any] | None:
     return out
 
 
+# -- figures that need their own screen's permission -------------------------------------
+
+
+def _spend(db: Session, actor: Principal, projects_seen: int) -> dict[str, Any] | None:
+    """Purchase invoices accounts has accepted (verified, approved or paid), with GST. For
+    the projects the invoice screen would show this person; Accounts sees every one."""
+    invoices = _call("invoices", db, actor)
+    if invoices is None or not (invoices or projects_seen):
+        return None  # seeing no project is not "nothing spent"
+    projects: dict[str, dict[str, int]] = {}
+    months: dict[str, int] = {}
+    for inv in invoices:
+        if inv["status"] not in ("verified", "approved", "paid"):
+            continue
+        value = int(inv["total_paise"])
+        row = projects.setdefault(str(inv["project_id"]), {"invoiced_paise": 0, "paid_paise": 0})
+        row["invoiced_paise"] += value
+        row["paid_paise"] += value if inv["status"] == "paid" else 0
+        month = str(inv["invoice_date"])[:7]
+        months[month] = months.get(month, 0) + value
+    return {
+        "invoiced_paise": sum(r["invoiced_paise"] for r in projects.values()),
+        "paid_paise": sum(r["paid_paise"] for r in projects.values()),
+        "by_month": [{"month": m, "invoiced_paise": v} for m, v in sorted(months.items())],
+        "by_project": projects,
+    }
+
+
+def _invoices(db: Session, actor: Principal, projects_seen: int) -> dict[str, Any] | None:
+    invoices = _call("invoices", db, actor)
+    if invoices is None or not (invoices or projects_seen):
+        return None  # seeing no project is not "nothing spent"
+
+    def box(status: str) -> dict[str, int]:
+        rows = [i for i in invoices if i["status"] == status]
+        return {"count": len(rows), "value_paise": sum(int(i["total_paise"]) for i in rows)}
+
+    return {
+        "to_verify": box("submitted"),
+        "failed_match": box("mismatch"),
+        "awaiting_payment_approval": box("verified"),
+        "ready_to_pay": box("approved"),
+    }
+
+
+def _payables(db: Session, actor: Principal) -> dict[str, Any] | None:
+    found = _call("payables", db, actor)
+    if found is None:
+        return None
+    # The vendor and project breakdowns stay on their own screen.
+    return {k: v for k, v in found.items() if k not in ("by_project", "by_vendor")}
+
+
+def _service_orders(db: Session, actor: Principal) -> dict[str, Any] | None:
+    orders = _call("service_orders", db, actor)
+    if orders is None:
+        return None
+    live = [o for o in orders if o["status"] in ("released", "acknowledged", "in_progress")]
+    return {
+        "live": len(live),
+        "live_value_paise": sum(int(o["value_paise"]) for o in live),
+        "live_billed_paise": sum(int(o["billed_paise"]) for o in live),
+        "bills_waiting": sum(int(o["bills_waiting"]) for o in orders),
+        "bills_in_finance": sum(int(o["bills_in_finance"]) for o in orders),
+        "retention_held_paise": sum(int(o["retention_held_paise"]) for o in orders),
+    }
+
+
+def _stock(db: Session, actor: Principal) -> dict[str, Any] | None:
+    found = _call("stock", db, actor)
+    return None if found is None else dict(found["kpis"])
+
+
+def _negotiations(db: Session, actor: Principal) -> dict[str, Any] | None:
+    found = _call("negotiations", db, actor)
+    return None if found is None else dict(found["counts"])
+
+
+def _plan(db: Session, actor: Principal) -> dict[str, Any] | None:
+    """Nothing in the plan is not "nothing overdue", so then there is no box."""
+    counts = [c for c in (_call("plan", db, actor) or ()) if c["items_in_plan"]]
+    if not counts:
+        return None
+    exposures = [c["ld_exposure_paise"] for c in counts if c["ld_exposure_paise"] is not None]
+    return {
+        "items_in_plan": sum(c["items_in_plan"] for c in counts),
+        "overdue_to_procure": sum(c["overdue_to_procure"] for c in counts),
+        "due_soon": sum(c["due_soon"] for c in counts),
+        "worst_delay_days": max(c["worst_delay_days"] for c in counts),
+        "ld_exposure_paise": sum(exposures) if exposures else None,
+    }
+
+
+def _savings(performance: dict[str, Any] | None) -> dict[str, Any] | None:
+    if performance is None or performance["kpis"]["savings_vs_tender_paise"] is None:
+        return None
+    return {
+        "achieved_paise": performance["kpis"]["savings_vs_tender_paise"],
+        "by_project": {
+            row["project"]: row["live_paise"]
+            for row in performance["savings_by_project"]
+            if row["live_paise"] is not None
+        },
+    }
+
+
+def _vendors_perform(performance: dict[str, Any] | None) -> dict[str, Any] | None:
+    if performance is None:
+        return None
+    on_time = performance["kpis"]["vendor_on_time_pct"]
+    bands = performance["vendor_score_distribution"]
+    if on_time is None and bands is None:
+        return None
+    return {"on_time_pct": on_time, "score_distribution": bands}
+
+
+def _add(panels: dict[str, Any], **found: Any) -> tuple[str, ...]:
+    """Draw the panels there are figures for; returns the names of those drawn."""
+    drawn = {name: panel for name, panel in found.items() if panel is not None}
+    panels.update(drawn)
+    return tuple(drawn)
+
+
+# Panel -> the absence it does away with.
+SERVES = {
+    "spend": "actual_spend",
+    "savings": "savings_achieved",
+    "vendor_performance": "vendor_performance",
+    "procurement_plan": "overdue_to_procure",
+    "past_purchases": "purchase_history",
+    "negotiations": "negotiations",
+    "stock": "stock_on_hand",
+    "invoices": "invoices",
+    "payables": "payables",
+    "service_orders": "service_order_accrual",
+}
+
+
+def _served(drawn: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(SERVES[name] for name in drawn)
+
+
 def _without(absent: tuple[str, ...], *served: str) -> tuple[str, ...]:
     """Drop the keys a reader did serve, so no figure is both shown and named as missing."""
     return tuple(key for key in absent if key not in served)
@@ -324,8 +465,20 @@ def _management(
             "share_of_capex_bp": _share_bp(money["committed_total"] or 0, money["capex_total"]),
             "by_month": money["by_month"],
         }
+    performance = _call("performance", db, actor)
+    spend, savings = _spend(db, actor, len(projects)), _savings(performance)
+    served += _served(
+        _add(
+            panels,
+            spend=spend,
+            savings=savings,
+            vendor_performance=_vendors_perform(performance),
+            procurement_plan=_plan(db, actor),
+            past_purchases=_call("past_purchases", db, actor) or None,
+        )
+    )
     if projects:
-        panels["by_project"] = _project_rows(db, actor, projects, money, pos)
+        panels["by_project"] = _project_rows(db, actor, projects, money, pos, spend, savings)
     if rfqs is not None:
         panels["rfqs"] = rfqs
     if pos is not None:
@@ -366,6 +519,14 @@ def _procurement(
     requisitions = _requisition_summary(db, actor)
     if requisitions is not None:
         panels["requisitions"] = requisitions
+    served += _served(
+        _add(
+            panels,
+            negotiations=_negotiations(db, actor),
+            savings=_savings(_call("performance", db, actor)),
+            procurement_plan=_plan(db, actor),
+        )
+    )
     return panels, _without(
         (
             "negotiations",
@@ -402,16 +563,14 @@ def _engineering(
             "due_soon": pos.get("due_soon"),
             "due_within_days": pos.get("due_within_days"),
         }
+    served += _served(_add(panels, stock=_stock(db, actor), procurement_plan=_plan(db, actor)))
     return panels, _without(("pending_approvals", "stock_on_hand", "overdue_to_procure"), *served)
 
 
 def _finance(
     db: Session, actor: Principal, projects: list[dict[str, Any]]
 ) -> tuple[dict[str, Any], tuple[str, ...]]:
-    """Almost everything this dashboard shows in the reference is Aarya's half of the
-    system - invoice verification, the three-way match, what is ready to pay - and none of
-    it is built. What a finance reader can have today is the commitment side, so that is
-    what is served, and the rest is named."""
+    """What is committed, what vendors have invoiced, and what is waiting to be paid."""
     panels: dict[str, Any] = {}
     served: tuple[str, ...] = ()
     approvals = _approvals(db, actor)
@@ -428,9 +587,19 @@ def _finance(
     pos = _po_summary(db, actor)
     if pos is not None:
         panels["purchase_orders"] = pos
+    served += _served(
+        _add(
+            panels,
+            spend=_spend(db, actor, len(projects)),
+            invoices=_invoices(db, actor, len(projects)),
+            payables=_payables(db, actor),
+            service_orders=_service_orders(db, actor),
+        )
+    )
     return panels, _without(
         (
             "invoices",
+            "payables",
             "pending_approvals",
             "service_order_accrual",
             "actual_spend",
@@ -445,8 +614,10 @@ def _project_rows(
     projects: list[dict[str, Any]],
     money: dict[str, Any],
     pos: dict[str, Any] | None,
+    spend: dict[str, Any] | None,
+    savings: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
-    """One row per project: its plan, what is committed against it, how much of its own
+    """One row per project: its plan, what is committed and spent against it, how much of its own
     time has passed, and the tender conditions a person has rated high."""
     today = dt.date.today()
     risk = _risk(db, projects)
@@ -456,6 +627,7 @@ def _project_rows(
         pid = str(project["id"])
         plan = money["plans"].get(pid)
         committed = money["committed"].get(pid)
+        spent = (spend or {}).get("by_project", {}).get(pid)
         committed_paise = int(committed["committed_paise"]) if committed else 0
         capex = int(plan["capex_budget_paise"]) if plan else 0
         rows.append(
@@ -471,6 +643,9 @@ def _project_rows(
                 "committed_paise": committed_paise if committed else None,
                 "orders": int(committed["orders"]) if committed else None,
                 "capex_used_bp": _share_bp(committed_paise, capex) if plan and committed else None,
+                "invoiced_paise": spent["invoiced_paise"] if spent else None,
+                "paid_paise": spent["paid_paise"] if spent else None,
+                "achieved_saving_paise": (savings or {}).get("by_project", {}).get(project["code"]),
                 "elapsed_bp": _elapsed_bp(project, today),
                 "late_orders": int(late.get(pid, 0)) if pos and "late_by_project" in pos else None,
                 "tender_conditions": risk.get(pid),
@@ -493,6 +668,22 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
     vendors = _vendor_counts(db, actor)
     approvals = _approvals(db, actor)
     risk = _risk(db, projects)
+    performance = _call("performance", db, actor)
+    spend, savings = _spend(db, actor, len(projects)), _savings(performance)
+    figures: dict[str, Any] = {}
+    served = _served(
+        _add(
+            figures,
+            spend=spend,
+            savings=savings,
+            invoices=_invoices(db, actor, len(projects)),
+            payables=_payables(db, actor),
+            stock=_stock(db, actor),
+            negotiations=_negotiations(db, actor),
+            vendor_performance=_vendors_perform(performance),
+            procurement_plan=_plan(db, actor),
+        )
+    )
 
     headline: dict[str, Any] = {"projects": len(projects)}
     if money["has_plans"]:
@@ -504,6 +695,21 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
         headline["committed_share_of_capex_bp"] = _share_bp(
             money["committed_total"] or 0, money["capex_total"]
         )
+    if spend is not None:
+        headline["invoiced_paise"] = spend["invoiced_paise"]
+        headline["paid_paise"] = spend["paid_paise"]
+    if savings is not None:
+        headline["achieved_saving_paise"] = savings["achieved_paise"]
+    if "payables" in figures:
+        headline["bills_overdue"] = figures["payables"]["overdue_bills"]
+        headline["bills_overdue_paise"] = figures["payables"]["overdue_paise"]
+    if "stock" in figures:
+        headline["stock_value_paise"] = figures["stock"]["stock_value_paise"]
+        headline["stock_low_or_finished"] = figures["stock"]["low_or_out_of_stock"]
+    if "vendor_performance" in figures:
+        headline["vendor_on_time_pct"] = figures["vendor_performance"]["on_time_pct"]
+    if "procurement_plan" in figures:
+        headline["overdue_to_procure"] = figures["procurement_plan"]["overdue_to_procure"]
     if pos is not None:
         headline["live_orders"] = pos.get("live")
         headline["orders_overdue"] = pos.get("overdue")
@@ -528,7 +734,8 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
         "generated_at": dt.datetime.now(dt.UTC).isoformat(),
         "headline": headline,
         "summary": _summary_lines(headline, requisitions),
-        "projects": _project_rows(db, actor, projects, money, pos),
+        "figures": figures,
+        "projects": _project_rows(db, actor, projects, money, pos, spend, savings),
         "departments": _department_rows(db, actor, projects, requisitions),
         "not_available": sources.absences(
             *_without(
@@ -540,8 +747,12 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
                     "committed_by_department",
                     "project_health",
                     "invoices",
+                    "payables",
+                    "stock_on_hand",
+                    "negotiations",
                     "vendor_performance",
                 ),
+                *served,
                 *(("pending_approvals",) if approvals is not None else ()),
             )
         ),
@@ -574,17 +785,27 @@ def _summary_lines(
             sentence += "."
         lines.append({"text": sentence, "method": METHOD})
     planned = headline.get("planned_saving_paise")
+    achieved = headline.get("achieved_saving_paise")
     if planned is not None:
-        lines.append(
-            {
-                "text": (
-                    f"The approved plans carry a planned saving of {_rupees(int(planned))}"
-                    " against tender value. What has actually been saved on awards is not"
-                    " recorded."
-                ),
-                "method": METHOD,
-            }
-        )
+        text = f"The approved plans carry a planned saving of {_rupees(int(planned))}"
+        text += " against tender value."
+        if achieved is None:
+            text += " What has actually been saved cannot be shown here."
+        lines.append({"text": text, "method": METHOD})
+    if achieved is not None:
+        saved = "saved" if achieved >= 0 else "cost more by"
+        text = f"Orders placed so far have {saved} {_rupees(abs(int(achieved)))} against tender"
+        lines.append({"text": f"{text} rates.", "method": METHOD})
+    invoiced = headline.get("invoiced_paise")
+    if invoiced is not None:
+        text = f"Vendors' accepted invoices come to {_rupees(int(invoiced))}, of which"
+        text += f" {_rupees(int(headline['paid_paise']))} is paid."
+        lines.append({"text": text, "method": METHOD})
+    late_bills = headline.get("bills_overdue")
+    if late_bills:
+        text = f"{late_bills} bill{'s are' if late_bills != 1 else ' is'} overdue, worth"
+        text += f" {_rupees(int(headline['bills_overdue_paise']))}."
+        lines.append({"text": text, "method": METHOD})
     if requisitions is not None and requisitions["raised"]:
         lines.append(
             {
