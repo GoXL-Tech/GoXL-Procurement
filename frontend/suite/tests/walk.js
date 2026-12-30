@@ -48,10 +48,12 @@ suite('walk', async (t) => {
         place = `${from} [${names[i]}]`;
         const button = buttons.nth(i);
         if (await button.isDisabled().catch(() => true)) continue;
+        // A closed dialog leaves the page a moment later; it must not pass for the next one.
         await page.evaluate(() => document.querySelectorAll('dialog').forEach((d) => d.close()));
+        await page.waitForFunction(() => !document.querySelector('dialog'));
         await button.evaluate((b) => b.click());
-        await page.waitForFunction(() => document.querySelector('dialog') || !document.querySelector('#main .btn:disabled'));
-        const box = page.locator('dialog');
+        await page.waitForFunction(() => document.querySelector('dialog[open]') || !document.querySelector('#main .btn:disabled'));
+        const box = page.locator('dialog[open]');
         if (await box.count()) {
           seen.dialogs += 1;
           await page.waitForFunction(() => ![...document.querySelectorAll('dialog select')].some((s) => s.disabled && ![...s.options].some((o) => /Nothing|Choose/.test(o.text))), null, { timeout: 8000 }).catch(() => problems.push(`${place}: a drop-down never filled`));
