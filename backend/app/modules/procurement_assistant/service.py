@@ -163,7 +163,7 @@ def _resolve(
                 return _reply("action", CAN_DO, actions=tasks)
             return _reply("refused", REFUSED)
         matches = [q for q in QUESTIONS if q.pattern.search(asked)]
-        absent = [reason for p, reason in ABSENT.values() if p and p.search(asked)]
+        absent = [reason for p, reason in ABSENT.values() if p.search(asked)]
 
     if not matches:
         if absent:

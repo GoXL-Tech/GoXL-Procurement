@@ -1,6 +1,8 @@
 """Public interface of purchase invoices (every module may use it).
 
     CAPABILITY                            the licence this module needs
+    listing(db, actor, ...)               the invoices this person may see, newest first
+                                          (it checks their permission itself)
     summary(db, actor)                    "Invoices to action" (with mismatches) for the
                                           PO screen's count box
     invoiced_by_order(db, po_ids=None)    invoiced quantity per purchase order line,
@@ -26,6 +28,7 @@ from app.modules.invoices.service import (
     for_vendor,
     invoiced_by_order,
     invoiced_spend,
+    listing,
     summary,
 )
 
@@ -35,5 +38,6 @@ __all__ = [
     "for_vendor",
     "invoiced_by_order",
     "invoiced_spend",
+    "listing",
     "summary",
 ]

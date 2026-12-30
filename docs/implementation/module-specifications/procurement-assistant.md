@@ -27,7 +27,8 @@ with the asker's own identity:
 1. the **licence** the owning module needs;
 2. the **permission** its own screen accepts;
 3. the **projects**, applied by the owning module (and here for CAPEX plans, which it
-   publishes company-wide).
+   publishes company-wide). Bills, GST and service orders are
+   company-wide on their own screens, so they are here too.
 
 `app.main.wire_assistant` registers each source with its licence and permissions. A question
 that is closed says only "not open to you" - never whether the licence or the permission is
@@ -77,10 +78,19 @@ a founder's decision, and a test holds the list as it is.
 | `over_capex`, `lowest_landed` | RFQs and the comparative statement |
 | `no_quotations` | RFQs, invited vendors, quotation counts |
 | `late_deliveries`, `unacknowledged_orders`, `committed` | Purchase Orders |
-| `savings` | CAPEX plans - the **planned** saving only |
+| `savings` | CAPEX plans (planned), Reporting (achieved against tender rates, where open) |
 | `approvals` | Approval Workflow, scoped as the inbox is |
 | `market_rates` | Market Rate Intelligence |
 | `bulk_orders` | Bulk Orders |
+| `bills` | Payables: every unpaid bill |
+| `invoices`, `actual_spend` | Purchase invoices and their three-way match |
+| `gst` | Payables: GST compliance and credit at risk per vendor |
+| `stock` | Inventory: the stores the person may see |
+| `expected_deliveries` | Receive Material: ordered material still to come |
+| `service_orders` | Service Orders, with what was billed |
+| `negotiations` | Negotiation |
+| `to_procure` | Procurement Planner |
+| `forecast`, `vendor_performance` | Reporting |
 
 The prototype counts anything needed within 15 days as urgent. Nobody has given that rule,
 so here urgent is what the raiser marked critical or urgent, or what is past its date.
@@ -96,10 +106,8 @@ prepare this) · `refused` (an instruction it cannot carry out). All are ordinar
 | What | Why |
 |---|---|
 | Free-form questions, a recommended next step | Need an approved AI provider (D24) |
-| Saving achieved | Recorded nowhere |
-| Bills, invoices, spend | `payables` publishes no read of its pending bills |
-| Stock and assets | `inventory` publishes one item at a time, no total |
-| GST, vendor scores, past purchases and forecast | Not published in a form that can be read here |
+| Purchases of past years, line by line | Only the forecast made from them is connected |
+| Fixed assets, reusable material | Not connected |
 
 ## Endpoints (`/api/v1/assistant`)
 

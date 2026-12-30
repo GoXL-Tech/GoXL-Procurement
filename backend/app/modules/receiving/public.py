@@ -1,6 +1,8 @@
 """Public interface of Receive Material (every module may use it).
 
     CAPABILITY                         the licence this module needs
+    deliveries(db, actor)              ordered material still to come, on the projects and
+                                       stores this person sees (it checks their permission)
     received_by_order(db, po_ids=None) accepted quantity per purchase order line,
                                        {"<po_id>:<line_ref>": "qty"} (own company)
     deliveries_by_order(db, po_ids=None) received / accepted quantity per order and receipt
@@ -15,8 +17,9 @@ from __future__ import annotations
 
 from app.modules.receiving.service import (
     CAPABILITY,
+    deliveries,
     deliveries_by_order,
     received_by_order,
 )
 
-__all__ = ["CAPABILITY", "deliveries_by_order", "received_by_order"]
+__all__ = ["CAPABILITY", "deliveries", "deliveries_by_order", "received_by_order"]
