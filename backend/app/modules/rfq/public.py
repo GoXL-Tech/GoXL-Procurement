@@ -14,13 +14,19 @@ must be able to ask which RFQs a vendor was invited to.
     queue(db, actor)                  approved requisitions still waiting for an RFQ
     rfqs_of_requisition(db, req_id)   every RFQ made for one requisition
     register_awards(reader)           wiring: who says which RFQs have a standing award
+    register_bulk_desk(desk)          wiring: who checks a bulk RFQ's contract
+    register_quotes(reader)           wiring: which vendors have quoted
+    register_scores(reader)           wiring: the vendors' performance scores
     register_stage(reader)            wiring: who says an RFQ is in its Negotiation stage
 """
 
 from __future__ import annotations
 
 from app.modules.rfq.awards import register_awards
+from app.modules.rfq.bulk import register_bulk_desk
 from app.modules.rfq.negotiation import register_stage
+from app.modules.rfq.quotes import register_quotes
+from app.modules.rfq.scores import register_scores
 from app.modules.rfq.service import (
     CAPABILITY,
     for_order,
@@ -41,6 +47,9 @@ __all__ = [
     "listing",
     "queue",
     "register_awards",
+    "register_bulk_desk",
+    "register_quotes",
+    "register_scores",
     "register_stage",
     "remind",
     "rfqs_of_requisition",

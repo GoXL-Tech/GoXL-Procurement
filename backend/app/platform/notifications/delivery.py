@@ -38,6 +38,7 @@ from app.platform.notifications import rules, service
 from app.platform.notifications.clock import BUSINESS_TIMEZONE, business_day
 from app.platform.notifications.rules import CHANNELS
 from app.platform.notifications.rules import EVENTS as EVENT_LABELS
+from app.platform.notifications.vendor_inbox import tell_vendor
 
 SENT = "sent"
 PENDING_PROVIDER = "pending_provider"
@@ -94,6 +95,9 @@ class InAppChannel:
         recipient: ev.Recipient,
         user_id: uuid.UUID | None,
     ) -> ChannelResult:
+        if recipient.kind == "vendor":
+            refused = tell_vendor(db, principal, event, recipient.id)
+            return ChannelResult(FAILED, error=refused) if refused else ChannelResult(SENT)
         if user_id is None:
             return ChannelResult(FAILED, error="no person of this company to send it to")
         try:
@@ -161,7 +165,8 @@ def channel_status() -> list[dict[str, Any]]:
 
 
 def _people(db: Session, recipient: ev.Recipient) -> list[uuid.UUID]:
-    """The people of this company behind a recipient. A vendor has none here."""
+    """The people of this company behind a recipient. A vendor has none here: its own team
+    is told through `vendor_inbox`."""
     if recipient.kind == "user":
         try:
             return [uuid.UUID(recipient.id)]

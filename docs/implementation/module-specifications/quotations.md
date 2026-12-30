@@ -87,8 +87,9 @@ Not built, and not faked:
   built, and vendor performance figures, which nothing records yet. Inventing a scoring
   formula here and labelling it AI would be a made-up number in a financial decision
   (BR-905). The statement gives the figures; the person decides.
-- **The market rate** beyond `benchmark_rate_paise`. Market Rate Intelligence has no chosen
-  data source.
+- ~~**The market rate** beyond `benchmark_rate_paise`.~~ Since 30 Dec 2026 a material the
+  company linked to the official index uses that index's rupee rate today
+  (`market_rates.public.rate_of`); an unlinked one keeps the benchmark typed in the Master.
 - **Negotiation rounds.** In the later pool.
 
 ## Open question for the founder

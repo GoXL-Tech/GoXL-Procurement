@@ -93,6 +93,8 @@ def _unordered(ask: Ask, out: Answer) -> list[dict[str, Any]]:
     rfq_of: dict[str, dict[str, Any]] = {}
     requisition_of: dict[str, str] = {}
     for rfq in rfqs or []:
+        if rfq["requisition_id"] is None:
+            continue  # a bulk RFQ buys for no single requisition
         requisition_of[rfq["id"]] = rfq["requisition_id"]
         if rfq["status"] != "cancelled":
             rfq_of.setdefault(rfq["requisition_id"], rfq)
@@ -426,7 +428,7 @@ def committed(ask: Ask) -> Answer:
         "",
         columns=[
             ("project", "Project", "text"),
-            ("orders", "Purchase orders", "integer"),
+            ("orders", "Orders", "integer"),
             ("committed_paise", "Committed", "paise"),
         ],
     )
@@ -439,10 +441,12 @@ def committed(ask: Ask) -> Answer:
         "orders": sum(r["orders"] for r in out.rows),
         "committed_paise": sum(r["committed_paise"] for r in out.rows),
     }
-    out.notes.append("Committed is the value of orders placed, with GST. It is not money spent.")
+    out.notes.append(
+        "Committed is the value of purchase orders and service orders placed, with GST."
+        " It is not money spent."
+    )
     out.summary = (
-        f"{_count(out.figures['orders'], 'purchase order')} placed on"
-        f" {_count(len(out.rows), 'project')}."
+        f"{_count(out.figures['orders'], 'order')} placed on {_count(len(out.rows), 'project')}."
     )
     return out
 

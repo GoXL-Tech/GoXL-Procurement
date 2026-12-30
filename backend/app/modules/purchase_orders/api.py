@@ -16,10 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
+from app.modules.purchase_orders import events as _events  # noqa: F401
 
 # Importing `events` here is what registers the relay handler - and with it BR-401: the
 # module registry imports `api` at start-up, and nothing else would pull `events` in.
-from app.modules.purchase_orders import events as _events  # noqa: F401
+from app.modules.purchase_orders import reminders as _reminders  # noqa: F401 - registers the source
 from app.modules.purchase_orders import service
 from app.platform.entitlements.public import requires
 
@@ -35,10 +36,11 @@ def _buyer(ctx: ContextDep) -> RequestContext:
     return ctx
 
 
+VIEWERS = {f"purchase_orders.{p}" for p in ("view", "view_all", "cancel", "close")}
+
+
 def _viewer(ctx: Annotated[RequestContext, Depends(_buyer)]) -> RequestContext:
-    if not {"purchase_orders.view", "purchase_orders.view_all", "purchase_orders.cancel"} & set(
-        ctx.principal.permissions
-    ):
+    if not VIEWERS & set(ctx.principal.permissions):
         raise Forbidden()
     return ctx
 
@@ -52,6 +54,12 @@ def _vendor(ctx: ContextDep) -> RequestContext:
 ViewerDep = Annotated[RequestContext, Depends(_viewer)]
 BuyerDep = Annotated[RequestContext, Depends(_buyer)]
 VendorDep = Annotated[RequestContext, Depends(_vendor)]
+
+
+class CloseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class CancelIn(BaseModel):
@@ -102,6 +110,12 @@ def document(po_id: uuid.UUID, ctx: ViewerDep) -> dict[str, Any]:
 @router.post("/{po_id}/cancel", dependencies=[Licensed])
 def cancel(po_id: uuid.UUID, body: CancelIn, ctx: BuyerDep) -> dict[str, Any]:
     return service.cancel(ctx.db, ctx.principal, po_id, reason=body.reason)
+
+
+@router.post("/{po_id}/close", dependencies=[Licensed])
+def close(po_id: uuid.UUID, body: CloseIn, ctx: BuyerDep) -> dict[str, Any]:
+    """Finish an order whose goods have all arrived."""
+    return service.close(ctx.db, ctx.principal, po_id, reason=body.reason)
 
 
 # -- the vendor's side ------------------------------------------------------------------------

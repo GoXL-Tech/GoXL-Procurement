@@ -393,6 +393,18 @@ def quote_counts(db: Session, rfq_ids: list[uuid.UUID]) -> dict[str, int]:
     return {str(r["rfq_id"]): int(r["n"]) for r in rows}
 
 
+def quoted_vendors(db: Session, rfq_ids: list[uuid.UUID]) -> set[tuple[uuid.UUID, uuid.UUID]]:
+    """Which vendors have a live quote on which of these RFQs."""
+    rows = db.execute(
+        text(
+            "SELECT rfq_id, vendor_org_id FROM quotations"
+            " WHERE rfq_id = ANY(:ids) AND status = 'submitted'"
+        ),
+        {"ids": rfq_ids},
+    )
+    return {(r.rfq_id, r.vendor_org_id) for r in rows}
+
+
 # -- the award --------------------------------------------------------------------------------
 
 
@@ -434,8 +446,10 @@ def award(
     existing = _award_row(db, rfq_id)
     if existing and existing["status"] in ("pending_approval", "approved"):
         raise Conflict(f"this RFQ already has an award that is {existing['status']}")
-    others = rfqs_of_requisition(db, uuid.UUID(str(rfq["requisition_id"])))
-    if standing_awards(db, others):
+    requisition_id = rfq["requisition_id"]  # a bulk RFQ has none
+    if requisition_id and standing_awards(
+        db, rfqs_of_requisition(db, uuid.UUID(str(requisition_id)))
+    ):
         raise Conflict("this requisition is already awarded on another RFQ")
 
     quotes = _quotes(db, rfq_id)

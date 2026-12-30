@@ -58,7 +58,7 @@ stored: every figure is read when asked for, from the module that owns it.
 | Vendor comparison, L1 / L2 / L3 | each RFQ's comparative statement (`quotations.public.comparison`) |
 | Purchase order register | purchase orders and their lines |
 | Material consumption | Material Master project lines (approved), order lines (ordered), Receive Material (received) |
-| Budget variance | CAPEX plans (tender estimate, approved CAPEX) and committed value (live + imported) |
+| Budget variance | CAPEX plans (tender estimate, approved CAPEX) and committed value (live orders and released service orders ex-GST, plus imported) |
 | Savings | tender rate x quantity minus the landed (ex-GST) value of each order line; freight is spread over the lines by basic value |
 | Pending procurement | requisitions not yet ordered (not rejected or withdrawn) |
 | Delivery delay | open orders past their due date, with the quantity still to arrive |

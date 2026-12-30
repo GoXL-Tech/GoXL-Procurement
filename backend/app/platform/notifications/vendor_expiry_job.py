@@ -35,13 +35,12 @@ from sqlalchemy.orm import Session
 
 from app.core.db import set_tenant_context
 from app.core.principal import OrgKind, Principal
-from app.platform.access.public import role_holders
 from app.platform.audit.public import record
-from app.platform.identity.public import tenant_users
 from app.platform.jobs.public import Daily, each_company, job
 from app.platform.notifications import events, rules
 from app.platform.notifications.ports import vendor_directory, vendor_directory_available
 from app.platform.notifications.public import notify_many
+from app.platform.notifications.vendor_inbox import active_team
 
 MODULE = "notifications"
 JOB = "notifications.vendor_doc_expiry"
@@ -50,26 +49,9 @@ JOB = "notifications.vendor_doc_expiry"
 CAPABILITY = "vendors.management"
 EVENT = "vendor_doc_expiry"
 WHEN = Daily(at="09:00")  # India time
-# Aarya's source addresses the vendor's own team by these two roles.
-VENDOR_TEAM_ROLES = ("vendor_admin", "vendor")
 
 # A person with no name in a reminder is still a person: the scan runs with no acting user.
 NOBODY = uuid.UUID(int=0)
-
-
-def _active_team(db: Session, roles: tuple[str, ...]) -> list[uuid.UUID]:
-    """Active users of the company in context holding any of these roles.
-
-    A disabled user, or a role nobody holds, simply yields nobody; a recipient is never
-    invented and never taken from anywhere but identity and access.
-    """
-    active = {row["user_id"] for row in tenant_users(db) if row.get("status") == "active"}
-    wanted: list[uuid.UUID] = []
-    for role in roles:
-        for user_id in role_holders(db, role):
-            if user_id in active and user_id not in wanted:
-                wanted.append(user_id)
-    return wanted
 
 
 def _remind_one_vendor(db: Session, vendor_org_id: uuid.UUID) -> int:
@@ -81,7 +63,7 @@ def _remind_one_vendor(db: Session, vendor_org_id: uuid.UUID) -> int:
     due = events.collect(db, acting, kinds=[EVENT])
     if not due:
         return 0
-    team = _active_team(db, VENDOR_TEAM_ROLES)
+    team = active_team(db)
     if not team:
         return 0  # nobody active to tell
 

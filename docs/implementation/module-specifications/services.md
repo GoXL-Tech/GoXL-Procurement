@@ -256,14 +256,14 @@ isolation for movements; no balance-to-award figure offered; and the public inte
 | `documents` platform | **yes** | **yes** | Uploaded import sheets are stored through Documents. |
 | `projects` (Ayush) | **yes** | **yes** | `app/main.py` wires `projects.public.exists` through `services.public.register_project_directory`. Project imports and reads now use the real directory, with the existing 503 safeguard if no directory is registered. |
 | `service_orders` (Aarya) | **yes** | **yes, for eligible released orders** | On release, Service Orders calls `record_awarded_quantity` directly for a service already mapped to that project. It publishes `service_orders.quantity_ordered.v1` as well; no separate Service Master event consumer is required for this current path. Reversal/cancellation of awarded quantity is not yet an automatic flow. |
-| `capex` (Ayush) | **yes** | **not yet** | CAPEX publishes `capex.plan_created.v1`, but it does not yet publish the proposed `capex.boq_confirmed.v1` service-line event. Automatic import/classification of BOQ service lines remains pending (BRG-M3). |
+| `capex` (Ayush) | **yes** | **yes** (30 Dec 2026) | `boq.py` consumes `capex.boq_confirmed.v1`: a service line whose code is exactly that of an active service in the same unit fills the project line; every other one waits in `service_boq_proposals` for a person (`/services/boq-proposals`: list, accept as existing or as new with a typed code, dismiss). Service or material is what the BOQ line itself says (its Type column). |
 
 ### Remaining work
 
 | Area | State |
 |---|---|
 | Released Service Order awards | **Already connected** by Aarya through the public interface, for project-mapped service lines. |
-| CAPEX/BOQ Phase 3 | **Pending**: define service-versus-material classification (BRG-M3), publish a suitable confirmed-BOQ event or agreed public contract, and consume it without direct access to CAPEX tables. CAPEX itself is now built. |
+| CAPEX/BOQ Phase 3 | **Built 30 Dec 2026**, as above and as in Material Master ("The project's BOQ"). |
 | Approved scope value and balance to award | **Pending founder rule** BRG-M6: which quantity/rate and how the balance is calculated. No figure should be invented. |
 | Award reversals / cancellation behavior | **Pending agreed business rule** for released Service Orders (remaining BRG-O1 scope). The ledger supports `cancelled` movements, but the current Service Orders cancellation route does not reverse released awards. |
 
@@ -284,8 +284,7 @@ Derived, and **not** built: balance to award and approved scope value
 Current behavior: manage items and project lines, import through `documents`, validate
 projects through the registered `projects.public` directory, receive released Service Order
 awards through the `services.public` API, and publish item/project-line events.
-Still planned: consume properly classified confirmed-BOQ service lines from CAPEX once
-the event/contract and BRG-M3 are agreed. Separate module, so a customer can license
+A project's confirmed BOQ fills its service lines (30 Dec 2026). Separate module, so a customer can license
 services without materials and vice versa.
 
 ## Permissions

@@ -586,7 +586,12 @@ def set_item_status(
 
 
 def ensure_project(
-    db: Session, actor: Principal, project_id: uuid.UUID, *, reading: bool = False
+    db: Session,
+    actor: Principal,
+    project_id: uuid.UUID,
+    *,
+    reading: bool = False,
+    known_project: bool = False,
 ) -> None:
     """Two checks before a project is used, and no guessing in between.
 
@@ -595,6 +600,8 @@ def ensure_project(
        refused. An unchecked project id is never stored.
     2. The person must have access to that project (`access.public.in_scope`).
        To read, `projects.view_all` ("see every project of the company") is enough.
+       `known_project` leaves this check out: the project's own confirmed BOQ is setting its
+       lines, and no person is choosing the project.
     """
     if not directory.project_directory_available():
         raise ProjectsUnavailable(
@@ -603,7 +610,7 @@ def ensure_project(
         )
     if not directory.check_project(db, actor.org_id, project_id):
         raise InvalidService("unknown project")
-    if reading and PROJECTS_VIEW_ALL in actor.permissions:
+    if known_project or (reading and PROJECTS_VIEW_ALL in actor.permissions):
         return
     if not in_scope(db, actor, "project", project_id):
         raise NoProjectAccess("you do not have access to that project")
@@ -680,12 +687,13 @@ def set_project_line(
     source: str = "manual",
     source_ref: str | None = None,
     audit: bool = True,
+    known_project: bool = False,
 ) -> dict[str, Any]:
     """Put an existing service on a project, or change what it already has there.
 
     One line per service per project, so sending it twice updates the same line.
     """
-    ensure_project(db, actor, project_id)
+    ensure_project(db, actor, project_id, known_project=known_project)
     item = get_item(db, item_id)  # must be this company's service
     _one_of("source", source, LINE_SOURCES)
     before = _find_line(db, project_id, item_id)

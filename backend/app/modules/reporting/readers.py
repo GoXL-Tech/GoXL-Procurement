@@ -24,6 +24,7 @@ READERS = (
     "received",  # receiving: accepted quantity per "<po_id>:<line_ref>"
     "deliveries",  # receiving: received / accepted per order and receipt date
     "bulk_utilisation",  # bulk_orders: one row per bulk order site -> list | None
+    "service_committed",  # service_orders: value of released orders ex-GST per project id
     "in_negotiation",  # negotiation: whether an RFQ is in its Negotiation stage -> bool | None
 )
 
@@ -64,6 +65,11 @@ def deliveries(db: Session, actor: Principal) -> dict[str, list[dict[str, str]]]
 
 def bulk_utilisation(db: Session, actor: Principal) -> list[dict[str, Any]] | None:
     fn = _registered.get("bulk_utilisation")
+    return None if fn is None else fn(db, actor)
+
+
+def service_committed(db: Session, actor: Principal) -> dict[str, int] | None:
+    fn = _registered.get("service_committed")
     return None if fn is None else fn(db, actor)
 
 

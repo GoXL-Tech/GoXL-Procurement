@@ -98,3 +98,11 @@ must be set before orders are released.
 | # | Question | Now |
 |---|---|---|
 | S3 | GST hold (BR-504) blocks payment approval | added when GST Verification is built |
+
+## Counted as committed (30 Dec 2026)
+
+`service_orders.public.committed(db, actor)` gives what is committed through service orders per
+project and per month, in the shape of the purchase orders' figure. Committed means released to
+the vendor or later (released, acknowledged, in progress, completed, closed); drafts, orders
+waiting for approval and cancelled ones do not count. Projects & Budget, the Dashboard, the CEO
+Summary, the assistant and the project and budget reports add the two.

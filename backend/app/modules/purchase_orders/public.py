@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from app.modules.purchase_orders.ports import (
     register_arrivals,
+    register_bulk_desk,
     register_receipts,
     register_service_desk,
 )
@@ -63,6 +64,7 @@ __all__ = [
     "print_view",
     "record_dispatch",
     "register_arrivals",
+    "register_bulk_desk",
     "register_receipts",
     "register_service_desk",
     "vendor_view",

@@ -58,6 +58,8 @@ class VendorRef:
     name: str
     city: str | None
     state: str | None
+    vendor_type: str | None  # manufacturer, trader, stockist, fabricator, distributor
+    operating_states: tuple[str, ...]
     categories: tuple[str, ...]  # vendor's own categories plus those this buyer assigned
 
 
@@ -80,7 +82,7 @@ def eligible_vendors(
     wanted = sorted({" ".join(c.split()).lower() for c in category_codes if c.strip()})
     rows = db.execute(
         text(
-            "SELECT p.org_id, p.display_name, p.city, p.state,"
+            "SELECT p.org_id, p.display_name, p.city, p.state, p.vendor_type, p.operating_states,"
             " p.product_categories || p.service_categories || r.categories AS cats"
             f"{_ELIGIBLE}"
             " AND (cardinality(CAST(:wanted AS text[])) = 0"
@@ -96,6 +98,8 @@ def eligible_vendors(
             name=r.display_name,
             city=r.city,
             state=r.state,
+            vendor_type=r.vendor_type,
+            operating_states=tuple(r.operating_states or ()),
             categories=tuple(dict.fromkeys(r.cats)),
         )
         for r in rows

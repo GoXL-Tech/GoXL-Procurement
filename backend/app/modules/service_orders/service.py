@@ -31,6 +31,7 @@ from app.modules.services.public import get_item, project_line_id, record_awarde
 from app.modules.vendors.public import party_refs
 from app.platform.audit.public import record
 from app.platform.projects.public import get as get_project
+from app.platform.projects.public import projects_of, sees_every_project
 from app.platform.workflow import public as workflow
 
 MODULE = "service_orders"
@@ -945,6 +946,53 @@ def list_orders(
             }
         )
     return out
+
+
+COMMITTED = ("released", "acknowledged", "in_progress", "completed", "closed")
+
+
+def committed(db: Session, actor: Principal, *, everything: bool = False) -> dict[str, Any]:
+    """What the company has committed through service orders, per project and per month, in
+    the shape of `purchase_orders.public.committed` so the two can be added.
+
+    Committed means the order went to the vendor. The value is the work with its GST, as a
+    purchase order's total is. Somebody who may not see the company's service orders gets
+    their own projects only, unless the caller says they see `everything`.
+    """
+    scope = ""
+    params: dict[str, Any] = {"s": list(COMMITTED)}
+    if not (
+        everything or "service_orders.view" in actor.permissions or sees_every_project(db, actor)
+    ):
+        scope = " AND project_id = ANY(:p)"
+        params["p"] = list(projects_of(db, actor.user_id))
+    rows = db.execute(
+        text(
+            "SELECT project_id, value_paise, gst_bp,"  # noqa: S608 - a fixed filter
+            " to_char(date_trunc('month', released_at), 'YYYY-MM') AS month"
+            f" FROM service_orders WHERE status = ANY(:s){scope}"
+        ),
+        params,
+    ).all()
+    projects: dict[str, dict[str, Any]] = {}
+    months: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        value = r.value_paise + _pct(r.value_paise, r.gst_bp)
+        for key, name, into in (
+            (str(r.project_id), "project_id", projects),
+            (r.month, "month", months),
+        ):
+            row = into.setdefault(
+                key, {name: key, "orders": 0, "committed_paise": 0, "committed_ex_gst_paise": 0}
+            )
+            row["orders"] += 1
+            row["committed_paise"] += value
+            row["committed_ex_gst_paise"] += r.value_paise
+    return {
+        "projects": list(projects.values()),
+        "by_month": [months[m] for m in sorted(months)],
+        "total_committed_paise": sum(p["committed_paise"] for p in projects.values()),
+    }
 
 
 def summary(db: Session) -> dict[str, int]:

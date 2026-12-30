@@ -21,12 +21,15 @@ owns_tables:
   - material_project_lines
   - material_imports
   - material_quantity_ledger
+  - material_boq_proposals
   - material_price_history
 api_prefix: /materials
 events_published:
   - materials.item_created
   - materials.item_updated
   - materials.project_line_changed
+events_consumed:
+  - capex.boq_confirmed
 document_purposes:
   - id: material_import
     types: [xlsx, csv]

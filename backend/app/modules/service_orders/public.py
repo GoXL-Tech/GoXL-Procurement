@@ -12,6 +12,9 @@ Event `service_orders.order_released.v1`: order_id, order_no, title, vendor_org_
 vendor's alert. Event `service_orders.order_cancelled.v1` (only an order made from an award):
 order_id, order_no, award_approval_id, cancelled_by.
 
+committed(db, actor) -> what is committed through released service orders, per project and
+month, in the shape of `purchase_orders.public.committed`.
+
 create_from_award(db, org_id, award) -> the service order an approved award makes; see
 `awards.py` (Purchase Orders calls it, joined through `app/main.py`).
 
@@ -22,6 +25,11 @@ Receive Material's Service GRN (read in the caller's own company).
 from __future__ import annotations
 
 from app.modules.service_orders.awards import create_from_award
-from app.modules.service_orders.service import CAPABILITY, list_orders, orders_for_receipt
+from app.modules.service_orders.service import (
+    CAPABILITY,
+    committed,
+    list_orders,
+    orders_for_receipt,
+)
 
-__all__ = ["CAPABILITY", "create_from_award", "list_orders", "orders_for_receipt"]
+__all__ = ["CAPABILITY", "committed", "create_from_award", "list_orders", "orders_for_receipt"]

@@ -40,7 +40,7 @@ Revisions are **not built** — see the open questions.
 | `issued` | written by the approval, sent to the vendor, not yet acknowledged |
 | `acknowledged` | the vendor has confirmed it (BR-402) |
 | `cancelled` | withdrawn by the company, with a reason, before anything was delivered |
-| `closed` | finished; set by whoever owns completion, which today is nobody (see gaps) |
+| `closed` | finished: `POST /{id}/close`, see "Closing an order" |
 
 ## The rules this module enforces
 
@@ -83,7 +83,7 @@ to, so a permission declared here would be one nobody could ever hold.
 - **No revision.** A revised PO raises a question nobody has answered: does it go back up
   the `order` ladder, and from which value? Inventing an answer would put a made-up
   approval rule inside a contract document.
-- **No automatic close.** A PO closes when it is fully received, and receipts are Aarya's.
+- **No automatic close.** A person closes an order (below), even when all of it has arrived.
 
 ## BR-402's second half, and how it was closed
 
@@ -160,6 +160,24 @@ and *nobody is recording arrivals* are different statements about an order.
 reader is registered by the composition root (`wire_purchase_orders`) through
 `ports.py`, and it answers None for a company without the licence.
 
+## Closing an order (30 Dec 2026)
+
+`POST /purchase-orders/{id}/close` (`purchase_orders.close`), an optional reason. Final. It
+changes no figure: the order stays committed and received, and the vendor can still bill it.
+
+- **Who** (founder, PO-2): the Project Manager in an EPC, civil or general-contractor company,
+  the Procurement Manager in a manufacturing one; either where the company has not said what it
+  is. The Super Admin always may. The business type is the company's own setting.
+- **When** is still the founder's to settle. Until then: only when every line has been fully
+  accepted. A company without Receive Material has no such record, so a written reason is
+  required instead. An order that arrived short cannot be closed yet.
+
+## Reminders (30 Dec 2026)
+
+`po_ack`: not acknowledged a day after issue, to the vendor. `delivery`: due within the
+company's delivery lead time, or late (urgent), to the vendor and the Engineers-in-charge;
+never for an order fully accepted.
+
 ## Committed value (X12, 9 Dec 2026)
 
 `committed` is what this company has committed through purchase orders, per project and
@@ -204,6 +222,7 @@ record_dispatch(db, actor, po_id, …)  vendor context: dispatch date, LR or doc
 |---|---|---|
 | `purchase_orders.po_issued.v1` | the approval generates the PO | vendor_portal, reporting, bulk_orders |
 | `purchase_orders.po_cancelled.v1` | the company withdraws it | vendor_portal (tells the vendor), bulk_orders (gives a call-off back), reporting |
+| `purchase_orders.po_closed.v1` | the company finishes it | nobody yet |
 | `purchase_orders.call_off_refused.v1` | a call-off's order could not be issued | bulk_orders |
 | consumed: `bulk_orders.call_off_released.v1` | a site calls off part of a bulk order | this module raises the call-off order |
 | `purchase_orders.po_acknowledged.v1` | the vendor confirms the order | this module, for BR-402's notice |
@@ -226,7 +245,7 @@ each is listed here with the part that still has to be settled before it can be.
 2. **Who closes a PO: the head of the company for that kind of work** — the **Project
    Manager** in a service business, the **Procurement Manager** in a materials or
    manufacturing business, which makes it the first rule in this module to depend on the
-   company's business model. *Still needed:* **on what** they may close it — full delivery,
+   company's business model. **Built 30 Dec** for a fully received order. *Still needed:* **on what** else they may close it — full delivery,
    their own decision, or a short-close with a written reason.
 3. **A vendor suspended between award and approval: nothing may be issued.** A suspended
    vendor cannot be issued anything, so the PO is refused rather than raised. **Built 30 Dec.**

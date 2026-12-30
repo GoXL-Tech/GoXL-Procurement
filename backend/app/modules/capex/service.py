@@ -495,7 +495,36 @@ def create_everything(db: Session, actor: Principal, draft_id: uuid.UUID) -> dic
             "capex_budget_paise": figures["capex_budget_paise"],
         },
     )
+    publish(
+        db,
+        org_id=actor.org_id,
+        module=MODULE,
+        event_type="capex.boq_confirmed",
+        version=1,
+        payload={
+            "project_id": str(project.id),
+            "draft_id": str(draft_id),
+            "confirmed_by": str(actor.user_id),
+            "lines": [_confirmed_line(row, figures["target_saving_bp"]) for row in boq],
+        },
+    )
     return plan(db, project.id)
+
+
+def _confirmed_line(row: dict[str, Any], saving_bp: int) -> dict[str, Any]:
+    """One BOQ line as the Masters need it. Its CAPEX rate is the tender rate less the
+    plan's target saving, the same arithmetic as the budget itself."""
+    return {
+        "line_ref": row["id"],
+        "line_type": row["line_type"],
+        "item_code": row["item_code"],
+        "description": row["description"],
+        "uom": row["uom"],
+        "category": row["category"],
+        "quantity": row["quantity"],
+        "tender_rate_paise": row["tender_rate_paise"],
+        "capex_rate_paise": money.after_saving_paise(row["tender_rate_paise"], saving_bp),
+    }
 
 
 def plan(db: Session, project_id: uuid.UUID, actor: Principal | None = None) -> dict[str, Any]:

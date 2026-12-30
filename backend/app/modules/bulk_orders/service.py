@@ -136,7 +136,7 @@ ORDER_COLUMNS = (
     " quantity, rate_paise, reference_rate_paise, gst_bp, freight_per_unit_paise, advance_bp,"
     " credit_days, valid_till, call_off_notice_days, min_call_off_qty, terms, status,"
     " approval_request_id, approved_at, closed_qty, close_reason, closed_by, closed_at,"
-    " created_by, created_at"
+    " created_by, created_at, rfq_id, rfq_number"
 )
 
 
@@ -373,6 +373,9 @@ def _view(
             _allocation_view(a, scope.codes) for a in allocs if scope.sees(a["project_id"])
         ],
         "call_offs": [_call_off_view(c, scope.codes) for c in calls if scope.sees(c["project_id"])],
+        # The RFQ it was awarded on; None for a direct order with a known vendor.
+        "rfq_id": str(r.rfq_id) if r.rfq_id else None,
+        "rfq_number": r.rfq_number,
         "created_by": str(r.created_by),
         "created_at": r.created_at.isoformat(),
     }
@@ -667,12 +670,9 @@ def _check_approved(
             )
 
 
-def create(db: Session, actor: Principal, fields: dict[str, Any]) -> dict[str, Any]:
-    """ "Direct bulk order (known vendor)": place it, with its site allocations."""
-    vendor_org_id = uuid.UUID(str(fields["vendor_org_id"]))
-    ref = party_refs(db, actor.org_id, [vendor_org_id]).get(vendor_org_id)
-    if ref is None or ref.status != "approved":
-        raise Conflict("bulk orders can be placed only with vendors your company has approved")
+def check_contract(db: Session, actor: Principal, fields: dict[str, Any]) -> dict[str, Any]:
+    """The rules every bulk contract meets, whoever its vendor turns out to be: the material,
+    the quantity, how long it holds, and its site allocations. Returned ready to store."""
     item_id = uuid.UUID(str(fields["item_id"]))
     try:
         item = get_item(db, item_id)
@@ -690,24 +690,38 @@ def create(db: Session, actor: Principal, fields: dict[str, Any]) -> dict[str, A
     if min_call <= 0:
         raise InvalidBulkOrder("the minimum call-off must be above zero")
     reference_project = fields.get("reference_project_id")
-    reference_rate = None
+    line = None
     if reference_project is not None:
         if not visible(db, actor, reference_project):
             raise NotAvailable()
         line = _line_of(db, actor, reference_project, item_id)
         if line is None:
             raise InvalidBulkOrder("the reference project has no line for this material")
-        reference_rate = line.get("capex_rate_paise")
     allocations = _check_allocations(db, actor, item_id, fields.get("allocations") or [])
     if sum((a["quantity"] for a in allocations), Decimal(0)) > qty:
         raise InvalidBulkOrder("the site allocations exceed the bulk quantity")
     _check_approved(db, allocations, [])
+    return {
+        "item_id": item_id,
+        "item_code": item["item_code"],
+        "description": item["description"],
+        "uom": item["uom"],
+        "reference_project_id": reference_project,
+        "reference_rate_paise": line.get("capex_rate_paise") if line else None,
+        "project_line_id": line["id"] if line else None,
+        "quantity": qty,
+        "valid_till": valid_till,
+        "call_off_notice_days": int(fields.get("call_off_notice_days") or 0),
+        "min_call_off_qty": min_call,
+        "terms": fields.get("terms"),
+        "allocations": allocations,
+    }
 
-    rate, freight = int(fields["rate_paise"]), int(fields.get("freight_per_unit_paise") or 0)
-    value = _money(qty, rate + freight)
-    limit = workflow.bulk_limit(db, actor.org_id)
-    needs_approval = limit is not None and value > limit
 
+def insert_order(
+    db: Session, actor: Principal, contract: dict[str, Any], terms: dict[str, Any], *, status: str
+) -> tuple[uuid.UUID, str]:
+    """Write one bulk order: a checked contract, and the vendor and money agreed for it."""
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"bpo:{actor.org_id}"})
     year = today().year
     seq = 1 + int(
@@ -723,37 +737,71 @@ def create(db: Session, actor: Principal, fields: dict[str, Any]) -> dict[str, A
             "INSERT INTO bulk_orders (id, org_id, number, item_id, item_code, description, uom,"
             " reference_project_id, vendor_org_id, quantity, rate_paise, reference_rate_paise,"
             " gst_bp, freight_per_unit_paise, advance_bp, credit_days, valid_till,"
-            " call_off_notice_days, min_call_off_qty, terms, status, approved_at, created_by)"
+            " call_off_notice_days, min_call_off_qty, terms, status, approved_at, created_by,"
+            " rfq_id, rfq_number, award_approval_id)"
             " VALUES (:id, :o, :no, :item, :code, :desc, :uom, :refp, :v, :q, :rate, :ref, :gst,"
             " :fr, :adv, :cr, :vt, :notice, :minq, :terms, :st,"
-            " CASE WHEN CAST(:st AS varchar) = 'active' THEN now() END, :u)"
+            " CASE WHEN CAST(:st AS varchar) = 'active' THEN now() END, :u,"
+            " :rfq, :rfq_no, :award)"
         ),
         {
             "id": order_id,
             "o": actor.org_id,
             "no": number,
-            "item": item_id,
-            "code": item["item_code"],
-            "desc": item["description"],
-            "uom": item["uom"],
-            "refp": reference_project,
-            "v": vendor_org_id,
-            "q": qty,
-            "rate": rate,
-            "ref": reference_rate,
-            "gst": int(fields["gst_bp"]),
-            "fr": freight,
-            "adv": int(fields.get("advance_bp") or 0),
-            "cr": int(fields.get("credit_days") or 0),
-            "vt": valid_till,
-            "notice": int(fields.get("call_off_notice_days") or 0),
-            "minq": min_call,
-            "terms": fields.get("terms"),
-            "st": "pending_approval" if needs_approval else "active",
+            "item": contract["item_id"],
+            "code": contract["item_code"],
+            "desc": contract["description"],
+            "uom": contract["uom"],
+            "refp": contract["reference_project_id"],
+            "v": terms["vendor_org_id"],
+            "q": contract["quantity"],
+            "rate": terms["rate_paise"],
+            "ref": contract["reference_rate_paise"],
+            "gst": terms["gst_bp"],
+            "fr": terms["freight_per_unit_paise"],
+            "adv": terms["advance_bp"],
+            "cr": terms["credit_days"],
+            "vt": contract["valid_till"],
+            "notice": contract["call_off_notice_days"],
+            "minq": contract["min_call_off_qty"],
+            "terms": contract["terms"],
+            "st": status,
             "u": actor.user_id,
+            "rfq": terms.get("rfq_id"),
+            "rfq_no": terms.get("rfq_number"),
+            "award": terms.get("award_approval_id"),
         },
     )
-    _store_allocations(db, actor, order_id, allocations)
+    _store_allocations(db, actor, order_id, contract["allocations"])
+    return order_id, number
+
+
+def create(db: Session, actor: Principal, fields: dict[str, Any]) -> dict[str, Any]:
+    """ "Direct bulk order (known vendor)": place it, with its site allocations."""
+    vendor_org_id = uuid.UUID(str(fields["vendor_org_id"]))
+    ref = party_refs(db, actor.org_id, [vendor_org_id]).get(vendor_org_id)
+    if ref is None or ref.status != "approved":
+        raise Conflict("bulk orders can be placed only with vendors your company has approved")
+    contract = check_contract(db, actor, fields)
+    qty = contract["quantity"]
+    rate, freight = int(fields["rate_paise"]), int(fields.get("freight_per_unit_paise") or 0)
+    value = _money(qty, rate + freight)
+    limit = workflow.bulk_limit(db, actor.org_id)
+    needs_approval = limit is not None and value > limit
+    order_id, number = insert_order(
+        db,
+        actor,
+        contract,
+        {
+            "vendor_org_id": vendor_org_id,
+            "rate_paise": rate,
+            "gst_bp": int(fields["gst_bp"]),
+            "freight_per_unit_paise": freight,
+            "advance_bp": int(fields.get("advance_bp") or 0),
+            "credit_days": int(fields.get("credit_days") or 0),
+        },
+        status="pending_approval" if needs_approval else "active",
+    )
     if needs_approval:
         req = workflow.start(
             db,
@@ -763,8 +811,8 @@ def create(db: Session, actor: Principal, fields: dict[str, Any]) -> dict[str, A
             subject_type="bulk_order",
             subject_id=str(order_id),
             amount_paise=value,
-            project_id=reference_project,
-            title=f"{number} bulk order {item['description']} - {ref.name}",
+            project_id=contract["reference_project_id"],
+            title=f"{number} bulk order {contract['description']} - {ref.name}",
         )
         db.execute(
             text("UPDATE bulk_orders SET approval_request_id = :r WHERE id = :id"),
@@ -780,7 +828,7 @@ def create(db: Session, actor: Principal, fields: dict[str, Any]) -> dict[str, A
         vendor=ref.name,
         quantity=qty,
         rate_paise=rate,
-        sites=len(allocations),
+        sites=len(contract["allocations"]),
         approval="needed" if needs_approval else "below limit",
     )
     return detail(db, actor, order_id)
