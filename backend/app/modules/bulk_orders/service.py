@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
-from app.modules.materials.public import get_item, project_items
+from app.modules.materials.public import approved_left, get_item, project_items
 from app.modules.vendors.public import party_refs
 from app.platform.audit.public import record
 from app.platform.projects.public import department as get_department
@@ -191,7 +191,7 @@ def _allocations(db: Session, order_ids: list[uuid.UUID]) -> list[dict[str, Any]
             "SELECT a.id, a.bulk_order_id, a.project_id, a.store_id, a.site_name,"
             " a.project_line_id, a.quantity,"
             " coalesce((SELECT sum(c.quantity) FROM bulk_call_offs c"
-            " WHERE c.allocation_id = a.id), 0) AS called_off"
+            " WHERE c.allocation_id = a.id AND c.cancelled_at IS NULL), 0) AS called_off"
             " FROM bulk_allocations a WHERE a.bulk_order_id = ANY(CAST(:ids AS uuid[]))"
             " ORDER BY a.site_name, a.id"
         ),
@@ -207,7 +207,8 @@ def _call_offs(db: Session, order_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
         text(
             "SELECT c.id, c.number, c.bulk_order_id, c.allocation_id, c.project_id,"
             " c.quantity, c.required_by, c.department_id, c.remarks, c.value_paise,"
-            " c.gst_paise, c.released_by, c.released_at, c.po_id, c.po_number, a.site_name"
+            " c.gst_paise, c.released_by, c.released_at, c.po_id, c.po_number,"
+            " c.cancelled_at, a.site_name"
             " FROM bulk_call_offs c JOIN bulk_allocations a ON a.id = c.allocation_id"
             " WHERE c.bulk_order_id = ANY(CAST(:ids AS uuid[]))"
             " ORDER BY c.released_at DESC, c.number DESC"
@@ -264,6 +265,8 @@ def _call_off_view(c: dict[str, Any], codes: dict[str, str]) -> dict[str, Any]:
         # then it is None (not issued yet), never a made-up number.
         "po_id": str(c["po_id"]) if c["po_id"] else None,
         "po_number": c["po_number"],
+        # Its order was cancelled, or could not be issued: the quantity is back with the site.
+        "cancelled": c["cancelled_at"] is not None,
     }
 
 
@@ -312,7 +315,8 @@ def _view(
     scope: _Scope,
 ) -> dict[str, Any]:
     qty, closed = Decimal(r.quantity), Decimal(r.closed_qty)
-    called = sum((Decimal(c["quantity"]) for c in calls), Decimal(0))
+    live = [c for c in calls if c["cancelled_at"] is None]
+    called = sum((Decimal(c["quantity"]) for c in live), Decimal(0))
     assigned = sum((Decimal(a["quantity"]) for a in allocs), Decimal(0))
     balance = qty - called - closed
     status = _status(r, balance)
@@ -357,7 +361,7 @@ def _view(
         "status": status,
         "approval_request_id": str(r.approval_request_id) if r.approval_request_id else None,
         "called_off": _s(called),
-        "called_off_value_paise": sum(c["value_paise"] for c in calls),
+        "called_off_value_paise": sum(c["value_paise"] for c in live),
         "closed_qty": _s(closed),
         "close_reason": r.close_reason,
         "balance": _s(balance),
@@ -423,7 +427,9 @@ def _billing_rows(db: Session, actor: Principal, views: list[dict[str, Any]]) ->
     for v in views:
         unit = v["rate_paise"] + v["freight_per_unit_paise"]
         for a in v["allocations"]:
-            calls = [c for c in v["call_offs"] if c["allocation_id"] == a["id"]]
+            calls = [
+                c for c in v["call_offs"] if c["allocation_id"] == a["id"] and not c["cancelled"]
+            ]
             bill = sum(c["total_paise"] for c in calls)
             invoiced = paid = None
             if billed is not None:
@@ -513,11 +519,11 @@ def site_in_use(db: Session, store_id: uuid.UUID) -> str | None:
     row = db.execute(
         text(
             "SELECT o.number, a.quantity - coalesce((SELECT sum(c.quantity) FROM bulk_call_offs c"
-            " WHERE c.allocation_id = a.id), 0) AS left_qty"
+            " WHERE c.allocation_id = a.id AND c.cancelled_at IS NULL), 0) AS left_qty"
             " FROM bulk_allocations a JOIN bulk_orders o ON o.id = a.bulk_order_id"
             " WHERE a.store_id = :s AND o.status IN ('pending_approval', 'active')"
             " AND o.quantity - o.closed_qty > (SELECT coalesce(sum(c.quantity), 0)"
-            " FROM bulk_call_offs c WHERE c.bulk_order_id = o.id)"
+            " FROM bulk_call_offs c WHERE c.bulk_order_id = o.id AND c.cancelled_at IS NULL)"
             " ORDER BY o.number LIMIT 1"
         ),
         {"s": store_id},
@@ -619,6 +625,48 @@ def _check_allocations(
     return out
 
 
+def _approved_left(db: Session, project_line_id: Any) -> Decimal | None:
+    """What is still free of a project's approved quantity. A call-off counts from the
+    moment it is made; Material Master hears of it only when its order is issued."""
+    left = approved_left(db, uuid.UUID(str(project_line_id)))
+    if left is None:
+        return None
+    waiting = db.scalar(
+        text(
+            "SELECT coalesce(sum(c.quantity), 0) FROM bulk_call_offs c"
+            " JOIN bulk_allocations a ON a.id = c.allocation_id"
+            " WHERE a.project_line_id = :l AND c.po_id IS NULL AND c.cancelled_at IS NULL"
+        ),
+        {"l": project_line_id},
+    )
+    return max(Decimal(0), left - Decimal(waiting or 0))
+
+
+def _check_approved(
+    db: Session, wanted: list[dict[str, Any]], current: list[dict[str, Any]]
+) -> None:
+    """A project is never given more than is still free of its approved quantity. What its
+    sites already called off on this order is ordered, so it is not counted twice."""
+    need: dict[str, Decimal] = {}
+    names: dict[str, str] = {}
+    for a in wanted:
+        key = str(a["project_line_id"])
+        need[key] = need.get(key, Decimal(0)) + a["quantity"]
+        names[key] = a["site_name"]
+    for a in current:
+        key = str(a["project_line_id"])
+        if key in need:
+            need[key] -= Decimal(a["called_off"])
+    for key, qty in need.items():
+        if qty <= 0:
+            continue
+        left = _approved_left(db, key)
+        if left is not None and qty > left:
+            raise InvalidBulkOrder(
+                f"{names[key]}: only {_s(left)} of the project's approved quantity is still free"
+            )
+
+
 def create(db: Session, actor: Principal, fields: dict[str, Any]) -> dict[str, Any]:
     """ "Direct bulk order (known vendor)": place it, with its site allocations."""
     vendor_org_id = uuid.UUID(str(fields["vendor_org_id"]))
@@ -653,6 +701,7 @@ def create(db: Session, actor: Principal, fields: dict[str, Any]) -> dict[str, A
     allocations = _check_allocations(db, actor, item_id, fields.get("allocations") or [])
     if sum((a["quantity"] for a in allocations), Decimal(0)) > qty:
         raise InvalidBulkOrder("the site allocations exceed the bulk quantity")
+    _check_approved(db, allocations, [])
 
     rate, freight = int(fields["rate_paise"]), int(fields.get("freight_per_unit_paise") or 0)
     value = _money(qty, rate + freight)
@@ -779,6 +828,7 @@ def allocate(
     total = sum((a["quantity"] for a in wanted), Decimal(0))
     if total > Decimal(row.quantity) - Decimal(row.closed_qty):
         raise InvalidBulkOrder("the site allocations exceed the bulk quantity")  # BR-407
+    _check_approved(db, wanted, list(current.values()))
     keep = set()
     for a in wanted:
         key = (str(a["project_id"]), a["site_name"])
@@ -852,6 +902,17 @@ def call_off(
         dept = get_department(db, department_id)
         if dept is None or str(dept.project_id) != str(alloc["project_id"]):
             raise InvalidBulkOrder("the department is not on this project")
+
+    ref = party_refs(db, actor.org_id, [row.vendor_org_id]).get(row.vendor_org_id)
+    if ref is None or ref.status != "approved":
+        # Founder, PO-3: nothing may be issued to a vendor who is not approved.
+        raise Conflict("the vendor is not approved by your company at the moment")
+    if alloc["project_line_id"]:
+        left = _approved_left(db, alloc["project_line_id"])
+        if left is not None and qty > left:
+            raise InvalidBulkOrder(
+                f"only {_s(left)} {row.uom} of this project's approved quantity is still free"
+            )
 
     value = _money(qty, row.rate_paise + row.freight_per_unit_paise)
     gst = _gst(value, row.gst_bp)
@@ -949,6 +1010,17 @@ def link_purchase_order(
             " WHERE id = :id AND po_id IS NULL"
         ),
         {"po": po_id, "no": po_number, "id": call_off_id},
+    )
+
+
+def cancel_call_off(db: Session, call_off_id: uuid.UUID) -> None:
+    """Its order was cancelled, or could not be issued (relay handler): the quantity goes
+    back to the site's balance."""
+    db.execute(
+        text(
+            "UPDATE bulk_call_offs SET cancelled_at = now() WHERE id = :id AND cancelled_at IS NULL"
+        ),
+        {"id": call_off_id},
     )
 
 

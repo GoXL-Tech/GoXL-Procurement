@@ -37,8 +37,8 @@ from app.core.money import to_paise
 from app.core.principal import OrgKind, Principal
 from app.modules.quotations import figures, negotiation
 from app.modules.rfq.public import get as get_rfq
-from app.modules.rfq.public import invitations_for_vendor
-from app.modules.vendors.public import approved_companies
+from app.modules.rfq.public import invitations_for_vendor, rfqs_of_requisition
+from app.modules.vendors.public import approved_companies, party_refs
 from app.platform.audit.public import record
 from app.platform.organisations.public import sourcing_rules
 from app.platform.projects.public import projects_of, sees_every_project
@@ -434,6 +434,9 @@ def award(
     existing = _award_row(db, rfq_id)
     if existing and existing["status"] in ("pending_approval", "approved"):
         raise Conflict(f"this RFQ already has an award that is {existing['status']}")
+    others = rfqs_of_requisition(db, uuid.UUID(str(rfq["requisition_id"])))
+    if standing_awards(db, others):
+        raise Conflict("this requisition is already awarded on another RFQ")
 
     quotes = _quotes(db, rfq_id)
     _negotiated(db, rfq_id, quotes)  # BR-313: award at the rate the negotiation settled
@@ -443,6 +446,15 @@ def award(
         raise NotFound()
     if chosen["status"] != "submitted":
         raise Conflict("a withdrawn quote cannot be awarded")
+    vendor_id = uuid.UUID(str(chosen["vendor_org_id"]))
+    vendor = party_refs(db, actor.org_id, [vendor_id]).get(vendor_id)
+    if vendor is None or vendor.status != "approved":
+        # Founder, PO-3: nothing may be issued to a vendor who is not approved, so the
+        # approvers are not asked about one.
+        raise Conflict(
+            "this vendor is not approved by your company at the moment, so it cannot be"
+            " awarded; choose another vendor"
+        )
 
     live = [r for r in rows if r["status"] == "submitted"]
     rules = sourcing_rules(db, actor.org_id)
@@ -579,15 +591,57 @@ def approved_award(db: Session, approval_id: uuid.UUID) -> dict[str, Any] | None
 
 def apply_decision(db: Session, *, request_id: uuid.UUID, outcome: str) -> bool:
     """Settle the award this approval was about. Called by the relay handler, and safe to
-    call twice: a decision already applied changes nothing."""
+    call twice: a decision already applied changes nothing, and an award withdrawn since
+    (its order was cancelled or could not be issued) stays withdrawn."""
     status = _OUTCOME_STATUS.get(outcome)
     if status is None:
         return False
     moved = db.scalar(
         text(
             "UPDATE quotation_awards SET status = :s, settled_at = now()"
-            " WHERE approval_id = :a AND status IS DISTINCT FROM :s RETURNING id"
+            " WHERE approval_id = :a AND status <> :s AND status <> 'withdrawn' RETURNING id"
         ),
         {"s": status, "a": request_id},
     )
     return moved is not None
+
+
+def standing_awards(db: Session, rfq_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Which of these RFQs have an award that is waiting for approval or approved. An RFQ
+    with one is already buying what its requisition asked for."""
+    if not rfq_ids:
+        return set()
+    rows = db.scalars(
+        text(
+            "SELECT rfq_id FROM quotation_awards WHERE rfq_id = ANY(CAST(:ids AS uuid[]))"
+            " AND status IN ('pending_approval', 'approved')"
+        ),
+        {"ids": [str(i) for i in rfq_ids]},
+    )
+    return {uuid.UUID(str(i)) for i in rows}
+
+
+def withdraw_award(
+    db: Session, *, org_id: uuid.UUID, approval_id: uuid.UUID, by: uuid.UUID, reason: str
+) -> bool:
+    """The order this award led to was cancelled, or could not be issued. The award no
+    longer stands: the RFQ can be awarded to another vendor, or closed and sent out again."""
+    rfq_id = db.scalar(
+        text(
+            "UPDATE quotation_awards SET status = 'withdrawn', settled_at = now()"
+            " WHERE approval_id = :a AND status = 'approved' RETURNING rfq_id"
+        ),
+        {"a": approval_id},
+    )
+    if rfq_id is None:
+        return False
+    record(
+        db,
+        org_id=org_id,
+        action="quotations.award_withdrawn",
+        actor_user_id=by,
+        subject_type=SUBJECT,
+        subject_id=str(rfq_id),
+        data={"approval_id": str(approval_id), "reason": reason[:500]},
+    )
+    return True

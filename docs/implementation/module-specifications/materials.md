@@ -194,9 +194,9 @@ access) gives the totals and the movements behind them:
 **No remaining-budget or approved-scope figure is worked out anywhere** — which rate those
 use is still open (BRG-M6), and there is a test that no such field appears.
 
-**Nothing fills the ledger yet.** The purchase-order and goods-receipt modules are not built,
-and this phase invents no purchase or receipt data. The door they will use is
-`materials.public.record_quantity(...)`, which stores at most one row per `source_event_id`,
+**Who fills the ledger.** Purchase Orders records `ordered` (and the rate, for the price
+history) when an order is issued and `cancelled` when it is cancelled; Receive Material
+records `received`. Each uses `materials.public.record_quantity(...)`, which stores at most one row per `source_event_id`,
 so the same event reported twice changes nothing.
 
 ### Purchase price history
@@ -307,8 +307,9 @@ All tables: `org_id`, forced RLS, audit on every change.
    errors returned; nothing partially applied unless the user confirms the valid rows.
 4. Consume `capex.boq_confirmed.v1`: create or link catalogue items and project lines for
    BOQ lines classified as material. Matching rule (by item code? description?) is BRG-M2.
-5. Consume `purchase_orders.po_issued.v1` / `po_revised.v1` / `po_cancelled.v1` and
-   `grn.receipt_recorded.v1` to maintain ordered / received quantities and price history.
+5. Ordered / received quantities and price history: **built 30 Dec**, by direct calls in the
+   order's and the receipt's own transaction, not by events. `approved_left(db, line_id)` is
+   what may still be ordered.
 6. Public read for other modules: `get_item`, `list_project_lines`, `available_quantity`.
 
 ## Item code and classification

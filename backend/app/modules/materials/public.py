@@ -12,9 +12,11 @@ Reads for other modules (own company only, under the caller's row-level security
     get_item(db, item_id)                   one material
     project_items(db, actor, project_id)    the materials on a project, with their rates
     quantities(db, project_line_id)         ordered, received, cancelled, awaiting delivery
+    approved_left(db, project_line_id)      approved quantity not ordered yet; None: no limit
     price_history(db, item_id)              what the material has cost
 
-Doors for the modules that will report what happened (**none is wired up yet**):
+Doors for the modules that report what happened (Purchase Orders: ordered, cancelled and
+the rate; Receive Material: received):
 
     record_quantity(db, *, org_id, project_line_id, kind, qty, source_module,
                     source_event_id)        -> True when stored, False when already counted
@@ -35,6 +37,7 @@ from app.modules.materials.directory import (
     unregister_project_directory,
 )
 from app.modules.materials.ledger import (
+    approved_left,
     price_history,
     quantities,
     record_price,
@@ -50,6 +53,7 @@ __all__ = [
     "CAPABILITY",
     "PRICE_HISTORY",
     "ProjectDirectory",
+    "approved_left",
     "get_item",
     "price_history",
     "project_directory_available",

@@ -15,7 +15,7 @@ must not silently change the question.
 
 | Area | What it does |
 |---|---|
-| From a requisition | Only an **approved** requisition goes out. One live RFQ per requisition; a closed or cancelled one frees it to be asked again. |
+| From a requisition | Only an **approved** requisition goes out. One live RFQ per requisition; a closed or cancelled one frees it to be asked again, **unless a vendor was awarded on it** (award waiting for approval, or approved): then it is already bought, stays out of the queue and a second RFQ is refused. Cancelling the order frees it. Also refused when the project's approved quantity has been ordered since. |
 | At least two vendors | The founder's rule. An RFQ cannot go to one. |
 | Only approved vendors | `vendors.public.is_eligible` decides, never this module. It is asked **again at release**, not only when the vendor was added, so a vendor suspended in between does not receive the RFQ (ADR-0004, contract X1). A test pins it. |
 | The release rule | A Procurement **Manager** (`rfq.release`) releases at once. An **Officer** prepares and hands it over: the RFQ waits as `pending_release`. Nothing reaches a vendor until the status is `open`. |

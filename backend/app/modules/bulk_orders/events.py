@@ -31,3 +31,18 @@ def po_issued(db: Session, event: Event) -> None:
     if call_off_id is None or po_id is None:
         return  # an ordinary purchase order, not a call-off
     service.link_purchase_order(db, call_off_id, po_id, str(event.payload.get("number") or "")[:40])
+
+
+@on("purchase_orders.po_cancelled", version=1, consumer=service.MODULE)
+def po_cancelled(db: Session, event: Event) -> None:
+    call_off_id = _uuid(event.payload.get("call_off_id"))
+    if call_off_id is not None:
+        service.cancel_call_off(db, call_off_id)
+
+
+@on("purchase_orders.call_off_refused", version=1, consumer=service.MODULE)
+def call_off_refused(db: Session, event: Event) -> None:
+    """No order could be issued, for example because the vendor was suspended meanwhile."""
+    call_off_id = _uuid(event.payload.get("call_off_id"))
+    if call_off_id is not None:
+        service.cancel_call_off(db, call_off_id)

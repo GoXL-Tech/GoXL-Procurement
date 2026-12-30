@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import text
@@ -27,9 +28,10 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
+from app.modules.requisitions.public import approved_left_for
 from app.modules.requisitions.public import get as get_requisition
 from app.modules.requisitions.public import listing as requisition_listing
-from app.modules.rfq import negotiation
+from app.modules.rfq import awards, negotiation
 from app.modules.vendors.public import VendorRef, eligible_vendors, is_eligible
 from app.platform.audit.public import record
 from app.platform.projects.public import projects_of, require_visible, sees_every_project
@@ -193,7 +195,8 @@ def listing(
 
 
 def queue(db: Session, actor: Principal) -> list[dict[str, Any]]:
-    """The "Requisition queue" tab: approved requisitions with no live RFQ yet."""
+    """The "Requisition queue" tab: approved requisitions with no live RFQ yet, and not
+    already bought through one that has been closed since."""
     approved = requisition_listing(db, actor, status="approved")
     taken = {
         str(r.requisition_id)
@@ -202,7 +205,35 @@ def queue(db: Session, actor: Principal) -> list[dict[str, Any]]:
             {"live": list(LIVE)},
         ).all()
     }
-    return [r for r in approved if r["id"] not in taken]
+    waiting = [r for r in approved if r["id"] not in taken]
+    bought = _bought(db, [uuid.UUID(r["id"]) for r in waiting])
+    return [r for r in waiting if uuid.UUID(r["id"]) not in bought]
+
+
+def rfqs_of_requisition(db: Session, requisition_id: uuid.UUID) -> list[uuid.UUID]:
+    """Every RFQ ever made for one requisition, whatever its status."""
+    rows = db.scalars(
+        text("SELECT id FROM rfqs WHERE requisition_id = :r ORDER BY created_at"),
+        {"r": requisition_id},
+    )
+    return [uuid.UUID(str(i)) for i in rows]
+
+
+def _bought(db: Session, requisition_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Which of these requisitions have an award that still stands on any of their RFQs."""
+    if not requisition_ids:
+        return set()
+    of = {
+        uuid.UUID(str(r.id)): uuid.UUID(str(r.requisition_id))
+        for r in db.execute(
+            text(
+                "SELECT id, requisition_id FROM rfqs"
+                " WHERE requisition_id = ANY(CAST(:ids AS uuid[]))"
+            ),
+            {"ids": [str(i) for i in requisition_ids]},
+        ).all()
+    }
+    return {of[i] for i in awards.awarded(db, list(of))}
 
 
 def counts(db: Session, actor: Principal) -> dict[str, int]:
@@ -283,6 +314,17 @@ def create(
         {"r": requisition_id, "live": list(LIVE)},
     ):
         raise Conflict("this requisition already has an RFQ out")
+    if _bought(db, [requisition_id]):
+        raise Conflict(
+            "this requisition is already bought: a vendor was awarded on its earlier RFQ."
+            " Cancel that order first if it must be bought again"
+        )
+    left = approved_left_for(db, requisition_id)
+    if left is not None and Decimal(str(requisition["quantity"])) > left:
+        raise Conflict(
+            f"only {left} {requisition['uom']} of the approved project quantity is still"
+            " free: the rest has been ordered since this requisition was approved"
+        )
     _check_vendors(db, actor, vendor_org_ids)
 
     rfq_id = uuid.uuid4()

@@ -179,3 +179,10 @@ While a negotiation is still running, nothing changes: a statement is refreshed 
 negotiation that has been **finalised**. A company without the Negotiation licence has no
 reader at all and sees every rate as submitted.
 
+
+## When an award no longer stands (30 Dec 2026)
+
+An award is refused for a vendor who is not approved, and while the same requisition has a
+standing award on another RFQ. When its order is cancelled, or cannot be issued, the award
+becomes `withdrawn` (`withdraw_award`) and the RFQ can be awarded again. `standing_awards`
+tells RFQ Management which RFQs are already buying something.

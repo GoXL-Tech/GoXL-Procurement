@@ -27,4 +27,6 @@ owns_tables:
 api_prefix: /service-orders
 events_published:
   - service_orders.quantity_ordered
+  - service_orders.order_released
+  - service_orders.order_cancelled
 docs: docs/implementation/module-specifications/service-orders.md

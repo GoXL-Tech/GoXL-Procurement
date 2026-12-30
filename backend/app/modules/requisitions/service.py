@@ -38,7 +38,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
-from app.modules.materials.public import get_item, project_items, quantities
+from app.modules.materials.public import approved_left, get_item, project_items, quantities
 from app.modules.requisitions.stock import OnHand, on_hand
 from app.platform.audit.public import record
 from app.platform.organisations.public import stock_guard
@@ -144,7 +144,19 @@ def for_order(db: Session, requisition_id: uuid.UUID) -> dict[str, Any]:
         "description": row.description,
         "uom": row.uom,
         "required_by": row.required_by,
+        "location": row.location,
+        "sac_code": row.sac_code,  # a service's code and scope, for its service order
+        "scope": row.scope,
     }
+
+
+def approved_left_for(db: Session, requisition_id: uuid.UUID) -> Decimal | None:
+    """How much of the approved project quantity is still free for this requisition's
+    material. None: no limit (a service, a small-store item, or no approved quantity)."""
+    row = _row(db, requisition_id)
+    if row.kind != "material" or not row.project_line_id:
+        return None
+    return approved_left(db, uuid.UUID(str(row.project_line_id)))
 
 
 def sees_all(db: Session, actor: Principal) -> bool:

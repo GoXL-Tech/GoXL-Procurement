@@ -21,4 +21,7 @@ api_prefix: /quotations
 events_published:
   - quotations.award_recorded
   - quotations.quote_submitted
+events_consumed:
+  - workflow.approval_decided
+  - service_orders.order_cancelled
 docs: docs/implementation/module-specifications/quotations.md

@@ -660,6 +660,23 @@ class CalledOff:
                 ),
                 {"id": self.user_id, "o": self.org.id, "e": f"{self.user_id}@example.test"},
             )
+            # Nothing is issued to a vendor the company has not approved (PO-3).
+            conn.execute(
+                text(
+                    "INSERT INTO vendor_profiles (org_id, display_name, gstin, vendor_kind,"
+                    " product_categories)"
+                    " VALUES (:v, 'Shree Traders', :g, 'material_supplier', '{cement}')"
+                ),
+                {"v": self.vendor.id, "g": uuid.uuid4().hex[:15].upper()},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO buyer_vendor_relationships (id, org_id, vendor_org_id,"
+                    " buyer_name, status, initiated_by)"
+                    " VALUES (:id, :o, :v, 'Buyer', 'approved', 'buyer')"
+                ),
+                {"id": uuid.uuid4(), "o": self.org.id, "v": self.vendor.id},
+            )
         self.headers = world.user(
             self.org, "purchase_orders.view", "purchase_orders.view_all", "projects.view_all"
         )
@@ -675,6 +692,24 @@ class CalledOff:
         )
         assert project.status_code == 201, project.text
         self.project_id = project.json()["id"]
+        # A real material on the project: the order reports what it ordered against it.
+        master = world.user(self.org, "materials.view", "materials.manage")
+        item = world.client.post(
+            f"{API}/materials/items",
+            json={"item_code": "CEM-001", "description": "OPC 53 cement", "uom": "bag"},
+            headers=master,
+        )
+        assert item.status_code == 201, item.text
+        item_id = item.json()["id"]
+        line_id = str(uuid.uuid4())
+        with owner_engine().begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO material_project_lines (id, org_id, project_id, item_id,"
+                    " approved_qty) VALUES (:id, :o, :p, :i, 10000)"
+                ),
+                {"id": line_id, "o": self.org.id, "p": self.project_id, "i": item_id},
+            )
         self.call_off_id = str(uuid.uuid4())
         self.payload: dict[str, Any] = {
             "call_off_id": self.call_off_id,
@@ -683,9 +718,9 @@ class CalledOff:
             "bulk_order_number": "BPO-2026-0003",
             "vendor_org_id": str(self.vendor.id),
             "project_id": self.project_id,
-            "project_line_id": str(uuid.uuid4()),
+            "project_line_id": line_id,
             "department_id": None,
-            "item_id": str(uuid.uuid4()),
+            "item_id": item_id,
             "item_code": "CEM-001",
             "description": "OPC 53 cement",
             "uom": "bag",
