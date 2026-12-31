@@ -8,6 +8,14 @@ module that reports the same event twice changes nothing.
 cancels, and Receive Material records what was accepted, each through the two `record_*`
 functions below and in the same transaction as the order or the receipt itself.
 
+**What belongs to one order line** shares the start of its event id: Purchase Orders sends
+`po:<id>:<line>:ordered`, `...:price` and `...:cancelled`. Two rules rest on that:
+
+* A cancellation counts only if its order was counted. Orders issued before 30 Dec 2026 were
+  never reported; subtracting one now would leave less than nothing ordered, and let the
+  project buy more than was approved.
+* A cancelled order's price stays stored but is no part of what the material has cost.
+
 What is worked out from the ledger, and what is not:
 
 * `ordered`, `received`, `cancelled` - the plain totals.
@@ -30,6 +38,14 @@ from sqlalchemy.orm import Session
 LEDGER_KINDS = ("ordered", "received", "cancelled")
 PRICE_PAGE = 50
 MAX_PRICE_PAGE = 200
+
+
+# Leaves out the price of an order line that was cancelled (`p` is the price row).
+_IN_FORCE = (
+    " AND NOT EXISTS (SELECT 1 FROM material_quantity_ledger q"
+    " WHERE q.org_id = p.org_id AND q.source_module = p.source_module AND q.kind = 'cancelled'"
+    " AND q.source_event_id = regexp_replace(p.source_event_id, '\\:price$', '\\:cancelled'))"
+)
 
 
 class InvalidMovement(ValueError):
@@ -58,6 +74,21 @@ def _event(source_module: str, source_event_id: str) -> tuple[str, str]:
     return module, event
 
 
+def _cancels_nothing(db: Session, module: str, event: str) -> bool:
+    """Is this the cancellation of an order line that was never counted here?"""
+    line = event.removesuffix(":cancelled")
+    if line == event:
+        return False  # not named after an order line, so there is nothing to look for
+    return not db.scalar(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM material_quantity_ledger"
+            " WHERE org_id = app_current_org() AND source_module = :module"
+            " AND source_event_id = :event AND kind = 'ordered')"
+        ),
+        {"module": module, "event": f"{line}:ordered"},
+    )
+
+
 def record_quantity(
     db: Session,
     *,
@@ -70,13 +101,15 @@ def record_quantity(
 ) -> bool:
     """Record one movement against a material on a project.
 
-    Returns True when it was stored, and False when that event was already counted. The
-    row is written in the caller's own transaction, so the quantity appears only if the
-    order or receipt that caused it was saved too.
+    Returns True when it was stored, and False when that event was already counted or
+    cancels an order that never was. The row is written in the caller's own transaction, so
+    the quantity appears only if the order or receipt that caused it was saved too.
     """
     if kind not in LEDGER_KINDS:
         raise InvalidMovement(f"kind must be one of {', '.join(LEDGER_KINDS)}")
     module, event = _event(source_module, source_event_id)
+    if kind == "cancelled" and _cancels_nothing(db, module, event):
+        return False
     result = db.execute(
         text(
             "INSERT INTO material_quantity_ledger (id, org_id, project_line_id, kind, qty,"
@@ -220,13 +253,14 @@ def record_price(
 
 
 def price_history(db: Session, item_id: uuid.UUID, *, limit: int = PRICE_PAGE) -> dict[str, Any]:
-    """What this material has cost, newest first, with the last price and the average."""
+    """What this material has cost, newest first, with the last price and the average.
+    Cancelled orders are left out."""
     rows = (
         db.execute(
             text(
-                "SELECT id, project_id, unit_rate_paise, po_ref, source_module, recorded_at"
-                " FROM material_price_history"
-                " WHERE org_id = app_current_org() AND item_id = :i"
+                "SELECT id, project_id, unit_rate_paise, po_ref, source_module,"  # noqa: S608
+                " recorded_at FROM material_price_history p"
+                f" WHERE org_id = app_current_org() AND item_id = :i{_IN_FORCE}"
                 " ORDER BY recorded_at DESC, id DESC LIMIT :n"
             ),
             {"i": item_id, "n": max(1, min(limit, MAX_PRICE_PAGE))},
@@ -236,9 +270,10 @@ def price_history(db: Session, item_id: uuid.UUID, *, limit: int = PRICE_PAGE) -
     )
     totals = db.execute(
         text(
-            "SELECT count(*) AS purchases, min(unit_rate_paise) AS lowest,"
+            "SELECT count(*) AS purchases, min(unit_rate_paise) AS lowest,"  # noqa: S608
             " max(unit_rate_paise) AS highest, avg(unit_rate_paise) AS average"
-            " FROM material_price_history WHERE org_id = app_current_org() AND item_id = :i"
+            " FROM material_price_history p"
+            f" WHERE org_id = app_current_org() AND item_id = :i{_IN_FORCE}"
         ),
         {"i": item_id},
     ).one()

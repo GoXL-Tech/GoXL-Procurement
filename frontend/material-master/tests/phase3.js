@@ -270,8 +270,7 @@ suite('Phase 3', async (t) => {
   await d.click('[data-view=catalogue]');
   check('22 the catalogue still works for them', await d.locator('#rows tr').count() === 25 && await seen(d, '#addMaterial'));
   const s = await enter(seed.seesAllButNoScope, halol);
-  check('22 a project they may not work on', /do not have access to this project/.test(await text(s, '#pErrorText')) && (await lineCodes(s)).length === 0 && !await seen(s, '#deniedCard'));
-  await shot(s, '28-denied-project.png');
+  check('22 "see every project" is enough to read one', !await seen(s, '#pErrorText') && (await lineCodes(s)).length > 0);
 
   const g = await enter(seed.engineer, dahej);
   check('22 an engineer sees only their own project', (await g.locator('#pProject option').count()) === 2);
@@ -293,6 +292,13 @@ suite('Phase 3', async (t) => {
   await g.click('#lineFormSave');
   await g.waitForSelector('#lineFormError:visible');
   check('22 access lost while editing: not saved, still a manager', /Nothing was saved. You do not have access/.test(await text(g, '#lineFormError')) && await g.evaluate(() => state.mayManage) && line(dahej, 'STL-003').tender_rate_paise === 7000000);
+  await g.click('#lineFormCancel');
+  await g.click('#confirmYes');
+  await g.click('#lineClose');
+  await g.click('#pRefresh');
+  await g.waitForSelector('#pErrorText:visible');
+  check('22 a project they may not work on', /do not have access to this project/.test(await text(g, '#pErrorText')) && (await lineCodes(g)).length === 0 && !await seen(g, '#deniedCard'));
+  await shot(g, '28-denied-project.png');
 
   const v = await enter(seed.looker, dahej);
   await edit(v, 'STL-003');
