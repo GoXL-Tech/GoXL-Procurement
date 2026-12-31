@@ -1,5 +1,5 @@
 /* Everything a person can do before signing in. */
-import { get, post } from './api.js';
+import { get, post, session } from './api.js';
 import { act, card, form, h, table } from './ui.js';
 
 const link = (text, href) => h('a', { href }, text);
@@ -26,7 +26,7 @@ export const demo = {
     }
     clearTimeout(slow);
     // An open page keeps a demonstration awake, and with it what was added.
-    if (demo.logins.length) setInterval(() => get('demo/logins').catch(() => {}), 300_000);
+    if (demo.logins.length) setInterval(() => get(session.userId ? 'auth/session' : 'demo/logins').catch(() => {}), 300_000);
   },
 };
 

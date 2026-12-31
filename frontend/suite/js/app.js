@@ -4,7 +4,7 @@ import { get, post, session } from './api.js';
 import { demo, gate } from './gate.js';
 import { icon } from './icons.js';
 import { can, has, me, readMe, view } from './me.js';
-import { badge, closeDialogs, h, load, onChanged, page, report } from './ui.js';
+import { badge, closeDialogs, h, load, onChanged, page, report, toast } from './ui.js';
 import { forget, projects } from './lookups.js';
 import * as overview from './screens/overview.js';
 import * as plan from './screens/plan.js';
@@ -257,7 +257,21 @@ function clear(why) {
   note = why;
   draw();
 }
-session.ended = (why = 'Your session has ended. Sign in again.') => { if (me.access) clear(why); };
+/** A demonstration's server restarts often, and forgets who was signed in: the same person is
+ * signed in again and stays on the same page. Anywhere else, the sign-in page opens. */
+let returning = false;
+session.ended = (why) => {
+  if (!me.access || returning) return;
+  const mine = !why && demo.logins.find((p) => p.name === me.access.full_name);
+  if (!mine) { clear(why ?? 'Your session has ended. Sign in again.'); return; }
+  returning = true;
+  session.userId = null;
+  forget();
+  post('auth/login', { identifier: mine.identifier, password: mine.password }).then(start)
+    .then(() => toast('The demo server restarted, so you were signed in again. Entries added before that are gone.'))
+    .catch(() => clear('Your session has ended. Sign in again.'))
+    .finally(() => { returning = false; });
+};
 async function signOut() {
   try { await post('auth/logout'); } catch (err) { if (err.status !== 401) { report(err); return; } }
   history.replaceState(null, '', '#/');
