@@ -59,6 +59,7 @@
   <nav class="views" id="views" aria-label="Material Master" hidden>
     <button type="button" data-view="catalogue">Material catalogue</button>
     <button type="button" data-view="project">Project materials</button>
+    <button type="button" data-view="upload">Bulk upload</button>
   </nav>
 
   <section class="card" id="catalogue" aria-labelledby="catalogueTitle" hidden>
@@ -68,6 +69,7 @@
       <span class="hd-actions">
         <button class="btn" id="refresh" type="button">Refresh</button>
         <button class="btn" id="openCategories" type="button">Categories</button>
+        <button class="btn" id="bulkItems" type="button" data-manage>Bulk upload</button>
         <button class="btn em" id="addMaterial" type="button" data-manage>Add material</button>
       </span>
     </div>
@@ -125,6 +127,7 @@
       <span class="sub" id="pCount" role="status"></span>
       <span class="hd-actions">
         <button class="btn" id="pRefresh" type="button">Refresh</button>
+        <button class="btn" id="bulkLines" type="button" data-manage>Bulk upload</button>
         <button class="btn em" id="assign" type="button" data-manage>Assign material</button>
       </span>
     </div>
@@ -162,6 +165,99 @@
     </div>
     <div class="empty" id="pEmpty" hidden></div>
   </section>
+
+  <!-- Many materials, or many project rates, from one Excel or CSV file. -->
+  <div id="upload" hidden>
+    <section class="card" aria-labelledby="uTitle">
+      <div class="hd">
+        <h2 id="uTitle">Bulk upload</h2>
+        <span class="sub">Excel (.xlsx) or CSV</span>
+      </div>
+      <p class="warn read-only" hidden>Read only: your account can view earlier uploads but not make one.</p>
+      <form class="bd" id="uForm" data-manage novalidate>
+        <p class="muted flow">Checking a file changes nothing. You see every row first, and then confirm or cancel.</p>
+        <fieldset class="steps" id="uFields">
+          <div class="step" role="radiogroup" aria-labelledby="s1">
+            <h3 id="s1">1. What are you uploading?</h3>
+            <div class="kinds">
+              <label class="kind"><input type="radio" name="uKind" value="items" checked>
+                <span><b>Material catalogue</b><small>Adds new materials for the whole company.</small></span></label>
+              <label class="kind"><input type="radio" name="uKind" value="project_lines">
+                <span><b>Project rates and approved quantities</b><small>For materials that are already in the catalogue.</small></span></label>
+            </div>
+            <div id="uProjectPart" hidden>
+              <label class="fl">Project
+                <select class="in" id="uProject"></select>
+              </label>
+              <p class="hint" id="uProjectNote" role="status"></p>
+              <div class="err mt" id="uProjectError" role="alert" hidden>
+                <span id="uProjectErrorText"></span>
+                <button class="btn" id="uProjectRetry" type="button">Try again</button>
+              </div>
+              <p class="warn mt boxed">An upload replaces the whole line of each material in the file.
+                <b>An empty cell, or a missing column, clears the value stored now.</b> Fill in every value you want to keep.</p>
+            </div>
+          </div>
+          <div class="step">
+            <h3>2. Download the template</h3>
+            <p class="hint">Only the column names are in it. Put one material on each line and keep the names as they are.</p>
+            <div class="row mt">
+              <button class="btn" id="uXlsx" type="button" disabled>Excel template</button>
+              <button class="btn" id="uCsv" type="button" disabled>CSV template</button>
+            </div>
+            <div class="loading" id="uColumnsLoading" role="status" hidden><span class="spin"></span> Loading the columns…</div>
+            <div class="err mt" id="uColumnsError" role="alert" hidden>
+              <span id="uColumnsErrorText"></span>
+              <button class="btn" id="uColumnsRetry" type="button">Try again</button>
+            </div>
+            <details class="mt" id="uGuide" hidden>
+              <summary>What to write in each column</summary>
+              <table class="compact"><thead><tr><th scope="col">Column</th><th scope="col">Needed</th><th scope="col">What to write</th></tr></thead><tbody id="uColumns"></tbody></table>
+              <p class="hint" id="uUnits"></p>
+            </details>
+          </div>
+          <div class="step">
+            <h3 id="s3">3. Choose your file</h3>
+            <div class="drop" id="uDrop">
+              <input type="file" id="uFile" accept=".xlsx,.csv" hidden>
+              <div id="uChosen" hidden><b id="uName"></b> <span class="muted" id="uSize"></span></div>
+              <span class="muted" id="uDropHint">Drop the file here, or</span>
+              <button class="btn" id="uPick" type="button" aria-describedby="uLimits">Choose file</button>
+              <button class="btn" id="uRemove" type="button" hidden>Remove</button>
+            </div>
+            <p class="hint" id="uLimits">At most 5 MB and 2,000 rows. Only the first sheet of a workbook is read, with the column names on its first line.</p>
+          </div>
+        </fieldset>
+        <p class="err mt" id="uError" role="alert" tabindex="-1" hidden></p>
+        <div class="loading" id="uBusy" role="status" hidden><span class="spin"></span> Checking every row. A large file can take a minute…</div>
+        <div class="actions"><button class="btn em" id="uSend" type="submit" data-write>Upload and validate</button></div>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="hTitle">
+      <div class="hd">
+        <h2 id="hTitle">Previous uploads</h2>
+        <span class="sub" id="hCount" role="status"></span>
+        <span class="hd-actions"><button class="btn" id="hRefresh" type="button">Refresh</button></span>
+      </div>
+      <div class="err" id="hError" role="alert" hidden>
+        <span id="hErrorText"></span>
+        <button class="btn" id="hRetry" type="button">Try again</button>
+      </div>
+      <div class="loading" id="hLoading" role="status" hidden><span class="spin"></span> Loading uploads…</div>
+      <div class="scroll" id="hTableWrap" hidden>
+        <table class="compact">
+          <thead><tr>
+            <th scope="col">File</th><th scope="col">Type</th><th scope="col">Project</th><th scope="col">Uploaded</th>
+            <th scope="col" class="num">Rows</th><th scope="col" class="num">Valid</th><th scope="col" class="num">Invalid</th><th scope="col">Status</th>
+          </tr></thead>
+          <tbody id="hRows"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="hEmpty" hidden>Nothing has been uploaded yet.</div>
+      <div class="more" id="hMore" hidden><button class="btn" id="hShowMore" type="button">Show more</button></div>
+    </section>
+  </div>
 </main>
 
 <!-- One material on the chosen project. -->
@@ -376,6 +472,45 @@
   </div>
 </dialog>
 
+<!-- One upload: what the check found, and the decision about it. -->
+<dialog id="report" class="wide" aria-labelledby="rTitle">
+  <div class="hd">
+    <h2 id="rTitle"></h2>
+    <button class="btn" id="rClose" type="button" data-write>Close</button>
+  </div>
+  <div class="bd">
+    <div class="loading" id="rLoading" role="status" hidden><span class="spin"></span> Loading this upload…</div>
+    <p class="ok" id="rNotice" role="status"></p>
+    <div class="err" id="rError" role="alert" tabindex="-1" hidden>
+      <span id="rErrorText"></span>
+      <button class="btn" id="rRetry" type="button" data-write hidden>Check again</button>
+    </div>
+    <div id="rBody" hidden>
+      <p class="warn boxed" id="rState" role="status"></p>
+      <dl class="totals counts" id="rCounts"></dl>
+      <dl id="rAbout"></dl>
+      <section class="part" id="rBad" aria-labelledby="rBadTitle">
+        <h3 id="rBadTitle"></h3>
+        <p class="hint">These rows are never applied. Correct them in your file and upload them again.
+          Blank lines are not counted, so below one the row number is lower than in your file: find the row by its item code.</p>
+        <table><thead><tr><th scope="col">Row</th><th scope="col">Item code</th><th scope="col">What is wrong</th></tr></thead><tbody id="rErrors"></tbody></table>
+        <p class="hint" id="rErrorsMore"></p>
+      </section>
+      <section class="part" id="rGood" aria-labelledby="rGoodTitle">
+        <h3 id="rGoodTitle"></h3>
+        <ul class="notes" id="rWarnings"></ul>
+        <div class="scroll"><table class="compact"><thead><tr id="rHead"></tr></thead><tbody id="rRows"></tbody></table></div>
+        <button class="btn mt" id="rMore" type="button">Show more rows</button>
+      </section>
+      <div class="actions" id="rDecide" data-manage>
+        <button class="btn" id="rCancel" type="button" data-write></button>
+        <button class="btn em" id="rConfirm" type="button" data-write></button>
+      </div>
+      <div class="actions" id="rAfter" hidden><button class="btn em" id="rGo" type="button"></button></div>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="confirm" class="small" role="alertdialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">
   <form method="dialog">
     <div class="hd"><h2 id="confirmTitle"></h2></div>
@@ -391,5 +526,6 @@
 
 <script src="app.js"></script>
 <script src="projects.js"></script>
+<script src="uploads.js"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@
  * Phase 2, changing: POST and PATCH /materials/items, activate and deactivate, POST and
  * PATCH /materials/categories. There is no delete, here or in the back end.
  * Phase 3, a material on a project, its quantities and its prices, is in projects.js.
+ * Phase 4, uploading many at once from Excel or CSV, is in uploads.js.
  *
  * Rules this file keeps to (the same as ../notification-center/app.js):
  *  - No demo data. If the back end cannot be reached or refuses, the page says so.
@@ -24,7 +25,7 @@ const MAX_PAGE = 200;
 const TYPING_PAUSE = 300;   // ms to wait after a key press before searching
 
 const state = {
-  view: 'catalogue',        // or 'project'
+  view: 'catalogue',        // or 'project' or 'upload'
   session: null,
   categories: new Map(),    // id -> { code, name }
   filters: {},              // what `items` was read with; the form may already say more
@@ -68,11 +69,13 @@ class Superseded extends Error {}
 
 const UNREACHABLE = 'The back end could not be reached. Check that it is running, then try again.';
 
+/** `body` is sent as JSON, or as it is when it is a FormData (a file). */
 async function call(path, { method = 'GET', body } = {}) {
   const headers = { Accept: 'application/json' };
+  const file = body instanceof FormData;    // the browser writes its Content-Type itself
   if (method !== 'GET') {
     headers['X-Goxl-Csrf'] = '1';
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (body !== undefined && !file) headers['Content-Type'] = 'application/json';
   }
   let res;
   try {
@@ -80,7 +83,7 @@ async function call(path, { method = 'GET', body } = {}) {
       method,
       headers,
       credentials: 'same-origin',
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || file ? body : JSON.stringify(body),
     });
   } catch (cause) {
     throw new Unreachable(UNREACHABLE, { cause });
@@ -250,6 +253,7 @@ function renderCategoryChoices() {
 function renderAccess() {
   const waiting = {                   // there is nothing to change yet
     detailActions: !state.detailItem, assign: !state.linesLoaded, lineEdit: !state.line,
+    rDecide: state.report?.status !== 'checked',
   };
   for (const node of document.querySelectorAll('[data-manage]')) {
     node.hidden = !state.mayManage || Boolean(waiting[node.id]);
@@ -269,13 +273,12 @@ function complain(id, message) {
 
 /* ---------- which part of the page is on screen ---------- */
 
-/** 'catalogue' means the working page: whichever of its two views is open. */
+/** 'catalogue' means the working page: whichever of its views is open. */
 function show(name) {
   for (const id of ['connectCard', 'signinCard', 'deniedCard']) $(id).hidden = id !== name;
   const working = name === 'catalogue';
   $('views').hidden = !working;
-  $('catalogue').hidden = !working || state.view !== 'catalogue';
-  $('project').hidden = !working || state.view !== 'project';
+  for (const id of ['catalogue', 'project', 'upload']) $(id).hidden = !working || state.view !== id;
   for (const button of document.querySelectorAll('[data-view]')) {
     button.setAttribute('aria-current', button.dataset.view === state.view ? 'page' : 'false');
   }
@@ -294,6 +297,7 @@ function wipe() {
   closeCategories();
   closeDetail();
   forgetProjects();
+  forgetUploads();
   say('notice', '');
   $('filters').reset();
   $('categoryWarning').hidden = true;
@@ -520,6 +524,7 @@ async function write(send, before) {
 function setSaving(on) {
   state.saving = on;
   for (const button of document.querySelectorAll('[data-write]')) button.disabled = on;
+  renderDecision();                   // an upload may have its own reason to stay locked
 }
 
 /** What to tell the person about a change that failed, or null when the page has already
