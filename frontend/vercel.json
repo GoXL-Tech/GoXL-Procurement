@@ -5,7 +5,7 @@
   "installCommand": "",
   "outputDirectory": ".",
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://goxl-procurement-demo.onrender.com/api/:path*" },
+    { "source": "/api/:path*", "destination": "https://goxl-procurement.onrender.com/api/:path*" },
     { "source": "/", "destination": "/suite/index.html" },
     { "source": "/reset-password", "destination": "/suite/index.html" }
   ],
