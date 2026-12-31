@@ -189,9 +189,9 @@ export function absent(list) {
 
 /* ---------- filters ---------- */
 
-/** Drop-downs and a search box that write to the address. [name, label, choices|'text'|'date'] */
+/** Drop-downs and a search box that write to the address. [name, label, choices|'text'|'date', usual choice in place of All] */
 export function filters(route, list) {
-  return h('form.filters', { onsubmit: (e) => e.preventDefault() }, list.filter(Boolean).map(([name, text, kind]) => {
+  return h('form.filters', { onsubmit: (e) => e.preventDefault() }, list.filter(Boolean).map(([name, text, kind, usual]) => {
     const change = (e) => {
       if (/^project(_id)?$/.test(name)) view.project = null;
       location.hash = route.link({ [name]: e.target.value }).slice(1);
@@ -200,10 +200,10 @@ export function filters(route, list) {
     let input;
     if (typeof kind === 'string') input = h('input', { type: kind === 'date' ? 'date' : 'search', value: now, onchange: change });
     else {
-      input = h('select', { onchange: change }, h('option', { value: '' }, 'All'));
+      input = h('select', { onchange: change }, !usual && h('option', { value: '' }, 'All'));
       Promise.resolve(typeof kind === 'function' ? kind() : kind).then((found) => {
         input.append(...found.map((c) => (Array.isArray(c) ? new Option(c[1], c[0]) : new Option(human(c), c))));
-        input.value = now;
+        input.value = now || usual || '';
       });
     }
     return h('label', null, text, input);

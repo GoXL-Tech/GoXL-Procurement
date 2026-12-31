@@ -873,6 +873,10 @@ def _totals(db: Session, order_id: uuid.UUID) -> dict[str, int]:
             "SELECT coalesce(sum(taxable_paise), 0) AS billed,"
             " coalesce(sum(retention_paise), 0) AS retention,"
             " count(*) FILTER (WHERE status IN ('submitted', 'certified')) AS waiting,"
+            " count(*) FILTER (WHERE status = 'submitted') AS to_certify,"
+            " coalesce(sum(net_paise) FILTER (WHERE status = 'submitted'), 0) AS uncertified,"
+            " coalesce(sum(net_paise) FILTER (WHERE status NOT IN ('submitted', 'paid')), 0)"
+            " AS accrued,"
             " count(*) FILTER (WHERE status IN ('approved', 'invoiced', 'in_finance',"
             " 'cleared')) AS with_finance,"
             " coalesce(sum(net_paise) FILTER (WHERE status = 'paid'), 0) AS paid"
@@ -884,6 +888,10 @@ def _totals(db: Session, order_id: uuid.UUID) -> dict[str, int]:
         "billed_paise": int(row.billed),
         "retention_held_paise": int(row.retention),
         "bills_waiting": int(row.waiting),
+        "bills_to_certify": int(row.to_certify),
+        "to_certify_paise": int(row.uncertified),
+        # Accepted for payment (certified or later) and not paid yet.
+        "accrued_paise": int(row.accrued),
         "bills_in_finance": int(row.with_finance),
         "paid_paise": int(row.paid),
     }
@@ -951,7 +959,13 @@ def list_orders(
 COMMITTED = ("released", "acknowledged", "in_progress", "completed", "closed")
 
 
-def committed(db: Session, actor: Principal, *, everything: bool = False) -> dict[str, Any]:
+def committed(
+    db: Session,
+    actor: Principal,
+    *,
+    everything: bool = False,
+    project_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
     """What the company has committed through service orders, per project and per month, in
     the shape of `purchase_orders.public.committed` so the two can be added.
 
@@ -966,6 +980,9 @@ def committed(db: Session, actor: Principal, *, everything: bool = False) -> dic
     ):
         scope = " AND project_id = ANY(:p)"
         params["p"] = list(projects_of(db, actor.user_id))
+    if project_id is not None:
+        scope += " AND project_id = :only"
+        params["only"] = project_id
     rows = db.execute(
         text(
             "SELECT project_id, value_paise, gst_bp,"  # noqa: S608 - a fixed filter

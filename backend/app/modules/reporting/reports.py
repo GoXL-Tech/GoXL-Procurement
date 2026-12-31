@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
+from app.core.db import remembered
 from app.core.errors import NotAvailable
 from app.core.principal import Principal
 from app.modules.purchase_orders.public import listing as po_listing
@@ -277,6 +278,13 @@ class Book:
                 return None
 
         return self._once(f"cmp:{rfq_id}", make)  # type: ignore[no-any-return]
+
+
+def book(db: Session, actor: Principal, project_id: uuid.UUID | None) -> Book:
+    """The one book of this request: the figures and the charts read the same records once."""
+    return remembered(
+        db, ("reports.book", actor.user_id, project_id), lambda: Book(db, actor, project_id)
+    )
 
 
 # -- the reports (prototype REP, in its order) ------------------------------------------
@@ -790,7 +798,7 @@ def _stage(b: Book, req: dict[str, Any], rfq_of: dict[str, dict[str, Any]]) -> s
 
 
 def analytics(db: Session, actor: Principal, project_id: uuid.UUID | None = None) -> dict[str, Any]:
-    b = Book(db, actor, project_id)
+    b = book(db, actor, project_id)
     live = sum(po["landed_value_paise"] for po in b.live_orders)
     legacy = sum(v for code, v in b.legacy_by_project.items() if b.in_view(code))
     total = live + legacy

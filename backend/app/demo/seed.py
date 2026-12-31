@@ -503,8 +503,8 @@ def buy(f: Filler, code: str, qty: int, rate: float, gst: int, stage: str, ago: 
         kind="material",
         item_id=f.ids[code],
         quantity=str(qty),
-        required_by=day(35 - ago // 2),
-        priority="urgent" if ago % 3 == 0 else "normal",
+        required_by=day(12 if stage == "approved" else 35 - ago // 2),
+        priority=("critical" if stage == "approved" else "urgent" if ago % 3 == 0 else "normal"),
         estimated_rate_paise=round(ITEMS[code][7] * 100),
         stock_justification="Stock at site covers less than a week",
         location="Main work front",
@@ -523,6 +523,7 @@ def buy(f: Filler, code: str, qty: int, rate: float, gst: int, stage: str, ago: 
     if stage == "approve":
         return
     approve(f, asked)
+    older("requisitions", "decided_at", r, ago - 1)
     if stage == "approved":
         return
     asked_to = sellers_of(code)
@@ -534,11 +535,12 @@ def buy(f: Filler, code: str, qty: int, rate: float, gst: int, stage: str, ago: 
         vendor_org_ids=[f.ids[s.key] for s in asked_to],
     )["id"]
     f.post("officer", f"rfq/{rfq}/release")
-    older("rfqs", "released_at", rfq, max(ago - 3, 0))
+    older("rfqs", "created_at", rfq, ago - 2)
+    older("rfqs", "released_at", rfq, ago - 3)
     if stage == "asked":
         return
     for n, s in enumerate(asked_to[:1] if stage == "one quote" else asked_to):
-        f.post(
+        quote = f.post(
             s.key,
             f"quotations/rfqs/{rfq}/quote",
             basic_rate_paise=round(rate * (1 + 0.027 * n) * 100),
@@ -551,21 +553,25 @@ def buy(f: Filler, code: str, qty: int, rate: float, gst: int, stage: str, ago: 
             freight_paise=[0, 2_500_00, 0][n],
             remarks=["", "Rate firm for 45 days", ""][n] or None,
         )
+        older("quotations", "submitted_at", quote["id"], ago - 4 - n)
     if not upto("bargain"):
         return
     if stage == "bargain" or code == "STL-002":
-        deal(f, rfq, asked_to, rate, finish=stage != "bargain")
+        deal(f, rfq, asked_to, rate, ago, finish=stage != "bargain")
         if stage == "bargain":
             return
     quotes = f.call("manager", "GET", f"quotations/rfqs/{rfq}/comparison")["quotes"]
     best = next(q for q in quotes if q["rank"] == 1)
     short = {"below_min_quotes_reason": "Only two makers are approved"} if len(quotes) < 3 else {}
     award = f.post("manager", f"quotations/rfqs/{rfq}/award", quotation_id=best["id"], **short)
+    older("quotation_awards", "decided_at", award["id"], ago - 8)
     if stage == "approve award":
         return
     approve(f, award["approval_id"])
     po = next(p for p in f.call("admin", "GET", "purchase-orders") if p["award_id"] == award["id"])
-    older("purchase_orders", "issued_at", po["id"], max(ago - 9, 0))
+    older("purchase_orders", "issued_at", po["id"], ago - 9)
+    if stage in ("sent", "arriving"):  # these two are late
+        older("purchase_orders", "delivery_due", po["id"], ago - 9)
     seller = next(k for k in (s.key for s in asked_to) if f.ids[k] == str(po["vendor_org_id"]))
     if not upto("sent"):
         return
@@ -628,7 +634,7 @@ def buy(f: Filler, code: str, qty: int, rate: float, gst: int, stage: str, ago: 
     )
 
 
-def deal(f: Filler, rfq: str, asked: list[Seller], rate: float, *, finish: bool) -> None:
+def deal(f: Filler, rfq: str, asked: list[Seller], rate: float, ago: int, *, finish: bool) -> None:
     """A round of negotiation: sealed bids, and where `finish`, the agreed rate."""
     firms = [f.ids[s.key] for s in asked]
     n = f.post("officer", "negotiations", rfq_id=rfq, vendor_org_ids=firms)["id"]
@@ -652,6 +658,8 @@ def deal(f: Filler, rfq: str, asked: list[Seller], rate: float, *, finish: bool)
         )
     if finish:
         f.post("manager", f"negotiations/{n}/finalise", vendor_org_id=firms[0])
+        older("negotiations", "finalised_at", n, ago - 8)
+    older("negotiations", "proposed_at", n, ago - 6)
 
 
 def older(table: str, column: str, row: str, days: int) -> None:
@@ -662,7 +670,7 @@ def older(table: str, column: str, row: str, days: int) -> None:
                 f"UPDATE {table} SET {column} = {column} - make_interval(days => :d)"  # noqa: S608
                 " WHERE id = :i"
             ),
-            {"d": days, "i": row},
+            {"d": max(days, 0), "i": row},
         )
 
 

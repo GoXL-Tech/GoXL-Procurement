@@ -1,7 +1,8 @@
 """Public interface of the roll-up.
 
     CAPABILITY                             the licence this module needs
-    dashboard(db, actor, view=None)        one of the four dashboards (screen 2)
+    dashboard(db, actor, view=None, ...)   one of the four dashboards (screen 2)
+    views_for(db, actor)                   which of them this person may open
     ceo_summary(db, actor)                 one page for the whole company (screen 3)
     register(name, reader) / unregister    how `app.main` wires the owning modules
     READERS / ABSENT                       what may be wired, and what cannot be shown
@@ -21,6 +22,7 @@ from app.modules.analytics.service import (
     ceo_summary,
     dashboard,
     default_view,
+    views_for,
 )
 from app.modules.analytics.sources import ABSENT, READERS, register, unregister, wired
 
@@ -36,5 +38,6 @@ __all__ = [
     "default_view",
     "register",
     "unregister",
+    "views_for",
     "wired",
 ]

@@ -11,6 +11,7 @@ are on, because that is what
 
 from __future__ import annotations
 
+import uuid
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -52,9 +53,17 @@ CeoCtx = Annotated[RequestContext, Depends(_ceo_reader)]
 
 
 @router.get("/dashboard", dependencies=[Licensed])
-def dashboard(ctx: DashboardCtx, view: Annotated[View | None, Query()] = None) -> dict[str, Any]:
-    """The dashboard for this person's designation, or the one they ask for by name."""
-    return service.dashboard(ctx.db, ctx.principal, view=view)
+def dashboard(
+    ctx: DashboardCtx,
+    view: Annotated[View | None, Query()] = None,
+    project_id: Annotated[uuid.UUID | None, Query()] = None,
+    category: Annotated[str | None, Query(max_length=120)] = None,
+) -> dict[str, Any]:
+    """The dashboard of this person's designation. A Super Admin may ask for any of the four;
+    nobody else is shown another department's. It can be narrowed to a project or a category."""
+    return service.dashboard(
+        ctx.db, ctx.principal, view=view, project_id=project_id, category=category or None
+    )
 
 
 @router.get("/ceo-summary", dependencies=[Licensed])

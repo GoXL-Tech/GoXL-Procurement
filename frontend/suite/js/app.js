@@ -6,6 +6,7 @@ import { icon } from './icons.js';
 import { can, has, me, readMe, view } from './me.js';
 import { badge, closeDialogs, h, load, onChanged, page, report, toast } from './ui.js';
 import { forget, projects } from './lookups.js';
+import { dashboard } from './screens/dashboard.js';
 import * as overview from './screens/overview.js';
 import * as plan from './screens/plan.js';
 import * as source from './screens/source.js';
@@ -23,7 +24,7 @@ const root = document.getElementById('app');
 const BUYER = [
   ['Overview', [
     ['ceo', 'CEO Summary', overview.ceo, 'analytics.dashboard', ['analytics.ceo_summary.view']],
-    ['dashboard', 'Dashboard', overview.dashboard, 'analytics.dashboard', ['analytics.dashboard.view']],
+    ['dashboard', 'Dashboard', dashboard, 'analytics.dashboard', ['analytics.dashboard.view']],
     ['departments', 'Department Views', overview.departments, null, ['projects.view', 'projects.view_all']],
   ]],
   ['Plan & Request', [
@@ -93,7 +94,7 @@ const ICONS = { ceo: 'bar', dashboard: 'grid', departments: 'users', tender: 'fi
   config: 'gear', access: 'shield', activity: 'clock', portal: 'grid', rfqs: 'send', bids: 'swap', myorders: 'receipt', work: 'file', myinvoices: 'wallet', mymoney: 'bar', companies: 'users', profile: 'users',
   papers: 'file', platform: 'users', wpi: 'trend' };
 /** The screens the project in the top bar narrows. */
-const BY_PROJECT = new Set(['departments', 'tender', 'planner', 'setup', 'teams', 'requisitions', 'rfq', 'orders', 'services', 'payables', 'gst', 'inventory', 'reports', 'receiving']);
+const BY_PROJECT = new Set(['dashboard', 'departments', 'tender', 'planner', 'setup', 'teams', 'requisitions', 'rfq', 'orders', 'services', 'payables', 'gst', 'inventory', 'reports', 'receiving']);
 
 const everything = () => ({ vendor: VENDOR, platform: PLATFORM }[me.access.org_kind] ?? BUYER);
 const allowed = ([, , , licence, permissions]) => (!licence || me.access.org_kind !== 'buyer' || has(licence))

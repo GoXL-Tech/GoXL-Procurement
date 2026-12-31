@@ -655,6 +655,21 @@ def standing_awards(db: Session, rfq_ids: list[uuid.UUID]) -> set[uuid.UUID]:
     return {uuid.UUID(str(i)) for i in rows}
 
 
+def award_statuses(db: Session, rfq_ids: list[uuid.UUID]) -> dict[str, str]:
+    """RFQ id -> `pending_approval` or `approved`, for those with an award that stands."""
+    if not rfq_ids:
+        return {}
+    rows = db.execute(
+        text(
+            "SELECT rfq_id, status FROM quotation_awards"
+            " WHERE rfq_id = ANY(CAST(:ids AS uuid[]))"
+            " AND status IN ('pending_approval', 'approved')"
+        ),
+        {"ids": [str(i) for i in rfq_ids]},
+    ).all()
+    return {str(r.rfq_id): str(r.status) for r in rows}
+
+
 def withdraw_award(
     db: Session, *, org_id: uuid.UUID, approval_id: uuid.UUID, by: uuid.UUID, reason: str
 ) -> bool:
