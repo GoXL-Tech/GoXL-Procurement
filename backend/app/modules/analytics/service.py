@@ -154,6 +154,9 @@ def _rfq_counts(db: Session, actor: Principal) -> dict[str, Any] | None:
         return None
     rfqs = list(rfqs)
     open_rfqs = [r for r in rfqs if r.get("status") == "open"]
+    # An RFQ has no "awarded" status of its own: Quotations knows which awards stand.
+    awarded = _call("rfq_awards", db, [uuid.UUID(str(r["id"])) for r in rfqs])
+    taken = {str(i) for i in awarded or ()}
     ready: int | None = None
     quote_counts = _call("quote_counts", db, [uuid.UUID(str(r["id"])) for r in open_rfqs])
     if quote_counts is not None:
@@ -161,11 +164,15 @@ def _rfq_counts(db: Session, actor: Principal) -> dict[str, Any] | None:
         # The company's own rule for how many quotations it compares, never a fixed 2.
         minimum = int(getattr(rules, "min_quotations", 0) or 0) if rules is not None else None
         if minimum:
-            ready = sum(1 for r in open_rfqs if int(quote_counts.get(str(r["id"]), 0)) >= minimum)
+            ready = sum(
+                1
+                for r in open_rfqs
+                if str(r["id"]) not in taken and int(quote_counts.get(str(r["id"]), 0)) >= minimum
+            )
     return {
         "total": len(rfqs),
         "open": len(open_rfqs),
-        "awarded": sum(1 for r in rfqs if r.get("status") == "awarded"),
+        "awarded": None if awarded is None else len(taken),
         "ready_to_compare": ready,
         "min_quotations": minimum if quote_counts is not None else None,
     }
@@ -180,7 +187,12 @@ def _po_summary(db: Session, actor: Principal) -> dict[str, Any] | None:
     if orders is not None:
         today = dt.date.today()
         soon = today + dt.timedelta(days=DELIVERY_SOON_DAYS)
-        rows = [o for o in orders if o.get("status") in ("issued", "acknowledged")]
+        rows = [
+            o
+            for o in orders
+            if o.get("status") in ("issued", "acknowledged")
+            and (o.get("received") or {}).get("status") != "full"
+        ]
         out["due_within_days"] = DELIVERY_SOON_DAYS
         out["due_soon"] = sum(
             1

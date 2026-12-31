@@ -335,6 +335,7 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     quotations = public_of("quotations")
     if quotations is not None:
         register("quote_counts", quotations.quote_counts)
+        register("rfq_awards", quotations.standing_awards)
 
     orders = public_of("purchase_orders")
     if orders is not None:

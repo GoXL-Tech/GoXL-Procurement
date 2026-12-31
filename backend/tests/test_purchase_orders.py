@@ -240,6 +240,26 @@ def test_what_was_accepted_shows_against_the_order_and_its_line(po: Ordered) -> 
     assert order["not_available"] == [], "nothing on this order is unknown any more"
 
 
+def test_an_order_that_has_fully_arrived_is_not_late(po: Ordered) -> None:
+    from app.modules.purchase_orders.public import register_receipts
+
+    line = po.only()
+    ref = po.detail(line["id"]).json()["lines"][0]["line_ref"]
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text("UPDATE purchase_orders SET delivery_due = current_date - 5 WHERE id = :id"),
+            {"id": line["id"]},
+        )
+    assert po.counts()["overdue"] == 1, "nobody has said that it arrived"
+    try:
+        for qty, late in (("1.000", 1), ("4000.000", 0)):
+            register_receipts(lambda db, actor, po_ids=None, qty=qty: {f"{line['id']}:{ref}": qty})
+            assert po.counts()["overdue"] == late
+            assert po.only()["overdue"] is bool(late)
+    finally:
+        register_receipts(None)
+
+
 def test_a_part_delivery_is_not_rounded_up_to_a_full_one(po: Ordered) -> None:
     line = po.only()
     detail = po.detail(line["id"]).json()

@@ -34,6 +34,7 @@ READERS = (
     "awaiting_rfq",  # requisitions: approved, not yet sent to RFQ
     "rfqs",  # rfq: the RFQs this person may see, with their status
     "quote_counts",  # quotations: live quotes per RFQ
+    "rfq_awards",  # quotations: which RFQs have an award that stands
     "po_counts",  # purchase_orders: live, awaiting acknowledgement, overdue
     "po_committed",  # purchase_orders: committed value per project and month
     "po_listing",  # purchase_orders: orders, for per-project and due-date counts

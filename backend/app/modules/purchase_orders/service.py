@@ -164,7 +164,11 @@ def _view(
         "closed_at": row.closed_at.isoformat() if row.closed_at else None,
         "closed_by": str(row.closed_by) if row.closed_by else None,
         "close_reason": row.close_reason,
-        "overdue": row.status in OPEN_STATUSES and row.delivery_due < dt.date.today(),
+        # Once every line has been accepted nothing is late, even though the order stays live
+        # until it is closed.
+        "overdue": row.status in OPEN_STATUSES
+        and row.delivery_due < dt.date.today()
+        and (received or {}).get("status") != "full",
         # Receive Material, when the company has it, says what has been accepted.
         "received": received if receipts_known else None,
         # Null on an order raised from an award: it is not a call-off, which is a fact,
@@ -747,7 +751,7 @@ def listing(
 
 def counts(db: Session, actor: Principal) -> dict[str, Any]:
     """The screen's count boxes: live orders and their value, how many are waiting for the
-    vendor to acknowledge, and how many are past their delivery date.
+    vendor to acknowledge, and how many are past their delivery date with goods still to come.
 
     "Invoices to action" is Aarya's half of the screen and is not counted here.
     """
@@ -758,16 +762,18 @@ def counts(db: Session, actor: Principal) -> dict[str, Any]:
         "SELECT count(*) FILTER (WHERE status = ANY(:statuses)) AS live,"  # noqa: S608
         " coalesce(sum(total_paise) FILTER (WHERE status = ANY(:statuses)), 0) AS value,"
         " count(*) FILTER (WHERE status = 'issued') AS awaiting_acknowledgement,"
-        " count(*) FILTER (WHERE status = ANY(:statuses)"
-        "   AND delivery_due < current_date) AS overdue"
+        " coalesce(array_agg(id) FILTER (WHERE status = ANY(:statuses)"
+        "   AND delivery_due < current_date), '{}') AS past_due"
         f" FROM purchase_orders WHERE true{where}"
     )
     row = db.execute(text(sql), params).one()
+    received = _receipts_for(db, actor, list(row.past_due)) or {}
+    arrived = sum(1 for r in received.values() if r["status"] == "full")
     return {
         "live": int(row.live),
         "live_value_paise": int(row.value),
         "awaiting_acknowledgement": int(row.awaiting_acknowledgement),
-        "overdue": int(row.overdue),
+        "overdue": len(row.past_due) - arrived,
     }
 
 
