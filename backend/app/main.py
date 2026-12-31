@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings, validate_for_environment
+from app.core.db import remembered
 from app.core.errors import NotAvailable
 from app.core.modules import ModuleRegistry
 from app.core.principal import Authenticator, Principal
@@ -1023,7 +1024,7 @@ def wire_negotiation(registry: ModuleRegistry) -> None:
     from app.platform.entitlements.public import is_available
 
     def licensed(db: Session) -> bool:
-        org_id = db.scalar(text("SELECT app_current_org()"))
+        org_id = remembered(db, ("company",), lambda: db.scalar(text("SELECT app_current_org()")))
         return org_id is not None and is_available(db, uuid.UUID(str(org_id)), NEGOTIATION)
 
     if "quotations" in registry.modules:

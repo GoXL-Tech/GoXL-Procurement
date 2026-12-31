@@ -1,28 +1,18 @@
-# The demonstration on Render (docs/implementation/demo-hosting.md). Costs money: a paid
-# web service and a 1 GB disk. The database is separate and named in the two secret URLs.
+# The demonstration on Render's free plan (docs/implementation/demo-hosting.md). The database
+# is inside the image, already filled: what people add is gone when the server sleeps.
 services:
   - type: web
     name: goxl-procurement-demo
     runtime: docker
     dockerfilePath: ./deploy/demo/Dockerfile
     dockerContext: .
-    plan: starter
+    plan: free
     region: singapore
-    numInstances: 1
     autoDeploy: false
     healthCheckPath: /healthz
-    disk: { name: files, mountPath: /data, sizeGB: 1 }
     envVars:
-      - { key: GOXL_ENVIRONMENT, value: staging }
-      - { key: GOXL_DEMO, value: "true" }
-      - { key: GOXL_STORAGE_LOCAL_DIR, value: /data/files }
-      - { key: GOXL_SECRET_KEY, generateValue: true }
-      # Asked for on Render's own page, never written here.
-      - { key: GOXL_DATA_ENCRYPTION_KEYS, sync: false }
-      - { key: GOXL_DATABASE_URL, sync: false }
-      - { key: GOXL_DATABASE_OWNER_URL, sync: false }
-      - { key: GOXL_PUBLIC_BASE_URL, sync: false }
       # AI: leave the provider on "none" until there is a key, then set it to "anthropic".
+      # The key and the model are typed on Render's own page, never written here.
       - { key: GOXL_AI_PROVIDER, value: none }
       - { key: GOXL_AI_MODEL, sync: false }
       - { key: GOXL_ANTHROPIC_API_KEY, sync: false }

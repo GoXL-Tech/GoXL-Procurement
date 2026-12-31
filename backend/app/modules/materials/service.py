@@ -27,6 +27,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.db import remembered
 from app.core.events import publish
 from app.core.principal import Principal
 from app.modules.materials import directory
@@ -337,6 +338,10 @@ def _item_view(row: Any) -> dict[str, Any]:
 
 
 def get_item(db: Session, item_id: uuid.UUID) -> dict[str, Any]:
+    return dict(remembered(db, ("material item", str(item_id)), lambda: _get_item(db, item_id)))
+
+
+def _get_item(db: Session, item_id: uuid.UUID) -> dict[str, Any]:
     row = (
         db.execute(
             text(

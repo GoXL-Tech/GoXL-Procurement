@@ -32,6 +32,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.db import remembered
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.money import to_paise
@@ -897,6 +898,10 @@ def negotiated_rates(db: Session, rfq_id: uuid.UUID) -> dict[str, Any] | None:
 def in_negotiation(db: Session, rfq_id: uuid.UUID) -> bool:
     """Buyer context: whether the RFQ has a negotiation not yet finalised or cancelled (the
     RFQ's "Negotiation" stage)."""
+    return remembered(db, ("in negotiation", rfq_id), lambda: _in_negotiation(db, rfq_id))
+
+
+def _in_negotiation(db: Session, rfq_id: uuid.UUID) -> bool:
     return (
         db.execute(
             text(
