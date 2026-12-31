@@ -1,9 +1,11 @@
 """Dashboard (screen 2) and CEO Summary (screen 3). Read-only: there is no write here.
 
 Both are roll-ups of other modules' records, so neither route may create or change
-anything, and no route takes a body. What a person sees is already narrowed twice over:
-by their permission, and by the project scope each owning module applies to its own rows -
-a Project Manager's dashboard counts only the projects they are on, because that is what
+anything, and no route takes a body. The one POST asks the AI to put the summary into words:
+it is a POST because each asking costs money, and it changes no record. What a person sees
+is already narrowed twice over: by their permission, and by the project scope each owning
+module applies to its own rows - a Project Manager's dashboard counts only the projects they
+are on, because that is what
 `projects.listing`, `requisitions.summary` and the order readers give them.
 """
 
@@ -17,6 +19,7 @@ from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
 from app.modules.analytics import service
+from app.platform.ai_gateway import public as ai
 from app.platform.entitlements.public import requires
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -58,3 +61,15 @@ def dashboard(ctx: DashboardCtx, view: Annotated[View | None, Query()] = None) -
 def ceo_summary(ctx: CeoCtx) -> dict[str, Any]:
     """One page for the whole company: every project, every department, and what is absent."""
     return service.ceo_summary(ctx.db, ctx.principal)
+
+
+@router.post("/ceo-summary/explain", dependencies=[Licensed])
+def explain_ceo_summary(ctx: CeoCtx) -> dict[str, Any]:
+    """The same summary put into words by AI. The figures stay as they are."""
+    return ai.explain(
+        ctx.db,
+        capability="company.summarise.v1",
+        org_id=ctx.principal.org_id,
+        user_id=ctx.principal.user_id,
+        data=service.ceo_summary(ctx.db, ctx.principal),
+    )

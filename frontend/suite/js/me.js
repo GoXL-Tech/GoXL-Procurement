@@ -2,6 +2,8 @@
  * checks every request again. */
 import { get } from './api.js';
 
+/** The project chosen in the top bar: kept for this page only, never in the browser. */
+export const view = { project: null };
 export const me = { access: null, capabilities: new Set() };
 export const can = (...permissions) => permissions.some((p) => me.access.permissions.includes(p));
 export const has = (capability) => me.capabilities.has(capability);

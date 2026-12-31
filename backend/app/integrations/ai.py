@@ -61,6 +61,8 @@ class AiCall:
     inputs: dict[str, Any]
     documents: tuple[DocumentText, ...] = ()
     fixtures_allowed: bool = False
+    # The shape the answer must have; a real provider is held to it, the gateway checks it.
+    output_schema: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -142,6 +144,17 @@ def build_provider(name: str) -> AiProvider:
         return SimulatedProvider()
     if name == "none":
         return NoProvider()
+    if name == "anthropic":
+        from app.core.config import get_settings
+        from app.integrations.ai_anthropic import AnthropicProvider
+
+        s = get_settings()
+        return AnthropicProvider(
+            api_key=s.anthropic_api_key.get_secret_value(),
+            model=s.ai_model,
+            rupees_in=s.ai_rupees_per_million_in,
+            rupees_out=s.ai_rupees_per_million_out,
+        )
     raise ProviderError(f"unknown AI provider {name!r}")
 
 

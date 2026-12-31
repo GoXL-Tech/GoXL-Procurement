@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
 from app.modules.reporting import analysis, history, insights, live, reports
+from app.platform.ai_gateway import public as ai
 from app.platform.audit.public import record
 from app.platform.entitlements.public import requires
 
@@ -42,6 +43,20 @@ def purchase_forecast(
     ctx: ViewCtx, category: Annotated[str | None, Query(max_length=100)] = None
 ) -> dict[str, Any]:
     return insights.purchase_forecast(ctx.db, ctx.principal, category)
+
+
+@router.post("/forecast/explain")
+def explain_forecast(
+    ctx: ViewCtx, category: Annotated[str | None, Query(max_length=100)] = None
+) -> dict[str, Any]:
+    """The same forecast put into words by AI. The formula's figures stay as they are."""
+    return ai.explain(
+        ctx.db,
+        capability="purchase.explain_forecast.v1",
+        org_id=ctx.principal.org_id,
+        user_id=ctx.principal.user_id,
+        data=insights.purchase_forecast(ctx.db, ctx.principal, category),
+    )
 
 
 @router.post("/history/import")

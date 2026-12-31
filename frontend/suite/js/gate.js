@@ -1,20 +1,40 @@
 /* Everything a person can do before signing in. */
-import { post } from './api.js';
-import { card, form, h } from './ui.js';
+import { get, post } from './api.js';
+import { act, card, form, h, table } from './ui.js';
 
 const link = (text, href) => h('a', { href }, text);
-const frame = (title, note, ...body) => h('div.gate', null, h('div.brand', null, 'GoXL Procurement'),
-  card(title, [note && h('p.muted', null, note), ...body]));
+const POINTS = ['Departments see only their own requisitions, items and deliveries', 'Project Managers see only their own projects', 'Vendors see only their own RFQs, orders and invoices', 'Every approval, order and payment is recorded'];
+const around = (...body) => h('div.gate', null,
+  h('div.side', null, h('div.brand', null, h('div.logo', null, 'G'), h('div', null, h('b', null, 'GoXL'), h('small', null, 'Procurement Suite'))),
+    h('h1', null, 'One procurement system. Every department sees what it needs.'), h('ul', null, POINTS.map((p) => h('li', null, p)))),
+  h('div.in', null, body));
+const frame = (title, note, ...body) => around(h('h1', { style: 'margin-bottom:14px' }, title), card(null, [note && h('p.muted', null, note), ...body]));
+
+/** The logins of the invented company. The back end gives none unless it runs a demonstration. */
+export const demo = { logins: [], async read() { demo.logins = (await get('demo/logins').catch(() => null))?.logins ?? []; } };
 
 function signIn(root, note, signedIn) {
-  root.replaceChildren(frame('Sign in', note, form({
+  const enter = async (v) => { await post('auth/login', v); await signedIn(); };   // the token in the reply is ignored
+  const box = form({
     submit: 'Sign in',
     fields: [
-      { name: 'identifier', label: 'E-mail or mobile number', required: true, autocomplete: 'username', wide: true },
-      { name: 'password', type: 'password', required: true, autocomplete: 'current-password', wide: true },
+      { name: 'identifier', label: 'E-mail or mobile number', required: true, autocomplete: 'username' },
+      { name: 'password', type: 'password', required: true, autocomplete: 'current-password' },
     ],
-    run: async (v) => { await post('auth/login', v); await signedIn(); },   // the token in the reply is ignored
-  }), h('p', { style: 'margin-top:14px' }, link('Forgot the password?', '#/forgot'), ' · ', link('Register a company', '#/register'), ' · ', link('Register as a vendor', '#/register-vendor'))));
+    run: enter,
+  });
+  const view = frame('Sign in', note, box, h('p', { style: 'margin-top:14px' }, link('Forgot the password?', '#/forgot'), ' · ', link('Register a company', '#/register'), ' · ', link('Register as a vendor', '#/register-vendor')));
+  root.replaceChildren(view);
+  if (!demo.logins.length) return;
+  const fill = (p) => { box.querySelector('[name=identifier]').value = p.identifier; box.querySelector('[name=password]').value = p.password; scrollTo(0, 0); };
+  const groups = [...new Set(demo.logins.map((p) => p.group))];
+  Promise.all(groups.map(async (g) => {
+    const rows = await table(demo.logins.filter((p) => p.group === g), [['Designation', (p) => p.role], ['Name', (p) => p.name], ['User ID', (p) => p.identifier], ['Password', (p) => p.password], ['Sees', (p) => p.sees]],
+      { acts: (p) => [h('button.btn', { type: 'button', onclick: () => fill(p) }, 'Fill'), act('Enter', { primary: true, run: () => enter(p), after: () => {} })] });
+    const block = card(null, rows);
+    block.classList.add('logins');
+    return [h('h3', null, g), block];
+  })).then((blocks) => { if (view.isConnected) view.querySelector('.in').append(...blocks.flat()); });
 }
 
 function forgot(root) {

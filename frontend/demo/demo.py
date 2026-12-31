@@ -42,6 +42,7 @@ from tests.vendor_helpers import act, buyer, check, invite, register  # noqa: E4
 
 API = "/api/v1"
 PORT = 5180
+PAST = HERE.parents[1] / "backend" / "app" / "demo" / "past-purchases.csv"
 PROTOTYPE = HERE.parent / "prototype" / "meridian-procurement-suite.html"
 BOOT = "/* ==== boot ==== */"
 CHART_JS = "https://registry.npmjs.org/chart.js/-/chart.js-4.4.1.tgz"
@@ -123,7 +124,7 @@ def fill(app: Any, cl: TestClient) -> dict[str, str]:
         bands = [{"up_to_paise": None, "steps": ["project_manager"]}]
         send("PUT", f"approvals/rules/{kind}", json={"bands": bands})
 
-    past = (HERE / "past-purchases.csv").read_bytes()
+    past = PAST.read_bytes()
     send("POST", "reporting/history/import", files={"file": ("past-purchases.csv", past, "text/csv")},
          data={"confirm": "true"})  # fmt: skip
     platform = acx.world.org(OrgKind.PLATFORM).id

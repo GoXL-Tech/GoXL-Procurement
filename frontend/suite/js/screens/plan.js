@@ -11,7 +11,7 @@ import { approvalTrail } from './buy.js';
 
 const RISKS = ['high', 'medium', 'low'];
 const CONDITION = ['completion_period', 'liquidated_damages', 'defect_liability', 'price_variation', 'earnest_money_deposit'];
-export const tender = (route) => page('Tender & AI Extraction', 'The tender papers and the clauses that matter, each checked by a person.', null,
+export const tender = (route) => page('Tender & Project Plan', 'The tender papers and the clauses that matter, each checked by a person.', null,
   forProject(route, async (project) => {
     const base = `capex/projects/${project.id}/tender`;
     const [state, papers, found] = await Promise.all([get(base), get(`${base}/documents`), get(`${base}/conditions`)]);
@@ -50,7 +50,7 @@ export const tender = (route) => page('Tender & AI Extraction', 'The tender pape
 
 /* ---------- Procurement Planner ---------- */
 
-export const planner = (route) => page('Procurement Planner', 'When each item must be ordered to reach the site in time.', null, tabs(route, [
+export const planner = (route) => page('AI Procurement Planner', 'When each item must be ordered to reach the site in time.', null, tabs(route, [
   ['plan', 'Plan', () => forProject(route, async (project) => {
     const d = await get(`planner/projects/${project.id}`);
     const manage = can('planner.manage');

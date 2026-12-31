@@ -1300,4 +1300,11 @@ def create_app(
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get(f"{API_PREFIX}/demo/logins", include_in_schema=False)
+    def demo_logins() -> dict[str, list[dict[str, str]]]:
+        """The invented company's logins, on a demonstration only. Elsewhere: none."""
+        from app.demo.people import logins
+
+        return {"logins": logins() if settings.demo else []}
+
     return app

@@ -39,6 +39,7 @@ from app.modules.quotations import figures, negotiation
 from app.modules.rfq.public import get as get_rfq
 from app.modules.rfq.public import invitations_for_vendor, rfqs_of_requisition
 from app.modules.vendors.public import approved_companies, party_refs
+from app.platform.ai_gateway import public as ai
 from app.platform.audit.public import record
 from app.platform.organisations.public import sourcing_rules
 from app.platform.projects.public import projects_of, sees_every_project
@@ -299,6 +300,25 @@ def _expired(quote: dict[str, Any], today: dt.date) -> bool:
     """
     submitted: dt.datetime = quote["submitted_at"]
     return submitted.date() + dt.timedelta(days=int(quote["validity_days"])) < today
+
+
+def advice(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
+    """What to weigh in the statement, in words by AI. Vendors go out by rank, not by name,
+    and nothing is chosen: the ranking and the award stay with the rules and the person."""
+    found = comparison(db, actor, rfq_id)
+    if not found["quotes"]:
+        raise Conflict("no vendor has quoted yet, so there is nothing to compare")
+    quotes = sorted(found["quotes"], key=lambda q: q["rank"] or 999)
+    keep = {**found, "quotes": [{k: v for k, v in q.items() if k != "remarks"} for q in quotes]}
+    keep.pop("award", None)
+    return ai.explain(
+        db,
+        capability="comparison.advise.v1",
+        org_id=actor.org_id,
+        user_id=actor.user_id,
+        data=keep,
+        rfq_id=str(rfq_id),
+    )
 
 
 def comparison(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:

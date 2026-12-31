@@ -161,6 +161,11 @@ def test_the_catalogue_names_a_capability_version_and_never_a_prompt() -> None:
         "invoice.extract.v1",
         "rfq.match_vendors.v1",
         "comparison.advise.v1",
+        "purchase.explain_forecast.v1",
+        "market.explain_forecast.v1",
+        "company.summarise.v1",
+        "assistant.choose.v1",
+        "assistant.answer.v1",
     }
     for entry in offered.values():
         assert entry["method"] == "ai"
@@ -531,7 +536,8 @@ def test_usage_counts_what_was_asked_and_what_it_cost(
     with tenant_session(org_id=org.id, org_kind=org.kind) as db:
         counted = gateway.usage(db, org.id)
     assert counted["requests"] == 3
-    assert counted["cost_micro"] == 1000
+    # The answer that did not fit was paid for too, so it counts towards the month's limit.
+    assert counted["cost_micro"] == 2000
     assert {(r["status"], r["requests"]) for r in counted["by_capability"]} == {
         ("done", 1),
         ("queued", 1),
@@ -563,10 +569,16 @@ def test_every_fixture_fits_its_capability_and_says_it_is_an_example() -> None:
     inputs: dict[str, Any] = {
         "rfq.match_vendors.v1": {"category": "cement", "vendor_org_ids": (vendor,)},
     }
+    # Words about somebody's own figures have no example: an invented one would be a lie.
+    without = {c for c in capabilities.REGISTRY if ".explain_" in c or c.startswith("assistant.")}
+    without.add("company.summarise.v1")
     for cap in capabilities.REGISTRY.values():
         produced = fixture_for(
             ai.AiCall(cap.id, cap.prompt_version, inputs.get(cap.id, {}), fixtures_allowed=True)
         )
+        if cap.id in without:
+            assert produced.output is None, cap.id
+            continue
         assert produced.output is not None, cap.id
         cap.output.model_validate(produced.output)
         assert "imulated" in produced.note or "No ranking" in str(produced.output)

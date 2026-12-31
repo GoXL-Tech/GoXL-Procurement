@@ -106,6 +106,12 @@ def comparison(rfq_id: uuid.UUID, ctx: ViewerDep) -> dict[str, Any]:
     return service.comparison(ctx.db, ctx.principal, rfq_id)
 
 
+@router.post("/rfqs/{rfq_id}/comparison/advice", dependencies=[Licensed])
+def comparison_advice(rfq_id: uuid.UUID, ctx: ViewerDep) -> dict[str, Any]:
+    """What is worth weighing in the statement, in words by AI. It chooses nobody."""
+    return service.advice(ctx.db, ctx.principal, rfq_id)
+
+
 @router.get("/rfqs/{rfq_id}/award", dependencies=[Licensed])
 def award_of(rfq_id: uuid.UUID, ctx: ViewerDep) -> dict[str, Any] | None:
     return service.award_of(ctx.db, ctx.principal, rfq_id)

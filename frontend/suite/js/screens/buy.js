@@ -30,7 +30,7 @@ export async function approvals(route) {
   }
   const columns = ['title', 'ladder', ['amount_paise', 'Amount'], ['project_id', 'Project'], ['raised_by', 'Raised by'], ['created_at', 'Raised'], 'status'];
   const open = (a) => `#/approvals/${a.id}`;
-  return page('Approvals', 'What waits for you, and where everything else stands.', null, boxes(await get('approvals/summary')), tabs(route, [
+  return page('Approval Workflow', 'What waits for you, and where everything else stands.', null, boxes(await get('approvals/summary')), tabs(route, [
     ['inbox', 'Waiting for me', async () => card(null, await table(await get('approvals/inbox'), columns, { open, empty: 'Nothing waits for you.' }))],
     ['all', can('workflow.view_all') ? 'All' : 'Raised by me', async () => [filters(route, [['status', 'Status', ['pending', 'clarification', 'approved', 'rejected', 'withdrawn']], ['ladder', 'Kind', LADDERS], can('workflow.view_all') && ['mine', 'Raised by', [['true', 'Me']]]]),
       card(null, await table(await get('approvals', { status: route.params.get('status'), ladder: route.params.get('ladder'), mine: !can('workflow.view_all') || route.params.get('mine') === 'true' }), columns, { open }))]],
@@ -47,7 +47,7 @@ export async function bulk(route) {
   if (route.id) return oneBulk(route.id);
   const s = await get('bulk-orders/summary');
   const list = (tab) => async () => card(null, await table(await get('bulk-orders', { tab }), ['number', 'description', ['vendor_name', 'Vendor'], ['Quantity', qtyOf], ['rate_paise', 'Rate'], ['discount_bp', 'Below normal'], ['saving_paise', 'Saving'], ['released_pct', 'Called off'], ['balance', 'Balance'], 'valid_till', 'status'], { open: (b) => `#/bulk/${b.id}` }));
-  return page('Bulk Orders', 'One rate for all projects, taken as each site needs it.', can('bulk_orders.create') && act('New bulk order', { primary: true, submit: 'Send for approval', fields: [
+  return page('Bulk Orders & Call-offs', 'One rate for all projects, taken as each site needs it.', can('bulk_orders.create') && act('New bulk order', { primary: true, submit: 'Send for approval', fields: [
     { name: 'item_id', label: 'Material', type: 'select', required: true, options: pick.materials, wide: true }, vendorField(), { name: 'quantity', type: 'qty', required: true }, { name: 'rate_paise', label: 'Rate (₹)', type: 'money', required: true }, { name: 'gst_bp', label: 'GST %', type: 'pct', required: true, value: 1800 },
     projectField({ name: 'reference_project_id', label: 'Compare with the rate of', required: false }), { name: 'freight_per_unit_paise', label: 'Freight per unit (₹)', type: 'money' }, { name: 'advance_bp', label: 'Advance %', type: 'pct' }, { name: 'credit_days', label: 'Credit (days)', type: 'number' },
     { name: 'valid_till', type: 'date', required: true }, { name: 'call_off_notice_days', label: 'Notice (days)', type: 'number' }, { name: 'min_call_off_qty', label: 'Smallest call-off', type: 'qty' }, { name: 'terms', type: 'area' }, allocations()],
@@ -77,7 +77,7 @@ export async function orders(route) {
   if (route.id) return purchaseOrder(route.id);
   const pos = can('purchase_orders.view', 'purchase_orders.view_all');
   const bills = has('invoices.core') && can('invoices.view', 'invoices.verify');
-  return page('Purchase Orders, Delivery & Invoices', 'From the order to the vendor’s bill.', null, pos && loaded(async () => boxes(await get('purchase-orders/counts'))), tabs(route, [
+  return page('POs, Delivery & Invoices', 'From the order to the vendor’s bill.', null, pos && loaded(async () => boxes(await get('purchase-orders/counts'))), tabs(route, [
     pos && ['orders', 'Purchase orders', async () => [filters(route, [['show', 'Show', [['open', 'Open'], ['closed', 'Closed']]], ['project_id', 'Project', pick.projects], ['vendor_org_id', 'Vendor', pick.vendors]]),
       card(null, await table(await get('purchase-orders', { tab: route.params.get('show') ?? 'all', project_id: route.params.get('project_id'), vendor_org_id: route.params.get('vendor_org_id') }), poColumns, { open: (p) => `#/orders/${p.id}`, empty: 'No order yet. One is made when an award is approved.' }))]],
     has('receiving.core') && can('receiving.view', 'receiving.record') && ['due', 'Deliveries', async () => card('Still to come', await table(await get('receiving/deliveries'), [['po_number', 'Order'], ['project_code', 'Project'], ['vendor_name', 'Vendor'], 'description', 'ordered', 'received', 'pending', ['delivery_due', 'Due'], ['overdue', 'Late'], ['dispatch_reference', 'Dispatched']], { open: (d) => (pos ? `#/orders/${d.po_id}` : null), empty: 'Every order has arrived.' }), link('Record a delivery', '#/receiving', '.btn'))],
