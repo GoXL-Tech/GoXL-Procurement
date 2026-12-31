@@ -208,7 +208,30 @@ with TestClient(create_app()) as client:
     outsider = company()
     post(outsider, "/categories", code="OUT", name="Only next door")
 
+    # phase 5: the final checks, again with companies of their own
+    final = company()
+    fill(final, 60)
+    client.cookies.clear()
+    listed = client.get("/api/v1/materials/items?limit=200", headers=final["headers"]).json()
+    final_ids = {i["item_code"]: i["id"] for i in listed["items"]}
+    site = project(final, "FIN-001", "Final One")
+    away = project(final, "FIN-002", "Final Two")
+    every = {
+        "tender_rate_paise": 7200050,
+        "capex_rate_paise": 7050000,
+        "benchmark_rate_paise": 6900000,
+        "approved_qty": "420.125",
+    }
+    for code in ("STL-003", "CEM-001", "CBL-002"):
+        request(final, "PUT", f"/materials/projects/{site}/items/{final_ids[code]}", every)
+
     out = {
+        "final": final,
+        "finalIds": final_ids,
+        "site": site,
+        "away": away,
+        "finalViewer": person(final, *see, team=[site]),
+        "finalEngineer": person(final, *see, "materials.manage", team=[site]),
         "bulk": bulk,
         "bulkIds": bulk_ids,
         "plant": plant,

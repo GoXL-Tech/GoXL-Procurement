@@ -40,7 +40,7 @@ uv run --quiet python -m app.cli sync-registry >/dev/null
 PYTHONPATH=. uv run --quiet python -W ignore "$SCREEN/tests/seed.py" "$SEED"
 
 suites=("$@")
-[ $# -gt 0 ] || suites=(phase1 phase2 phase3 phase4)
+[ $# -gt 0 ] || suites=(phase1 phase2 phase3 phase4 phase5)
 for suite in "${suites[@]}"; do
   node "$SCREEN/tests/$suite.js" >"$work/$suite" 2>&1 & kids+=($!)
 done

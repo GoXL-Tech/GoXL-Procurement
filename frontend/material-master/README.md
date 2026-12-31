@@ -161,10 +161,14 @@ under "Previous uploads".
   page without a library, and formats every column as text so that codes keep their zeros.
   Text that could run as a formula is made harmless.
 * **The report** gives the counts, every invalid row with the back end's reason, and the valid
-  rows. For project rates it compares with what is stored now and marks what would be replaced
-  or cleared; it compares once more before the question.
+  rows. The row number is the one Excel shows.
+* **Project rates are compared with what is stored now**, and once more before the question. The
+  report says how many values would be cleared and in which columns, and lists those rows first.
+  When the stored values cannot be read, confirming is locked and "Try again" is offered.
+* **Paise and rupees:** each rate shows the rupee amount and the paise from the file. One example
+  is spelt out above the rows and in the question. Whole paise are still what is sent and stored.
 * **Silent mistakes are pointed out:** the back end ignores a column it does not know, so the
-  page says when no valid row has a value for a column.
+  page says when no valid row has a value for a column, and how many stored values that clears.
 * **Confirming** is all or nothing and always asks first. Then the catalogue, categories, open
   project and history are read again.
 * **Cancelling** changes nothing. The page says that the back end keeps a copy of the file.
@@ -192,8 +196,17 @@ Rules it keeps:
   send it, and orders are not reported to Material Master yet (see below), so it would always
   say that everything is still to be ordered.
 * **Remaining budget.** The rule is not decided (BRG-M6).
+* **Prototype behaviour that needs a decision first:** making up item codes (BRG-M1), guessing a
+  category or HSN code, working out a missing CAPEX rate, updating existing materials from an
+  upload, one sheet for several projects, and typing in an already-ordered quantity.
 * Taking a material off a project: the back end has no way to do it.
 * "Raise requisition", which is another module's screen.
+
+## Not built yet
+
+**BOQ lines waiting for a decision.** When a project is created, a BOQ line that does not match a
+material by its exact code and unit waits in the back end (`GET /materials/boq-proposals`, with
+`/accept` and `/dismiss`). No screen shows them, so they can only be decided through the API.
 
 ## Tests
 
@@ -205,7 +218,7 @@ cd backend && make db
 frontend/material-master/tests/run.sh
 ```
 
-About a minute; add `phase1`, `phase2`, `phase3` or `phase4` to run only that one. It needs Node
+About a minute; add `phase1`, `phase2`, `phase3`, `phase4` or `phase5` to run only that one. It needs Node
 with the `playwright` package and its Chromium, which this repository does not install.
 The project's CI does not run it, and skips changes that only touch `frontend/`.
 
@@ -225,12 +238,13 @@ Results on 31 December 2026, Chromium:
 
 | Suite | Passed | Failed | Blocked |
 |---|---|---|---|
-| `tests/phase4.js`: templates, checking, confirming, cancelling, history, permissions, isolation, failures, phone, 2,000 rows | 126 | 0 | 0 |
+| `tests/phase5.js`: the corrections of the final check | 38 | 0 | 0 |
+| `tests/phase4.js`: templates, checking, confirming, cancelling, history, permissions, isolation, failures, phone, 2,000 rows | 125 | 0 | 0 |
 | `tests/phase3.js`: every phase 3 check, as regression | 81 | 0 | 0 |
 | `tests/database_test.sh`: the test database is safe | 9 | 0 | 0 |
 | `tests/phase2.js`: every phase 2 check, as regression | 64 | 0 | 0 |
 | `tests/phase1.js`: every phase 1 check, as regression | 43 | 0 | 0 |
-| The back end's own `test_material*.py` files | 114 | 0 | 0 |
+| The back end's own `test_material*.py` files | 139 | 0 | 0 |
 
 In these tests the orders, receipts, cancellations and prices are written through the back
 end's own `ledger` functions, so that every case can be made exactly.
@@ -241,14 +255,11 @@ Not tested: Firefox, Safari, screen readers, very large catalogues and Microsoft
 ## Known limits, all in the back end
 
 * **Bulk upload:**
-  * A few mistakes pass the check and then stop the whole confirm: an item code over 40
-    characters, or a number too large to store. The page points them out. `NaN` or `Infinity`
-    as a quantity fails the whole check with error 500.
   * Rates must be in paise. A rupee amount without decimals is accepted as paise, so look at
     the rupee amounts in the report before confirming.
-  * Blank lines are not counted, so below one the reported row number is too low.
+  * If somebody changes the project while the question is open, the upload replaces that too.
+  * If a column name appears twice, the last one counts.
   * Only the first 200 reasons are kept, and the valid rows only until the decision.
-  * The back end does not refuse a file over 5 MB, it only keeps no copy; this page refuses it.
   * The history has at most 100 uploads and shows the whole company's, project uploads included.
 * **Purchase orders issued before 30 December 2026 are not counted,** and are not filled in
   later. "Awaiting delivery" goes below zero when goods arrive for one (the page explains it).
