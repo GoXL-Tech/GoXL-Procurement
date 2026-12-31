@@ -3,7 +3,8 @@
 Loading (Platform Administrator only): the Office of the Economic Adviser's monthly WPI file
 (2022-23 series, "Monthly Index - APR-2023 Onwards", an .xlsx), or the same table saved as
 CSV. Columns Level, Commodity Name, Commodity Code, Commodity Weight, then one column per
-month named like Apr-23. A file of the old 2011-12 series is refused. A preview saves
+month named like Apr-23. A file of the old 2011-12 series is taken too, as history only:
+its months before April 2023 are joined to the new series (`_joined`). A preview saves
 nothing; confirm keeps the months of the materials in `basket.BASKET`. Each monthly file
 repeats the whole history with the provisional months revised, so the newest file still in
 force is the one everyone reads. The same file twice: 409.
@@ -13,9 +14,7 @@ Reading (every company with the licence and `market_rates.view`): one card per m
 material's twelve months (the last twelve, or January-December of a chosen year), and a
 twelve-month forecast.
 
-The forecast is the price part of Past Data & Forecast's model (the prototype's
-`Hist.forecast`): a straight line through the last 18 months, each forecast month held
-between 85 % and 120 % of the latest figure. A statistical model, not a language model.
+The forecast is in `forecast.py`: month by month, and for the next year from the last five.
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import math
 import re
 import uuid
 from datetime import date, timedelta
@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, NotAvailable
 from app.core.principal import Principal
 from app.core.sheets import InvalidSheet, read_xlsx_rows
+from app.modules.market_rates import forecast as model
 from app.modules.market_rates.basket import (
     BASKET,
     BY_CODE,
@@ -42,6 +43,7 @@ from app.modules.market_rates.basket import (
     OFFICIAL_ITEM,
     SOURCES,
     WPI,
+    WPI_2011,
     Commodity,
 )
 from app.platform.audit.public import record
@@ -53,9 +55,10 @@ XLSX_MAGIC = b"PK"
 MONTH_COLUMN = re.compile(r"^([A-Z][a-z]{2})-(\d{2})$")
 EXCEL_DAY = re.compile(r"^\d{5}(\.0)?$")  # a month Excel kept as a date: days since 1899-12-30
 PROVISIONAL_MONTHS = 2
-FORECAST_MONTHS = 12
-TREND_MONTHS = 18
-LOW, HIGH = 0.85, 1.2
+OLD_MONTH_COLUMN = re.compile(r"^INDX(\d{2})(\d{4})$")  # the 2011-12 series: INDX042012
+# The year both series are compared over to join them: the Office of the Economic Adviser's
+# own linking factor is the ratio of the two series' geometric means for 2024-25.
+LINK_YEAR = tuple(date(2024 + (m < 4), m, 1) for m in (*range(4, 13), 1, 2, 3))
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
@@ -111,6 +114,35 @@ def _plain(name: str) -> str:
 SOURCE_ITEMS = {ours: (code, _plain(name)) for ours, (code, name) in OFFICIAL_ITEM.items()}
 
 
+def _figures(row: list[str], months: list[tuple[int, date]]) -> dict[date, Decimal]:
+    series: dict[date, Decimal] = {}
+    for i, month in months:
+        try:
+            value = Decimal(row[i]) if i < len(row) and row[i] else None
+        except InvalidOperation:
+            value = None
+        if value is not None and value > 0:
+            series[month] = value.quantize(Decimal("0.1"))
+    return series
+
+
+def _parse_old(head: list[str], code_at: int, rows: list[list[str]]) -> dict[str, Any]:
+    """The 2011-12 series, April 2012 to April 2026. Its codes are this suite's own."""
+    months = [
+        (i, date(int(m[2]), int(m[1]), 1))
+        for i, h in enumerate(head)
+        if (m := OLD_MONTH_COLUMN.match(h)) and 1 <= int(m[1]) <= 12
+    ]
+    if not months:
+        raise InvalidFile("no month columns (like INDX042012): this is not the WPI monthly file")
+    points: dict[str, dict[date, Decimal]] = {}
+    for row in rows:
+        code = row[code_at].split(".")[0] if len(row) > code_at else ""
+        if code in BY_CODE and code not in points and (series := _figures(row, months)):
+            points[code] = series
+    return _parsed(WPI_2011, points)
+
+
 def parse_wpi(data: bytes) -> dict[str, Any]:
     """The basket's monthly figures from the official file, and what was not found."""
     rows = _rows(data)
@@ -119,9 +151,7 @@ def parse_wpi(data: bytes) -> dict[str, Any]:
     head = rows[0]
     titles = [" ".join(h.lower().split()) for h in head]
     if "comm_code" in titles:
-        raise InvalidFile(
-            "this is the old 2011-12 series, which ends at April 2026: load the 2022-23 series"
-        )
+        return _parse_old(head, titles.index("comm_code"), rows[1:])
     if "commodity code" not in titles or "commodity name" not in titles:
         raise InvalidFile("no Commodity Code column: this is not the WPI monthly index file")
     code_at, name_at = titles.index("commodity code"), titles.index("commodity name")
@@ -136,22 +166,19 @@ def parse_wpi(data: bytes) -> dict[str, Any]:
         item = (row[code_at].split(".")[0], _plain(row[name_at]))
         if item not in wanted or item in found:
             continue
-        series: dict[date, Decimal] = {}
-        for i, month in months:
-            try:
-                value = Decimal(row[i]) if i < len(row) and row[i] else None
-            except InvalidOperation:
-                value = None
-            if value is not None and value > 0:
-                series[month] = value.quantize(Decimal("0.1"))
-        if series:
+        if series := _figures(row, months):
             found[item] = series
     # Kept under this suite's own codes, so links and the API never see the source's codes.
     points = {ours: found[item] for ours, item in SOURCE_ITEMS.items() if item in found}
+    return _parsed(WPI, points)
+
+
+def _parsed(source: str, points: dict[str, dict[date, Decimal]]) -> dict[str, Any]:
     if not points:
         raise InvalidFile("none of the followed materials is in the file")
     all_months = sorted({m for s in points.values() for m in s})
     return {
+        "source": source,
         "points": points,
         "first_month": all_months[0],
         "last_month": all_months[-1],
@@ -171,7 +198,8 @@ def import_wpi(
     points: dict[str, dict[date, Decimal]] = parsed["points"]
     last = parsed["last_month"]
     out = {
-        "source": WPI,
+        "source": parsed["source"],
+        "used_for": "history" if parsed["source"] == WPI_2011 else "latest",
         "filename": filename,
         "first_month": parsed["first_month"],
         "last_month": last,
@@ -185,7 +213,7 @@ def import_wpi(
     }
     if not confirm:
         return out
-    if already_loaded(db, sha):
+    if already_loaded(db, sha, parsed["source"]):
         raise Conflict("this file has already been loaded")
     import_id = save(
         db,
@@ -198,13 +226,23 @@ def import_wpi(
     return {**out, "saved": True, "import_id": import_id}
 
 
-def already_loaded(db: Session, sha: bytes) -> bool:
+def already_loaded(db: Session, sha: bytes, source: str = WPI) -> bool:
     """The same file (by its SHA-256) was loaded before."""
     seen = db.execute(
         text("SELECT 1 FROM market_rate_imports WHERE source = :s AND sha256 = :h"),
-        {"s": WPI, "h": sha},
+        {"s": source, "h": sha},
     ).first()
     return seen is not None
+
+
+def ever_loaded(db: Session, source: str) -> bool:
+    """Any file of this source was loaded, even one since taken out."""
+    return (
+        db.execute(
+            text("SELECT 1 FROM market_rate_imports WHERE source = :s LIMIT 1"), {"s": source}
+        ).first()
+        is not None
+    )
 
 
 def save(
@@ -230,7 +268,7 @@ def save(
         ),
         {
             "id": import_id,
-            "s": WPI,
+            "s": parsed["source"],
             "h": sha,
             "f": filename[:255],
             "a": parsed["first_month"],
@@ -259,7 +297,7 @@ def save(
         subject_type="market_rate_import",
         subject_id=str(import_id),
         data={
-            "source": WPI,
+            "source": parsed["source"],
             "filename": filename[:255],
             "last_month": last.isoformat(),
             **({"fetched_from": fetched_from} if fetched_from else {}),
@@ -302,6 +340,8 @@ def remove_import(db: Session, actor: Principal, import_id: uuid.UUID, reason: s
 
 def imports(db: Session) -> list[dict[str, Any]]:
     current = _current(db)
+    history = _history(db, current)
+    in_use = {i.id for i in (current, history) if i is not None}
     rows = db.execute(
         text(
             "SELECT i.id, i.source, i.filename, i.first_month, i.last_month, i.commodities,"
@@ -323,7 +363,15 @@ def imports(db: Session) -> list[dict[str, Any]]:
             "loaded_by": "monthly download" if r["fetched_from"] else "upload",
             "removed": r["removed_at"] is not None,
             "removed_reason": r["reason"],
-            "in_use": current is not None and r["id"] == current.id,
+            "in_use": r["id"] in in_use,
+            # the 2011-12 file gives only the months before the new series begins
+            "used_for": (
+                None
+                if r["id"] not in in_use
+                else "history"
+                if history is not None and r["id"] == history.id
+                else "latest"
+            ),
         }
         for r in rows
     ]
@@ -358,6 +406,32 @@ def _series(db: Session, import_id: uuid.UUID, code: str | None = None) -> dict[
     for r in rows:
         out.setdefault(r.commodity_code, []).append((r.month, float(r.value)))
     return out
+
+
+def _history(db: Session, current: Any) -> Any:
+    """The 2011-12 file whose months come before the new series, or None."""
+    if current is None or current.source == WPI_2011:
+        return None
+    return db.execute(
+        text(
+            "SELECT id FROM market_rate_imports i WHERE source = :s"
+            " AND NOT EXISTS (SELECT 1 FROM market_rate_import_removals r"
+            " WHERE r.import_id = i.id) ORDER BY imported_at DESC, id LIMIT 1"
+        ),
+        {"s": WPI_2011},
+    ).one_or_none()
+
+
+def _joined(new: list[Any], old: list[Any]) -> list[Any]:
+    """The new series with the old one's earlier months in front, brought to 2022-23 = 100
+    by the official method, material by material. The official figures themselves are not
+    changed. Without a full 2024-25 in both there is nothing to join by, and none is added."""
+    by_new, by_old = dict(new), dict(old)
+    if not all(m in by_new and m in by_old for m in LINK_YEAR):
+        return new
+    factor = math.exp(sum(math.log(by_old[m] / by_new[m]) for m in LINK_YEAR) / len(LINK_YEAR))
+    begins = new[0][0]
+    return [(m, round(v / factor, 1)) for m, v in old if m < begins] + new
 
 
 def _pct(now: float, before: float | None) -> float | None:
@@ -424,26 +498,9 @@ def overview(db: Session, *, group: str | None = None) -> dict[str, Any]:
     }
 
 
-def forecast(points: list[Any], months: int = FORECAST_MONTHS) -> list[dict[str, Any]]:
-    """A straight line through the last 18 months, held between 85 % and 120 % of the
-    latest figure (the price part of Past Data & Forecast's model)."""
-    if not points:
-        return []
-    ys = [v for _, v in points[-TREND_MONTHS:]]
-    n = len(ys)
-    mx, my = (n - 1) / 2, sum(ys) / n
-    sxx = sum((x - mx) ** 2 for x in range(n))
-    b = sum((x - mx) * (y - my) for x, y in zip(range(n), ys, strict=True)) / sxx if sxx else 0.0
-    a = my - b * mx
-    last_month, latest = points[-1]
-    out = []
-    for k in range(1, months + 1):
-        value = min(max(a + b * (n - 1 + k), latest * LOW), latest * HIGH)
-        out.append({"month": _shift(last_month, k), "value": round(value, 1)})
-    return out
-
-
-def material(db: Session, code: str, *, year: int | None = None) -> dict[str, Any]:
+def _one(db: Session, code: str) -> tuple[Commodity, Any, list[Any], date]:
+    """A material, the file in use, its whole joined history, and where the new series
+    begins."""
     c = BY_CODE.get(code)
     current = _current(db)
     if c is None or current is None:
@@ -451,6 +508,23 @@ def material(db: Session, code: str, *, year: int | None = None) -> dict[str, An
     points = _series(db, current.id, code).get(code)
     if not points:
         raise NotAvailable()
+    history = _history(db, current)
+    old = _series(db, history.id, code).get(code, []) if history is not None else []
+    return c, current, _joined(points, old), points[0][0]
+
+
+def _point(m: date, v: float, *, latest: date, begins: date) -> dict[str, Any]:
+    return {
+        "month": m,
+        "label": _label(m),
+        "value": v,
+        "provisional": _provisional(m, latest),
+        "joined": m < begins,  # from the 2011-12 series, brought to 2022-23 = 100
+    }
+
+
+def material(db: Session, code: str, *, year: int | None = None) -> dict[str, Any]:
+    c, current, points, begins = _one(db, code)
     latest = current.last_month
     if year is None:
         end = points[-1][0]
@@ -459,16 +533,13 @@ def material(db: Session, code: str, *, year: int | None = None) -> dict[str, An
         start, end = date(year, 1, 1), date(year, 12, 1)
     shown = [(m, v) for m, v in points if start <= m <= end]
     values = [v for _, v in shown]
-    ahead = forecast(points)
+    ahead = model.next_months(points)
     last_value = points[-1][1]
     return {
         "source": _source(current),
         "material": {"code": c.code, "name": c.name, "group": c.group},
         "period": {"from": start, "to": end, "year": year},
-        "points": [
-            {"month": m, "label": _label(m), "value": v, "provisional": _provisional(m, latest)}
-            for m, v in shown
-        ],
+        "points": [_point(m, v, latest=latest, begins=begins) for m, v in shown],
         "summary": {
             "first": values[0] if values else None,
             "last": values[-1] if values else None,
@@ -478,10 +549,62 @@ def material(db: Session, code: str, *, year: int | None = None) -> dict[str, An
             "average": round(sum(values) / len(values), 1) if values else None,
         },
         "forecast": {
-            "method": "straight line through the last 18 months, held between 85 % and"
-            " 120 % of the latest figure; a statistical model, not a language model",
+            "method": model.METHOD,
             "points": [{**p, "label": _label(p["month"])} for p in ahead],
             "change_pct": _pct(ahead[-1]["value"], last_value) if ahead else None,
         },
         "years": sorted({m.year for m, _ in points}, reverse=True),
+    }
+
+
+def material_forecast(
+    db: Session,
+    code: str,
+    *,
+    by: str,
+    months: int = model.MONTHS_AHEAD,
+    history: int = 12,
+    rate_paise: int | None = None,
+) -> dict[str, Any]:
+    """The expected prices, `by` month or year. With `rate_paise` (what one unit costs
+    today) every expected figure also comes in rupees: that rate moved with the index."""
+    c, current, points, begins = _one(db, code)
+    last_month: date = points[-1][0]
+    latest: float = points[-1][1]
+
+    def rupees(value: float | None) -> int | None:
+        if rate_paise is None or value is None:
+            return None
+        return round(rate_paise * value / latest)
+
+    def priced(row: dict[str, Any], *keys: str) -> dict[str, Any]:
+        return {**row, **{f"{k}_paise": rupees(row[k]) for k in keys}}
+
+    out: dict[str, Any] = {
+        "source": _source(current),
+        "material": {"code": c.code, "name": c.name, "group": c.group},
+        "by": by,
+        "method": model.METHOD,
+        "latest": {"month": last_month, "label": _label(last_month), "value": latest},
+        "rate_paise": rate_paise,
+        "history_from": points[0][0],
+        # None where every month is of one series
+        "joined_before": begins if points[0][0] < begins else None,
+    }
+    if by == "month":
+        out["points"] = [
+            priced(_point(m, v, latest=current.last_month, begins=begins), "value")
+            for m, v in points[-history:]
+        ]
+        out["expected"] = [
+            priced({"label": _label(p["month"]), **p}, "value", "low", "high")
+            for p in model.by_month(points, months=months)
+        ]
+        return out
+    found = model.by_year(points)
+    return {
+        **out,
+        **found,
+        "years": [priced(y, "average", "low", "high") for y in found["years"]],
+        "expected": priced(found["expected"], "value", "low", "high"),
     }

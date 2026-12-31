@@ -111,9 +111,9 @@ def test_one_material_shows_twelve_months_or_a_calendar_year_and_a_forecast(acx:
 
     ahead = m["forecast"]["points"]
     assert len(ahead) == 12 and ahead[0]["month"] == "2025-07-01"
-    assert ahead[0]["value"] == 130.0, "a steady climb of 1 a month carries on"
-    assert all(129 * 0.85 <= p["value"] <= 129 * 1.2 for p in ahead), "held near the latest"
-    assert ahead[-1]["value"] == 141.0, "twelve more months of the same climb"
+    # Two whole years to compare: 123.5 on average against 111.5, so half of 10.8 % a year.
+    assert ahead[-1]["value"] == round(129 * (1 + (123.5 / 111.5 - 1) / 2), 1)
+    assert all(129 < p["value"] <= 129 * 1.2 for p in ahead), "held near the latest"
 
     year = acx.client.get(f"{API}/materials/{OPC}", params={"year": 2024}, headers=b.admin).json()
     assert [p["label"] for p in year["points"]][0::11] == ["Jan 2024", "Dec 2024"]
@@ -214,12 +214,8 @@ def test_a_month_excel_keeps_as_a_date_is_read_too() -> None:
     assert service.parse_wpi(data)["last_month"] == date(2026, 11, 1)
 
 
-def test_the_old_series_is_refused_and_never_replaces_the_new_one(acx: Acx) -> None:
+def test_the_old_series_never_replaces_the_new_one(acx: Acx) -> None:
     b = company(acx)
-    old = b"COMM_NAME,COMM_CODE,COMM_WT,INDX042026\nOPC,1313050003,0.5,132.7\n"
-    r = load(acx, old, confirm=False)
-    assert r.status_code == 422 and "2011-12" in r.text
-
     assert load(acx, wpi_csv()).status_code == 200
     # An old-series file loaded later, as a database from before the change could hold.
     with owner_engine().begin() as conn:
