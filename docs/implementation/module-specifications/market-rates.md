@@ -50,8 +50,8 @@ codes, the API and companies' links are as before.
   steel bars and rods), copper wire (copper bars, rods and wire rods), centrifugal pumps (all
   pumps), and three pairs that share one item: aluminium metal and ingot, electric wires and
   PVC cable, steel pipes and GI pipes.
-- **Old files.** An old-series file is refused (422). One loaded before the change is read,
-  with its own label, only until the first new file is loaded.
+- **Old files.** The old 2011-12 file adds only the years before April 2023 (since 31 Dec
+  2026, "Forecast" below). It is never the latest figure once a new-series file is loaded.
 - **History starts at April 2023.** A link whose starting month is earlier has no rupee rate
   until a later month is chosen; the line then shows the Material Master benchmark.
 
@@ -63,7 +63,7 @@ codes, the API and companies' links are as before.
 | Wrong file | `POST /platform/market-rates/imports/{id}/remove` with a reason: the file before it is read again; nothing is deleted. `GET /platform/market-rates/imports` lists the files, which one is in use, and removals. |
 | Cards | `GET /market-rates?group=`: per material the latest index and month, provisional or not, change on the month, change over 12 months, 12-month low and high; the source, its publisher, link and the month it reaches. |
 | One material | `GET /market-rates/materials/{code}?year=`: the last 12 months, or January–December of `year`, with first, last, change, low, high, average; the years available. |
-| Forecast | Same response: the next 12 months. A straight line through the last 18 months, each month held between 85 % and 120 % of the latest figure — the price part of Past Data & Forecast's model (prototype `Hist.forecast`). A statistical model, not a language model. |
+| Forecast | Same response: the next 12 months, from the model in "Forecast" below. |
 | Rights (acc_0015) | `market_rates.view`: Procurement Manager, Procurement Officer (role-screen-access.md); Super Admin by rule. `market_rates.publish`: Platform Administrator. |
 | Vendor quotes vs benchmark (10 Dec) | `GET /market-rates/benchmarks`: one row per material line on the projects the person may see. It shows the benchmark typed into Material Master (BRG-M8; the prototype's "Internal standard rate (no external index)"), the last purchase (landed ex-GST rate per unit of the newest live PO, freight spread by basic value), and the vendor quote. The quote is the L1 landed rate on the newest RFQ for that material that has ranked quotes and no award yet (prototype `bestQuote`). It also gives "vs market" in basis points: above 3 % is `above_market`, above 0 is `slightly_above`, otherwise `at_or_below` (the prototype's colours). |
 | Source comparison (10 Dec) | `GET /market-rates/benchmarks/{project_line_id}`: the prototype's seven bars in its order. They are previous purchase, supplier average (all live POs of the material), internal standard (the typed-in benchmark), tender, CAPEX, external benchmark (None, see below) and best vendor quote. A rate nobody has is None, never 0. |
@@ -118,6 +118,47 @@ and nothing is loaded.
 `market_rate_imports` (source, file, sha256 unique per source, months covered, materials),
 `market_rate_import_removals` (one per removed file, reason), `market_rate_points` (one row
 per file, material and month).
+
+## Forecast by month and by year (31 Dec 2026)
+
+Founder's request: expected future prices, with a monthly and a yearly filter, the yearly one
+expecting the next year by comparing the last five.
+
+`GET /market-rates/materials/{code}/forecast` (`market_rates.view`)
+
+| Filter | Values |
+|---|---|
+| `by` | `month` (default): each coming month, beside the latest month and the same month last year. `year`: the last five calendar years compared, and the next year. |
+| `months` | 1-12 coming months (monthly view; default 12) |
+| `history` | 1-60 past months shown before them (monthly view; default 12) |
+| `rate_paise` | today's price of one unit: every figure also comes in rupees (`..._paise`), that price moved with the index. Without it these are null. |
+
+- **Model** (`forecast.py`): the latest index, growing at **half** the average yearly change of
+  the last five years, held between 85 % and 120 % of the latest. The next year is the average
+  of its expected months, so both views and the chart's own forecast always agree. It replaces
+  the straight line through 18 months.
+- **Why this one.** Several simple models were replayed on the official figures of all 33
+  materials, 2017-2026. Average miss at 12 months: this 7.6 %, the 18-month line 9.8 %. For the
+  next year's average, from November: this 5.4 %, a straight line through five yearly averages
+  8.5 %. Taking the latest figure unchanged did as well (5.4 %): prices are hard to foresee, and
+  the screen should show the range, not one number alone.
+- **How sure.** `low`, `high` and `typical_miss_pct` come from replaying the model on that
+  material's own past. They are a usual distance, not a limit. `past_forecasts` lists what the
+  model would have said for each earlier year beside what happened.
+- **Which year.** A year is compared once it has six official months; the year after the last
+  one compared is the expected one. `complete: false` marks a year still running.
+- **Five years of figures.** The new series starts at April 2023, so the months before come from
+  the official 2011-12 file, joined material by material by the Office's own rule (ratio of the
+  two series' geometric means for 2024-25). The Office warns that this is less reliable for
+  single items than for whole groups; such months carry `joined: true`. Without a full 2024-25
+  in both files nothing is joined and fewer years are compared.
+- **The old file loads by itself**: the daily download fetches it once
+  (`download_data_1112.asp`). It can also be uploaded like any other file. `used_for` in the
+  list of files says `latest` or `history`.
+- Checked live on 31 Dec 2026: both files downloaded, all 33 materials joined.
+
+It is a statistical model, not a language model. A language model may explain these figures
+later; it does not calculate them.
 
 ## Not built / waiting
 | Part | Why |

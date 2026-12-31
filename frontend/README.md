@@ -42,3 +42,9 @@ front end (framework, build, routing, shared components) is still open, and this
 adds none of them.
 
 The prototype itself is untouched by it and stays as supplied.
+
+## `demo/`
+
+Three pages (Analytics & Reports, Past Data & Forecast, Market Rate Intelligence) on the real
+back end, for showing: one HTML file that opens anywhere, or live on this computer. See
+`demo/README.md`.

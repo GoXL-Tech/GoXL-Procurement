@@ -1,0 +1,830 @@
+Date,Description,Category,Qty,UoM,Rate,Amount,Vendor,Project
+2024-01-18,Structural steel sections IS 2062,Structural Steel,89.02,MT,67093,5972619,Mahalaxmi Steel Works,EPC-011
+2024-01-13,TMT bars Fe500D,Reinforcement Steel,84.37,MT,57076,4815502,Shree Balaji Steels Pvt Ltd,CIV-004
+2024-01-16,OPC 53 grade cement,Cement,7254,Bag,352,2553408,United Cement LLP,MFG-001
+2024-01-11,LT / HT power cables,Cables & Conductors,2213,m,1064,2354632,Eastern Drives & Sons,CIV-004
+2024-01-20,Copper / aluminium strips & bus-bars,Aluminium & Copper,1737,kg,528,917136,Western Bearings & Sons,EPC-011
+2024-01-19,Copper / aluminium strips & bus-bars,Aluminium & Copper,1567,kg,522,817974,Shree Metals Pvt Ltd,CIV-004
+2024-01-23,CS / SS pipes & fittings,Piping & Fittings,493,m,3800,1873400,Vijay Controls Ltd,CIV-004
+2024-01-22,CS / SS pipes & fittings,Piping & Fittings,418,m,3855,1611390,Universal Piping Works,EPC-011
+2024-01-11,Isolation & control valves,Valves,62,Nos,36250,2247500,Malwa Valves Enterprises,EPC-011
+2024-01-06,Process & utility pumps,Pumps,2,Nos,1016029,2032058,Universal Drives Works,EPC-011
+2024-01-06,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1348680,1348680,Surya Valves Co.,CIV-004
+2024-01-16,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1329659,1329659,Sri Electricals LLP,EPC-011
+2024-01-04,"Motors, VFD & servo drives",Motors & Drives,6,Nos,280207,1681242,United Controls Enterprises,MFG-001
+2024-01-19,Bearings & gearboxes,Bearings & Power Transmission,15,Nos,20380,305700,Krishna Bearings LLP,CIV-004
+2024-01-12,Bearings & gearboxes,Bearings & Power Transmission,14,Nos,19921,278894,Navkar Bearings Industries,EPC-011
+2024-01-17,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,463944,927888,Shree Hydraulics Ltd,CIV-004
+2024-01-15,PLC panels & instrumentation,Automation & Controls,1,Nos,1149877,1149877,Krishna Tools Works,EPC-011
+2024-01-18,PLC panels & instrumentation,Automation & Controls,1,Nos,1168749,1168749,United Controls Enterprises,EPC-011
+2024-01-22,"Tools, inserts & consumables",Tools & Consumables,94,Set,7610,715340,Trident Steel Industries,EPC-011
+2024-01-04,HSD & lubricants,Fuel & Lubricants,11497,L,84.69,973681,Vijay Petro Pvt Ltd,CIV-004
+2024-01-08,HSD & lubricants,Fuel & Lubricants,11228,L,84.83,952471,Navkar Petro Works,MFG-001
+2024-02-11,Structural steel sections IS 2062,Structural Steel,29.38,MT,67658,1987792,Surya Steel & Sons,CIV-004
+2024-02-23,Structural steel sections IS 2062,Structural Steel,29.69,MT,66977,1988547,Shree Balaji Steels Pvt Ltd,CIV-004
+2024-02-05,TMT bars Fe500D,Reinforcement Steel,34.64,MT,58122,2013346,Sai Steel Ltd,EPC-011
+2024-02-10,TMT bars Fe500D,Reinforcement Steel,43.25,MT,57371,2481296,Mahalaxmi Steel & Sons,MFG-001
+2024-02-27,OPC 53 grade cement,Cement,5932,Bag,359,2129588,Western India Cement Dealers,EPC-011
+2024-02-18,OPC 53 grade cement,Cement,6253,Bag,355,2219815,Trident Steel Industries,CIV-004
+2024-02-27,LT / HT power cables,Cables & Conductors,2271,m,1073,2436783,Bharat Drives & Sons,MFG-001
+2024-02-03,LT / HT power cables,Cables & Conductors,1586,m,1065,1689090,Polaris Conductors & Cables,MFG-001
+2024-02-08,Copper / aluminium strips & bus-bars,Aluminium & Copper,2819,kg,533,1502527,Apex Metals Co.,CIV-004
+2024-02-22,CS / SS pipes & fittings,Piping & Fittings,695,m,3775,2623625,Ganga Electricals Enterprises,MFG-001
+2024-02-10,CS / SS pipes & fittings,Piping & Fittings,645,m,3825,2467125,Jai Drives Industries,EPC-011
+2024-02-03,Isolation & control valves,Valves,28,Nos,35458,992824,Malwa Valves Enterprises,EPC-011
+2024-02-24,Isolation & control valves,Valves,32,Nos,35124,1123968,Eastern Steel Enterprises,CIV-004
+2024-02-23,Process & utility pumps,Pumps,1,Nos,1017654,1017654,Apex Pumps LLP,CIV-004
+2024-02-23,Process & utility pumps,Pumps,1,Nos,1003997,1003997,Krishna Pumps Ltd,CIV-004
+2024-02-08,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1331743,2663486,Western Electricals Enterprises,EPC-011
+2024-02-05,"Motors, VFD & servo drives",Motors & Drives,3,Nos,282714,848142,Reliable Drives Industries,CIV-004
+2024-02-17,"Motors, VFD & servo drives",Motors & Drives,4,Nos,285645,1142580,Western Tools Works,EPC-011
+2024-02-08,Bearings & gearboxes,Bearings & Power Transmission,51,Nos,20357,1038207,Reliable Drives Industries,CIV-004
+2024-02-18,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,463220,1389660,Malwa Hydraulics LLP,MFG-001
+2024-02-15,PLC panels & instrumentation,Automation & Controls,3,Nos,1150369,3451107,Sai Tools Co.,CIV-004
+2024-02-02,"Tools, inserts & consumables",Tools & Consumables,126,Set,7655,964530,Malwa Pumps Enterprises,EPC-011
+2024-02-05,HSD & lubricants,Fuel & Lubricants,29761,L,86.14,2563613,Sri Petro Works,MFG-001
+2024-03-20,Structural steel sections IS 2062,Structural Steel,55.45,MT,67479,3741711,Narmada Ispat Ltd,MFG-001
+2024-03-11,Structural steel sections IS 2062,Structural Steel,72.89,MT,67288,4904622,Vijay Drives Co.,CIV-004
+2024-03-08,TMT bars Fe500D,Reinforcement Steel,57.3,MT,57342,3285697,Hindustan Steel Ltd,CIV-004
+2024-03-03,TMT bars Fe500D,Reinforcement Steel,73.1,MT,58367,4266628,Om Steel Enterprises,EPC-011
+2024-03-21,OPC 53 grade cement,Cement,3954,Bag,363,1435302,Hindustan Cement Ltd,MFG-001
+2024-03-09,OPC 53 grade cement,Cement,4273,Bag,361,1542553,Navkar Bearings Industries,EPC-011
+2024-03-09,LT / HT power cables,Cables & Conductors,1414,m,1097,1551158,Sai Valves Enterprises,CIV-004
+2024-03-13,LT / HT power cables,Cables & Conductors,1651,m,1080,1783080,Sunrise Wire & Cable Co.,EPC-011
+2024-03-22,Copper / aluminium strips & bus-bars,Aluminium & Copper,3376,kg,522,1762272,Konark Metals Ltd,EPC-011
+2024-03-01,CS / SS pipes & fittings,Piping & Fittings,1180,m,3810,4495800,Vijay Controls Ltd,EPC-011
+2024-03-17,Isolation & control valves,Valves,43,Nos,35646,1532778,Bharat Valves Co.,MFG-001
+2024-03-21,Isolation & control valves,Valves,47,Nos,35357,1661779,Konark Valves LLP,CIV-004
+2024-03-09,Process & utility pumps,Pumps,1,Nos,1028696,1028696,Vijay Pumps Pvt Ltd,MFG-001
+2024-03-27,Process & utility pumps,Pumps,1,Nos,1029863,1029863,Universal Piping Works,MFG-001
+2024-03-20,"Transformers, MCC & switchgear",Transformers & Switchgear,4,Nos,1349286,5397144,Sri Electricals LLP,CIV-004
+2024-03-03,"Motors, VFD & servo drives",Motors & Drives,3,Nos,284103,852309,Vector Mechatronics,MFG-001
+2024-03-08,"Motors, VFD & servo drives",Motors & Drives,3,Nos,283206,849618,United Drives Ltd,MFG-001
+2024-03-23,Bearings & gearboxes,Bearings & Power Transmission,70,Nos,20261,1418270,Sri Bearings Enterprises,CIV-004
+2024-03-21,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,455610,911220,Modern Valves Pvt Ltd,EPC-011
+2024-03-14,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,464059,928118,Rajdhani Hydraulics Co.,CIV-004
+2024-03-04,PLC panels & instrumentation,Automation & Controls,2,Nos,1144934,2289868,Shree Controls Co.,EPC-011
+2024-03-25,PLC panels & instrumentation,Automation & Controls,1,Nos,1138335,1138335,Mahalaxmi Steel Co.,EPC-011
+2024-03-14,"Tools, inserts & consumables",Tools & Consumables,134,Set,7787,1043458,Malwa Steel Co.,EPC-011
+2024-03-13,HSD & lubricants,Fuel & Lubricants,35743,L,86.01,3074255,Shree Metals Pvt Ltd,CIV-004
+2024-04-10,Structural steel sections IS 2062,Structural Steel,56.14,MT,66801,3750208,Mahalaxmi Steel Industries,MFG-001
+2024-04-20,Structural steel sections IS 2062,Structural Steel,47.7,MT,67941,3240786,Mahalaxmi Steel Industries,CIV-004
+2024-04-08,TMT bars Fe500D,Reinforcement Steel,103.31,MT,58080,6000245,Hindustan Steel Ltd,MFG-001
+2024-04-10,OPC 53 grade cement,Cement,7593,Bag,362,2748666,Hindustan Cement Ltd,CIV-004
+2024-04-19,OPC 53 grade cement,Cement,5960,Bag,361,2151560,Navkar Bearings Industries,EPC-011
+2024-04-01,LT / HT power cables,Cables & Conductors,2785,m,1103,3071855,Universal Cables Pvt Ltd,MFG-001
+2024-04-20,Copper / aluminium strips & bus-bars,Aluminium & Copper,4732,kg,529,2503228,Sai Metals Industries,EPC-011
+2024-04-14,CS / SS pipes & fittings,Piping & Fittings,515,m,3883,1999745,Malwa Pumps Industries,EPC-011
+2024-04-14,CS / SS pipes & fittings,Piping & Fittings,600,m,3804,2282400,Malwa Pumps Industries,EPC-011
+2024-04-26,Isolation & control valves,Valves,34,Nos,35133,1194522,Konark Pumps Ltd,EPC-011
+2024-04-10,Isolation & control valves,Valves,45,Nos,35657,1604565,Navkar Valves Works,CIV-004
+2024-04-22,Process & utility pumps,Pumps,2,Nos,1013142,2026284,Patel Drives Pvt Ltd,CIV-004
+2024-04-19,Process & utility pumps,Pumps,2,Nos,1014356,2028712,Malwa Pumps LLP,EPC-011
+2024-04-07,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1326753,1326753,Apex Electricals Ltd,CIV-004
+2024-04-05,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1331712,1331712,Tricolour Transformers,CIV-004
+2024-04-24,"Motors, VFD & servo drives",Motors & Drives,5,Nos,277158,1385790,Jai Drives Industries,MFG-001
+2024-04-04,Bearings & gearboxes,Bearings & Power Transmission,34,Nos,20036,681224,Shree Controls Works,CIV-004
+2024-04-20,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,459946,919892,Mahalaxmi Steel Works,EPC-011
+2024-04-23,PLC panels & instrumentation,Automation & Controls,1,Nos,1138302,1138302,Vector Mechatronics,CIV-004
+2024-04-15,PLC panels & instrumentation,Automation & Controls,1,Nos,1136386,1136386,Vector Mechatronics,CIV-004
+2024-04-23,"Tools, inserts & consumables",Tools & Consumables,110,Set,7676,844360,Malwa Pumps Enterprises,EPC-011
+2024-04-27,HSD & lubricants,Fuel & Lubricants,50711,L,86.25,4373824,Vijay Petro Pvt Ltd,EPC-011
+2024-05-14,Structural steel sections IS 2062,Structural Steel,76.38,MT,66390,5070868,Malwa Pumps LLP,EPC-011
+2024-05-12,Structural steel sections IS 2062,Structural Steel,64.49,MT,66463,4286199,Trident Steel LLP,CIV-004
+2024-05-27,TMT bars Fe500D,Reinforcement Steel,56.71,MT,59075,3350143,Mahalaxmi Steel & Sons,CIV-004
+2024-05-27,OPC 53 grade cement,Cement,6841,Bag,365,2496965,Apex Cement Pvt Ltd,CIV-004
+2024-05-16,OPC 53 grade cement,Cement,5751,Bag,360,2070360,Hindustan Cement Ltd,CIV-004
+2024-05-19,LT / HT power cables,Cables & Conductors,2448,m,1099,2690352,Eastern Drives & Sons,CIV-004
+2024-05-16,Copper / aluminium strips & bus-bars,Aluminium & Copper,2643,kg,516,1363788,Reliable Metals Industries,MFG-001
+2024-05-15,CS / SS pipes & fittings,Piping & Fittings,1064,m,3947,4199608,United Controls Enterprises,EPC-011
+2024-05-25,Isolation & control valves,Valves,77,Nos,35316,2719332,Krishna Valves Enterprises,MFG-001
+2024-05-11,Process & utility pumps,Pumps,2,Nos,1007079,2014158,Hydrodyne Pumps,MFG-001
+2024-05-20,"Transformers, MCC & switchgear",Transformers & Switchgear,4,Nos,1354795,5419180,Deccan Electricals Pvt Ltd,MFG-001
+2024-05-26,"Motors, VFD & servo drives",Motors & Drives,4,Nos,279979,1119916,United Drives Ltd,MFG-001
+2024-05-07,Bearings & gearboxes,Bearings & Power Transmission,27,Nos,20378,550206,Orient Bearings & Tools,EPC-011
+2024-05-19,Bearings & gearboxes,Bearings & Power Transmission,34,Nos,20435,694790,Trident Bearings & Sons,MFG-001
+2024-05-18,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,452836,452836,Sai Metals Enterprises,MFG-001
+2024-05-19,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,461319,461319,Western Metals Industries,CIV-004
+2024-05-27,PLC panels & instrumentation,Automation & Controls,2,Nos,1127113,2254226,Universal Controls Ltd,EPC-011
+2024-05-17,"Tools, inserts & consumables",Tools & Consumables,59,Set,7773,458607,Universal Tools Works,MFG-001
+2024-05-08,"Tools, inserts & consumables",Tools & Consumables,61,Set,7595,463295,Bharat Tools & Sons,EPC-011
+2024-05-24,HSD & lubricants,Fuel & Lubricants,51862,L,86.62,4492286,Jai Petro Co.,CIV-004
+2024-06-05,Structural steel sections IS 2062,Structural Steel,29.99,MT,67457,2023035,Malwa Pumps LLP,CIV-004
+2024-06-03,Structural steel sections IS 2062,Structural Steel,36.89,MT,67854,2503134,Shree Balaji Steels Pvt Ltd,EPC-011
+2024-06-05,TMT bars Fe500D,Reinforcement Steel,40.86,MT,57864,2364323,Mahalaxmi Steel & Sons,MFG-001
+2024-06-03,TMT bars Fe500D,Reinforcement Steel,44.11,MT,58130,2564114,Reliable Valves Enterprises,MFG-001
+2024-06-26,OPC 53 grade cement,Cement,12624,Bag,361,4557264,Omkar Bearings Ltd,MFG-001
+2024-06-02,LT / HT power cables,Cables & Conductors,2276,m,1097,2496772,Eastern Drives & Sons,MFG-001
+2024-06-01,Copper / aluminium strips & bus-bars,Aluminium & Copper,1887,kg,524,988788,Prime Metals Industries,CIV-004
+2024-06-12,Copper / aluminium strips & bus-bars,Aluminium & Copper,1385,kg,528,731280,Shree Metals Pvt Ltd,MFG-001
+2024-06-23,CS / SS pipes & fittings,Piping & Fittings,735,m,3935,2892225,Universal Piping Works,EPC-011
+2024-06-10,Isolation & control valves,Valves,29,Nos,35739,1036431,Malwa Steel Co.,CIV-004
+2024-06-01,Isolation & control valves,Valves,24,Nos,35987,863688,Saurashtra Valves Co.,MFG-001
+2024-06-05,Process & utility pumps,Pumps,1,Nos,1031911,1031911,Krishna Pumps Ltd,EPC-011
+2024-06-25,Process & utility pumps,Pumps,1,Nos,1029520,1029520,Modern Piping Pvt Ltd,EPC-011
+2024-06-06,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1345227,1345227,Konark Valves LLP,MFG-001
+2024-06-14,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1383738,1383738,PowerGrid Transformers Pvt Ltd,CIV-004
+2024-06-04,"Motors, VFD & servo drives",Motors & Drives,3,Nos,276154,828462,Krishna Drives & Sons,MFG-001
+2024-06-08,"Motors, VFD & servo drives",Motors & Drives,3,Nos,276566,829698,Omkar Petro Pvt Ltd,EPC-011
+2024-06-15,Bearings & gearboxes,Bearings & Power Transmission,16,Nos,20139,322224,Krishna Bearings LLP,EPC-011
+2024-06-13,Bearings & gearboxes,Bearings & Power Transmission,15,Nos,20177,302655,Modern Bearings Enterprises,EPC-011
+2024-06-25,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,450165,1350495,Modern Valves Pvt Ltd,CIV-004
+2024-06-19,PLC panels & instrumentation,Automation & Controls,2,Nos,1135189,2270378,United Controls Enterprises,CIV-004
+2024-06-27,"Tools, inserts & consumables",Tools & Consumables,88,Set,7740,681120,Modern Tools Pvt Ltd,CIV-004
+2024-06-20,HSD & lubricants,Fuel & Lubricants,30723,L,88.91,2731582,Shree Petro Enterprises,MFG-001
+2024-07-03,Structural steel sections IS 2062,Structural Steel,33.17,MT,66463,2204578,Narmada Ispat Ltd,EPC-011
+2024-07-04,Structural steel sections IS 2062,Structural Steel,31.85,MT,66307,2111878,Malwa Pumps LLP,CIV-004
+2024-07-25,TMT bars Fe500D,Reinforcement Steel,22.12,MT,57305,1267587,Om Steel Enterprises,CIV-004
+2024-07-04,TMT bars Fe500D,Reinforcement Steel,25.25,MT,58980,1489245,Hindustan Steel Ltd,MFG-001
+2024-07-12,OPC 53 grade cement,Cement,3381,Bag,371,1254351,Navkar Cement & Sons,EPC-011
+2024-07-01,OPC 53 grade cement,Cement,4559,Bag,363,1654917,Konark Cement Pvt Ltd,MFG-001
+2024-07-07,LT / HT power cables,Cables & Conductors,988,m,1101,1087788,Universal Cables Pvt Ltd,CIV-004
+2024-07-20,LT / HT power cables,Cables & Conductors,894,m,1115,996810,Meghdoot Electricals,MFG-001
+2024-07-13,Copper / aluminium strips & bus-bars,Aluminium & Copper,1096,kg,519,568824,Western Bearings & Sons,EPC-011
+2024-07-19,Copper / aluminium strips & bus-bars,Aluminium & Copper,1185,kg,519,615015,Saurashtra Bearings Industries,MFG-001
+2024-07-17,CS / SS pipes & fittings,Piping & Fittings,336,m,3915,1315440,Surya Valves Co.,MFG-001
+2024-07-05,CS / SS pipes & fittings,Piping & Fittings,363,m,3928,1425864,Jai Drives Industries,CIV-004
+2024-07-07,Isolation & control valves,Valves,42,Nos,36117,1516914,Navkar Valves Works,MFG-001
+2024-07-25,Process & utility pumps,Pumps,2,Nos,1022492,2044984,Ganga Pumps Co.,CIV-004
+2024-07-26,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1362060,1362060,Gujarat Power Equipments,CIV-004
+2024-07-12,"Motors, VFD & servo drives",Motors & Drives,2,Nos,282691,565382,Malwa Drives Enterprises,MFG-001
+2024-07-15,"Motors, VFD & servo drives",Motors & Drives,3,Nos,277638,832914,Jai Drives Industries,MFG-001
+2024-07-26,Bearings & gearboxes,Bearings & Power Transmission,11,Nos,20130,221430,Reliable Drives Industries,EPC-011
+2024-07-11,Bearings & gearboxes,Bearings & Power Transmission,14,Nos,19874,278236,Malwa Bearings Industries,CIV-004
+2024-07-19,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,454583,909166,Omkar Electricals Ltd,CIV-004
+2024-07-02,PLC panels & instrumentation,Automation & Controls,1,Nos,1140735,1140735,Hindustan Steel Ltd,MFG-001
+2024-07-24,PLC panels & instrumentation,Automation & Controls,1,Nos,1168777,1168777,National Metals LLP,MFG-001
+2024-07-24,"Tools, inserts & consumables",Tools & Consumables,26,Set,7554,196404,Ganga Electricals Co.,EPC-011
+2024-07-11,"Tools, inserts & consumables",Tools & Consumables,26,Set,7554,196404,Vijay Drives Co.,CIV-004
+2024-07-13,HSD & lubricants,Fuel & Lubricants,31188,L,89.59,2794133,Vijay Petro Pvt Ltd,EPC-011
+2024-08-08,Structural steel sections IS 2062,Structural Steel,38.58,MT,67758,2614104,Eastern Steel Pvt Ltd,MFG-001
+2024-08-25,Structural steel sections IS 2062,Structural Steel,48.63,MT,65847,3202140,Vishwakarma Metals & Alloys,CIV-004
+2024-08-05,TMT bars Fe500D,Reinforcement Steel,38.06,MT,58537,2227918,Mahalaxmi Steel & Sons,EPC-011
+2024-08-22,TMT bars Fe500D,Reinforcement Steel,37.87,MT,58538,2216834,Malwa Steel Co.,MFG-001
+2024-08-13,OPC 53 grade cement,Cement,3943,Bag,370,1458910,Navkar Cement & Sons,CIV-004
+2024-08-05,OPC 53 grade cement,Cement,3285,Bag,363,1192455,Shree Controls Works,CIV-004
+2024-08-10,LT / HT power cables,Cables & Conductors,1056,m,1117,1179552,Aravali Cables & Conductors,CIV-004
+2024-08-09,LT / HT power cables,Cables & Conductors,1145,m,1116,1277820,Deccan Cables LLP,CIV-004
+2024-08-17,Copper / aluminium strips & bus-bars,Aluminium & Copper,1343,kg,534,717162,Saurashtra Steel Industries,CIV-004
+2024-08-13,Copper / aluminium strips & bus-bars,Aluminium & Copper,1205,kg,520,626600,Sai Metals LLP,MFG-001
+2024-08-12,CS / SS pipes & fittings,Piping & Fittings,675,m,3907,2637225,National Piping Industries,EPC-011
+2024-08-16,Isolation & control valves,Valves,28,Nos,36213,1013964,Vijay Bearings Ltd,MFG-001
+2024-08-20,Process & utility pumps,Pumps,1,Nos,1049261,1049261,Patel Drives Pvt Ltd,CIV-004
+2024-08-02,Process & utility pumps,Pumps,1,Nos,1055024,1055024,Vijay Pumps Pvt Ltd,EPC-011
+2024-08-22,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1404407,1404407,Konark Valves LLP,MFG-001
+2024-08-01,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1407250,1407250,Tricolour Transformers,CIV-004
+2024-08-07,"Motors, VFD & servo drives",Motors & Drives,2,Nos,285081,570162,Vijay Drives Co.,CIV-004
+2024-08-18,"Motors, VFD & servo drives",Motors & Drives,2,Nos,284741,569482,Patel Drives Pvt Ltd,EPC-011
+2024-08-19,Bearings & gearboxes,Bearings & Power Transmission,16,Nos,20169,322704,Sri Bearings & Sons,CIV-004
+2024-08-16,Bearings & gearboxes,Bearings & Power Transmission,16,Nos,19939,319024,Deccan Bearings Ltd,MFG-001
+2024-08-21,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,449555,449555,Omkar Electricals Ltd,MFG-001
+2024-08-01,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,449563,449563,Omkar Hydraulics Works,MFG-001
+2024-08-07,PLC panels & instrumentation,Automation & Controls,1,Nos,1173627,1173627,Sai Controls Enterprises,EPC-011
+2024-08-11,PLC panels & instrumentation,Automation & Controls,1,Nos,1142628,1142628,Shree Piping Enterprises,EPC-011
+2024-08-18,"Tools, inserts & consumables",Tools & Consumables,54,Set,7613,411102,Mahalaxmi Hydraulics Enterprises,MFG-001
+2024-08-02,"Tools, inserts & consumables",Tools & Consumables,49,Set,7506,367794,Ganga Electricals Co.,EPC-011
+2024-08-23,HSD & lubricants,Fuel & Lubricants,21019,L,89.34,1877837,Gujarat Petro Distributors,EPC-011
+2024-09-21,Structural steel sections IS 2062,Structural Steel,33.09,MT,67682,2239597,Eastern Steel Pvt Ltd,CIV-004
+2024-09-10,Structural steel sections IS 2062,Structural Steel,26.55,MT,67727,1798152,National Steel Pvt Ltd,CIV-004
+2024-09-11,TMT bars Fe500D,Reinforcement Steel,47.04,MT,57344,2697462,Hindustan Steel Ltd,EPC-011
+2024-09-10,TMT bars Fe500D,Reinforcement Steel,46.01,MT,57336,2638029,Sai Steel Ltd,CIV-004
+2024-09-18,OPC 53 grade cement,Cement,6677,Bag,365,2437105,Hindustan Cement Enterprises,CIV-004
+2024-09-12,OPC 53 grade cement,Cement,6280,Bag,369,2317320,Shakti Cement Depot,MFG-001
+2024-09-24,LT / HT power cables,Cables & Conductors,1965,m,1126,2212590,Apex Petro Enterprises,EPC-011
+2024-09-06,LT / HT power cables,Cables & Conductors,1706,m,1108,1890248,Bharat Drives & Sons,CIV-004
+2024-09-24,Copper / aluminium strips & bus-bars,Aluminium & Copper,2618,kg,530,1387540,Sai Metals Industries,CIV-004
+2024-09-24,CS / SS pipes & fittings,Piping & Fittings,464,m,3958,1836512,Himalaya Valve Corporation,EPC-011
+2024-09-09,CS / SS pipes & fittings,Piping & Fittings,506,m,3914,1980484,Trident Bearings & Sons,CIV-004
+2024-09-16,Isolation & control valves,Valves,44,Nos,36534,1607496,Apex Valves & Fittings,CIV-004
+2024-09-01,Process & utility pumps,Pumps,1,Nos,1039244,1039244,AquaPrime Engineering,MFG-001
+2024-09-06,Process & utility pumps,Pumps,2,Nos,1044515,2089030,Saurashtra Steel Industries,CIV-004
+2024-09-07,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1382122,1382122,Ganga Electricals Co.,EPC-011
+2024-09-19,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1376998,1376998,Gujarat Power Equipments,CIV-004
+2024-09-14,"Motors, VFD & servo drives",Motors & Drives,3,Nos,283951,851853,Eastern Drives Enterprises,EPC-011
+2024-09-08,"Motors, VFD & servo drives",Motors & Drives,4,Nos,280956,1123824,Omkar Drives Enterprises,EPC-011
+2024-09-26,Bearings & gearboxes,Bearings & Power Transmission,14,Nos,20012,280168,Shree Controls Works,CIV-004
+2024-09-09,Bearings & gearboxes,Bearings & Power Transmission,20,Nos,19802,396040,Shree Controls Works,EPC-011
+2024-09-22,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,459474,459474,Sai Metals Enterprises,CIV-004
+2024-09-15,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,463942,463942,Trident Metals Co.,CIV-004
+2024-09-08,PLC panels & instrumentation,Automation & Controls,1,Nos,1158245,1158245,Apex Controls Co.,EPC-011
+2024-09-02,PLC panels & instrumentation,Automation & Controls,1,Nos,1176632,1176632,Sai Controls Enterprises,MFG-001
+2024-09-27,"Tools, inserts & consumables",Tools & Consumables,118,Set,7609,897862,Mahalaxmi Hydraulics Enterprises,CIV-004
+2024-09-25,HSD & lubricants,Fuel & Lubricants,12235,L,89.61,1096378,Vijay Petro Pvt Ltd,EPC-011
+2024-09-05,HSD & lubricants,Fuel & Lubricants,14121,L,88.89,1255216,Modern Petro Co.,EPC-011
+2024-10-10,Structural steel sections IS 2062,Structural Steel,54.8,MT,66792,3660202,Eastern Steel Pvt Ltd,MFG-001
+2024-10-25,Structural steel sections IS 2062,Structural Steel,41.08,MT,66240,2721139,Om Petro Works,EPC-011
+2024-10-07,TMT bars Fe500D,Reinforcement Steel,52.31,MT,57380,3001548,Eastern Steel Enterprises,CIV-004
+2024-10-10,OPC 53 grade cement,Cement,5250,Bag,371,1947750,Hindustan Cement Enterprises,EPC-011
+2024-10-07,OPC 53 grade cement,Cement,5284,Bag,368,1944512,Shakti Cement Depot,CIV-004
+2024-10-22,LT / HT power cables,Cables & Conductors,1506,m,1134,1707804,Universal Cables Pvt Ltd,MFG-001
+2024-10-15,LT / HT power cables,Cables & Conductors,1298,m,1123,1457654,Universal Cables Pvt Ltd,EPC-011
+2024-10-12,Copper / aluminium strips & bus-bars,Aluminium & Copper,2513,kg,529,1329377,Universal Cables Pvt Ltd,EPC-011
+2024-10-07,Copper / aluminium strips & bus-bars,Aluminium & Copper,1889,kg,536,1012504,Jai Drives Co.,MFG-001
+2024-10-05,CS / SS pipes & fittings,Piping & Fittings,1017,m,3884,3950028,Hindustan Piping Co.,EPC-011
+2024-10-05,Isolation & control valves,Valves,35,Nos,36736,1285760,Shree Metals Pvt Ltd,EPC-011
+2024-10-13,Isolation & control valves,Valves,31,Nos,36793,1140583,Vijay Bearings Ltd,MFG-001
+2024-10-18,Process & utility pumps,Pumps,2,Nos,1059026,2118052,Reliable Pumps Enterprises,MFG-001
+2024-10-27,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1412381,2824762,Ganga Electricals Co.,EPC-011
+2024-10-09,"Motors, VFD & servo drives",Motors & Drives,3,Nos,288126,864378,Krishna Drives & Sons,CIV-004
+2024-10-25,"Motors, VFD & servo drives",Motors & Drives,3,Nos,283904,851712,Trident Pumps & Sons,MFG-001
+2024-10-08,Bearings & gearboxes,Bearings & Power Transmission,33,Nos,19963,658779,Surya Bearings Ltd,MFG-001
+2024-10-02,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,463059,1389177,Sai Metals Industries,EPC-011
+2024-10-07,PLC panels & instrumentation,Automation & Controls,2,Nos,1161155,2322310,Mahalaxmi Steel Co.,CIV-004
+2024-10-18,"Tools, inserts & consumables",Tools & Consumables,41,Set,7641,313281,Deccan Tools Pvt Ltd,CIV-004
+2024-10-13,"Tools, inserts & consumables",Tools & Consumables,53,Set,7571,401263,Ganga Tools Enterprises,CIV-004
+2024-10-09,HSD & lubricants,Fuel & Lubricants,29275,L,90.89,2660805,Deccan Petro Co.,EPC-011
+2024-10-23,HSD & lubricants,Fuel & Lubricants,26158,L,88.87,2324661,Omkar Petro Pvt Ltd,CIV-004
+2024-11-01,Structural steel sections IS 2062,Structural Steel,104.44,MT,68672,7172104,Narmada Ispat Ltd,MFG-001
+2024-11-22,TMT bars Fe500D,Reinforcement Steel,111.55,MT,58436,6518536,Hindustan Steel Co.,MFG-001
+2024-11-18,OPC 53 grade cement,Cement,9943,Bag,370,3678910,Omkar Bearings Ltd,EPC-011
+2024-11-27,LT / HT power cables,Cables & Conductors,1251,m,1117,1397367,Jai Drives Co.,MFG-001
+2024-11-02,LT / HT power cables,Cables & Conductors,1550,m,1118,1732900,Eastern Drives & Sons,MFG-001
+2024-11-16,Copper / aluminium strips & bus-bars,Aluminium & Copper,3464,kg,534,1849776,United Metals Industries,MFG-001
+2024-11-13,CS / SS pipes & fittings,Piping & Fittings,388,m,3953,1533764,Vijay Controls Ltd,MFG-001
+2024-11-08,CS / SS pipes & fittings,Piping & Fittings,407,m,3872,1575904,Anand Piping Solutions,EPC-011
+2024-11-22,Isolation & control valves,Valves,62,Nos,36962,2291644,Apex Valves & Fittings,CIV-004
+2024-11-20,Process & utility pumps,Pumps,1,Nos,1049290,1049290,Vijay Pumps LLP,MFG-001
+2024-11-27,Process & utility pumps,Pumps,2,Nos,1062292,2124584,Kaveri Industrial Pumps,EPC-011
+2024-11-22,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1387531,2775062,Gujarat Power Equipments,EPC-011
+2024-11-02,"Motors, VFD & servo drives",Motors & Drives,4,Nos,287512,1150048,Malwa Pumps Industries,MFG-001
+2024-11-08,"Motors, VFD & servo drives",Motors & Drives,4,Nos,284606,1138424,Konark Drives Ltd,EPC-011
+2024-11-27,Bearings & gearboxes,Bearings & Power Transmission,36,Nos,20375,733500,Surya Bearings Co.,EPC-011
+2024-11-23,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,461973,923946,Sai Metals Enterprises,MFG-001
+2024-11-02,PLC panels & instrumentation,Automation & Controls,1,Nos,1180456,1180456,Shree Controls Co.,EPC-011
+2024-11-26,PLC panels & instrumentation,Automation & Controls,1,Nos,1198185,1198185,Vector Mechatronics,EPC-011
+2024-11-25,"Tools, inserts & consumables",Tools & Consumables,135,Set,7806,1053810,Vijay Tools LLP,CIV-004
+2024-11-08,HSD & lubricants,Fuel & Lubricants,26480,L,89.26,2363605,Shree Petro LLP,CIV-004
+2024-11-03,HSD & lubricants,Fuel & Lubricants,23237,L,90.3,2098301,Hindustan Steel Co.,CIV-004
+2024-12-08,Structural steel sections IS 2062,Structural Steel,64.38,MT,67407,4339663,Mahalaxmi Steel Industries,CIV-004
+2024-12-26,Structural steel sections IS 2062,Structural Steel,76.45,MT,67400,5152730,Ganga Electricals Co.,MFG-001
+2024-12-24,TMT bars Fe500D,Reinforcement Steel,57.11,MT,58727,3353899,Surya Petro Pvt Ltd,EPC-011
+2024-12-22,TMT bars Fe500D,Reinforcement Steel,52.33,MT,58588,3065910,Kalinga Steel Traders,MFG-001
+2024-12-03,OPC 53 grade cement,Cement,13513,Bag,362,4891706,United Cement LLP,MFG-001
+2024-12-06,LT / HT power cables,Cables & Conductors,1232,m,1105,1361360,Deccan Cables LLP,MFG-001
+2024-12-17,LT / HT power cables,Cables & Conductors,1548,m,1133,1753884,Sai Valves Enterprises,EPC-011
+2024-12-21,Copper / aluminium strips & bus-bars,Aluminium & Copper,3168,kg,544,1723392,Saurashtra Bearings Industries,EPC-011
+2024-12-12,CS / SS pipes & fittings,Piping & Fittings,765,m,3911,2991915,Trident Bearings & Sons,MFG-001
+2024-12-15,CS / SS pipes & fittings,Piping & Fittings,760,m,3885,2952600,Hindustan Piping Co.,EPC-011
+2024-12-18,Isolation & control valves,Valves,76,Nos,36403,2766628,Sri Valves Industries,MFG-001
+2024-12-02,Process & utility pumps,Pumps,1,Nos,1060129,1060129,Malwa Pumps Enterprises,MFG-001
+2024-12-26,Process & utility pumps,Pumps,1,Nos,1067814,1067814,Om Piping Pvt Ltd,EPC-011
+2024-12-13,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1397258,2794516,Reliable Electricals Pvt Ltd,EPC-011
+2024-12-13,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1382549,2765098,Prime Electricals Co.,MFG-001
+2024-12-22,"Motors, VFD & servo drives",Motors & Drives,6,Nos,284462,1706772,Malwa Drives Enterprises,MFG-001
+2024-12-15,Bearings & gearboxes,Bearings & Power Transmission,23,Nos,20499,471477,Vijay Bearings Ltd,EPC-011
+2024-12-01,Bearings & gearboxes,Bearings & Power Transmission,25,Nos,20325,508125,Vijay Bearings Pvt Ltd,EPC-011
+2024-12-07,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,465631,1396893,Trident Metals Co.,CIV-004
+2024-12-15,PLC panels & instrumentation,Automation & Controls,1,Nos,1175448,1175448,Hindustan Steel Ltd,MFG-001
+2024-12-04,PLC panels & instrumentation,Automation & Controls,1,Nos,1198477,1198477,Surya Pumps Industries,EPC-011
+2024-12-21,"Tools, inserts & consumables",Tools & Consumables,83,Set,7760,644080,Omkar Tools Industries,EPC-011
+2024-12-09,HSD & lubricants,Fuel & Lubricants,29937,L,89.33,2674272,Navkar Petro Works,EPC-011
+2025-01-06,Structural steel sections IS 2062,Structural Steel,80.37,MT,69602,5593913,Om Petro Works,EPC-017
+2025-01-08,TMT bars Fe500D,Reinforcement Steel,39.57,MT,58842,2328378,Hindustan Steel Ltd,MFG-001
+2025-01-05,TMT bars Fe500D,Reinforcement Steel,32.99,MT,57929,1911078,Reliable Valves Enterprises,MFG-001
+2025-01-16,OPC 53 grade cement,Cement,5944,Bag,365,2169560,Omkar Electricals Ltd,MFG-001
+2025-01-16,OPC 53 grade cement,Cement,7248,Bag,360,2609280,Western India Cement Dealers,MFG-001
+2025-01-04,LT / HT power cables,Cables & Conductors,2154,m,1112,2395248,Jai Drives Co.,EPC-017
+2025-01-06,Copper / aluminium strips & bus-bars,Aluminium & Copper,1278,kg,544,695232,Surya Metals Ltd,EPC-014
+2025-01-26,Copper / aluminium strips & bus-bars,Aluminium & Copper,1639,kg,549,899811,United Metals Pvt Ltd,EPC-014
+2025-01-17,CS / SS pipes & fittings,Piping & Fittings,742,m,3911,2901962,Saurashtra Bearings Industries,EPC-014
+2025-01-13,CS / SS pipes & fittings,Piping & Fittings,523,m,3844,2010412,United Piping Ltd,MFG-001
+2025-01-16,Isolation & control valves,Valves,86,Nos,36913,3174518,Modern Valves Pvt Ltd,EPC-017
+2025-01-17,Process & utility pumps,Pumps,1,Nos,1065427,1065427,Surya Pumps Industries,MFG-001
+2025-01-02,Process & utility pumps,Pumps,1,Nos,1041485,1041485,Krishna Pumps Ltd,EPC-014
+2025-01-03,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1372157,1372157,Deccan Electricals Pvt Ltd,MFG-001
+2025-01-25,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1380014,1380014,Konark Valves LLP,EPC-014
+2025-01-06,"Motors, VFD & servo drives",Motors & Drives,6,Nos,285563,1713378,Bharat Drives Pvt Ltd,EPC-014
+2025-01-04,Bearings & gearboxes,Bearings & Power Transmission,21,Nos,20328,426888,Malwa Bearings Industries,EPC-017
+2025-01-21,Bearings & gearboxes,Bearings & Power Transmission,22,Nos,20321,447062,Patel Cement & Sons,EPC-014
+2025-01-19,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,473775,947550,Malwa Hydraulics LLP,EPC-014
+2025-01-23,PLC panels & instrumentation,Automation & Controls,1,Nos,1191916,1191916,Sai Controls Enterprises,EPC-017
+2025-01-10,PLC panels & instrumentation,Automation & Controls,1,Nos,1182053,1182053,Shree Controls Co.,MFG-001
+2025-01-09,"Tools, inserts & consumables",Tools & Consumables,123,Set,7826,962598,Krishna Tools Works,EPC-017
+2025-01-22,HSD & lubricants,Fuel & Lubricants,20439,L,88.02,1799041,Sri Petro Works,MFG-001
+2025-01-19,HSD & lubricants,Fuel & Lubricants,25524,L,88.1,2248664,Navkar Petro Works,EPC-014
+2025-02-01,Structural steel sections IS 2062,Structural Steel,61.51,MT,69969,4303793,Vijay Drives Co.,EPC-017
+2025-02-09,Structural steel sections IS 2062,Structural Steel,45.99,MT,68604,3155098,Mahalaxmi Steel Co.,EPC-014
+2025-02-06,TMT bars Fe500D,Reinforcement Steel,38.59,MT,59377,2291358,Hindustan Steel Co.,EPC-017
+2025-02-19,TMT bars Fe500D,Reinforcement Steel,40.94,MT,59069,2418285,Surya Petro Pvt Ltd,EPC-014
+2025-02-02,OPC 53 grade cement,Cement,8337,Bag,363,3026331,United Tools Enterprises,EPC-014
+2025-02-12,OPC 53 grade cement,Cement,6867,Bag,368,2527056,United Tools Enterprises,EPC-014
+2025-02-09,LT / HT power cables,Cables & Conductors,1769,m,1114,1970666,Bharat Drives & Sons,EPC-017
+2025-02-15,LT / HT power cables,Cables & Conductors,2322,m,1103,2561166,Bharat Drives & Sons,EPC-014
+2025-02-27,Copper / aluminium strips & bus-bars,Aluminium & Copper,3590,kg,544,1952960,Reliable Metals Industries,EPC-014
+2025-02-27,CS / SS pipes & fittings,Piping & Fittings,902,m,3850,3472700,Bharat Drives Pvt Ltd,MFG-001
+2025-02-25,CS / SS pipes & fittings,Piping & Fittings,829,m,3965,3286985,Om Piping Pvt Ltd,MFG-001
+2025-02-23,Isolation & control valves,Valves,47,Nos,36761,1727767,Sterling Flow Control,EPC-014
+2025-02-24,Process & utility pumps,Pumps,1,Nos,1033176,1033176,Modern Piping Pvt Ltd,MFG-001
+2025-02-27,Process & utility pumps,Pumps,1,Nos,1046771,1046771,Krishna Pumps Ltd,EPC-017
+2025-02-09,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1376600,2753200,PowerGrid Transformers Pvt Ltd,MFG-001
+2025-02-14,"Motors, VFD & servo drives",Motors & Drives,5,Nos,289287,1446435,Vijay Drives & Sons,EPC-017
+2025-02-09,Bearings & gearboxes,Bearings & Power Transmission,20,Nos,20836,416720,Vijay Bearings Ltd,EPC-014
+2025-02-10,Bearings & gearboxes,Bearings & Power Transmission,17,Nos,20593,350081,Patel Cement & Sons,EPC-017
+2025-02-15,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,473463,473463,Shree Piping Enterprises,EPC-017
+2025-02-25,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,475984,475984,Modern Valves Pvt Ltd,EPC-017
+2025-02-20,PLC panels & instrumentation,Automation & Controls,1,Nos,1166364,1166364,Vector Mechatronics,EPC-017
+2025-02-11,PLC panels & instrumentation,Automation & Controls,1,Nos,1172581,1172581,Krishna Tools Works,EPC-017
+2025-02-11,"Tools, inserts & consumables",Tools & Consumables,61,Set,7956,485316,Om Tools LLP,MFG-001
+2025-02-26,"Tools, inserts & consumables",Tools & Consumables,43,Set,7871,338453,Orient Bearings & Tools,EPC-014
+2025-02-11,HSD & lubricants,Fuel & Lubricants,15187,L,87.83,1333874,Sri Petro Industries,EPC-017
+2025-02-05,HSD & lubricants,Fuel & Lubricants,16609,L,89.01,1478367,Hindustan Steel Co.,EPC-017
+2025-03-12,Structural steel sections IS 2062,Structural Steel,67.12,MT,68950,4627924,Vijay Steel & Sons,EPC-014
+2025-03-22,Structural steel sections IS 2062,Structural Steel,49.7,MT,69887,3473384,Saurashtra Steel Industries,MFG-001
+2025-03-18,TMT bars Fe500D,Reinforcement Steel,95.05,MT,59027,5610516,Hindustan Steel Co.,EPC-017
+2025-03-01,TMT bars Fe500D,Reinforcement Steel,74.82,MT,58830,4401661,United Steel Pvt Ltd,EPC-014
+2025-03-13,OPC 53 grade cement,Cement,23099,Bag,360,8315640,Konark Cement Pvt Ltd,EPC-014
+2025-03-11,LT / HT power cables,Cables & Conductors,5677,m,1126,6392302,Deccan Cables LLP,EPC-014
+2025-03-13,Copper / aluminium strips & bus-bars,Aluminium & Copper,3248,kg,539,1750672,Sai Metals Industries,MFG-001
+2025-03-13,Copper / aluminium strips & bus-bars,Aluminium & Copper,2239,kg,551,1233689,Konark Drives Ltd,EPC-017
+2025-03-11,CS / SS pipes & fittings,Piping & Fittings,840,m,3967,3332280,Saurashtra Bearings Industries,MFG-001
+2025-03-06,CS / SS pipes & fittings,Piping & Fittings,1104,m,3984,4398336,United Controls Enterprises,EPC-017
+2025-03-26,Isolation & control valves,Valves,52,Nos,36452,1895504,Modern Valves Pvt Ltd,EPC-014
+2025-03-21,Isolation & control valves,Valves,51,Nos,36673,1870323,Shree Metals Pvt Ltd,EPC-017
+2025-03-16,Process & utility pumps,Pumps,5,Nos,1039868,5199340,Jai Metals & Sons,EPC-017
+2025-03-25,"Transformers, MCC & switchgear",Transformers & Switchgear,4,Nos,1394592,5578368,Reliable Electricals Pvt Ltd,EPC-017
+2025-03-26,"Motors, VFD & servo drives",Motors & Drives,6,Nos,291231,1747386,Precision Drives & Automation,EPC-014
+2025-03-18,"Motors, VFD & servo drives",Motors & Drives,5,Nos,284238,1421190,Universal Drives LLP,EPC-017
+2025-03-14,Bearings & gearboxes,Bearings & Power Transmission,40,Nos,20616,824640,Surya Bearings Co.,MFG-001
+2025-03-06,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,468218,936436,Shree Piping Enterprises,MFG-001
+2025-03-02,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,473950,1421850,Trident Metals Co.,EPC-014
+2025-03-03,PLC panels & instrumentation,Automation & Controls,2,Nos,1169182,2338364,Shree Piping Enterprises,EPC-017
+2025-03-27,PLC panels & instrumentation,Automation & Controls,2,Nos,1161665,2323330,Mahalaxmi Steel Co.,EPC-017
+2025-03-02,"Tools, inserts & consumables",Tools & Consumables,104,Set,7769,807976,Ganga Electricals Co.,EPC-017
+2025-03-01,HSD & lubricants,Fuel & Lubricants,34655,L,90.53,3137317,Gujarat Petro Distributors,EPC-017
+2025-03-13,HSD & lubricants,Fuel & Lubricants,35666,L,89.18,3180694,Shree Petro Enterprises,EPC-017
+2025-04-19,Structural steel sections IS 2062,Structural Steel,59.94,MT,69423,4161215,Saurashtra Steel Industries,EPC-017
+2025-04-19,Structural steel sections IS 2062,Structural Steel,57.69,MT,69753,4024051,Vijay Steel LLP,MFG-001
+2025-04-18,TMT bars Fe500D,Reinforcement Steel,70.29,MT,59672,4194345,Hindustan Steel Co.,MFG-001
+2025-04-17,TMT bars Fe500D,Reinforcement Steel,91.34,MT,59124,5400386,Om Steel Enterprises,EPC-017
+2025-04-20,OPC 53 grade cement,Cement,9440,Bag,366,3455040,Trident Steel Industries,EPC-014
+2025-04-19,OPC 53 grade cement,Cement,10070,Bag,365,3675550,Omkar Electricals Ltd,MFG-001
+2025-04-13,LT / HT power cables,Cables & Conductors,2708,m,1131,3062748,Sai Valves Enterprises,MFG-001
+2025-04-17,LT / HT power cables,Cables & Conductors,2500,m,1120,2800000,Deccan Cables LLP,MFG-001
+2025-04-01,Copper / aluminium strips & bus-bars,Aluminium & Copper,6649,kg,549,3650301,United Metals Industries,EPC-014
+2025-04-14,CS / SS pipes & fittings,Piping & Fittings,507,m,4000,2028000,United Pumps Pvt Ltd,MFG-001
+2025-04-14,CS / SS pipes & fittings,Piping & Fittings,628,m,4003,2513884,Om Piping Pvt Ltd,EPC-014
+2025-04-14,Isolation & control valves,Valves,93,Nos,36644,3407892,Flowtech Engineering Works,MFG-001
+2025-04-12,Process & utility pumps,Pumps,3,Nos,1030791,3092373,Eastern Pumps Pvt Ltd,MFG-001
+2025-04-08,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1375867,1375867,PowerGrid Transformers Pvt Ltd,EPC-014
+2025-04-11,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1407450,1407450,Ganga Electricals Co.,MFG-001
+2025-04-09,"Motors, VFD & servo drives",Motors & Drives,7,Nos,287695,2013865,Omkar Petro Pvt Ltd,EPC-017
+2025-04-20,Bearings & gearboxes,Bearings & Power Transmission,71,Nos,20946,1487166,Patel Cement & Sons,MFG-001
+2025-04-07,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,473057,946114,Sai Metals Enterprises,MFG-001
+2025-04-03,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,475227,950454,Malwa Hydraulics LLP,EPC-014
+2025-04-20,PLC panels & instrumentation,Automation & Controls,1,Nos,1178186,1178186,Sri Electricals LLP,MFG-001
+2025-04-19,PLC panels & instrumentation,Automation & Controls,1,Nos,1168994,1168994,Mahalaxmi Steel Co.,EPC-017
+2025-04-27,"Tools, inserts & consumables",Tools & Consumables,88,Set,7800,686400,Krishna Tools Works,MFG-001
+2025-04-09,"Tools, inserts & consumables",Tools & Consumables,79,Set,7916,625364,Deccan Tools Pvt Ltd,EPC-014
+2025-04-08,HSD & lubricants,Fuel & Lubricants,37413,L,88.85,3324145,Sri Petro Industries,EPC-014
+2025-04-25,HSD & lubricants,Fuel & Lubricants,29208,L,89.99,2628428,Jai Petro Co.,MFG-001
+2025-05-27,Structural steel sections IS 2062,Structural Steel,127.6,MT,69308,8843701,Kalinga Steel Traders,MFG-001
+2025-05-12,TMT bars Fe500D,Reinforcement Steel,73.24,MT,59190,4335076,Sai Steel Ltd,EPC-014
+2025-05-02,TMT bars Fe500D,Reinforcement Steel,65.34,MT,60264,3937650,Shree Balaji Steels Pvt Ltd,EPC-017
+2025-05-03,OPC 53 grade cement,Cement,18320,Bag,367,6723440,Omkar Electricals Ltd,EPC-017
+2025-05-13,LT / HT power cables,Cables & Conductors,3830,m,1116,4274280,Deccan Cables LLP,EPC-017
+2025-05-20,Copper / aluminium strips & bus-bars,Aluminium & Copper,3997,kg,546,2182362,Prime Metals Industries,EPC-014
+2025-05-14,CS / SS pipes & fittings,Piping & Fittings,1746,m,3965,6922890,Shree Piping Enterprises,MFG-001
+2025-05-04,Isolation & control valves,Valves,39,Nos,35990,1403610,Malwa Steel Co.,EPC-014
+2025-05-25,Isolation & control valves,Valves,40,Nos,36713,1468520,Sri Bearings & Sons,MFG-001
+2025-05-10,Process & utility pumps,Pumps,4,Nos,1044524,4178096,Universal Drives Works,EPC-014
+2025-05-03,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1405632,2811264,Trident Pumps & Sons,EPC-014
+2025-05-26,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1418224,2836448,Deccan Piping Pvt Ltd,MFG-001
+2025-05-23,"Motors, VFD & servo drives",Motors & Drives,5,Nos,287287,1436435,Patel Drives Pvt Ltd,EPC-017
+2025-05-26,"Motors, VFD & servo drives",Motors & Drives,5,Nos,288612,1443060,Magna Drives India,EPC-017
+2025-05-19,Bearings & gearboxes,Bearings & Power Transmission,61,Nos,20869,1273009,Malwa Bearings Industries,EPC-014
+2025-05-04,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,5,Nos,464639,2323195,Rajdhani Hydraulics Co.,MFG-001
+2025-05-22,PLC panels & instrumentation,Automation & Controls,3,Nos,1168309,3504927,Precision Drives & Automation,MFG-001
+2025-05-09,"Tools, inserts & consumables",Tools & Consumables,71,Set,7794,553374,Omkar Tools Industries,MFG-001
+2025-05-23,"Tools, inserts & consumables",Tools & Consumables,92,Set,7843,721556,Apex Tools Enterprises,EPC-014
+2025-05-12,HSD & lubricants,Fuel & Lubricants,53442,L,91.26,4877117,Surya Petro Pvt Ltd,EPC-014
+2025-06-03,Structural steel sections IS 2062,Structural Steel,40.48,MT,68897,2788951,Shree Balaji Steels Pvt Ltd,MFG-001
+2025-06-04,Structural steel sections IS 2062,Structural Steel,34.59,MT,69872,2416872,Ganga Electricals Co.,EPC-014
+2025-06-12,TMT bars Fe500D,Reinforcement Steel,58.97,MT,60289,3555242,Vishwakarma Metals & Alloys,EPC-017
+2025-06-03,TMT bars Fe500D,Reinforcement Steel,53.61,MT,59642,3197408,Surya Petro Pvt Ltd,MFG-001
+2025-06-23,OPC 53 grade cement,Cement,7606,Bag,376,2859856,Ganga Pumps Co.,EPC-017
+2025-06-07,LT / HT power cables,Cables & Conductors,3718,m,1150,4275700,Jai Drives Co.,EPC-014
+2025-06-20,Copper / aluminium strips & bus-bars,Aluminium & Copper,2194,kg,543,1191342,Sai Valves Enterprises,EPC-014
+2025-06-23,Copper / aluminium strips & bus-bars,Aluminium & Copper,2655,kg,541,1436355,Saurashtra Steel Industries,MFG-001
+2025-06-18,CS / SS pipes & fittings,Piping & Fittings,452,m,3992,1804384,Saurashtra Bearings Industries,EPC-014
+2025-06-01,CS / SS pipes & fittings,Piping & Fittings,455,m,4052,1843660,Modern Piping Pvt Ltd,MFG-001
+2025-06-01,Isolation & control valves,Valves,46,Nos,36168,1663728,Reliable Valves Enterprises,MFG-001
+2025-06-11,Isolation & control valves,Valves,49,Nos,36397,1783453,Surya Valves Co.,EPC-017
+2025-06-15,Process & utility pumps,Pumps,2,Nos,1069379,2138758,United Pumps Pvt Ltd,EPC-014
+2025-06-06,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1408222,2816444,Patel Electricals Works,EPC-017
+2025-06-08,"Motors, VFD & servo drives",Motors & Drives,3,Nos,287009,861027,United Controls Enterprises,EPC-017
+2025-06-26,"Motors, VFD & servo drives",Motors & Drives,2,Nos,286899,573798,Eastern Drives & Sons,EPC-017
+2025-06-27,Bearings & gearboxes,Bearings & Power Transmission,32,Nos,20435,653920,Shree Controls Works,MFG-001
+2025-06-03,Bearings & gearboxes,Bearings & Power Transmission,25,Nos,20756,518900,Deccan Bearings Ltd,EPC-017
+2025-06-12,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,460398,1381194,Sai Metals Industries,EPC-014
+2025-06-17,PLC panels & instrumentation,Automation & Controls,3,Nos,1180516,3541548,United Controls Enterprises,EPC-017
+2025-06-16,"Tools, inserts & consumables",Tools & Consumables,75,Set,7890,591750,Deccan Tools Pvt Ltd,EPC-017
+2025-06-02,"Tools, inserts & consumables",Tools & Consumables,70,Set,7814,546980,Om Tools LLP,EPC-017
+2025-06-10,HSD & lubricants,Fuel & Lubricants,22397,L,91.35,2045966,Surya Petro Pvt Ltd,EPC-017
+2025-06-05,HSD & lubricants,Fuel & Lubricants,18699,L,91.86,1717690,Surya Petro Pvt Ltd,EPC-017
+2025-07-09,Structural steel sections IS 2062,Structural Steel,45.62,MT,69989,3192898,Mahalaxmi Steel Industries,MFG-001
+2025-07-03,Structural steel sections IS 2062,Structural Steel,46.74,MT,69994,3271520,Surya Steel & Sons,MFG-001
+2025-07-07,TMT bars Fe500D,Reinforcement Steel,48.12,MT,59223,2849811,Sai Steel Ltd,EPC-017
+2025-07-24,OPC 53 grade cement,Cement,11089,Bag,378,4191642,Konark Cement Pvt Ltd,MFG-001
+2025-07-22,LT / HT power cables,Cables & Conductors,2010,m,1141,2293410,Sai Valves Enterprises,EPC-014
+2025-07-15,LT / HT power cables,Cables & Conductors,1912,m,1134,2168208,Saurashtra Cables Pvt Ltd,EPC-014
+2025-07-02,Copper / aluminium strips & bus-bars,Aluminium & Copper,2174,kg,551,1197874,Omkar Petro Pvt Ltd,EPC-014
+2025-07-24,Copper / aluminium strips & bus-bars,Aluminium & Copper,2220,kg,545,1209900,Universal Cables Pvt Ltd,EPC-014
+2025-07-07,CS / SS pipes & fittings,Piping & Fittings,988,m,4001,3952988,Trident Bearings & Sons,EPC-017
+2025-07-22,Isolation & control valves,Valves,56,Nos,37143,2080008,Patel Valves & Sons,MFG-001
+2025-07-16,Process & utility pumps,Pumps,1,Nos,1055548,1055548,Reliable Pumps Enterprises,MFG-001
+2025-07-20,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1423496,2846992,Western Electricals Enterprises,EPC-017
+2025-07-16,"Motors, VFD & servo drives",Motors & Drives,3,Nos,281822,845466,Vijay Petro LLP,MFG-001
+2025-07-26,"Motors, VFD & servo drives",Motors & Drives,3,Nos,285385,856155,Deccan Piping Pvt Ltd,EPC-014
+2025-07-21,Bearings & gearboxes,Bearings & Power Transmission,23,Nos,20410,469430,Shree Controls Works,MFG-001
+2025-07-13,Bearings & gearboxes,Bearings & Power Transmission,19,Nos,20122,382318,Vijay Bearings Ltd,EPC-014
+2025-07-07,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,472630,1417890,Sai Metals Industries,EPC-017
+2025-07-21,PLC panels & instrumentation,Automation & Controls,1,Nos,1178752,1178752,Jai Controls Industries,MFG-001
+2025-07-06,PLC panels & instrumentation,Automation & Controls,1,Nos,1189935,1189935,Vijay Pumps LLP,EPC-017
+2025-07-19,"Tools, inserts & consumables",Tools & Consumables,94,Set,7829,735926,Navkar Tools Enterprises,EPC-014
+2025-07-23,HSD & lubricants,Fuel & Lubricants,14239,L,93.59,1332628,Bharat Drives & Sons,MFG-001
+2025-07-22,HSD & lubricants,Fuel & Lubricants,16969,L,91.64,1555039,Bharat Drives & Sons,EPC-014
+2025-08-25,Structural steel sections IS 2062,Structural Steel,27.21,MT,68340,1859531,Bharat Structural Industries,MFG-001
+2025-08-02,Structural steel sections IS 2062,Structural Steel,27.1,MT,69511,1883748,Trident Steel Industries,EPC-014
+2025-08-16,TMT bars Fe500D,Reinforcement Steel,99.64,MT,59541,5932665,Vishwakarma Metals & Alloys,EPC-017
+2025-08-26,OPC 53 grade cement,Cement,9540,Bag,375,3577500,Trident Steel Industries,MFG-001
+2025-08-06,LT / HT power cables,Cables & Conductors,4529,m,1149,5203821,Aravali Cables & Conductors,EPC-017
+2025-08-13,Copper / aluminium strips & bus-bars,Aluminium & Copper,3743,kg,541,2024963,United Metals Industries,MFG-001
+2025-08-15,CS / SS pipes & fittings,Piping & Fittings,1321,m,4083,5393643,Vijay Controls Ltd,MFG-001
+2025-08-12,Isolation & control valves,Valves,32,Nos,37472,1199104,Patel Valves & Sons,MFG-001
+2025-08-21,Isolation & control valves,Valves,39,Nos,37385,1458015,Shree Controls Co.,EPC-017
+2025-08-18,Process & utility pumps,Pumps,3,Nos,1064939,3194817,Konark Pumps Ltd,MFG-001
+2025-08-07,"Transformers, MCC & switchgear",Transformers & Switchgear,3,Nos,1443118,4329354,Patel Electricals Works,EPC-014
+2025-08-11,"Motors, VFD & servo drives",Motors & Drives,3,Nos,282895,848685,Magna Drives India,EPC-014
+2025-08-12,"Motors, VFD & servo drives",Motors & Drives,4,Nos,285189,1140756,Malwa Pumps Industries,MFG-001
+2025-08-06,Bearings & gearboxes,Bearings & Power Transmission,47,Nos,20391,958377,Surya Bearings Ltd,EPC-017
+2025-08-15,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,465606,931212,Omkar Hydraulics Works,EPC-014
+2025-08-12,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,467876,935752,Rajdhani Hydraulics Co.,EPC-014
+2025-08-27,PLC panels & instrumentation,Automation & Controls,1,Nos,1170198,1170198,Apex Controls Co.,EPC-014
+2025-08-03,PLC panels & instrumentation,Automation & Controls,1,Nos,1180847,1180847,United Controls Enterprises,EPC-017
+2025-08-05,"Tools, inserts & consumables",Tools & Consumables,51,Set,7657,390507,Vijay Drives Co.,EPC-014
+2025-08-06,"Tools, inserts & consumables",Tools & Consumables,51,Set,7655,390405,Ganga Tools Enterprises,EPC-017
+2025-08-01,HSD & lubricants,Fuel & Lubricants,13657,L,93.46,1276383,Jai Petro Co.,MFG-001
+2025-08-07,HSD & lubricants,Fuel & Lubricants,15154,L,91.8,1391137,Hindustan Steel Co.,EPC-017
+2025-09-04,Structural steel sections IS 2062,Structural Steel,46.41,MT,70249,3260256,United Steel Pvt Ltd,MFG-001
+2025-09-05,Structural steel sections IS 2062,Structural Steel,51.55,MT,69065,3560301,Mahalaxmi Steel Co.,EPC-017
+2025-09-12,TMT bars Fe500D,Reinforcement Steel,60.58,MT,58912,3568889,Reliable Valves Enterprises,MFG-001
+2025-09-23,TMT bars Fe500D,Reinforcement Steel,63.87,MT,60044,3835010,Om Steel Enterprises,EPC-014
+2025-09-18,OPC 53 grade cement,Cement,6650,Bag,377,2507050,Eastern Metals Industries,MFG-001
+2025-09-13,OPC 53 grade cement,Cement,8220,Bag,371,3049620,Eastern Metals Industries,EPC-014
+2025-09-23,LT / HT power cables,Cables & Conductors,4098,m,1148,4704504,Polaris Conductors & Cables,EPC-017
+2025-09-07,Copper / aluminium strips & bus-bars,Aluminium & Copper,2180,kg,557,1214260,Aravali Cables & Conductors,MFG-001
+2025-09-08,Copper / aluminium strips & bus-bars,Aluminium & Copper,1856,kg,547,1015232,Konark Drives Ltd,MFG-001
+2025-09-10,CS / SS pipes & fittings,Piping & Fittings,576,m,4072,2345472,United Piping Ltd,MFG-001
+2025-09-13,CS / SS pipes & fittings,Piping & Fittings,449,m,3995,1793755,Apex Valves & Fittings,EPC-014
+2025-09-24,Isolation & control valves,Valves,82,Nos,37869,3105258,Shree Controls Co.,EPC-017
+2025-09-01,Process & utility pumps,Pumps,1,Nos,1090568,1090568,Jai Metals & Sons,EPC-017
+2025-09-04,Process & utility pumps,Pumps,2,Nos,1063725,2127450,Malwa Pumps Industries,MFG-001
+2025-09-16,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1448518,2897036,Deccan Piping Pvt Ltd,EPC-017
+2025-09-12,"Motors, VFD & servo drives",Motors & Drives,4,Nos,286266,1145064,Bharat Drives & Sons,EPC-017
+2025-09-14,"Motors, VFD & servo drives",Motors & Drives,4,Nos,288785,1155140,Malwa Drives Industries,MFG-001
+2025-09-27,Bearings & gearboxes,Bearings & Power Transmission,53,Nos,20600,1091800,Reliable Drives Co.,MFG-001
+2025-09-08,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,475754,1427262,Mahalaxmi Hydraulics Enterprises,MFG-001
+2025-09-21,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,465431,930862,Sai Steel Ltd,MFG-001
+2025-09-08,PLC panels & instrumentation,Automation & Controls,1,Nos,1195149,1195149,Precision Drives & Automation,EPC-014
+2025-09-06,PLC panels & instrumentation,Automation & Controls,1,Nos,1187113,1187113,Sri Electricals LLP,EPC-014
+2025-09-22,"Tools, inserts & consumables",Tools & Consumables,158,Set,7793,1231294,Deccan Tools Pvt Ltd,EPC-014
+2025-09-19,HSD & lubricants,Fuel & Lubricants,32791,L,93.26,3058089,Vijay Petro Pvt Ltd,EPC-014
+2025-09-17,HSD & lubricants,Fuel & Lubricants,27546,L,94.85,2612738,Bharat Drives & Sons,EPC-014
+2025-10-23,Structural steel sections IS 2062,Structural Steel,56.33,MT,68643,3866660,National Steel Pvt Ltd,EPC-017
+2025-10-20,Structural steel sections IS 2062,Structural Steel,65.14,MT,69984,4558758,Ganga Electricals Co.,EPC-014
+2025-10-13,TMT bars Fe500D,Reinforcement Steel,45.13,MT,59981,2706943,Surya Petro Pvt Ltd,EPC-014
+2025-10-01,TMT bars Fe500D,Reinforcement Steel,36.1,MT,59413,2144809,Om Steel Enterprises,EPC-017
+2025-10-10,OPC 53 grade cement,Cement,8230,Bag,380,3127400,Shree Hydraulics Ltd,EPC-017
+2025-10-23,OPC 53 grade cement,Cement,8519,Bag,371,3160549,Patel Cement & Sons,EPC-014
+2025-10-23,LT / HT power cables,Cables & Conductors,3202,m,1143,3659886,Aravali Cables & Conductors,EPC-017
+2025-10-07,Copper / aluminium strips & bus-bars,Aluminium & Copper,2590,kg,551,1427090,Konark Drives Ltd,EPC-017
+2025-10-11,Copper / aluminium strips & bus-bars,Aluminium & Copper,2975,kg,552,1642200,Western Bearings & Sons,MFG-001
+2025-10-24,CS / SS pipes & fittings,Piping & Fittings,1431,m,4061,5811291,Bharat Drives Pvt Ltd,MFG-001
+2025-10-08,Isolation & control valves,Valves,105,Nos,37835,3972675,Sterling Flow Control,EPC-014
+2025-10-24,Process & utility pumps,Pumps,1,Nos,1095844,1095844,Universal Piping Works,MFG-001
+2025-10-24,Process & utility pumps,Pumps,1,Nos,1088575,1088575,Trident Pumps & Sons,EPC-017
+2025-10-13,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1430752,2861504,Konark Valves LLP,EPC-014
+2025-10-21,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1469705,2939410,PowerGrid Transformers Pvt Ltd,EPC-017
+2025-10-12,"Motors, VFD & servo drives",Motors & Drives,7,Nos,294796,2063572,Omkar Drives Enterprises,MFG-001
+2025-10-23,Bearings & gearboxes,Bearings & Power Transmission,20,Nos,20259,405180,Saurashtra Bearings Industries,EPC-014
+2025-10-22,Bearings & gearboxes,Bearings & Power Transmission,19,Nos,20263,384997,Western Bearings & Sons,EPC-014
+2025-10-22,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,480137,1440411,Sai Metals Industries,EPC-014
+2025-10-03,PLC panels & instrumentation,Automation & Controls,2,Nos,1205712,2411424,Surya Pumps Industries,MFG-001
+2025-10-13,PLC panels & instrumentation,Automation & Controls,1,Nos,1185239,1185239,Sai Controls Enterprises,EPC-014
+2025-10-14,"Tools, inserts & consumables",Tools & Consumables,76,Set,7780,591280,Omkar Tools Industries,EPC-017
+2025-10-24,"Tools, inserts & consumables",Tools & Consumables,90,Set,7837,705330,United Tools Enterprises,EPC-017
+2025-10-17,HSD & lubricants,Fuel & Lubricants,54918,L,93.43,5130989,Hindustan Steel Co.,EPC-014
+2025-11-14,Structural steel sections IS 2062,Structural Steel,143.65,MT,70910,10186222,National Steel Pvt Ltd,MFG-001
+2025-11-21,TMT bars Fe500D,Reinforcement Steel,92.93,MT,59944,5570596,Hindustan Steel Co.,MFG-001
+2025-11-24,TMT bars Fe500D,Reinforcement Steel,101,MT,58736,5932336,Hindustan Steel Co.,EPC-014
+2025-11-18,OPC 53 grade cement,Cement,8872,Bag,369,3273768,Navkar Cement & Sons,MFG-001
+2025-11-09,OPC 53 grade cement,Cement,11511,Bag,369,4247559,Shakti Cement Depot,MFG-001
+2025-11-01,LT / HT power cables,Cables & Conductors,4930,m,1157,5704010,Patel Cables Pvt Ltd,MFG-001
+2025-11-24,Copper / aluminium strips & bus-bars,Aluminium & Copper,1788,kg,558,997704,Omkar Tools Co.,EPC-017
+2025-11-08,Copper / aluminium strips & bus-bars,Aluminium & Copper,2110,kg,564,1190040,Western Bearings & Sons,MFG-001
+2025-11-11,CS / SS pipes & fittings,Piping & Fittings,432,m,4012,1733184,Malwa Pumps Industries,MFG-001
+2025-11-09,CS / SS pipes & fittings,Piping & Fittings,476,m,3981,1894956,Hindustan Piping Co.,EPC-017
+2025-11-11,Isolation & control valves,Valves,54,Nos,37548,2027592,Himalaya Valve Corporation,MFG-001
+2025-11-25,Isolation & control valves,Valves,57,Nos,37927,2161839,Krishna Tools Works,EPC-014
+2025-11-19,Process & utility pumps,Pumps,5,Nos,1104910,5524550,Krishna Pumps Co.,EPC-014
+2025-11-12,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1464725,2929450,Patel Electricals Works,MFG-001
+2025-11-21,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1462284,2924568,Sai Controls Enterprises,MFG-001
+2025-11-15,"Motors, VFD & servo drives",Motors & Drives,11,Nos,290063,3190693,Shree Drives Pvt Ltd,EPC-017
+2025-11-23,Bearings & gearboxes,Bearings & Power Transmission,58,Nos,20746,1203268,Orient Bearings & Tools,EPC-017
+2025-11-06,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,473115,946230,Shree Hydraulics Ltd,MFG-001
+2025-11-21,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,484143,484143,Trident Metals Co.,MFG-001
+2025-11-23,PLC panels & instrumentation,Automation & Controls,2,Nos,1208526,2417052,Mahalaxmi Steel Co.,EPC-014
+2025-11-03,"Tools, inserts & consumables",Tools & Consumables,208,Set,7736,1609088,Deccan Tools Pvt Ltd,EPC-017
+2025-11-22,HSD & lubricants,Fuel & Lubricants,23090,L,92.73,2141136,Rajdhani Petro Pvt Ltd,EPC-014
+2025-11-03,HSD & lubricants,Fuel & Lubricants,26318,L,92.73,2440468,Vijay Petro LLP,EPC-014
+2025-12-19,Structural steel sections IS 2062,Structural Steel,104.24,MT,69882,7284500,Shree Balaji Steels Pvt Ltd,EPC-017
+2025-12-17,TMT bars Fe500D,Reinforcement Steel,102.73,MT,59644,6127228,Hindustan Steel Ltd,EPC-017
+2025-12-12,OPC 53 grade cement,Cement,16217,Bag,369,5984073,Konark Cement Pvt Ltd,MFG-001
+2025-12-01,LT / HT power cables,Cables & Conductors,4940,m,1151,5685940,Saurashtra Cables Pvt Ltd,EPC-014
+2025-12-20,Copper / aluminium strips & bus-bars,Aluminium & Copper,2168,kg,566,1227088,Navkar Pumps Pvt Ltd,EPC-014
+2025-12-27,Copper / aluminium strips & bus-bars,Aluminium & Copper,2856,kg,568,1622208,Western Bearings & Sons,EPC-017
+2025-12-20,CS / SS pipes & fittings,Piping & Fittings,762,m,3991,3041142,Om Piping Pvt Ltd,MFG-001
+2025-12-10,CS / SS pipes & fittings,Piping & Fittings,598,m,3976,2377648,National Piping Industries,EPC-017
+2025-12-23,Isolation & control valves,Valves,31,Nos,38483,1192973,Apex Valves & Fittings,EPC-014
+2025-12-21,Isolation & control valves,Valves,37,Nos,37611,1391607,Himalaya Valve Corporation,MFG-001
+2025-12-08,Process & utility pumps,Pumps,2,Nos,1077243,2154486,Om Piping Pvt Ltd,MFG-001
+2025-12-10,Process & utility pumps,Pumps,2,Nos,1101350,2202700,Malwa Pumps Enterprises,EPC-014
+2025-12-27,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1428252,2856504,Prime Electricals Co.,MFG-001
+2025-12-11,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1454109,1454109,Jai Electricals & Sons,EPC-017
+2025-12-07,"Motors, VFD & servo drives",Motors & Drives,5,Nos,295856,1479280,Malwa Drives Enterprises,EPC-017
+2025-12-17,"Motors, VFD & servo drives",Motors & Drives,4,Nos,292729,1170916,Sri Drives Co.,MFG-001
+2025-12-04,Bearings & gearboxes,Bearings & Power Transmission,40,Nos,20520,820800,Krishna Bearings LLP,EPC-017
+2025-12-16,Bearings & gearboxes,Bearings & Power Transmission,42,Nos,20729,870618,Shree Controls Works,EPC-014
+2025-12-15,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,484753,969506,Trident Metals Co.,EPC-017
+2025-12-05,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,484468,484468,Western Metals Industries,MFG-001
+2025-12-12,PLC panels & instrumentation,Automation & Controls,2,Nos,1206100,2412200,Reliable Controls Industries,EPC-017
+2025-12-01,PLC panels & instrumentation,Automation & Controls,2,Nos,1215362,2430724,Vijay Pumps LLP,EPC-014
+2025-12-02,"Tools, inserts & consumables",Tools & Consumables,69,Set,7996,551724,Navkar Tools Enterprises,EPC-014
+2025-12-23,"Tools, inserts & consumables",Tools & Consumables,66,Set,7877,519882,Mahalaxmi Hydraulics Enterprises,EPC-017
+2025-12-20,HSD & lubricants,Fuel & Lubricants,25139,L,92.41,2323095,Shree Petro LLP,EPC-014
+2025-12-18,HSD & lubricants,Fuel & Lubricants,22092,L,92.18,2036441,Gujarat Petro Distributors,MFG-001
+2026-01-27,Structural steel sections IS 2062,Structural Steel,30.91,MT,70482,2178599,Eastern Steel Pvt Ltd,EPC-017
+2026-01-22,Structural steel sections IS 2062,Structural Steel,36,MT,70581,2540916,Mahalaxmi Steel Works,EPC-014
+2026-01-07,TMT bars Fe500D,Reinforcement Steel,89.33,MT,59750,5337468,Mahalaxmi Steel & Sons,EPC-014
+2026-01-06,OPC 53 grade cement,Cement,4245,Bag,374,1587630,Hindustan Cement Enterprises,EPC-017
+2026-01-25,OPC 53 grade cement,Cement,3704,Bag,369,1366776,Hindustan Cement Enterprises,EPC-017
+2026-01-26,LT / HT power cables,Cables & Conductors,4027,m,1145,4610915,Jai Drives Co.,EPC-014
+2026-01-20,Copper / aluminium strips & bus-bars,Aluminium & Copper,1717,kg,568,975256,Navkar Pumps Pvt Ltd,EPC-014
+2026-01-11,Copper / aluminium strips & bus-bars,Aluminium & Copper,1334,kg,573,764382,Sai Metals Industries,EPC-014
+2026-01-11,CS / SS pipes & fittings,Piping & Fittings,970,m,4003,3882910,Modern Valves Pvt Ltd,EPC-017
+2026-01-11,Isolation & control valves,Valves,65,Nos,37865,2461225,Flowtech Engineering Works,EPC-014
+2026-01-10,Process & utility pumps,Pumps,1,Nos,1076811,1076811,Trident Pumps LLP,EPC-017
+2026-01-27,Process & utility pumps,Pumps,1,Nos,1076455,1076455,United Pumps Pvt Ltd,EPC-017
+2026-01-11,"Transformers, MCC & switchgear",Transformers & Switchgear,3,Nos,1430802,4292406,Surya Electricals Pvt Ltd,EPC-017
+2026-01-15,"Motors, VFD & servo drives",Motors & Drives,3,Nos,295796,887388,Western Petro LLP,EPC-014
+2026-01-19,"Motors, VFD & servo drives",Motors & Drives,4,Nos,294908,1179632,Vijay Drives Co.,EPC-017
+2026-01-07,Bearings & gearboxes,Bearings & Power Transmission,37,Nos,20706,766122,Sri Bearings Enterprises,EPC-014
+2026-01-15,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,489516,979032,Deltaline Hydraulics,EPC-014
+2026-01-01,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,479076,958152,Omkar Electricals Ltd,EPC-017
+2026-01-16,PLC panels & instrumentation,Automation & Controls,1,Nos,1200666,1200666,Jai Controls Industries,EPC-014
+2026-01-17,PLC panels & instrumentation,Automation & Controls,1,Nos,1211801,1211801,Jai Controls Industries,EPC-017
+2026-01-17,"Tools, inserts & consumables",Tools & Consumables,147,Set,7964,1170708,Sai Tools Co.,EPC-017
+2026-01-04,HSD & lubricants,Fuel & Lubricants,73175,L,92.94,6800885,Deccan Petro Co.,EPC-017
+2026-02-18,Structural steel sections IS 2062,Structural Steel,59.84,MT,71076,4253188,Ganga Electricals Co.,EPC-017
+2026-02-24,Structural steel sections IS 2062,Structural Steel,43.96,MT,72806,3200552,Kalinga Steel Traders,EPC-017
+2026-02-11,TMT bars Fe500D,Reinforcement Steel,76.97,MT,61389,4725111,Eastern Steel Enterprises,EPC-014
+2026-02-25,TMT bars Fe500D,Reinforcement Steel,87.6,MT,60601,5308648,Hindustan Steel Ltd,EPC-017
+2026-02-02,OPC 53 grade cement,Cement,19893,Bag,370,7360410,Om Tools LLP,EPC-014
+2026-02-15,LT / HT power cables,Cables & Conductors,1507,m,1133,1707431,Aravali Cables & Conductors,EPC-017
+2026-02-24,LT / HT power cables,Cables & Conductors,1628,m,1147,1867316,Bharat Drives & Sons,EPC-017
+2026-02-23,Copper / aluminium strips & bus-bars,Aluminium & Copper,1952,kg,566,1104832,Ganga Metals Ltd,EPC-017
+2026-02-02,Copper / aluminium strips & bus-bars,Aluminium & Copper,1987,kg,574,1140538,Universal Cables Pvt Ltd,EPC-017
+2026-02-20,CS / SS pipes & fittings,Piping & Fittings,726,m,4026,2922876,Universal Piping Works,EPC-017
+2026-02-22,Isolation & control valves,Valves,28,Nos,37614,1053192,Shree Controls Co.,EPC-014
+2026-02-09,Isolation & control valves,Valves,30,Nos,37683,1130490,Eastern Drives Enterprises,EPC-014
+2026-02-24,Process & utility pumps,Pumps,1,Nos,1083557,1083557,Vijay Pumps LLP,EPC-014
+2026-02-03,Process & utility pumps,Pumps,1,Nos,1094428,1094428,Malwa Pumps LLP,EPC-017
+2026-02-07,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1421805,1421805,Prime Electricals Co.,EPC-017
+2026-02-13,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1450218,1450218,Ganga Electricals Co.,EPC-014
+2026-02-15,"Motors, VFD & servo drives",Motors & Drives,4,Nos,296741,1186964,Shree Drives Pvt Ltd,EPC-017
+2026-02-19,"Motors, VFD & servo drives",Motors & Drives,3,Nos,297804,893412,Magna Drives India,EPC-014
+2026-02-24,Bearings & gearboxes,Bearings & Power Transmission,28,Nos,20780,581840,Vijay Bearings Pvt Ltd,EPC-017
+2026-02-13,Bearings & gearboxes,Bearings & Power Transmission,26,Nos,20812,541112,Reliable Drives Industries,EPC-014
+2026-02-15,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,490533,981066,Patel Hydraulics & Sons,EPC-014
+2026-02-25,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,488604,977208,Western Metals Industries,EPC-017
+2026-02-09,PLC panels & instrumentation,Automation & Controls,2,Nos,1204391,2408782,Precision Drives & Automation,EPC-017
+2026-02-27,"Tools, inserts & consumables",Tools & Consumables,153,Set,7892,1207476,United Tools Enterprises,EPC-017
+2026-02-12,HSD & lubricants,Fuel & Lubricants,60501,L,92.05,5569117,Surya Petro Pvt Ltd,EPC-017
+2026-03-14,Structural steel sections IS 2062,Structural Steel,54.07,MT,71312,3855840,Shree Balaji Steels Pvt Ltd,EPC-017
+2026-03-09,Structural steel sections IS 2062,Structural Steel,62.99,MT,72348,4557201,Trident Steel Industries,EPC-014
+2026-03-07,TMT bars Fe500D,Reinforcement Steel,60.53,MT,61238,3706736,Malwa Steel Co.,EPC-017
+2026-03-18,TMT bars Fe500D,Reinforcement Steel,46.36,MT,61473,2849888,Om Steel Enterprises,EPC-017
+2026-03-01,OPC 53 grade cement,Cement,11956,Bag,369,4411764,Omkar Electricals Ltd,EPC-017
+2026-03-03,OPC 53 grade cement,Cement,11202,Bag,368,4122336,Omkar Electricals Ltd,EPC-017
+2026-03-06,LT / HT power cables,Cables & Conductors,2905,m,1144,3323320,Patel Cables Pvt Ltd,EPC-017
+2026-03-01,LT / HT power cables,Cables & Conductors,2784,m,1136,3162624,National Cables LLP,EPC-014
+2026-03-19,Copper / aluminium strips & bus-bars,Aluminium & Copper,2427,kg,572,1388244,Omkar Tools Co.,EPC-014
+2026-03-13,Copper / aluminium strips & bus-bars,Aluminium & Copper,2592,kg,558,1446336,Shree Drives Pvt Ltd,EPC-017
+2026-03-08,CS / SS pipes & fittings,Piping & Fittings,822,m,3987,3277314,Himalaya Valve Corporation,EPC-014
+2026-03-17,CS / SS pipes & fittings,Piping & Fittings,661,m,4004,2646644,Universal Piping Works,EPC-014
+2026-03-03,Isolation & control valves,Valves,97,Nos,38105,3696185,Saurashtra Valves Co.,EPC-017
+2026-03-08,Process & utility pumps,Pumps,3,Nos,1068171,3204513,Universal Drives Works,EPC-017
+2026-03-01,Process & utility pumps,Pumps,2,Nos,1065853,2131706,Patel Drives Pvt Ltd,EPC-017
+2026-03-18,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1453682,2907364,Sri Electricals LLP,EPC-014
+2026-03-25,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1441194,1441194,Deccan Piping Pvt Ltd,EPC-014
+2026-03-14,"Motors, VFD & servo drives",Motors & Drives,4,Nos,294737,1178948,Vector Mechatronics,EPC-017
+2026-03-26,"Motors, VFD & servo drives",Motors & Drives,4,Nos,293966,1175864,Eastern Drives Enterprises,EPC-017
+2026-03-13,Bearings & gearboxes,Bearings & Power Transmission,62,Nos,20978,1300636,Shree Controls Works,EPC-014
+2026-03-06,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,484657,1453971,Patel Hydraulics & Sons,EPC-014
+2026-03-25,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,489987,1469961,Modern Valves Pvt Ltd,EPC-014
+2026-03-16,PLC panels & instrumentation,Automation & Controls,4,Nos,1208396,4833584,Krishna Tools Works,EPC-014
+2026-03-22,"Tools, inserts & consumables",Tools & Consumables,210,Set,8002,1680420,Western Tools Works,EPC-017
+2026-03-04,HSD & lubricants,Fuel & Lubricants,31753,L,93.57,2971128,Om Petro Works,EPC-014
+2026-03-18,HSD & lubricants,Fuel & Lubricants,31997,L,91.93,2941484,Vijay Petro LLP,EPC-014
+2026-04-13,Structural steel sections IS 2062,Structural Steel,136.93,MT,72857,9976309,United Steel Pvt Ltd,EPC-017
+2026-04-14,TMT bars Fe500D,Reinforcement Steel,145.05,MT,62031,8997597,Om Steel Enterprises,EPC-014
+2026-04-16,OPC 53 grade cement,Cement,12569,Bag,372,4675668,Hindustan Cement Ltd,EPC-017
+2026-04-17,OPC 53 grade cement,Cement,10009,Bag,370,3703330,United Tools Enterprises,EPC-014
+2026-04-15,LT / HT power cables,Cables & Conductors,2615,m,1171,3062165,Sunrise Wire & Cable Co.,EPC-017
+2026-04-01,LT / HT power cables,Cables & Conductors,2504,m,1148,2874592,Aravali Cables & Conductors,EPC-017
+2026-04-16,Copper / aluminium strips & bus-bars,Aluminium & Copper,2563,kg,567,1453221,Jai Metals & Sons,EPC-017
+2026-04-01,Copper / aluminium strips & bus-bars,Aluminium & Copper,3208,kg,564,1809312,Omkar Tools Co.,EPC-014
+2026-04-21,CS / SS pipes & fittings,Piping & Fittings,1812,m,4076,7385712,Ganga Electricals Enterprises,EPC-017
+2026-04-08,Isolation & control valves,Valves,97,Nos,37917,3677949,Konark Pumps Ltd,EPC-017
+2026-04-20,Process & utility pumps,Pumps,2,Nos,1075102,2150204,Universal Drives Works,EPC-017
+2026-04-22,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1442284,2884568,Patel Electricals Works,EPC-014
+2026-04-13,"Transformers, MCC & switchgear",Transformers & Switchgear,3,Nos,1440677,4322031,Meghdoot Electricals,EPC-017
+2026-04-07,"Motors, VFD & servo drives",Motors & Drives,6,Nos,290001,1740006,Omkar Petro Pvt Ltd,EPC-014
+2026-04-16,Bearings & gearboxes,Bearings & Power Transmission,74,Nos,21338,1579012,Sri Bearings & Sons,EPC-017
+2026-04-07,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,485004,970008,Sai Metals Industries,EPC-014
+2026-04-13,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,478601,1435803,Western Metals Industries,EPC-014
+2026-04-23,PLC panels & instrumentation,Automation & Controls,2,Nos,1201682,2403364,Vijay Pumps LLP,EPC-014
+2026-04-07,PLC panels & instrumentation,Automation & Controls,2,Nos,1174362,2348724,Surya Pumps Industries,EPC-014
+2026-04-14,"Tools, inserts & consumables",Tools & Consumables,99,Set,7894,781506,Apex Tools Enterprises,EPC-014
+2026-04-07,"Tools, inserts & consumables",Tools & Consumables,132,Set,7985,1054020,Mahalaxmi Hydraulics Enterprises,EPC-017
+2026-04-22,HSD & lubricants,Fuel & Lubricants,32011,L,94.9,3037844,Sri Petro Works,EPC-017
+2026-04-01,HSD & lubricants,Fuel & Lubricants,34609,L,94.66,3276088,Vijay Petro LLP,EPC-017
+2026-05-01,Structural steel sections IS 2062,Structural Steel,139.12,MT,72113,10032361,United Steel Pvt Ltd,EPC-014
+2026-05-04,TMT bars Fe500D,Reinforcement Steel,49.57,MT,61089,3028182,Surya Petro Pvt Ltd,EPC-017
+2026-05-05,TMT bars Fe500D,Reinforcement Steel,64.02,MT,61581,3942416,Reliable Valves Enterprises,EPC-014
+2026-05-12,OPC 53 grade cement,Cement,8298,Bag,382,3169836,Shree Controls Works,EPC-017
+2026-05-25,OPC 53 grade cement,Cement,8262,Bag,377,3114774,Navkar Bearings Industries,EPC-014
+2026-05-22,LT / HT power cables,Cables & Conductors,4545,m,1156,5254020,Apex Petro Enterprises,EPC-017
+2026-05-12,Copper / aluminium strips & bus-bars,Aluminium & Copper,2558,kg,562,1437596,Saurashtra Bearings Industries,EPC-017
+2026-05-13,Copper / aluminium strips & bus-bars,Aluminium & Copper,2519,kg,566,1425754,Surya Metals Ltd,EPC-017
+2026-05-11,CS / SS pipes & fittings,Piping & Fittings,1354,m,4108,5562232,Modern Valves Pvt Ltd,EPC-017
+2026-05-22,Isolation & control valves,Valves,35,Nos,37759,1321565,Malwa Steel Co.,EPC-017
+2026-05-18,Isolation & control valves,Valves,37,Nos,37505,1387685,Himalaya Valve Corporation,EPC-014
+2026-05-09,Process & utility pumps,Pumps,2,Nos,1074017,2148034,Malwa Pumps Industries,EPC-017
+2026-05-07,Process & utility pumps,Pumps,2,Nos,1093826,2187652,Navkar Cement & Sons,EPC-017
+2026-05-09,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1454459,1454459,Gujarat Power Equipments,EPC-014
+2026-05-16,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1430064,1430064,Trident Pumps & Sons,EPC-014
+2026-05-08,"Motors, VFD & servo drives",Motors & Drives,3,Nos,288252,864756,Konark Drives Ltd,EPC-014
+2026-05-24,"Motors, VFD & servo drives",Motors & Drives,4,Nos,288774,1155096,Deccan Piping Pvt Ltd,EPC-017
+2026-05-03,Bearings & gearboxes,Bearings & Power Transmission,54,Nos,21053,1136862,Navkar Bearings Industries,EPC-014
+2026-05-24,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,481386,1444158,Sai Metals Enterprises,EPC-014
+2026-05-15,PLC panels & instrumentation,Automation & Controls,2,Nos,1179234,2358468,Shree Piping Enterprises,EPC-017
+2026-05-24,PLC panels & instrumentation,Automation & Controls,2,Nos,1186737,2373474,Sai Controls Enterprises,EPC-017
+2026-05-09,"Tools, inserts & consumables",Tools & Consumables,92,Set,7960,732320,Malwa Steel Co.,EPC-017
+2026-05-19,"Tools, inserts & consumables",Tools & Consumables,118,Set,7970,940460,United Tools Enterprises,EPC-014
+2026-05-10,HSD & lubricants,Fuel & Lubricants,41923,L,95.16,3989393,Western Petro LLP,EPC-014
+2026-05-18,HSD & lubricants,Fuel & Lubricants,29989,L,93.57,2806071,Modern Petro Co.,EPC-017
+2026-06-26,Structural steel sections IS 2062,Structural Steel,88.3,MT,72733,6422324,Konark Steel Enterprises,MFG-002
+2026-06-07,TMT bars Fe500D,Reinforcement Steel,74.04,MT,62194,4604844,Shree Balaji Steels Pvt Ltd,EPC-001
+2026-06-22,TMT bars Fe500D,Reinforcement Steel,62.23,MT,60829,3785389,Reliable Valves Enterprises,EPC-014
+2026-06-17,OPC 53 grade cement,Cement,14168,Bag,378,5355504,Shree Controls Works,MFG-002
+2026-06-21,LT / HT power cables,Cables & Conductors,1870,m,1180,2206600,Deccan Cables LLP,EPC-017
+2026-06-22,LT / HT power cables,Cables & Conductors,1615,m,1173,1894395,Prime Cables Industries,EPC-001
+2026-06-09,Copper / aluminium strips & bus-bars,Aluminium & Copper,2438,kg,568,1384784,Shree Drives Pvt Ltd,EPC-001
+2026-06-18,Copper / aluminium strips & bus-bars,Aluminium & Copper,1759,kg,561,986799,Apex Metals Co.,MFG-002
+2026-06-17,CS / SS pipes & fittings,Piping & Fittings,613,m,4129,2531077,Deccan Piping Pvt Ltd,MFG-002
+2026-06-18,CS / SS pipes & fittings,Piping & Fittings,612,m,4072,2492064,Mahalaxmi Piping LLP,MFG-002
+2026-06-25,Isolation & control valves,Valves,73,Nos,38016,2775168,Malwa Steel Co.,EPC-017
+2026-06-18,Process & utility pumps,Pumps,1,Nos,1096620,1096620,Surya Steel & Sons,EPC-001
+2026-06-18,Process & utility pumps,Pumps,2,Nos,1095894,2191788,Omkar Bearings Ltd,EPC-014
+2026-06-11,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1450568,2901136,Western Electricals Enterprises,EPC-014
+2026-06-17,"Motors, VFD & servo drives",Motors & Drives,4,Nos,286640,1146560,Omkar Drives Enterprises,EPC-017
+2026-06-03,"Motors, VFD & servo drives",Motors & Drives,3,Nos,288956,866868,Malwa Drives Industries,EPC-001
+2026-06-27,Bearings & gearboxes,Bearings & Power Transmission,27,Nos,21171,571617,Trident Bearings & Sons,EPC-014
+2026-06-05,Bearings & gearboxes,Bearings & Power Transmission,32,Nos,21100,675200,Shree Controls Works,MFG-002
+2026-06-07,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,471454,942908,Trident Metals Co.,EPC-014
+2026-06-05,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,475542,951084,Deltaline Hydraulics,MFG-002
+2026-06-26,PLC panels & instrumentation,Automation & Controls,1,Nos,1182912,1182912,Precision Drives & Automation,MFG-002
+2026-06-01,PLC panels & instrumentation,Automation & Controls,1,Nos,1182923,1182923,Jai Controls Industries,EPC-017
+2026-06-05,"Tools, inserts & consumables",Tools & Consumables,75,Set,8005,600375,Vijay Tools LLP,EPC-017
+2026-06-07,"Tools, inserts & consumables",Tools & Consumables,74,Set,7854,581196,Modern Tools Pvt Ltd,MFG-002
+2026-06-23,HSD & lubricants,Fuel & Lubricants,27611,L,97,2678267,Shree Petro Enterprises,MFG-002
+2026-06-25,HSD & lubricants,Fuel & Lubricants,25912,L,96.65,2504395,Hindustan Steel Co.,EPC-001
+2026-07-21,Structural steel sections IS 2062,Structural Steel,62.1,MT,72011,4471883,Mahalaxmi Steel Co.,EPC-014
+2026-07-02,TMT bars Fe500D,Reinforcement Steel,113.93,MT,60991,6948705,Malwa Steel Co.,EPC-017
+2026-07-10,OPC 53 grade cement,Cement,3514,Bag,384,1349376,Shree Hydraulics Ltd,EPC-017
+2026-07-25,OPC 53 grade cement,Cement,4371,Bag,380,1660980,Shree Controls Works,EPC-017
+2026-07-08,LT / HT power cables,Cables & Conductors,4358,m,1185,5164230,Polaris Conductors & Cables,EPC-014
+2026-07-03,Copper / aluminium strips & bus-bars,Aluminium & Copper,1636,kg,563,921068,Aravali Cables & Conductors,EPC-014
+2026-07-19,Copper / aluminium strips & bus-bars,Aluminium & Copper,1455,kg,560,814800,Shree Drives Pvt Ltd,MFG-002
+2026-07-05,CS / SS pipes & fittings,Piping & Fittings,714,m,4160,2970240,Anand Piping Solutions,EPC-014
+2026-07-27,CS / SS pipes & fittings,Piping & Fittings,480,m,4194,2013120,Hindustan Piping Co.,MFG-002
+2026-07-02,Isolation & control valves,Valves,36,Nos,37613,1354068,Sterling Flow Control,EPC-001
+2026-07-10,Isolation & control valves,Valves,35,Nos,38368,1342880,Patel Valves & Sons,EPC-001
+2026-07-01,Process & utility pumps,Pumps,1,Nos,1097906,1097906,Patel Drives Pvt Ltd,EPC-017
+2026-07-11,Process & utility pumps,Pumps,2,Nos,1087204,2174408,Malwa Pumps LLP,EPC-014
+2026-07-21,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1476702,1476702,Sri Electricals LLP,EPC-001
+2026-07-21,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1467791,1467791,PowerGrid Transformers Pvt Ltd,EPC-001
+2026-07-11,"Motors, VFD & servo drives",Motors & Drives,6,Nos,286286,1717716,Vijay Drives Co.,EPC-014
+2026-07-17,Bearings & gearboxes,Bearings & Power Transmission,35,Nos,20944,733040,Vijay Bearings Pvt Ltd,EPC-014
+2026-07-09,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,480238,480238,Western Metals Industries,EPC-014
+2026-07-02,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,476789,953578,Sai Metals Enterprises,EPC-014
+2026-07-25,PLC panels & instrumentation,Automation & Controls,1,Nos,1204403,1204403,Vector Mechatronics,EPC-017
+2026-07-10,PLC panels & instrumentation,Automation & Controls,1,Nos,1205845,1205845,Ganga Tools Enterprises,EPC-001
+2026-07-15,"Tools, inserts & consumables",Tools & Consumables,33,Set,8017,264561,Western Tools Works,EPC-001
+2026-07-04,"Tools, inserts & consumables",Tools & Consumables,47,Set,7875,370125,Vijay Drives Co.,EPC-001
+2026-07-05,HSD & lubricants,Fuel & Lubricants,24630,L,97.24,2395021,Vijay Petro Pvt Ltd,EPC-014
+2026-07-25,HSD & lubricants,Fuel & Lubricants,21468,L,95.78,2056205,Navkar Petro Works,EPC-017
+2026-08-16,Structural steel sections IS 2062,Structural Steel,80.08,MT,72136,5776651,Narmada Ispat Ltd,EPC-017
+2026-08-25,TMT bars Fe500D,Reinforcement Steel,29.89,MT,61269,1831330,Reliable Valves Enterprises,MFG-002
+2026-08-21,TMT bars Fe500D,Reinforcement Steel,32.28,MT,62098,2004523,Reliable Valves Enterprises,EPC-017
+2026-08-12,OPC 53 grade cement,Cement,13586,Bag,384,5217024,United Cement LLP,MFG-002
+2026-08-22,LT / HT power cables,Cables & Conductors,4022,m,1203,4838466,Ganga Tools Enterprises,EPC-014
+2026-08-02,Copper / aluminium strips & bus-bars,Aluminium & Copper,1757,kg,573,1006761,Jai Metals & Sons,EPC-017
+2026-08-08,Copper / aluminium strips & bus-bars,Aluminium & Copper,2186,kg,573,1252578,Sai Valves Enterprises,EPC-014
+2026-08-09,CS / SS pipes & fittings,Piping & Fittings,332,m,4095,1359540,Navkar Piping LLP,EPC-017
+2026-08-09,CS / SS pipes & fittings,Piping & Fittings,371,m,4125,1530375,Anand Piping Solutions,EPC-017
+2026-08-22,Isolation & control valves,Valves,52,Nos,37843,1967836,Apex Valves & Fittings,EPC-017
+2026-08-11,Process & utility pumps,Pumps,2,Nos,1108833,2217666,Eastern Pumps & Sons,EPC-017
+2026-08-14,Process & utility pumps,Pumps,2,Nos,1106091,2212182,Apex Pumps Works,EPC-017
+2026-08-02,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1478458,1478458,Ganga Electricals Enterprises,EPC-001
+2026-08-25,"Transformers, MCC & switchgear",Transformers & Switchgear,1,Nos,1502137,1502137,Deccan Piping Pvt Ltd,MFG-002
+2026-08-24,"Motors, VFD & servo drives",Motors & Drives,5,Nos,293463,1467315,Omkar Drives Enterprises,EPC-017
+2026-08-11,"Motors, VFD & servo drives",Motors & Drives,5,Nos,292436,1462180,Malwa Drives Industries,EPC-014
+2026-08-13,Bearings & gearboxes,Bearings & Power Transmission,67,Nos,20920,1401640,Universal Tools Works,EPC-014
+2026-08-24,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,1,Nos,485911,485911,Mahalaxmi Hydraulics Enterprises,MFG-002
+2026-08-17,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,477736,955472,Sai Metals Enterprises,EPC-014
+2026-08-15,PLC panels & instrumentation,Automation & Controls,1,Nos,1213166,1213166,Sri Electricals LLP,EPC-001
+2026-08-13,PLC panels & instrumentation,Automation & Controls,1,Nos,1220478,1220478,Ganga Tools Enterprises,EPC-014
+2026-08-21,"Tools, inserts & consumables",Tools & Consumables,72,Set,7791,560952,Krishna Tools Works,MFG-002
+2026-08-26,"Tools, inserts & consumables",Tools & Consumables,60,Set,7923,475380,Omkar Tools Industries,MFG-002
+2026-08-08,HSD & lubricants,Fuel & Lubricants,22034,L,96.07,2116806,Omkar Petro Pvt Ltd,EPC-001
+2026-08-08,HSD & lubricants,Fuel & Lubricants,26916,L,98.15,2641805,Bharat Drives & Sons,EPC-001
+2026-09-25,Structural steel sections IS 2062,Structural Steel,58.68,MT,70540,4139287,Vishwakarma Metals & Alloys,EPC-014
+2026-09-13,Structural steel sections IS 2062,Structural Steel,66.7,MT,70934,4731298,Surya Steel & Sons,EPC-001
+2026-09-09,TMT bars Fe500D,Reinforcement Steel,58.94,MT,61999,3654221,Kalinga Steel Traders,EPC-014
+2026-09-04,TMT bars Fe500D,Reinforcement Steel,59.69,MT,60531,3613095,Vishwakarma Metals & Alloys,EPC-014
+2026-09-20,OPC 53 grade cement,Cement,8783,Bag,386,3390238,Western India Cement Dealers,EPC-014
+2026-09-23,LT / HT power cables,Cables & Conductors,5836,m,1189,6939004,Apex Petro Enterprises,EPC-017
+2026-09-27,Copper / aluminium strips & bus-bars,Aluminium & Copper,3157,kg,567,1790019,United Metals Pvt Ltd,EPC-014
+2026-09-06,CS / SS pipes & fittings,Piping & Fittings,698,m,4154,2899492,United Piping Ltd,EPC-014
+2026-09-06,CS / SS pipes & fittings,Piping & Fittings,905,m,4091,3702355,Eastern Pumps & Sons,EPC-014
+2026-09-22,Isolation & control valves,Valves,38,Nos,38693,1470334,Apex Valves & Fittings,EPC-001
+2026-09-08,Isolation & control valves,Valves,42,Nos,38661,1623762,Krishna Valves Enterprises,EPC-017
+2026-09-23,Process & utility pumps,Pumps,2,Nos,1102812,2205624,Vijay Pumps Pvt Ltd,EPC-014
+2026-09-22,Process & utility pumps,Pumps,2,Nos,1110230,2220460,Reliable Drives Industries,EPC-014
+2026-09-17,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1486982,2973964,Konark Valves LLP,EPC-001
+2026-09-27,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1497599,2995198,Surya Valves Co.,MFG-002
+2026-09-05,"Motors, VFD & servo drives",Motors & Drives,4,Nos,295045,1180180,Vector Mechatronics,MFG-002
+2026-09-21,"Motors, VFD & servo drives",Motors & Drives,3,Nos,294529,883587,Omkar Drives Enterprises,EPC-014
+2026-09-03,Bearings & gearboxes,Bearings & Power Transmission,46,Nos,21042,967932,Mahalaxmi Bearings Pvt Ltd,EPC-014
+2026-09-22,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,487270,974540,Shree Piping Enterprises,EPC-001
+2026-09-10,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,482762,1448286,Omkar Hydraulics Works,EPC-001
+2026-09-15,PLC panels & instrumentation,Automation & Controls,3,Nos,1215206,3645618,Surya Pumps Industries,EPC-014
+2026-09-19,"Tools, inserts & consumables",Tools & Consumables,86,Set,7868,676648,Bharat Tools & Sons,MFG-002
+2026-09-21,"Tools, inserts & consumables",Tools & Consumables,85,Set,8017,681445,Ganga Electricals Co.,MFG-002
+2026-09-12,HSD & lubricants,Fuel & Lubricants,29946,L,96.45,2888292,Rajdhani Petro Pvt Ltd,EPC-001
+2026-10-25,Structural steel sections IS 2062,Structural Steel,115.4,MT,71095,8204363,Mahalaxmi Steel Industries,MFG-002
+2026-10-23,TMT bars Fe500D,Reinforcement Steel,156.62,MT,61763,9673321,Om Steel Enterprises,EPC-017
+2026-10-02,OPC 53 grade cement,Cement,20521,Bag,385,7900585,Patel Cement & Sons,EPC-017
+2026-10-26,LT / HT power cables,Cables & Conductors,5863,m,1187,6959381,Deccan Cables LLP,EPC-001
+2026-10-22,Copper / aluminium strips & bus-bars,Aluminium & Copper,3992,kg,575,2295400,Universal Cables Pvt Ltd,MFG-002
+2026-10-27,CS / SS pipes & fittings,Piping & Fittings,1827,m,4139,7561953,Vijay Controls Ltd,MFG-002
+2026-10-03,Isolation & control valves,Valves,43,Nos,38448,1653264,Flowtech Engineering Works,EPC-014
+2026-10-15,Isolation & control valves,Valves,46,Nos,38528,1772288,Shree Metals Pvt Ltd,EPC-001
+2026-10-17,Process & utility pumps,Pumps,3,Nos,1116927,3350781,Rotomax Pumps & Systems,MFG-002
+2026-10-02,"Transformers, MCC & switchgear",Transformers & Switchgear,4,Nos,1512789,6051156,Omkar Electricals Ltd,MFG-002
+2026-10-19,"Motors, VFD & servo drives",Motors & Drives,5,Nos,298357,1491785,Malwa Drives Industries,EPC-017
+2026-10-17,"Motors, VFD & servo drives",Motors & Drives,5,Nos,293812,1469060,Omkar Drives Enterprises,MFG-002
+2026-10-01,Bearings & gearboxes,Bearings & Power Transmission,51,Nos,21164,1079364,Vijay Bearings Ltd,EPC-014
+2026-10-24,Bearings & gearboxes,Bearings & Power Transmission,39,Nos,20745,809055,Sri Bearings Enterprises,MFG-002
+2026-10-11,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,3,Nos,483985,1451955,Western Metals Industries,EPC-001
+2026-10-07,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,489978,979956,Deltaline Hydraulics,EPC-017
+2026-10-20,PLC panels & instrumentation,Automation & Controls,1,Nos,1219531,1219531,United Controls Enterprises,EPC-017
+2026-10-09,PLC panels & instrumentation,Automation & Controls,1,Nos,1235234,1235234,Jai Controls Industries,MFG-002
+2026-10-25,"Tools, inserts & consumables",Tools & Consumables,158,Set,7927,1252466,United Tools Enterprises,EPC-017
+2026-10-18,HSD & lubricants,Fuel & Lubricants,78422,L,96.81,7592034,Gujarat Petro Distributors,EPC-001
+2026-11-05,Structural steel sections IS 2062,Structural Steel,54.84,MT,72828,3993888,Eastern Steel Pvt Ltd,MFG-002
+2026-11-02,Structural steel sections IS 2062,Structural Steel,64.78,MT,71821,4652564,Eastern Steel Co.,EPC-014
+2026-11-25,TMT bars Fe500D,Reinforcement Steel,204.48,MT,61132,12500271,Om Steel Enterprises,EPC-001
+2026-11-26,OPC 53 grade cement,Cement,9470,Bag,378,3579660,Konark Cement Pvt Ltd,EPC-014
+2026-11-16,OPC 53 grade cement,Cement,9013,Bag,377,3397901,Bharat Tools & Sons,EPC-014
+2026-11-14,LT / HT power cables,Cables & Conductors,4792,m,1193,5716856,Deccan Cables LLP,MFG-002
+2026-11-24,Copper / aluminium strips & bus-bars,Aluminium & Copper,3612,kg,587,2120244,Shree Petro LLP,EPC-014
+2026-11-09,Copper / aluminium strips & bus-bars,Aluminium & Copper,3077,kg,583,1793891,Surya Metals Ltd,MFG-002
+2026-11-18,CS / SS pipes & fittings,Piping & Fittings,723,m,4101,2965023,Modern Valves Pvt Ltd,EPC-001
+2026-11-15,CS / SS pipes & fittings,Piping & Fittings,942,m,4124,3884808,Himalaya Valve Corporation,EPC-001
+2026-11-23,Isolation & control valves,Valves,68,Nos,38611,2625548,Malwa Steel Co.,EPC-014
+2026-11-04,Process & utility pumps,Pumps,2,Nos,1122982,2245964,Modern Piping Pvt Ltd,EPC-001
+2026-11-17,Process & utility pumps,Pumps,3,Nos,1118788,3356364,AquaPrime Engineering,EPC-014
+2026-11-14,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1485049,2970098,Konark Electricals Pvt Ltd,EPC-001
+2026-11-05,"Transformers, MCC & switchgear",Transformers & Switchgear,2,Nos,1484948,2969896,Ganga Electricals Co.,EPC-001
+2026-11-09,"Motors, VFD & servo drives",Motors & Drives,11,Nos,298075,3278825,Vector Mechatronics,MFG-002
+2026-11-06,Bearings & gearboxes,Bearings & Power Transmission,37,Nos,21100,780700,Reliable Drives Industries,MFG-002
+2026-11-02,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,483377,966754,Trident Metals Co.,EPC-001
+2026-11-05,Hydraulic cylinders & power packs,Hydraulics & Pneumatics,2,Nos,481747,963494,Omkar Hydraulics Works,EPC-001
+2026-11-06,PLC panels & instrumentation,Automation & Controls,2,Nos,1225234,2450468,Ganga Tools Enterprises,EPC-014
+2026-11-08,"Tools, inserts & consumables",Tools & Consumables,62,Set,7948,492776,Om Tools LLP,EPC-001
+2026-11-19,"Tools, inserts & consumables",Tools & Consumables,78,Set,7996,623688,Malwa Pumps Enterprises,MFG-002
+2026-11-22,HSD & lubricants,Fuel & Lubricants,22156,L,98.31,2178156,Sri Petro Industries,EPC-001
+2026-11-03,HSD & lubricants,Fuel & Lubricants,28199,L,98.76,2784933,Apex Petro Enterprises,MFG-002

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
@@ -54,6 +54,23 @@ def material(
     return service.material(ctx.db, code, year=year)
 
 
+@router.get("/market-rates/materials/{code}/forecast")
+def material_forecast(
+    code: str,
+    ctx: ViewCtx,
+    by: Literal["month", "year"] = "month",
+    months: Annotated[int, Query(ge=1, le=12)] = 12,
+    history: Annotated[int, Query(ge=1, le=60)] = 12,
+    rate_paise: Annotated[int | None, Query(gt=0, le=10**13)] = None,
+) -> dict[str, Any]:
+    """Expected prices. `by=month`: the next `months` months, after the last `history` ones.
+    `by=year`: the last five years compared, and the next year they lead to. `rate_paise`
+    is today's price of one unit, to see the same figures in rupees."""
+    return service.material_forecast(
+        ctx.db, code, by=by, months=months, history=history, rate_paise=rate_paise
+    )
+
+
 @router.get("/market-rates/benchmarks")
 def vendor_quotes(ctx: ViewCtx) -> dict[str, Any]:
     """ "Vendor quotes vs market benchmark": per material line, the benchmark typed into
@@ -74,7 +91,8 @@ async def import_wpi(
     confirm: Annotated[bool, Form()] = False,
 ) -> dict[str, Any]:
     """The Office of the Economic Adviser's monthly index file. Preview first
-    (confirm=false); confirm=true makes it what every company reads."""
+    (confirm=false); confirm=true makes it what every company reads. The old 2011-12 file is
+    taken too: it only adds the years before April 2023."""
     data = await file.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
         raise HTTPException(413, "the file is larger than 10 MB")

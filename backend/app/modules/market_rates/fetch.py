@@ -14,6 +14,10 @@ A file that does not parse is refused and nothing is loaded, so a changed web pa
 broken download never replaces the figures every company reads. The audit log records each
 load as the monthly download, with the address it came from.
 
+The same run loads the old 2011-12 series once, for the years before April 2023 that the
+five-year forecast compares. That series has ended, so it is not looked for again; if it
+cannot be read, the monthly figures are loaded all the same and it is tried the next day.
+
 The suite has no scheduler yet, so this is an operational command the server runs once a
 month (`app.cli`, owner role, like `relay`):
 
@@ -38,15 +42,17 @@ from urllib.parse import urljoin
 from sqlalchemy.orm import Session
 
 from app.modules.market_rates import service
-from app.modules.market_rates.basket import SOURCES, WPI
+from app.modules.market_rates.basket import SOURCES, WPI, WPI_2011
 
 PAGE_URL = SOURCES[WPI].url
+HISTORY_PAGE_URL = SOURCES[WPI_2011].url
 MAX_BYTES = 10 * 1024 * 1024  # the same limit as an upload
 TIMEOUT_SECONDS = 60
 FILE_LINK = re.compile(r"\.(xls|xlsx|csv)(\?.*)?$", re.IGNORECASE)
 # The page (2022-23 series) also links producer price indices and yearly averages with the
 # same words beside them, so the file is known by its name: wpi_monthly_index_yyyymm.xlsx.
 MONTHLY_WPI = re.compile(r"(^|/)wpi_monthly_index[^/]*$", re.IGNORECASE)
+OLD_MONTHLY_WPI = re.compile(r"(^|/)monthly_index_\d{6}\.xls$", re.IGNORECASE)
 
 Getter = Callable[[str], bytes]
 # eaindustry.nic.in sends only its own certificate, not the Let's Encrypt intermediate
@@ -74,11 +80,13 @@ class _Links(HTMLParser):
             self.links.append(href.strip())
 
 
-def find_file_url(page: str, base: str = PAGE_URL) -> str:
+def find_file_url(
+    page: str, base: str = PAGE_URL, *, named_like: re.Pattern[str] = MONTHLY_WPI
+) -> str:
     """The address of the monthly index file on the download page."""
     parser = _Links()
     parser.feed(page)
-    named = [h for h in parser.links if FILE_LINK.search(h) and MONTHLY_WPI.search(h)]
+    named = [h for h in parser.links if FILE_LINK.search(h) and named_like.search(h)]
     if not named:
         raise FetchError("the download page has no link to the monthly index file")
     return urljoin(base, named[0])
@@ -118,19 +126,18 @@ def download(url: str) -> bytes:
     return data
 
 
-def fetch_and_load(db: Session, *, org_id: uuid.UUID, get: Getter = download) -> dict[str, Any]:
-    """One monthly run, inside the platform organisation's context."""
-    page = get(PAGE_URL).decode("utf-8", errors="replace")
-    url = find_file_url(page)
+def _load(db: Session, *, org_id: uuid.UUID, get: Getter, url: str, source: str) -> dict[str, Any]:
     data = get(url)
     sha = hashlib.sha256(data).digest()
-    out: dict[str, Any] = {"source": WPI, "file": url}
-    if service.already_loaded(db, sha):
+    out: dict[str, Any] = {"source": source, "file": url}
+    if service.already_loaded(db, sha, source):
         return {**out, "status": "unchanged"}
     try:
         parsed = service.parse_wpi(data)
     except service.InvalidFile as exc:
         raise FetchError(f"{url} is not the official index file: {exc}") from exc
+    if parsed["source"] != source:
+        raise FetchError(f"{url} is a file of another series")
     import_id = service.save(
         db,
         parsed=parsed,
@@ -148,3 +155,23 @@ def fetch_and_load(db: Session, *, org_id: uuid.UUID, get: Getter = download) ->
         "materials": len(parsed["points"]),
         "missing": parsed["missing"],
     }
+
+
+def _load_history(db: Session, *, org_id: uuid.UUID, get: Getter) -> dict[str, Any] | None:
+    """The 2011-12 series, once. One a person took out is not fetched again."""
+    if service.ever_loaded(db, WPI_2011):
+        return None
+    try:
+        page = get(HISTORY_PAGE_URL).decode("utf-8", errors="replace")
+        url = find_file_url(page, HISTORY_PAGE_URL, named_like=OLD_MONTHLY_WPI)
+        return _load(db, org_id=org_id, get=get, url=url, source=WPI_2011)
+    except FetchError as exc:
+        return {"status": "failed", "reason": str(exc)}
+
+
+def fetch_and_load(db: Session, *, org_id: uuid.UUID, get: Getter = download) -> dict[str, Any]:
+    """One monthly run, inside the platform organisation's context."""
+    page = get(PAGE_URL).decode("utf-8", errors="replace")
+    done = _load(db, org_id=org_id, get=get, url=find_file_url(page), source=WPI)
+    history = _load_history(db, org_id=org_id, get=get)
+    return {**done, "history": history} if history else done
