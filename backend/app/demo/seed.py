@@ -1,9 +1,13 @@
 """Fill an empty database with the invented company, once: `python -m app.demo.seed`.
 
+The company is the reference prototype's: `meridian.json` holds its records, with every date
+as days from today, so that its screens and ours show the same figures on any day.
+
 Everything goes in through the API, as people would do it, so every module is connected to
-the next one here for the same reason it is in real use. Only three things are written
+the next one here for the same reason it is in real use. Only these are written
 straight to the tables: the first company and its people (nobody is there yet to invite
-them), their modules, and older dates on some records, so that the screens show a history.
+them), their modules, the prototype's own record numbers, and older dates, so that the
+screens show a history.
 """
 
 from __future__ import annotations
@@ -13,6 +17,8 @@ import random
 import re
 import sys
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +27,19 @@ from sqlalchemy import text
 from app.core.config import Environment, get_settings
 from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind
-from app.demo.people import COMPANY, PASSWORD, SELLERS, STAFF, Seller, email, seller_email
+from app.demo.people import (
+    COMPANY,
+    EPC,
+    EVERYONE,
+    KEY_OF,
+    MFG,
+    PASSWORD,
+    SELLERS,
+    STORY,
+    Seller,
+    email,
+    seller_email,
+)
 
 API = "/api/v1"
 PAST = Path(__file__).with_name("past-purchases.csv")
@@ -31,55 +49,21 @@ PDF = b"%PDF-1.4 invented document for the demonstration "
 TODAY = dt.date.today()
 LINKED_FROM = "2026-09-01"
 
-# code, name, business model, client, place, contract value and budgeted months, departments
-PROJECTS = (
-    ("EPC-001", "Dahej Petrochemical Utilities Complex", "epc", "Coastal Petrochem Ltd",
-     "Dahej", 1_850_000_000_00, 24, (("Civil", 4500), ("Mechanical", 3500), ("Electrical", 2000))),
-    ("MFG-002", "Halol Press Line Expansion", "manufacturing_capex", None,
-     "Halol", 640_000_000_00, 14, (("Production", 7000), ("Maintenance", 3000))),
-    ("CIV-003", "Vadodara Ring Road, Package 4", "civil_infrastructure", "State Roads Department",
-     "Vadodara", 960_000_000_00, 30, (("Structures", 6000), ("Pavement", 4000))),
-)  # fmt: skip
-# code, description, unit, category, HSN, project, tender rate, CAPEX rate, quantity, market
-# benchmark, the official index it follows
-ITEMS = {
-    i[0]: i
-    for i in (
-        ("STL-001", "Structural steel sections, ISMB / ISMC / angles", "MT", "Structural Steel", "7216", "EPC-001", 72000, 70500, 600, 69090, "1314040004"),  # noqa: E501
-        ("STL-002", "TMT reinforcement bars Fe500D", "MT", "Reinforcement Steel", "7214", "EPC-001", 61500, 60000, 900, 58800, "1314040000"),  # noqa: E501
-        ("CEM-001", "OPC 53 grade cement (50 kg bag)", "Bag", "Cement", "2523", "EPC-001", 395, 385, 40000, 377.3, "1313050003"),  # noqa: E501
-        ("CEM-002", "PPC cement for pavement (50 kg bag)", "Bag", "Cement", "2523", "CIV-003", 372, 362, 60000, 355, "1313050003"),  # noqa: E501
-        ("STL-003", "TMT reinforcement bars Fe550", "MT", "Reinforcement Steel", "7214", "CIV-003", 63200, 61500, 1400, 60300, "1314040000"),  # noqa: E501
-        ("CAB-001", "LT power cable XLPE, Aluminium, 3.5C x 240 sq.mm", "m", "Cables & Conductors", "8544", "EPC-001", 1210, 1180, 12000, 1156.4, "1317040001"),  # noqa: E501
-        ("PIP-001", "CS seamless pipe API 5L Gr.B, 8 inch Sch 40", "m", "Piping & Fittings", "7304", "EPC-001", 4150, 4050, 2500, 4060, None),  # noqa: E501
-        ("VLV-001", "Gate valve 6 inch, Class 150, WCB body, flanged", "Nos", "Valves", "8481", "EPC-001", 38500, 37000, 120, 36600, None),  # noqa: E501
-        ("CU-002", "Copper earthing strip 25 x 3 mm", "kg", "Aluminium & Copper", "7407", "EPC-001", 820, 800, 6000, 784, "1314090001"),  # noqa: E501
-        ("HSD-001", "High-speed diesel for DG sets and equipment", "L", "Fuel & Lubricants", "2710", "EPC-001", 92, 90, 120000, 88.2, "1202000005"),  # noqa: E501
-        ("MSP-001", "MS plate 40 mm for press frame", "MT", "Structural Steel", "7208", "MFG-002", 74500, 73000, 180, 71540, None),  # noqa: E501
-    )
+PROJECTS = {p["code"]: p for p in STORY["projects"]}
+ITEMS = {i["code"]: i for i in STORY["items"]}
+BOQ = {c: i for c, i in ITEMS.items() if not i.get("nonBoq")}
+MATERIALS = {c: i for c, i in BOQ.items() if not i.get("svc")}
+SERVICES = {c: i for c, i in BOQ.items() if i.get("svc")}
+REQUISITIONS = {r["no"]: r for r in STORY["reqs"]}
+# The official index each of these follows.
+INDEX = {
+    "STL-001": "1314040004", "STL-002": "1314040000", "CEM-001": "1313050003",
+    "CEM-002": "1313050003", "CAB-001": "1317040001", "CU-002": "1314090001",
+    "HSD-001": "1202000005",
 }  # fmt: skip
-SERVICES = (
-    ("SRV-SHUT", "Shuttering and de-shuttering work", "sqm", "995421", "CIV-003", 500, 470, 9000),
-    ("SRV-WELD", "Structural steel welding, site", "inch-m", "995468", "EPC-001", 185, 172, 24000),
-    ("SRV-PAVE", "Laying of paver blocks with bedding", "sqm", "995428", "CIV-003", 640, 610, 12000),  # noqa: E501
-)  # fmt: skip
-CLAUSES = {
-    "EPC-001": (
-        ("Penalty", "Liquidated damages of 0.5% per week of delay, limited to 5%.", "high"),
-        ("Payment", "Running bills are paid within 45 days of certification.", "medium"),
-        ("Guarantee", "Performance bank guarantee of 10% valid till 12 months.", "medium"),
-    ),
-    "MFG-002": (
-        ("Delivery", "The press foundation is handed over before the monsoon.", "high"),
-        ("Warranty", "Plates and welds carry a warranty of 18 months.", "low"),
-    ),
-    "CIV-003": (
-        ("Penalty", "A delay beyond the milestone costs 1% of its value per week.", "high"),
-        ("Approved makes", "Cement and steel only from the makes listed in annexure C.", "medium"),
-        ("Retention", "5% is kept from every running bill till 12 months after completion.", "low"),
-        ("Payment", "The department pays within 30 days of the engineer's certificate.", "low"),
-    ),
-}
+GST = {"Cement": 2800}
+UNIT = {"m\u00b3": "cum", "m\u00b2": "sqm"}
+MARKS = {"Full": "compliant", "Partial": "deviation", "Non-compliant": "non_compliant"}
 # What the Super Admin gave each person on top of their role's own rights.
 SEES = (
     "projects.view materials.view services.view requisitions.view rfq.view quotations.view"
@@ -89,38 +73,51 @@ RIGHTS = {
     "ceo": "projects.view_all requisitions.view_all rfq.view_all quotations.view_all"
     " purchase_orders.view_all history.view reporting.view reporting.reports.view capex.view"
     " payables.view invoices.view negotiation.view",
-    "manager": "requisitions.raise rfq.create rfq.release quotations.award purchase_orders.cancel"
-    " materials.manage services.manage vendors.manage reporting.import capex.view",
-    "officer": "requisitions.raise rfq.create rfq.release materials.manage planner.manage",
-    "project": "requisitions.raise capex.view reporting.view",
-    "engineer": "requisitions.raise materials.manage",
-    "site": "requisitions.raise",
-    "store": "",
-    "accounts": "reporting.view",
+    "procurement_manager": "requisitions.raise rfq.create rfq.release quotations.award"
+    " purchase_orders.cancel materials.manage services.manage vendors.manage reporting.import"
+    " capex.view",
+    "procurement_officer": "requisitions.raise rfq.create rfq.release quotations.award"
+    " materials.manage planner.manage",
+    "project_manager": "requisitions.raise capex.view reporting.view reporting.reports.view",
+    "engineering_head": "requisitions.raise materials.manage",
+    "engineer_in_charge": "requisitions.raise",
+    "department_head": "requisitions.raise",
+    "store_manager": "requisitions.raise",
+    "accounts_finance": "reporting.view",
 }
-# How far each purchase has gone. code, quantity, lowest rate, GST, stage, days ago it began
-BUYS = (
-    ("CEM-001", 4000, 378, 2800, "paid", 74), ("HSD-001", 20000, 88.5, 1800, "paid", 66),
-    ("STL-002", 120, 59900, 1800, "paid", 58), ("CEM-002", 9000, 354, 2800, "to pay", 45),
-    ("STL-003", 150, 60900, 1800, "approve bill", 38), ("CEM-001", 8000, 368, 2800, "verify", 31),
-    ("CU-002", 1500, 795, 1800, "received", 27), ("STL-001", 90, 69800, 1800, "arriving", 24),
-    ("VLV-001", 40, 36400, 1800, "sent", 20), ("PIP-001", 600, 4010, 1800, "ordered", 17),
-    ("MSP-001", 60, 72900, 1800, "approve award", 14), ("STL-002", 200, 60600, 1800, "bargain", 11),
-    ("CAB-001", 3000, 1165, 1800, "compare", 9), ("CEM-002", 12000, 358, 2800, "compare", 8),
-    ("STL-001", 150, 70100, 1800, "one quote", 6), ("VLV-001", 24, 0, 1800, "asked", 4),
-    ("HSD-001", 30000, 0, 1800, "approved", 3), ("PIP-001", 420, 0, 1800, "approve", 2),
-    ("STL-003", 260, 0, 1800, "approve", 1), ("CU-002", 900, 0, 1800, "refused", 5),
-    ("CEM-001", 6000, 0, 2800, "draft", 0),
-)  # fmt: skip
-STAGES = (
-    "draft", "refused", "approve", "approved", "asked", "one quote", "compare", "bargain",
-    "approve award", "ordered", "sent", "arriving", "received", "verify", "approve bill",
-    "to pay", "paid",
-)  # fmt: skip
+# Who takes a project role's turn, on each project.
+ON = {
+    EPC: {"project_manager": "project", "site": "site", "store": "store"},
+    MFG: {"project_manager": "neha", "site": "meenal", "store": "imran"},
+}
+TURN = {
+    "ceo": "ceo", "super_admin": "admin", "accounts_finance": "accounts",
+    "procurement_manager": "manager", "engineering_head": "engineer",
+}  # fmt: skip
+CHAIN = ["engineering_head", "procurement_manager", "accounts_finance", "project_manager"]
+# How long each stage of a purchase took, in days: the averages the prototype shows.
+STAGE_DAYS = {"approval": 1.6, "vendors": 1.2, "sending": 0.5, "quotes": 6.8}
+COMPARING, TALKING, ORDERING = 0.3, 3.1, 2.4
+# These requisitions are dated a little differently, so that those averages come out and the
+# lists keep the prototype's order.
+RAISED = {
+    "REQ-EPC-0039": -56.5, "REQ-MFG-0013": -46.5,
+    "REQ-EPC-0046": -2.5, "REQ-EPC-0048": -2.6, "REQ-MFG-0011": -2.7,
+    "REQ-EPC-0052": -2.4, "REQ-EPC-0053": -2.35, "REQ-EPC-0054": -2.3, "REQ-EPC-0055": -2.25,
+}  # fmt: skip
 
 
-def day(n: int) -> str:
-    return (TODAY + dt.timedelta(days=n)).isoformat()
+def day(n: float) -> str:
+    return (TODAY + dt.timedelta(days=round(n))).isoformat()
+
+
+def paise(rupees: float) -> int:
+    return round(rupees * 100)
+
+
+def number(written: str) -> str:
+    """The prototype's record number, in this year."""
+    return written.replace("-2026-", f"-{TODAY.year}-")
 
 
 def gstin(company: str, state: str) -> tuple[str, str]:
@@ -167,6 +164,42 @@ def deliver() -> None:
     drain()
 
 
+def alter(table: str, row: str, **columns: Any) -> None:
+    """Write some columns of one record: a number of days stands for that moment."""
+    values = {
+        c: dt.datetime.now(dt.UTC) + dt.timedelta(days=v) if isinstance(v, int | float) else v
+        for c, v in columns.items()
+    }
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                f"UPDATE {table} SET {', '.join(f'{c} = :{c}' for c in values)}"  # noqa: S608
+                " WHERE id = :row"
+            ),
+            {**values, "row": row},
+        )
+
+
+@contextmanager
+def numbered(function: str, written: str) -> Iterator[None]:
+    """The next record gets the prototype's number; afterwards numbering carries on from it."""
+    with owner_engine().begin() as conn:
+        found = "SELECT pg_get_functiondef(CAST(:f AS regproc))"
+        usual = str(conn.scalar(text(found), {"f": function}))
+        fixed = re.sub(
+            r"\$function\$.*\$function\$",
+            f"$function$ BEGIN RETURN '{number(written)}'; END $function$",
+            usual,
+            flags=re.S,
+        )
+        conn.execute(text(fixed))
+    try:
+        yield
+    finally:
+        with owner_engine().begin() as conn:
+            conn.execute(text(usual))
+
+
 # -- the company, its people and its vendors --------------------------------------------------
 
 
@@ -190,7 +223,7 @@ def company(f: Filler) -> uuid.UUID:
                 "INSERT INTO organisation_profiles (org_id, org_kind, legal_name, gstin, pan,"
                 " gstin_status, pan_status) VALUES (:o, 'buyer', :n, :g, :p, 'valid', 'valid')"
             ),
-            {"o": org, "n": f"{COMPANY} Pvt Ltd", "g": number, "p": pan},
+            {"o": org, "n": COMPANY, "g": number, "p": pan},
         )
         conn.execute(
             text("INSERT INTO organisation_settings (org_id, business_model) VALUES (:o, 'epc')"),
@@ -204,18 +237,7 @@ def company(f: Filler) -> uuid.UUID:
                 ),
                 {"o": org, "c": capability},
             )
-    people = [(org, OrgKind.BUYER, p.key, p.name, email(p), p.role) for p in STAFF]
-    # Stores need both; only these two are not shown on the sign-in page.
-    people.append(
-        (
-            org,
-            OrgKind.BUYER,
-            "keeper",
-            "Jignesh Parmar",
-            "keeper@narmada.example",
-            "store_in_charge",
-        )
-    )
+    people = [(org, OrgKind.BUYER, p.key, p.name, email(p), p.role) for p in EVERYONE]
     for of, kind, key, name, address, role in people:
         with tenant_session(org_id=of, org_kind=kind) as db:
             f.ids[key] = str(
@@ -239,14 +261,14 @@ def company(f: Filler) -> uuid.UUID:
         "PATCH",
         "organisation/profile",
         json={
-            "address": "4th floor, Riverfront House, Race Course Road",
+            "address": "Meridian House, Alkapuri, 390007",
             "city": "Vadodara",
             "state": "Gujarat",
             "employees": 420,
             "purchase_team_size": 9,
-            "sites": 3,
-            "contact_name": "Anita Rao",
-            "contact_email": "admin@narmada.example",
+            "sites": 2,
+            "contact_name": "Rajiv Malhotra",
+            "contact_email": "admin@meridian.example",
         },
     )
     f.call(
@@ -255,74 +277,97 @@ def company(f: Filler) -> uuid.UUID:
         "organisation/rules",
         json={"company_size": "medium", "business_model": "epc", "min_quotations": 2},
     )
-    for key, rights in RIGHTS.items():
-        f.put("admin", f"access/users/{f.ids[key]}/overrides", grant=(SEES + rights).split())
+    for p in EVERYONE:
+        if p.role in RIGHTS:
+            grant = (SEES + RIGHTS[p.role]).split()
+            f.put("admin", f"access/users/{f.ids[p.key]}/overrides", grant=grant)
     return org
 
 
 def projects(f: Filler) -> None:
-    for code, name, model, client, place, value, months, departments in PROJECTS:
+    for code, p in PROJECTS.items():
         draft = f.post(
             "admin",
             "capex/drafts",
             code=code,
-            name=name,
-            business_model=model,
-            client=client,
-            contract_value_paise=value,
-            duration_months=months,
-            start_date=day(-160),
-            state="Gujarat",
-            location=place,
-            target_saving_bp=300,
+            name=p["name"],
+            business_model="epc" if code == EPC else "manufacturing_capex",
+            client=p["client"],
+            contract_value_paise=paise(p["value"]),
+            duration_months=p["months"],
+            start_date=day(p["start"]),
+            state=p["state"],
+            location=p["location"],
+            target_saving_bp=round((1 - p["capex"] / p["tender"]) * 10_000),
         )["id"]
-        boq = [(i[0], i[1], i[2], "material", i[6], i[8]) for i in ITEMS.values() if i[5] == code]
-        boq += [(x[0], x[1], x[2], "service", x[5], x[7]) for x in SERVICES if x[4] == code]
-        for item, what, unit, kind, rate, planned in boq:
+        left = p["tender"]
+        for item in (i for i in BOQ.values() if i["project"] == code):
+            left -= item["tender"] * item["approved"]
             f.post(
                 "admin",
                 f"capex/drafts/{draft}/lines",
-                description=what,
-                uom=unit,
-                tender_rate_paise=round(rate * 100),
-                quantity=str(planned),
-                line_type=kind,
-                item_code=item,
+                description=item["desc"],
+                uom=UNIT.get(item["uom"], item["uom"]),
+                tender_rate_paise=paise(item["tender"]),
+                quantity=str(item["approved"]),
+                line_type="service" if item.get("svc") else "material",
+                item_code=item["code"],
             )
+        f.post(
+            "admin",
+            f"capex/drafts/{draft}/lines",
+            description="Balance of tender scope, not yet broken into items",
+            uom="Lot",
+            tender_rate_paise=paise(left),
+            quantity="1",
+            line_type="service",
+        )
         f.put(
             "admin",
             f"capex/drafts/{draft}/departments",
-            departments=[{"name": n, "capex_share_bp": s} for n, s in departments],
+            departments=[
+                {
+                    "name": d["name"],
+                    "capex_share_bp": d["share"] * 100,
+                    "head_user_id": f.ids[KEY_OF[d["head"]]],
+                }
+                for d in STORY["departments"]
+                if d["project"] == code
+            ],
         )
-        p = f.ids[code] = f.post("admin", f"capex/drafts/{draft}/create")["project_id"]
+        made = f.ids[code] = f.post("admin", f"capex/drafts/{draft}/create")["project_id"]
         deliver()
-        for kind, quote, risk in CLAUSES[code]:
+        exact_budget(made, paise(p["capex"]))
+        for c in p["conditions"]:
             f.post(
                 "admin",
-                f"capex/projects/{p}/tender/conditions",
-                kind=kind,
-                quoted_text=quote,
-                risk=risk,
+                f"capex/projects/{made}/tender/conditions",
+                kind=re.sub("[^a-z]+", "_", c["clause"].lower()).strip("_"),
+                quoted_text=c["term"],
+                risk=c["risk"].lower(),
             )
-        for person in STAFF:
-            if person.role not in ("super_admin", "ceo"):
+        for person in EVERYONE:
+            if person.role not in ("super_admin", "ceo") and code in person.projects:
                 f.post(
                     "admin",
-                    f"projects/{p}/team",
+                    f"projects/{made}/team",
                     user_id=f.ids[person.key],
                     project_role=person.role,
                 )
-        kind = "Raw material store" if model == "manufacturing_capex" else "Site store"
-        f.ids[f"store {code}"] = f.post(
+        for d in f.call("admin", "GET", f"projects/{made}/departments"):
+            f.ids[f"{code} {d['name']}"] = d["id"]
+        opening(f, code)
+    second = {EPC: ("mahesh", "chirag"), MFG: ("imtiyaz", "dhaval")}
+    for n, s in enumerate(STORY["stores"]):
+        f.ids[s["name"]] = f.post(
             "admin",
             "inventory/stores",
-            project_id=p,
-            name=f"{place} main store",
-            kind=kind,
-            manager_user_id=f.ids["store"],
-            in_charge_user_id=f.ids["keeper"],
+            project_id=f.ids[s["project"]],
+            name=s["name"],
+            kind=s["kind"],
+            manager_user_id=f.ids[ON[s["project"]]["store"]],
+            in_charge_user_id=f.ids[second[s["project"]][n % 2]],
         )["id"]
-    small, large = 50_00_000_00, None
     f.put(
         "admin",
         "approvals/rules/requisition",
@@ -332,63 +377,117 @@ def projects(f: Filler) -> None:
         "admin",
         "approvals/rules/order",
         bands=[
-            {"up_to_paise": small, "steps": ["project_manager"]},
-            {"up_to_paise": large, "steps": ["project_manager", "ceo"]},
+            {"up_to_paise": paise(5_00_000), "steps": CHAIN[:2]},
+            {"up_to_paise": paise(1_00_00_000), "steps": CHAIN},
+            {"up_to_paise": None, "steps": [*CHAIN, "super_admin"]},
+        ],
+    )
+
+
+def exact_budget(project: str, budget: int) -> None:
+    """The prototype's budget is a round sum; a saving in whole basis points misses it by a
+    little, so the plan and its departments take the round sum."""
+    with owner_engine().begin() as conn:
+        plan = conn.scalar(
+            text(
+                "UPDATE capex_plans SET capex_budget_paise = :b,"
+                " planned_saving_paise = tender_value_paise - :b WHERE project_id = :p"
+                " RETURNING id"
+            ),
+            {"b": budget, "p": project},
+        )
+        conn.execute(
+            text(
+                "UPDATE capex_allocations SET amount_paise = round(:b * share_bp / 10000.0)"
+                " WHERE plan_id = :p"
+            ),
+            {"b": budget, "p": plan},
+        )
+
+
+def opening(f: Filler, code: str) -> None:
+    """What the project had bought before the company used this system."""
+    base, first = PROJECTS[code]["base"], TODAY.replace(day=1)
+    monthly = [paise(v) for v in base["monthly"]]
+    months = [first]
+    while len(months) < len(base["monthly"]):
+        months.append((months[-1] - dt.timedelta(days=1)).replace(day=1))
+    months.reverse()
+    # The prototype adds the orders of this system to the last month, whatever their date.
+    for p in STORY["pos"]:
+        placed = (TODAY + dt.timedelta(days=p["issued"])).replace(day=1)
+        if p["project"] == code and placed in months:
+            value = paise(p["rate"] * p["qty"])
+            monthly[months.index(placed)] -= value
+            monthly[-1] += value
+    f.put(
+        "admin",
+        f"capex/projects/{f.ids[code]}/opening",
+        orders=base["poCount"],
+        committed_paise=paise(base["committed"]),
+        received_paise=paise(base["actual"]),
+        saving_paise=paise(base["savings"]),
+        by_month=[
+            {"month": f"{m:%Y-%m}", "committed_paise": v}
+            for m, v in zip(months, monthly, strict=True)
         ],
     )
 
 
 def masters(f: Filler) -> None:
     groups: dict[str, str] = {}
-    for code, what, unit, group, hsn, *_, index in ITEMS.values():
-        if group not in groups:
-            short = "".join(w[0] for w in re.findall(r"\w+", group)) + str(len(groups) + 1)
-            made = f.post("admin", "materials/categories", code=short.upper(), name=group)
-            groups[group] = made["id"]
-        i = f.ids[code] = f.post(
+
+    def group(where: str, name: str) -> str:
+        if (where + name) not in groups:
+            short = "".join(w[0] for w in re.findall(r"\w+", name)) + str(len(groups) + 1)
+            groups[where + name] = f.post(
+                "admin", f"{where}/categories", code=short.upper(), name=name
+            )["id"]
+        return groups[where + name]
+
+    for code, i in MATERIALS.items():
+        made = f.ids[code] = f.post(
             "admin",
             "materials/items",
             item_code=code,
-            description=what,
-            uom=unit,
-            category_id=groups[group],
-            hsn_code=hsn,
+            description=i["desc"],
+            uom=i["uom"],
+            category_id=group("materials", i["cat"]),
+            hsn_code=i["hsn"],
         )["id"]
-        if index and f.ids.get("prices"):
-            f.put("admin", f"market-rates/links/{i}", commodity_code=index, base_month=LINKED_FROM)
-    civil = f.post("admin", "services/categories", code="CIV", name="Civil and site works")["id"]
-    for code, what, unit, sac, *_ in SERVICES:
+        if code in INDEX and f.ids.get("prices"):
+            f.put(
+                "admin",
+                f"market-rates/links/{made}",
+                commodity_code=INDEX[code],
+                base_month=LINKED_FROM,
+            )
+    for code, i in SERVICES.items():
         f.ids[code] = f.post(
             "admin",
             "services/items",
             service_code=code,
-            title=what,
-            unit=unit,
-            sac_code=sac,
-            category_id=civil,
+            title=i["desc"],
+            unit=UNIT.get(i["uom"], i["uom"]),
+            sac_code=i["hsn"],
+            category_id=group("services", i["sub"]),
         )["id"]
 
 
 def rates(f: Filler) -> None:
     """The rates the buyer set by hand, over those the tender's quantities brought."""
-    for code, *_, project, tender, capex, planned, market, _index in ITEMS.values():
+    for code, i in BOQ.items():
+        kind = "services" if i.get("svc") else "materials"
+        market = i.get("std") or round(i["capex"] * 0.98, 2)
         line = f.put(
             "admin",
-            f"materials/projects/{f.ids[project]}/items/{f.ids[code]}",
-            tender_rate_paise=round(tender * 100),
-            capex_rate_paise=round(capex * 100),
-            benchmark_rate_paise=round(market * 100),
-            approved_qty=str(planned),
+            f"{kind}/projects/{f.ids[i['project']]}/items/{f.ids[code]}",
+            tender_rate_paise=paise(i["tender"]),
+            capex_rate_paise=paise(i["capex"]),
+            approved_qty=str(i["approved"]),
+            **({} if i.get("svc") else {"benchmark_rate_paise": paise(market)}),
         )
         f.ids[f"line {code}"] = line["id"]
-    for code, _what, _unit, _sac, project, tender, capex, planned in SERVICES:
-        f.put(
-            "admin",
-            f"services/projects/{f.ids[project]}/items/{f.ids[code]}",
-            tender_rate_paise=tender * 100,
-            capex_rate_paise=capex * 100,
-            approved_qty=str(planned),
-        )
 
 
 def vendor(f: Filler, s: Seller, upto: str = "approved") -> None:
@@ -398,7 +497,8 @@ def vendor(f: Filler, s: Seller, upto: str = "approved") -> None:
     code = re.search(r"\b(\d{6})\b", sent)
     assert code, sent
     ticket = f.post("", "auth/otp/verify", challenge_id=asked["challenge_id"], code=code.group(1))
-    number, pan = gstin(s.company, s.state)
+    tax_no, pan = gstin(s.company, s.state)
+    goods = s.kind == "material_supplier"
     made = f.post(
         "",
         "vendors/register",
@@ -407,11 +507,11 @@ def vendor(f: Filler, s: Seller, upto: str = "approved") -> None:
         password=PASSWORD,
         vendor={
             "legal_name": s.company,
-            "gstin": number,
+            "gstin": tax_no,
             "pan": pan,
             "vendor_kind": s.kind,
             "vendor_type": s.trade,
-            "product_categories": list(s.categories),
+            ("product" if goods else "service") + "_categories": list(s.categories),
             "city": s.city,
             "state": s.state,
             "contact_name": s.contact,
@@ -429,7 +529,7 @@ def vendor(f: Filler, s: Seller, upto: str = "approved") -> None:
             files={"file": (f"{kind}.pdf", PDF + uuid.uuid4().bytes, "application/pdf")},
         )["id"]
     rel = f.ids[f"rel {s.key}"] = f.post(
-        "admin", "vendors/relationships", gstin=number, categories=list(s.categories)
+        "admin", "vendors/relationships", gstin=tax_no, categories=list(s.categories)
     )["id"]
     if upto == "invited":
         return
@@ -468,210 +568,407 @@ def vendor(f: Filler, s: Seller, upto: str = "approved") -> None:
 # -- buying -----------------------------------------------------------------------------------
 
 
-def approve(f: Filler, request: str) -> None:
-    """Whoever each step waits for, until it is through."""
-    turn = {
-        "project_manager": "project",
-        "ceo": "ceo",
-        "super_admin": "admin",
-        "accounts_finance": "accounts",
-        "procurement_manager": "manager",
-        "engineering_head": "engineer",
-    }
-    while (now := f.call("admin", "GET", f"approvals/{request}"))["status"] == "pending":
+def approve(f: Filler, request: str, code: str, steps: int = 9, *, done: float = 0) -> None:
+    """Whoever each step waits for, until it is through or `steps` have signed. The last
+    signature is given `done` days from today, the others one after another before it."""
+    signed = 0
+    while signed < steps:
+        now = f.call("admin", "GET", f"approvals/{request}")
+        if now["status"] != "pending":
+            break
         step = next(s for s in now["steps"] if s["status"] == "pending")
-        f.post(turn[step["role"]], f"approvals/{request}/approve", comment="Checked and approved")
+        who = TURN.get(step["role"]) or ON[code][step["role"]]
+        f.post(who, f"approvals/{request}/approve", comment="Checked and approved")
+        signed += 1
     deliver()
-
-
-def sellers_of(code: str) -> list[Seller]:
-    return [s for s in SELLERS if ITEMS[code][3] in s.categories and s.key != "nirman"][:3]
-
-
-def buy(f: Filler, code: str, qty: int, rate: float, gst: int, stage: str, ago: int) -> None:
-    """One purchase, taken as far as `stage`."""
-    reached = STAGES.index(stage)
-
-    def upto(name: str) -> bool:
-        return reached >= STAGES.index(name)
-
-    project = ITEMS[code][5]
-    r = f.post(
-        "site",
-        "requisitions",
-        project_id=f.ids[project],
-        kind="material",
-        item_id=f.ids[code],
-        quantity=str(qty),
-        required_by=day(12 if stage == "approved" else 35 - ago // 2),
-        priority=("critical" if stage == "approved" else "urgent" if ago % 3 == 0 else "normal"),
-        estimated_rate_paise=round(ITEMS[code][7] * 100),
-        stock_justification="Stock at site covers less than a week",
-        location="Main work front",
-    )["id"]
-    f.ids[f"req {code} {stage}"] = r
-    older("requisitions", "created_at", r, ago)
-    if stage == "draft":
-        return
-    f.post("site", f"requisitions/{r}/submit")
-    asked = f.call("admin", "GET", f"requisitions/{r}")["approval_request_id"]
-    older("approval_requests", "created_at", asked, ago)
-    if stage == "refused":
-        f.post("project", f"approvals/{asked}/reject", comment="Use the strip already in the store")
-        deliver()
-        return
-    if stage == "approve":
-        return
-    approve(f, asked)
-    older("requisitions", "decided_at", r, ago - 1)
-    if stage == "approved":
-        return
-    asked_to = sellers_of(code)
-    rfq = f.post(
-        "officer",
-        "rfq",
-        requisition_id=r,
-        quotation_deadline=day(10),
-        vendor_org_ids=[f.ids[s.key] for s in asked_to],
-    )["id"]
-    f.post("officer", f"rfq/{rfq}/release")
-    older("rfqs", "created_at", rfq, ago - 2)
-    older("rfqs", "released_at", rfq, ago - 3)
-    if stage == "asked":
-        return
-    for n, s in enumerate(asked_to[:1] if stage == "one quote" else asked_to):
-        quote = f.post(
-            s.key,
-            f"quotations/rfqs/{rfq}/quote",
-            basic_rate_paise=round(rate * (1 + 0.027 * n) * 100),
-            gst_bp=gst,
-            delivery_days=10 + 6 * n,
-            validity_days=45,
-            credit_days=30 + 15 * n,
-            advance_bp=0,
-            technical_compliance="compliant" if n < 2 else "deviation",
-            freight_paise=[0, 2_500_00, 0][n],
-            remarks=["", "Rate firm for 45 days", ""][n] or None,
-        )
-        older("quotations", "submitted_at", quote["id"], ago - 4 - n)
-    if not upto("bargain"):
-        return
-    if stage == "bargain" or code == "STL-002":
-        deal(f, rfq, asked_to, rate, ago, finish=stage != "bargain")
-        if stage == "bargain":
-            return
-    quotes = f.call("manager", "GET", f"quotations/rfqs/{rfq}/comparison")["quotes"]
-    best = next(q for q in quotes if q["rank"] == 1)
-    short = {"below_min_quotes_reason": "Only two makers are approved"} if len(quotes) < 3 else {}
-    award = f.post("manager", f"quotations/rfqs/{rfq}/award", quotation_id=best["id"], **short)
-    older("quotation_awards", "decided_at", award["id"], ago - 8)
-    if stage == "approve award":
-        return
-    approve(f, award["approval_id"])
-    po = next(p for p in f.call("admin", "GET", "purchase-orders") if p["award_id"] == award["id"])
-    older("purchase_orders", "issued_at", po["id"], ago - 9)
-    if stage in ("sent", "arriving"):  # these two are late
-        older("purchase_orders", "delivery_due", po["id"], ago - 9)
-    seller = next(k for k in (s.key for s in asked_to) if f.ids[k] == str(po["vendor_org_id"]))
-    if not upto("sent"):
-        return
-    f.post(seller, f"purchase-orders/vendor/{po['id']}/acknowledge")
-    f.post(
-        seller,
-        f"purchase-orders/vendor/{po['id']}/dispatch",
-        dispatched_on=day(-max(ago - 14, 0)),
-        reference=f"LR-{po['number'][-4:]}",
-    )
-    if not upto("arriving"):
-        return
-    came = qty // 2 if stage == "arriving" else qty
-    arrived = -max(ago - 17, 0)
-    challan = f.call(
-        "store",
-        "POST",
-        f"receiving/orders/{po['id']}/challans",
-        data={
-            "challan_no": f"CH-{po['number'][-4:]}",
-            "challan_date": day(arrived),
-            "qty": str(came),
-            "store_id": f.ids[f"store {project}"],
-            "vehicle_no": "GJ06AB1234",
-        },
-        files={"file": ("challan.pdf", PDF, "application/pdf")},
-    )
-    if stage == "arriving":
-        return
-    grn = f.post("store", f"receiving/challans/{challan['id']}/grn", qty_received=str(came))
-    if stage == "received":  # the project manager still has to confirm it
-        return
-    f.post("project", f"receiving/grns/{grn['id']}/confirm", remarks="Counted and checked")
-    deliver()
-    detail = f.call("admin", "GET", f"purchase-orders/{po['id']}")["lines"][0]
-    bill = f.post(
-        seller,
-        f"invoices/me/orders/{po['id']}",
-        invoice_no=f"{seller[:3].upper()}/{ago + 100}",
-        invoice_date=day(arrived),
-        lines=[{"line_ref": 1, "qty": str(came), "rate_paise": detail["basic_rate_paise"]}],
-    )
-    if stage == "verify":
-        return
-    checked = f.post("accounts", f"invoices/{bill['id']}/verify")
-    if checked["status"] != "verified":
-        raise SystemExit(f"{code}: the bill did not match: {checked['match_issues']}")
-    if stage == "approve bill":
-        return
-    if checked.get("payment_request_id"):
-        approve(f, checked["payment_request_id"])
-    if stage == "to pay":
-        return
-    f.post(
-        "accounts",
-        f"invoices/{bill['id']}/pay",
-        paid_on=day(-max(ago - 40, 0)),
-        mode="neft",
-        utr=f"SBIN{ago:03d}26{len(f.ids):05d}",
-    )
-
-
-def deal(f: Filler, rfq: str, asked: list[Seller], rate: float, ago: int, *, finish: bool) -> None:
-    """A round of negotiation: sealed bids, and where `finish`, the agreed rate."""
-    firms = [f.ids[s.key] for s in asked]
-    n = f.post("officer", "negotiations", rfq_id=rfq, vendor_org_ids=firms)["id"]
-    f.post("engineer", f"negotiations/{n}/approve-technical")
-    f.post("manager", f"negotiations/{n}/approve-commercial")
-    f.post(
-        "manager",
-        f"negotiations/{n}/rounds",
-        kind="sealed",
-        deadline_hours=72,
-        vendor_org_ids=firms,
-        target_note="Please match last month's rate",
-    )
-    for k, s in enumerate(asked if finish else asked[:1]):
-        mine = f.call(s.key, "GET", "negotiations/me/requests")["requests"]
-        turn = mine[0]["round_id"]
-        f.post(
-            s.key,
-            f"negotiations/me/rounds/{turn}/bid",
-            basic_rate_paise=round(rate * (0.982 + 0.02 * k) * 100),
-        )
-    if finish:
-        f.post("manager", f"negotiations/{n}/finalise", vendor_org_id=firms[0])
-        older("negotiations", "finalised_at", n, ago - 8)
-    older("negotiations", "proposed_at", n, ago - 6)
-
-
-def older(table: str, column: str, row: str, days: int) -> None:
-    """The record is made now; the story says it was made `days` ago."""
     with owner_engine().begin() as conn:
         conn.execute(
             text(
-                f"UPDATE {table} SET {column} = {column} - make_interval(days => :d)"  # noqa: S608
-                " WHERE id = :i"
+                "UPDATE approval_steps SET acted_at = now() + make_interval(secs =>"
+                " (:d - 0.4 * (:n - step_no)) * 86400) WHERE request_id = :r"
+                " AND acted_at IS NOT NULL"
             ),
-            {"d": max(days, 0), "i": row},
+            {"d": done, "n": signed, "r": request},
         )
+        conn.execute(
+            text(
+                "UPDATE approval_requests SET decided_at = now() + make_interval(secs =>"
+                " :d * 86400) WHERE id = :r AND decided_at IS NOT NULL"
+            ),
+            {"d": done, "r": request},
+        )
+
+
+def raised(no: str) -> float:
+    """When it was asked for. Of two asked for on one day, the later in the list is newer."""
+    if no in RAISED:
+        return RAISED[no]
+    place = list(REQUISITIONS).index(no) / 1000
+    return float(REQUISITIONS[no]["createdAt"]) - 0.1 + place
+
+
+def requisition(f: Filler, r: dict[str, Any], decided: float) -> str:
+    item, code = ITEMS[r["item"]], r["project"]
+    kind = "material" if r["item"] in MATERIALS else "small_store"
+    extra: dict[str, Any] = {"item_id": f.ids[r["item"]]} if kind == "material" else {}
+    if kind != "material":
+        extra = {"description": item["desc"], "uom": UNIT.get(item["uom"], item["uom"])}
+    if item["cat"] == "Services":
+        kind, extra["sac_code"] = "service", item["hsn"]
+    if f"{code} {r['dept']}" in f.ids:
+        extra["department_id"] = f.ids[f"{code} {r['dept']}"]
+    who = KEY_OF[r["by"]]
+    with numbered("requisitions_next_number", r["no"]):
+        made = f.post(
+            who,
+            "requisitions",
+            project_id=f.ids[code],
+            kind=kind,
+            quantity=str(r["qty"]),
+            required_by=day(max(r["requiredBy"], 1)),
+            priority=r["priority"].lower(),
+            estimated_rate_paise=paise(item["capex"]),
+            location=r["location"],
+            remarks=r.get("remarks"),
+            **extra,
+        )["id"]
+    f.ids[r["no"]] = str(made)
+    f.post(who, f"requisitions/{made}/submit")
+    asked = f.call("admin", "GET", f"requisitions/{made}")["approval_request_id"]
+    alter("requisitions", made, created_at=raised(r["no"]), required_by=r["requiredBy"])
+    alter("approval_requests", asked, created_at=raised(r["no"]))
+    if r["status"] != "Awaiting Approval":
+        approve(f, asked, code, done=decided)
+        alter("requisitions", made, decided_at=decided)
+    return str(made)
+
+
+def calendar() -> dict[str, dict[str, float]]:
+    """When each RFQ passed each stage. The order dates are the prototype's; the days before
+    them are shared out so that every stage takes, on average, what the prototype shows."""
+    orders = {p["rfqId"]: p["issued"] for p in STORY["pos"] if "rfqId" in p}
+    plans: dict[str, dict[str, float]] = {}
+    for r in STORY["rfqs"]:
+        at = plans[r["id"]] = {"raised": raised(r["reqNo"])}
+        if r["id"] in orders:
+            at["ordered"] = float(orders[r["id"]]) - 0.1
+            at["awarded"] = at["ordered"] - ORDERING
+            at["quoted"] = at["awarded"] - COMPARING
+        elif r["id"].endswith("0115"):
+            at |= {"awarded": -2.0, "agreed": -8.0, "talks": -8.0 - TALKING}
+            at["quoted"] = at["talks"] - COMPARING
+        elif r["id"].endswith("0113"):
+            at |= {"talks": -6.0, "quoted": -6.0 - COMPARING}
+        else:
+            at["quoted"] = -0.3 if r["issuedAt"] > -5 else -0.8
+    usual = sum(STAGE_DAYS.values())
+    room = {k: at["quoted"] - at["raised"] for k, at in plans.items()}
+    left, taken = usual * len(room), {}
+    for n, (key, days) in enumerate(sorted(room.items(), key=lambda x: x[1])):
+        taken[key] = min(days, left / (len(room) - n))
+        left -= taken[key]
+    for key, at in plans.items():
+        share = taken[key] / usual
+        at["released"] = at["quoted"] - STAGE_DAYS["quotes"] * share
+        at["made"] = at["released"] - STAGE_DAYS["sending"] * share
+        at["decided"] = at["made"] - STAGE_DAYS["vendors"] * share
+        at["raised"] = at["decided"] - STAGE_DAYS["approval"] * share
+    return plans
+
+
+def buy(f: Filler, r: dict[str, Any], at: dict[str, float]) -> None:
+    """One purchase through an RFQ, as far as the prototype's has gone."""
+    asked, code = REQUISITIONS[r["reqNo"]], REQUISITIONS[r["reqNo"]]["project"]
+    req = requisition(f, asked, at["decided"])
+    alter("requisitions", req, created_at=at["raised"])
+    invited = [v.lower() for v in r["invited"]]
+    # The prototype asked one maker for two of these; an RFQ here goes to two or more.
+    spare = [] if len(invited) > 1 else ["v002" if invited[0] != "v002" else "v001"]
+    with numbered("rfq_next_number", r["id"]):
+        rfq = f.post(
+            "officer",
+            "rfq",
+            requisition_id=req,
+            quotation_deadline=day(10),
+            vendor_org_ids=[f.ids[v] for v in invited + spare],
+        )["id"]
+    f.ids[r["id"]] = str(rfq)
+    f.post("officer", f"rfq/{rfq}/release")
+    alter(
+        "rfqs", rfq,
+        created_at=at["made"], released_at=at["released"], required_by=asked["requiredBy"],
+    )  # fmt: skip
+    if spare:
+        with owner_engine().begin() as conn:
+            conn.execute(
+                text("DELETE FROM rfq_vendors WHERE rfq_id = :r AND vendor_org_id = :v"),
+                {"r": rfq, "v": f.ids[spare[0]]},
+            )
+    gst = GST.get(ITEMS[asked["item"]]["cat"], 1800)
+    po = next((p for p in STORY["pos"] if p.get("rfqId") == r["id"]), None)
+    quotes = r["quotes"]
+    if not quotes and po:  # the prototype keeps only the order; its rate was the quote
+        quotes = {
+            po["vendor"]: {
+                "rate": po["rate"],
+                "freight": po["freight"],
+                "days": po["delivery"] - po["issued"],
+                "credit": int(po["payTerms"].split()[0]),
+            }
+        }
+    for n, (v, q) in enumerate(quotes.items()):
+        made = f.post(
+            v.lower(),
+            f"quotations/rfqs/{rfq}/quote",
+            basic_rate_paise=paise(q["rate"]),
+            gst_bp=po["gstPct"] * 100 if po else gst,
+            delivery_days=q["days"],
+            validity_days=q.get("validity", 30),
+            credit_days=q.get("credit", 0),
+            advance_bp=q.get("advance", 0) * 100,
+            technical_compliance=MARKS[q.get("compliance", "Full")],
+            freight_paise=paise(q.get("freight", 0)),
+            other_charges_paise=paise(q.get("other", 0)),
+            make_brand=q.get("make"),
+            remarks=q.get("techNote"),
+        )
+        earlier = 0.12 * n * (at["quoted"] - at["released"])
+        alter("quotations", made["id"], submitted_at=at["quoted"] - earlier)
+    if "talks" in at:
+        negotiate(f, rfq, r["id"], at)
+    if "awarded" in at:
+        award(f, rfq, code, po, at)
+    alter("rfqs", rfq, quotation_deadline=r["deadline"])
+
+
+def award(f: Filler, rfq: str, code: str, po: dict[str, Any] | None, at: dict[str, float]) -> None:
+    quotes = f.call("officer", "GET", f"quotations/rfqs/{rfq}/comparison")["quotes"]
+    best = f.ids["v014"] if po is None else f.ids[po["vendor"].lower()]
+    chosen = next(q for q in quotes if q["vendor_org_id"] == best)
+    alone = {"below_min_quotes_reason": "Rate confirmed against the last order"}
+    given = f.post(
+        "officer",
+        f"quotations/rfqs/{rfq}/award",
+        quotation_id=chosen["id"],
+        **({} if chosen["rank"] == 1 else {"reason": "Best delivery and quality record"}),
+        **(alone if len(quotes) < 2 else {}),
+    )
+    alter("quotation_awards", given["id"], decided_at=at["awarded"])
+    alter("approval_requests", given["approval_id"], created_at=at["awarded"])
+    if po is None:  # it waits at Accounts
+        approve(f, given["approval_id"], code, 2, done=-1)
+        return
+    with numbered("po_next_number", po["no"]):
+        approve(f, given["approval_id"], code, done=at["ordered"])
+    orders = f.call("admin", "GET", "purchase-orders")
+    deliveries(f, next(p for p in orders if p["award_id"] == given["id"]), po, code)
+
+
+def deliveries(f: Filler, made: dict[str, Any], po: dict[str, Any], code: str) -> None:
+    """What the vendor and the store did with an order."""
+    seller, no = po["vendor"].lower(), made["id"]
+    if "ackAt" in po:
+        f.post(seller, f"purchase-orders/vendor/{no}/acknowledge")
+    if "grns" in po:
+        sent = po.get("dispatch") or {"date": po["grns"][0]["date"] - 2, "lr": "LR-70316"}
+        f.post(
+            seller,
+            f"purchase-orders/vendor/{no}/dispatch",
+            dispatched_on=day(sent["date"]),
+            reference=sent["lr"],
+        )
+        for g in po["grns"]:
+            receive(f, no, g, sent.get("vehicle", "GJ-06-AT-3107"), code)
+        for bill in po["invoices"]:
+            invoice(f, no, seller, bill, code)
+    if po["status"] == "Closed":
+        f.post(ON[code]["project_manager"], f"purchase-orders/{no}/close")
+        alter("purchase_orders", no, closed_at=po["invoices"][0]["paidAt"])
+    alter("purchase_orders", no, issued_at=po["issued"] - 0.1, delivery_due=po["delivery"])
+    if "ackAt" in po:
+        alter("purchase_orders", no, acknowledged_at=po["ackAt"])
+
+
+def receive(f: Filler, no: str, g: dict[str, Any], vehicle: str, code: str) -> None:
+    store = "Dahej Site Store 1" if code == EPC else "Halol Plant Store"
+    challan = f.call(
+        ON[code]["store"],
+        "POST",
+        f"receiving/orders/{no}/challans",
+        data={
+            "challan_no": f"CH-{g['no'][-4:]}",
+            "challan_date": day(g["date"]),
+            "qty": str(g["qty"]),
+            "store_id": f.ids[store],
+            "vehicle_no": vehicle.replace("-", ""),
+        },
+        files={"file": ("challan.pdf", PDF, "application/pdf")},
+    )
+    grn = f.post(
+        ON[code]["store"],
+        f"receiving/challans/{challan['id']}/grn",
+        qty_received=str(g["qty"]),
+        received_on=day(g["date"]),
+    )
+    f.post(
+        ON[code]["project_manager"],
+        f"receiving/grns/{grn['id']}/confirm",
+        remarks=g.get("remarks", "Counted and checked"),
+    )
+    deliver()
+
+
+def invoice(f: Filler, no: str, seller: str, bill: dict[str, Any], code: str) -> None:
+    made = f.post(
+        seller,
+        f"invoices/me/orders/{no}",
+        invoice_no=bill["no"],
+        invoice_date=day(bill["date"]),
+        lines=[{"line_ref": 1, "qty": str(bill["qty"]), "rate_paise": paise(bill["rate"])}],
+        freight_paise=paise(bill["freight"]),
+    )["id"]
+    alter("purchase_invoices", made, submitted_at=bill["date"])
+    if bill["status"] == "Submitted":
+        return
+    checked = f.post("accounts", f"invoices/{made}/verify")
+    if checked["status"] != "verified":
+        raise SystemExit(f"{bill['no']} did not match: {checked['match_issues']}")
+    if checked.get("payment_request_id"):
+        approve(f, checked["payment_request_id"], code, done=bill["date"] + 2)
+    if bill["status"] == "Paid":
+        f.post(
+            "accounts",
+            f"invoices/{made}/pay",
+            paid_on=day(bill["paidAt"]),
+            mode="rtgs",
+            utr=f"SBINR5{TODAY.year}{bill['no'][-4:]}",
+        )
+
+
+STORY_TALKS: dict[str, dict[str, Any]] = {
+    "RFQ-2026-0113": {
+        "firms": ("v006", "v008", "v019"),
+        "rounds": [
+            ("sealed", {"v006": 1130, "v008": 1150, "v019": 1128}, "Target Rs 1,120 per metre")
+        ],
+    },
+    "RFQ-2026-0115": {
+        "firms": ("v014", "v010", "v022"),
+        "rounds": [
+            ("sealed", {"v014": 34950, "v010": 35800, "v022": 35500}, None),
+            ("auction", {"v022": 35200, "v014": 34800}, None),
+        ],
+        "final": "v014",
+    },
+}
+
+
+def negotiate(f: Filler, rfq: str, story: str, at: dict[str, float]) -> None:
+    """Its rounds, with the prototype's bids."""
+    n = STORY_TALKS[story]
+    firms = {v: f.ids[v] for v in n["firms"]}
+    talk = f.post("officer", "negotiations", rfq_id=rfq, vendor_org_ids=list(firms.values()))["id"]
+    f.post("engineer", f"negotiations/{talk}/approve-technical")
+    f.post("manager", f"negotiations/{talk}/approve-commercial")
+    for kind, bids, note in n["rounds"]:
+        f.post(
+            "manager",
+            f"negotiations/{talk}/rounds",
+            kind=kind,
+            deadline_hours=72,
+            vendor_org_ids=[firms[v] for v in bids],
+            target_note=note,
+        )
+        for v, rate in bids.items():
+            mine = f.call(v, "GET", "negotiations/me/requests")["requests"]
+            turn = next(m["round_id"] for m in mine if m["open"])
+            f.post(v, f"negotiations/me/rounds/{turn}/bid", basic_rate_paise=paise(rate))
+        f.post("manager", f"negotiations/{talk}/rounds/close")
+    alter("negotiations", talk, proposed_at=at["talks"])
+    if "final" in n:
+        f.post(
+            "manager",
+            f"negotiations/{talk}/finalise",
+            vendor_org_id=firms[n["final"]],
+            remarks="Rate reduced 1.14%; delivery in 45 days kept",
+        )
+        alter("negotiations", talk, finalised_at=at["agreed"])
+
+
+def buying(f: Filler) -> None:
+    bulk = bulk_orders(f)
+    dates = calendar()
+    rfqs = {r["reqNo"]: r for r in STORY["rfqs"]}
+    called = {p["reqNo"]: p for p in STORY["pos"] if "bulkNo" in p}
+    for no, r in REQUISITIONS.items():
+        if no in rfqs:
+            buy(f, rfqs[no], dates[rfqs[no]["id"]])
+        elif no in called:
+            call_off(f, r, called[no], bulk[called[no]["bulkNo"]])
+        else:
+            requisition(f, r, min(raised(no) + 1, -0.1))
+        print("Requisition", no, r["status"])
+
+
+def bulk_orders(f: Filler) -> dict[str, dict[str, Any]]:
+    # The second plant buys the same cement under its own code.
+    f.put(
+        "admin",
+        f"materials/projects/{f.ids[MFG]}/items/{f.ids['CEM-001']}",
+        tender_rate_paise=395_00,
+        capex_rate_paise=385_00,
+        benchmark_rate_paise=377_30,
+        approved_qty="3000",
+    )
+    out: dict[str, dict[str, Any]] = {}
+    for b in STORY["bulk"]:
+        made = f.post(
+            "manager",
+            "bulk-orders",
+            item_id=f.ids[b["item"]],
+            vendor_org_id=f.ids[b["vendor"].lower()],
+            reference_project_id=f.ids[ITEMS[b["item"]]["project"]],
+            quantity=str(b["qty"]),
+            rate_paise=paise(b["rate"]),
+            gst_bp=b["gstPct"] * 100,
+            freight_per_unit_paise=paise(b["freightPerUnit"]),
+            credit_days=45,
+            valid_till=day(b["validTill"]),
+            call_off_notice_days=b["callOffLeadDays"],
+            min_call_off_qty=str(b["minCallOff"]),
+            terms=b["terms"],
+            allocations=[
+                {
+                    "project_id": f.ids[a["project"]],
+                    "store_id": f.ids[a["siteName"]],
+                    "quantity": str(a["qty"]),
+                }
+                for a in b["allocations"]
+            ],
+        )
+        if made.get("approval_request_id"):
+            approve(f, made["approval_request_id"], b["allocations"][0]["project"], done=-7)
+        alter("bulk_orders", made["id"], created_at=b["createdAt"])
+        out[b["no"]] = f.call("admin", "GET", f"bulk-orders/{made['id']}")
+    return out
+
+
+def call_off(f: Filler, r: dict[str, Any], po: dict[str, Any], bulk: dict[str, Any]) -> None:
+    req = requisition(f, r, po["issued"] - 0.05)
+    site = next(a for a in bulk["allocations"] if a["store_id"] == f.ids[po["siteName"]])
+    with numbered("po_next_number", po["no"]):
+        called = f.post(
+            "manager",
+            f"bulk-orders/{bulk['id']}/call-offs",
+            allocation_id=site["id"],
+            quantity=str(po["qty"]),
+            required_by=day(po["delivery"]),
+            requisition_id=req,
+        )
+        deliver()
+    alter("bulk_call_offs", called["id"], released_at=po["issued"])
+    orders = f.call("admin", "GET", "purchase-orders")
+    deliveries(f, next(p for p in orders if p["number"] == number(po["no"])), po, r["project"])
 
 
 # -- the other modules ------------------------------------------------------------------------
@@ -679,212 +976,197 @@ def older(table: str, column: str, row: str, days: int) -> None:
 
 def services(f: Filler) -> None:
     f.put("admin", "service-orders/standards", tds_section="194C_company", retention_bp=500)
-
-    def order(title: str, site: str, code: str, qty: int, rate: int, upto: str) -> None:
-        project = next(s[4] for s in SERVICES if s[0] == code)
+    for s in STORY["service_orders"]:
+        code, seller = s["project"], s["vendor"].lower()
+        item = next(
+            c for c, i in SERVICES.items() if i["project"] == code and i["desc"] == s["title"]
+        )
         o = f.post(
             "officer",
             "service-orders",
-            vendor_org_id=f.ids["nirman"],
-            title=title,
-            site=site,
-            project_id=f.ids[project],
+            vendor_org_id=f.ids[seller],
+            title=s["title"],
+            site=s["site"],
+            project_id=f.ids[code],
             gst_bp=1800,
-            pay_days=30,
-            start_date=day(-30),
-            end_date=day(60),
-            scope="As per drawing and site order",
-            lines=[{"item_id": f.ids[code], "qty": str(qty), "rate_paise": rate * 100}],
+            retention_bp=s.get("retPct", 0) * 100,
+            pay_days=s["payDays"],
+            start_date=day(s["start"]),
+            end_date=day(s["end"]),
+            scope=s["scope"],
+            lines=[{"item_id": f.ids[item], "qty": str(s["qty"]), "rate_paise": paise(s["rate"])}],
         )
-        if upto == "draft":
-            return
-        sent = f.post("officer", f"service-orders/{o['id']}/submit")
-        if upto == "approve":
-            return
-        if sent["status"] == "pending_approval":
-            approve(f, sent["approval_request_id"])
-        o = f.post("officer", f"service-orders/{o['id']}/release")
-        f.post("nirman", f"service-orders/me/orders/{o['id']}/acknowledge")
-        line = o["lines"][0]["id"]
-        for n, done in enumerate((qty // 4, qty // 5)):
-            bill = f.post(
-                "nirman",
-                f"service-orders/me/orders/{o['id']}/ra-bills",
-                bill_date=day(-14 + 10 * n),
-                quantities={line: str(done)},
-                note=f"Running bill {n + 1}",
+        for e in s["equipment"]:
+            f.post(
+                "officer",
+                f"service-orders/{o['id']}/equipment",
+                name=e["name"],
+                spec=e["spec"],
+                owner=e["own"].lower(),
+                qty=e["qty"],
+                registration=e.get("reg"),
+                rate_paise=paise(e["rate"]),
+                rate_unit=e["unit"],
+                from_date=day(e["from"]),
+                to_date=day(e["to"]),
             )
-            if n == 0:
-                f.post(
-                    "site", f"service-orders/ra-bills/{bill['id']}/certify", note="Measured at site"
-                )
-                f.post("project", f"service-orders/ra-bills/{bill['id']}/approve")
+        sent = f.post("officer", f"service-orders/{o['id']}/submit")
+        if sent["status"] == "pending_approval":
+            approve(f, sent["approval_request_id"], code, done=s["created"] + 1)
+        o = f.post("officer", f"service-orders/{o['id']}/release")
+        alter("service_orders", o["id"], created_at=s["created"], released_at=s["releasedAt"])
+        if "ackAt" in s:
+            f.post(seller, f"service-orders/me/orders/{o['id']}/acknowledge")
+            alter("service_orders", o["id"], acknowledged_at=s["ackAt"])
+        for bill in s.get("bills", ()):
+            running_bill(f, o, bill, seller, code)
+        if s["status"] == "Completed":
+            f.post("officer", f"service-orders/{o['id']}/complete")
+        print("Service order", s["no"], s["title"])
 
-    order("Shuttering for piers P4 to P9", "Pier P4-P9", "SRV-SHUT", 2400, 455, "bills")
-    order("Structural welding, pipe rack", "Pipe rack", "SRV-WELD", 6000, 168, "approve")
-    order("Paver blocks, service road", "Service road", "SRV-PAVE", 3000, 598, "draft")
+
+def running_bill(
+    f: Filler, o: dict[str, Any], bill: dict[str, Any], seller: str, code: str
+) -> None:
+    made = f.post(
+        seller,
+        f"service-orders/me/orders/{o['id']}/ra-bills",
+        bill_date=day(bill["date"]),
+        quantities={o["lines"][0]["id"]: str(bill["qty"])},
+        note=bill["note"],
+    )
+    here, on = f"service-orders/ra-bills/{made['id']}", bill["date"]
+    f.post(ON[code]["site"], f"{here}/certify", note=bill["note"])
+    alter("ra_bills", made["id"], created_at=on, certified_at=on)
+    if bill["status"] != "Paid":
+        return
+    f.post(ON[code]["project_manager"], f"{here}/approve")
+    f.post(
+        seller,
+        f"service-orders/me/orders/{o['id']}/ra-bills/{made['id']}/invoice",
+        invoice_no=bill["no"].replace("RA-", "TI-"),
+        invoice_date=day(on),
+        taxable_paise=made["taxable_paise"],
+        gst_paise=made["gst_paise"],
+    )
+    checked = f.post("accounts", f"{here}/verify", note="Checked with the measurement sheet")
+    if checked.get("finance_request_id"):
+        approve(f, checked["finance_request_id"], code, done=on + 3)
+    f.post(
+        "accounts",
+        f"{here}/pay",
+        paid_on=day(min(bill["paidAt"], 0)),
+        mode="neft",
+        utr=f"SBINN5{TODAY.year}{bill['no'].replace('-', '')}",
+    )
+    alter("ra_bills", made["id"], approved_at=on + 1, paid_at=min(bill["paidAt"], 0))
 
 
 def stock(f: Filler) -> None:
-    main = f.ids["store EPC-001"]
-    for code, what, unit, rate, least, opening in (
-        ("PPE-010", "Safety helmet with chin strap", "Nos", 240, 60, 150),
-        ("PPE-014", "Safety shoes, size 9", "Pair", 640, 40, 32),
-        ("CON-021", "Welding electrode E7018, 3.15 mm", "kg", 165, 300, 220),
-        ("CON-033", "Cutting disc 14 inch", "Nos", 92, 100, 640),
-    ):
-        i = f.post(
-            "store",
+    place = {s["name"]: s["project"] for s in STORY["stores"]}
+    for s in STORY["stock"]:
+        keeper, store = ON[place[s["site"]]]["store"], f.ids[s["site"]]
+        held = f.call(keeper, "GET", f"inventory/stock?store_id={store}")
+        there = next((h for h in held if h["item_code"] == s["item"]), None)
+        if there:  # a delivery opened this card; the count brings it to the shelf's figure
+            f.post(
+                keeper,
+                f"inventory/stock/{there['id']}/count",
+                counted_qty=str(s.get("qty", 0)),
+                min_qty=str(s["min"]),
+                reason="Monthly stock count",
+            )
+            continue
+        known = {"material_item_id": f.ids[s["item"]]} if s["item"] in MATERIALS else {}
+        f.post(
+            keeper,
             "inventory/stock",
-            store_id=main,
-            item_code=code,
-            description=what,
-            uom=unit,
-            rate_paise=rate * 100,
-            min_qty=str(least),
-            opening_qty=str(opening),
+            store_id=store,
+            rate_paise=paise(s["rate"]),
+            min_qty=str(s["min"]),
+            opening_qty=str(s.get("qty", 0)),
+            **(
+                known
+                or {
+                    "item_code": s["item"],
+                    "description": s["desc"],
+                    "uom": s["uom"],
+                    "hsn_code": s["hsn"],
+                }
+            ),
         )
-        f.post(
-            "store",
-            f"inventory/stock/{i['id']}/issue",
-            qty=str(opening // 5),
-            party="Civil department",
-            reference="Issue slip",
-        )
-    for name, kind, project, cost, bought in (
-        ("Concrete batching plant 60 cum/hr", "Construction Equipment", "CIV-003", 98_00_000, -520),
-        ("Crawler crane 80 T", "Construction Equipment", "EPC-001", 2_65_00_000, -800),
-        ("DG set 250 kVA", "Plant & Machinery", "EPC-001", 21_50_000, -430),
-        ("Site pick-up vehicle", "Vehicles", "MFG-002", 9_80_000, -260),
-    ):
-        f.post(
+    states = {"In use": "in_use", "Idle": "idle", "Under repair": "under_repair"}
+    for a in STORY["assets"]:
+        made = f.post(
             "admin",
             "inventory/assets",
-            name=name,
-            asset_class=kind,
-            project_id=f.ids[project],
-            store_id=f.ids[f"store {project}"],
-            purchase_date=day(bought),
-            cost_paise=cost * 100,
-            custodian="Site team",
+            name=a["name"],
+            asset_class=a["cls"],
+            project_id=f.ids[a["project"]],
+            store_id=f.ids[a["site"]],
+            purchase_date=day(a["date"]),
+            cost_paise=paise(a["cost"]),
+            custodian=a.get("custody", "Site team"),
+            vendor_name=a["vendor"],
         )
-    for name, qty, unit, cost, uses in (
-        ("Aluminium formwork panel 600 x 2400", 420, "Nos", 5200, 120),
-        ("Adjustable steel props 3.5 m", 350, "Nos", 780, 100),
-    ):
-        lot = f.post(
+        if a["status"] == "Disposed":
+            f.post(
+                "admin",
+                f"inventory/assets/{made['id']}/dispose",
+                disposed_on=day(-60),
+                sale_value_paise=paise(a["cost"] * 0.35),
+            )
+        else:
+            f.post("admin", f"inventory/assets/{made['id']}/status", status=states[a["status"]])
+    for lot in STORY["reusable"]:
+        made = f.post(
             "admin",
             "inventory/reusable",
-            name=name,
-            project_id=f.ids["CIV-003"],
-            store_id=f.ids["store CIV-003"],
-            qty=str(qty),
-            uom=unit,
-            unit_cost_paise=cost * 100,
-            max_uses=uses,
+            name=lot["name"],
+            project_id=f.ids[lot["project"]],
+            store_id=f.ids[lot["site"]],
+            qty=str(lot["qty"]),
+            uom=lot["uom"],
+            unit_cost_paise=paise(lot["unit"]),
+            max_uses=lot["maxUses"],
+            vendor_name=lot["vendor"],
         )
-        f.post("admin", f"inventory/reusable/{lot['id']}/cycle", cycles=9, damaged_qty="4")
+        f.post("admin", f"inventory/reusable/{made['id']}/cycle", cycles=lot["uses"])
 
 
 def planning(f: Filler) -> None:
     for code, qty, on_site, lead in (
-        ("CAB-001", 4000, 24, 21),
-        ("STL-001", 180, 40, 25),
-        ("PIP-001", 800, 55, 30),
-        ("STL-003", 300, 12, 18),
-        ("CEM-002", 15000, 30, 7),
-        ("MSP-001", 70, 65, 28),
+        ("CU-002", 4500, 54, 21),
+        ("VLV-001", 60, 61, 45),
+        ("PIP-001", 1100, 41, 30),
+        ("HYD-001", 4, 50, 60),
+        ("PLC-001", 3, 90, 70),
+        ("TLG-001", 120, 35, 14),
     ):
         f.post(
             "officer",
-            f"planner/projects/{f.ids[ITEMS[code][5]]}/items",
+            f"planner/projects/{f.ids[ITEMS[code]['project']]}/items",
             project_line_id=f.ids[f"line {code}"],
             quantity=str(qty),
             needed_on_site=day(on_site),
             lead_time_days=lead,
         )
-    f.put(
-        "admin",
-        f"materials/projects/{f.ids['CIV-003']}/items/{f.ids['CEM-001']}",
-        tender_rate_paise=395_00,
-        capex_rate_paise=382_00,
-        benchmark_rate_paise=377_30,
-        approved_qty="24000",
-    )
-    f.post(
-        "admin",
-        "bulk-orders",
-        item_id=f.ids["CEM-001"],
-        vendor_org_id=f.ids["shakti"],
-        reference_project_id=f.ids["EPC-001"],
-        quantity="20000",
-        rate_paise=36600,
-        gst_bp=2800,
-        credit_days=30,
-        valid_till=day(150),
-        call_off_notice_days=5,
-        allocations=[
-            {"project_id": f.ids[p], "store_id": f.ids[f"store {p}"], "quantity": q}
-            for p, q in (("EPC-001", "9000"), ("CIV-003", "11000"))
-        ],
-    )
-    draft = f.post(
-        "admin",
-        "capex/drafts",
-        business_model="epc",
-        code="EPC-004",
-        name="Vapi Effluent Treatment Plant",
-        client="Vapi Green Works",
-        contract_value_paise=420_000_000_00,
-        duration_months=18,
-        start_date=day(30),
-        state="Gujarat",
-        location="Vapi",
-        target_saving_bp=700,
-    )["id"]
-    for what, unit, rate, qty, kind in (
-        ("TMT bar Fe500D", "MT", 62000, 320, "material"),
-        ("OPC 53 cement", "Bag", 396, 18000, "material"),
-        ("HDPE pipe 315 mm PN10", "m", 2150, 4200, "material"),
-        ("RCC shuttering", "sqm", 505, 6400, "service"),
-    ):
-        f.post(
-            "admin",
-            f"capex/drafts/{draft}/lines",
-            description=what,
-            uom=unit,
-            tender_rate_paise=rate * 100,
-            quantity=str(qty),
-            line_type=kind,
-        )
 
 
 def accounts(f: Filler) -> None:
-    f.post(
-        "accounts",
-        "payables/opening-balances",
-        vendor_org_id=f.ids["himalaya"],
-        amount_paise=6_40_000_00,
-        direction="we_owe",
-        as_on=day(-120),
-        note="Carried over",
-    )
-    for firm, no, what, amount, late in (
-        ("aravali", "ARV/88", "Cable jointing kits", 1_84_500, -52),
-        ("petro", "GPD/412", "Diesel, July top-up", 3_12_000, -18),
-        ("nirman", "NSC/19", "Hire of props", 96_000, 6),
-    ):
+    for b in STORY["bills"]:
         f.post(
             "accounts",
             "payables/bills",
-            vendor_org_id=f.ids[firm],
-            invoice_no=no,
-            invoice_date=day(late - 30),
-            due_date=day(late),
-            amount_paise=amount * 100,
-            description=what,
+            vendor_org_id=f.ids[b["vendor"].lower()],
+            invoice_no=b["no"],
+            invoice_date=day(b["invoiceDate"]),
+            due_date=day(b["dueDate"]),
+            amount_paise=paise(b["amount"]),
+            description=b["desc"],
+            hsn_sac=b.get("hsn"),
             gst_rate_bp=1800,
-            project_id=f.ids["EPC-001"],
+            project_id=f.ids[b["project"]],
         )
 
 
@@ -950,8 +1232,17 @@ def main() -> int:
         masters(f)
         projects(f)
         rates(f)
+        records = {v["id"].lower(): v for v in STORY["vendors"]}
         for n, s in enumerate(SELLERS):
             vendor(f, s)
+            earlier = records[s.key]
+            f.put(
+                "admin",
+                f"vendors/relationships/{f.ids[f'rel {s.key}']}/opening-record",
+                orders=max(earlier["orders"], 1),
+                on_time_pct=earlier["onTime"],
+                **{f"{part}_pct": earlier["scores"][part] for part in earlier["scores"]},
+            )
             print("Vendor", n + 1, s.company)
         for waiting, name, person, upto in (
             ("zenith", "Zenith Pumps Works", "Leela Nair", "to check"),
@@ -972,9 +1263,7 @@ def main() -> int:
                 ),
                 upto,
             )
-        for purchase in BUYS:
-            buy(f, *purchase)
-            print("Purchase", *purchase)
+        buying(f)
         services(f)
         stock(f)
         planning(f)

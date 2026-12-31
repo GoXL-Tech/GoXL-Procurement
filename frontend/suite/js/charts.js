@@ -8,12 +8,12 @@ const LINES = { color: '#eef1f5' };
 
 const plain = (v) => Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
-/** sets: [{ name, values, color?, dash?, stack?, band?: 'high' then 'low', shaded between }]; color may be one per bar. min, max: where the figures' axis starts and ends; axis: its title. kind: bar | line | ring | across. money: values are paise. */
-export function chart({ kind = 'bar', labels, sets, money = false, tall = false, format, legend, legendAt, min, max, axis }) {
+/** sets: [{ name, values, color?, dash?, stack?, band?: 'high' then 'low', shaded between }]; color may be one per bar. min, max: where the figures' axis starts and ends; axis: its title. bare: plain figures on the axis. kind: bar | line | ring | across. money: values are paise. */
+export function chart({ kind = 'bar', labels, sets, money = false, tall = false, format, legend, legendAt, min, max, axis, bare }) {
   const say = format ?? (money ? short : plain);
   const box = document.createElement('div');
   box.className = `chart${tall ? ' tall' : ''}`;
-  if (kind === 'across') box.style.height = `${Math.max(150, 46 + labels.length * (sets.length > 1 ? 44 : 32))}px`;
+  if (kind === 'across' && !bare) box.style.height = `${Math.max(150, 46 + labels.length * (sets.length > 1 ? 44 : 32))}px`;
   const canvas = document.createElement('canvas');
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', labels.map((l, i) => `${l}: ${sets.map((s) => `${sets.length > 1 ? `${s.name} ` : ''}${s.values[i] === null || s.values[i] === undefined ? 'none' : say(s.values[i])}`).join(', ')}`).join('; '));
@@ -28,11 +28,11 @@ export function chart({ kind = 'bar', labels, sets, money = false, tall = false,
       data: s.values.map((v) => (v === null || v === undefined ? null : Number(v))),
       ...(kind === 'line'
         ? { borderColor: s.color ?? RING[n], backgroundColor: `${s.color ?? RING[n]}1f`, borderWidth: 2.2, tension: 0.3, pointRadius: labels.length > 30 ? 0 : 3, fill: s.fill ?? sets.length === 1, borderDash: s.dash ? [6, 5] : undefined, spanGaps: true }
-        : { backgroundColor: ring ? s.color ?? labels.map((_, i) => RING[i % RING.length]) : s.color ?? RING[n], borderRadius: ring ? 0 : 5, maxBarThickness: 54, stack: s.stack }),
+        : { backgroundColor: ring ? s.color ?? labels.map((_, i) => RING[i % RING.length]) : s.color ?? RING[n], borderRadius: ring ? 0 : 5, maxBarThickness: bare ? undefined : 54, stack: s.stack }),
       ...band(s),
     })),
   };
-  const figures = { beginAtZero: kind !== 'line' && min === undefined, min, max, title: { display: Boolean(axis), text: axis }, grid: LINES, border: { display: false }, ticks: { callback: (v) => (Number.isInteger(v) || money || format ? say(v) : plain(v)), maxTicksLimit: 6, precision: money ? undefined : 0 } };
+  const figures = { beginAtZero: kind !== 'line' && min === undefined, min, max, title: { display: Boolean(axis), text: axis }, grid: LINES, border: { display: false }, ticks: { callback: (v) => (!bare && (Number.isInteger(v) || money || format) ? say(v).replace('.00 ', ' ') : plain(v)), maxTicksLimit: bare ? 11 : 6, precision: money || bare ? undefined : 0 } };
   const names = { grid: { display: false }, ticks: { autoSkip: !flat, maxRotation: 40 } };
   // Drawn once it is on the page: before that it has no size.
   const draw = (tries = 0) => {

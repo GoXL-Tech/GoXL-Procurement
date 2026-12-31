@@ -360,7 +360,8 @@ def _check_department(db: Session, project_id: uuid.UUID, department_id: uuid.UU
 
 
 def _number(db: Session, org_id: uuid.UUID, project_code: str) -> str:
-    prefix = "REQ-" + "".join(c for c in project_code.upper() if c.isalnum())[:8]
+    kind = project_code.upper().split("-")[0]  # REQ-EPC-0046, as in the prototype
+    prefix = "REQ-" + ("".join(c for c in kind if c.isalnum())[:8] or "GEN")
     number = db.scalar(text("SELECT requisitions_next_number(:o, :p)"), {"o": org_id, "p": prefix})
     assert isinstance(number, str)
     return number

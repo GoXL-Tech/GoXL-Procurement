@@ -26,11 +26,13 @@ ROWS = 6  # what one list shows; its own screen has the rest
 BOARD_ROWS = 40
 NEEDED_SOON_DAYS = 15
 ARRIVING_SOON_DAYS = 10
+SERVICE_PLACED = ("released", "acknowledged", "in_progress", "completed", "closed")
 LIVE_ORDER = ("issued", "acknowledged", "closed")
 OPEN_ORDER = ("issued", "acknowledged")
 LIVE_RFQ = ("draft", "pending_release", "open")
 SERVICES = "Services"
 OTHER = "Other"
+AWAITING_APPROVAL = "awaiting_approval"  # not yet Procurement's, so not in the stage chart
 STAGES = (
     "submitted",
     "rfq_issued",
@@ -40,7 +42,7 @@ STAGES = (
     "po_issued",
     "delivered",
 )
-BEFORE_ORDER = STAGES[:5]
+BEFORE_ORDER = (AWAITING_APPROVAL, *STAGES[:5])
 
 
 def _date(value: Any) -> dt.date:
@@ -63,6 +65,7 @@ class Desk:
         self.db, self.actor, self.ask = db, actor, ask
         self.codes, self.project_id, self.category = codes, project_id, category
         self.today = dt.date.today()
+        self._invited: dict[str, int] = {}
 
     # -- reading ----------------------------------------------------------------------
 
@@ -77,12 +80,27 @@ class Desk:
         return None if rows is None else self._in_project(rows)
 
     @cached_property
+    def _items(self) -> dict[str, dict[str, str | None]]:
+        return self.ask("items", self.db) or {}
+
+    def item_code(self, item_id: str | None) -> str | None:
+        return self._items.get(item_id or "", {}).get("code")
+
+    @cached_property
     def _category_of_requisition(self) -> dict[str, str]:
-        names = self.ask("item_categories", self.db) or {}
         return {
-            r["id"]: SERVICES if r["kind"] == "service" else names.get(r["item_id"] or "", OTHER)
+            r["id"]: SERVICES
+            if r["kind"] == "service"
+            else (self._items.get(r["item_id"] or "", {}).get("category") or OTHER)
             for r in self._all_requisitions or ()
         }
+
+    @cached_property
+    def _called_off(self) -> dict[str, str]:
+        """Requisitions answered from a bulk order -> the purchase order, "" until issued."""
+        ids = [uuid.UUID(r["id"]) for r in self._all_requisitions or ()]
+        found = self.ask("called_off", self.db, ids) if ids else None
+        return {str(req): str(po or "") for req, po in (found or {}).items()}
 
     @cached_property
     def _category_of_rfq(self) -> dict[str, str]:
@@ -92,7 +110,10 @@ class Desk:
     @cached_property
     def _openable_rfqs(self) -> Rows | None:
         rows = self.ask("rfq_list", self.db, self.actor)
-        return None if rows is None else self._in_project(rows)
+        return None if rows is None else self._oldest_first(rows)
+
+    def _oldest_first(self, rows: Any) -> Rows:
+        return sorted(self._in_project(rows), key=lambda r: str(r["number"]))
 
     @cached_property
     def _all_rfqs(self) -> Rows | None:
@@ -100,7 +121,7 @@ class Desk:
         if self._openable_rfqs is not None:
             return self._openable_rfqs
         rows = self.ask("rfqs", self.db, self.actor)
-        return None if rows is None else self._in_project(rows)
+        return None if rows is None else self._oldest_first(rows)
 
     @cached_property
     def categories(self) -> list[str]:
@@ -122,12 +143,17 @@ class Desk:
         return [r for r in rows if known[r["id"]] == self.category]
 
     def of_category(self, rows: Any) -> Rows:
-        """Purchase orders, through the RFQ each came from."""
+        """Purchase orders, through the RFQ or the called-off requisition each came from."""
         kept = self._in_project(rows)
         if self.category is None:
             return kept
-        known = self._category_of_rfq
-        return [r for r in kept if known.get(r["rfq_id"] or "", OTHER) == self.category]
+        by_rfq, asked = self._category_of_rfq, self._category_of_requisition
+        by_order = {po: asked[req] for req, po in self._called_off.items() if po}
+        return [
+            r
+            for r in kept
+            if by_rfq.get(r["rfq_id"] or "", by_order.get(r["id"], OTHER)) == self.category
+        ]
 
     @cached_property
     def _openable_orders(self) -> Rows | None:
@@ -156,7 +182,12 @@ class Desk:
 
     @cached_property
     def collecting(self) -> Rows:
-        return [r for r in self.rfqs or () if r["status"] == "open" and r["id"] not in self.awarded]
+        """Open, not awarded, and not being bargained over: those have their quotes."""
+        return [
+            r
+            for r in self.rfqs or ()
+            if r["status"] == "open" and r["id"] not in self.awarded and not r["in_negotiation"]
+        ]
 
     @cached_property
     def vendor_names(self) -> dict[str, str]:
@@ -164,7 +195,10 @@ class Desk:
         return {str(k): v.name for k, v in refs.items()}
 
     def invited(self, rfq_id: str) -> int:
-        return len(self.ask("rfq_vendors", self.db, uuid.UUID(rfq_id)) or ())
+        if rfq_id not in self._invited:
+            found = self.ask("rfq_vendors", self.db, uuid.UUID(rfq_id))
+            self._invited[rfq_id] = len(found or ())
+        return self._invited[rfq_id]
 
     # -- where each requisition is -----------------------------------------------------
 
@@ -177,14 +211,17 @@ class Desk:
     @cached_property
     def _rfq_of_requisition(self) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
-        for rfq in sorted(self.rfqs or (), key=lambda r: str(r["created_at"])):
+        for rfq in self.rfqs or ():
             if rfq["requisition_id"] and rfq["status"] != "cancelled":
                 out[rfq["requisition_id"]] = rfq
         return out
 
     def rfq_stage(self, rfq: dict[str, Any]) -> str:
         award = self.awarded.get(rfq["id"])
-        if rfq["id"] in self._order_of_rfq or award == "approved":
+        order = self._order_of_rfq.get(rfq["id"])
+        if order is not None and order["status"] == "closed":
+            return "order_closed"
+        if order is not None or award == "approved":
             return "order_released"  # an award for work becomes a service order
         if award is not None:
             return "final_approval"
@@ -202,22 +239,34 @@ class Desk:
         for r in self.requisitions or ():
             if r["status"] in ("draft", "rejected", "withdrawn"):
                 continue
+            if r["id"] in self._called_off:
+                out[r["id"]] = self._bought(self._order_by_id.get(self._called_off[r["id"]]))
+                continue
             rfq = self._rfq_of_requisition.get(r["id"])
             if rfq is None:
-                out[r["id"]] = "submitted"
+                out[r["id"]] = "submitted" if r["status"] == "approved" else AWAITING_APPROVAL
                 continue
             stage = self.rfq_stage(rfq)
-            if stage == "order_released":
-                got = self._order_of_rfq.get(rfq["id"], {}).get("received")
-                full = got is not None and got["status"] == "full"
-                out[r["id"]] = "delivered" if full else "po_issued"
+            if stage in ("order_released", "order_closed"):
+                out[r["id"]] = self._bought(self._order_of_rfq.get(rfq["id"]))
             elif stage == "final_approval":
                 out[r["id"]] = "pending_approval"
             elif stage == "negotiation":
                 out[r["id"]] = "negotiation"
             else:
-                out[r["id"]] = "quotes_received" if self.quotes[rfq["id"]] else "rfq_issued"
+                answered, asked = self.quotes[rfq["id"]], self.invited(rfq["id"])
+                all_in = answered and (answered >= asked or rfq["status"] == "closed")
+                out[r["id"]] = "quotes_received" if all_in else "rfq_issued"
         return out
+
+    @cached_property
+    def _order_by_id(self) -> dict[str, dict[str, Any]]:
+        return {o["id"]: o for o in self.orders or ()}
+
+    @staticmethod
+    def _bought(order: dict[str, Any] | None) -> str:
+        got = (order or {}).get("received")
+        return "delivered" if got is not None and got["status"] == "full" else "po_issued"
 
     # -- the panels ---------------------------------------------------------------------
 
@@ -236,7 +285,8 @@ class Desk:
     def requisition_panels(self) -> dict[str, Any]:
         if self.requisitions is None:
             return {}
-        rows = sorted(self.requisitions, key=lambda r: str(r["required_by"]))
+        newest = sorted(self.requisitions, key=lambda r: str(r["created_at"]), reverse=True)
+        rows = sorted(newest, key=lambda r: str(r["required_by"]))
         opened = [r for r in rows if self.stages.get(r["id"], "delivered") != "delivered"]
         waiting = self.waiting_for_rfq
         soon = [
@@ -256,7 +306,7 @@ class Desk:
             "needed_soon": {
                 "count": len(soon),
                 "within_days": NEEDED_SOON_DAYS,
-                "rows": [self._requisition(r) for r in soon[:3]],
+                "rows": [self._requisition(r) for r in newest if r in soon][:3],
             },
             "requisition_stages": [{"stage": s, "count": counted[s]} for s in STAGES],
         }
@@ -275,7 +325,11 @@ class Desk:
         if found is None or self.requisitions is None:
             return None
         mine = {r["id"] for r in self.requisitions}
-        return sorted((r for r in found if r["id"] in mine), key=lambda r: str(r["required_by"]))
+        return sorted(
+            (r for r in found if r["id"] in mine),
+            key=lambda r: str(r["created_at"]),
+            reverse=True,
+        )
 
     def rfq_panels(self, minimum: int | None) -> dict[str, Any]:
         if self._openable_rfqs is None or self.rfqs is None:
@@ -287,14 +341,15 @@ class Desk:
             return "service" if rfq["requisition_id"] in service else "material"
 
         opened = self.collecting
-        invited = {r["id"]: self.invited(r["id"]) for r in opened}
         shown = self.rfqs[:BOARD_ROWS]
-        invited |= {r["id"]: self.invited(r["id"]) for r in shown if r["id"] not in invited}
-        ready = [
-            r
-            for r in opened
-            if minimum and self.quotes[r["id"]] >= minimum and not r["in_negotiation"]
-        ]
+        wants = {r["id"]: r for r in self._all_requisitions or ()}
+
+        def goods(rfq: dict[str, Any]) -> dict[str, str | None]:
+            req = wants.get(rfq["requisition_id"] or "", {})
+            item = self._items.get(req.get("item_id") or "", {})
+            return {"item_code": item.get("code"), "hsn": item.get("hsn") or req.get("sac_code")}
+
+        ready = [r for r in opened if minimum and self.quotes[r["id"]] >= minimum]
         waiting = Counter("service" if r["id"] in service else "material" for r in self.queue_rows)
         kinds = Counter(kind(r) for r in self.rfqs)
         collecting = Counter(kind(r) for r in opened)
@@ -306,7 +361,7 @@ class Desk:
                 "material_waiting": waiting["material"],
                 "service_waiting": waiting["service"],
                 "quotes_awaited": sum(
-                    max(0, invited[r["id"]] - self.quotes[r["id"]]) for r in opened
+                    max(0, self.invited(r["id"]) - self.quotes[r["id"]]) for r in opened
                 ),
                 "final_approval": sum(1 for s in stages.values() if s == "final_approval"),
                 "total": len(self.rfqs),
@@ -321,9 +376,10 @@ class Desk:
                         "kind": kind(r),
                         "description": r["description"],
                         "quoted": self.quotes[r["id"]],
-                        "invited": invited[r["id"]],
+                        "invited": self.invited(r["id"]),
                         "deadline": r["quotation_deadline"],
                         "stage": stages[r["id"]],
+                        **goods(r),
                     }
                     for r in shown
                 ],
@@ -336,7 +392,8 @@ class Desk:
                         "number": r["number"],
                         "description": r["description"],
                         "quoted": self.quotes[r["id"]],
-                        "invited": invited[r["id"]],
+                        "invited": self.invited(r["id"]),
+                        **goods(r),
                     }
                     for r in ready[:ROWS]
                 ],
@@ -422,7 +479,14 @@ class Desk:
         for i in unpaid:
             name = i["vendor_name"] or "Vendor"
             owed[name] = owed.get(name, 0) + int(i["total_paise"])
-        match = {"submitted": "not_checked", "mismatch": "mismatch"}
+
+        def match(invoice: dict[str, Any]) -> str:
+            """Before Accounts has verified it, what the check would say now."""
+            if invoice["status"] != "submitted":
+                return "mismatch" if invoice["status"] == "mismatch" else "passed"
+            found = self.ask("invoice_match", self.db, uuid.UUID(str(invoice["id"])))
+            return "not_checked" if found is None else "passed" if found["pass"] else "mismatch"
+
         return {
             "invoice_queue": {
                 "count": len(unpaid),
@@ -433,7 +497,7 @@ class Desk:
                         "po_number": i["po_number"],
                         "vendor": i["vendor_name"],
                         "total_paise": i["total_paise"],
-                        "match": match.get(i["status"], "passed"),
+                        "match": match(i),
                         "status": i["status"],
                     }
                     for i in unpaid[:ROWS]
@@ -449,12 +513,16 @@ class Desk:
         if orders is None:
             return {}
         placed = [
-            o for o in orders if o["status"] in ("released", "acknowledged", "in_progress",
-                                                 "completed", "closed")
-        ]  # fmt: skip
+            o
+            for o in orders
+            if o["status"] in SERVICE_PLACED
+            and (o["project_id"] is None or str(o["project_id"]) in self.codes)
+        ]
         if not placed:
             return {}
+        placed.sort(key=lambda o: str(o["order_no"]))
         waiting = [o for o in placed if o["bills_waiting"] or o["accrued_paise"]]
+        active = [o for o in placed if o["status"] not in ("completed", "closed")]
 
         def total(key: str) -> int:
             return sum(int(o[key]) for o in placed)
@@ -462,10 +530,12 @@ class Desk:
         return {
             "service_board": {
                 "orders": len(placed),
-                "active": sum(1 for o in placed if o["status"] not in ("completed", "closed")),
-                "value_paise": total("value_paise"),
-                "billed_paise": total("billed_paise"),
-                "unbilled_paise": max(0, total("value_paise") - total("billed_paise")),
+                "active": len(active),
+                "equipment": total("equipment"),
+                # with GST, as the bills are
+                "value_paise": total("total_paise"),
+                "billed_paise": total("billed_total_paise"),
+                "unbilled_paise": max(0, total("total_paise") - total("billed_total_paise")),
                 "to_certify": total("bills_to_certify"),
                 "to_approve": total("bills_waiting") - total("bills_to_certify"),
                 "accrued_paise": total("accrued_paise"),

@@ -17,7 +17,7 @@ from app.core.principal import Principal
 from app.modules.reporting import readers
 from app.modules.reporting.reports import Book, _ranked_quotes, book
 
-PRICED = 6  # RFQs in the price chart, newest first
+PRICED = 6  # the newest RFQs in the price chart, in the order of their numbers
 VENDORS = 8
 CYCLE = (
     "requisition_approval",
@@ -54,14 +54,19 @@ def _in(rfq: dict[str, Any], rfq_ids: set[str] | None) -> bool:
     return rfq_ids is None or rfq["id"] in rfq_ids
 
 
+def _number(ranked: tuple[dict[str, Any], dict[str, Any]]) -> str:
+    return str(ranked[0]["number"])
+
+
 def _prices(b: Book, rfq_ids: set[str] | None) -> list[dict[str, Any]]:
-    """Each rank's landed rate as a share of the tender rate. An RFQ with one quote, or
-    with no tender rate, has nothing to compare."""
+    """Each rank's landed rate as a share of the tender rate. An RFQ with fewer than
+    three quotes, or with no tender rate, has nothing to compare."""
     rows = []
-    for rfq, cmp in _ranked_quotes(b):
+    wants = {r["id"]: r for r in b.requisitions}
+    for rfq, cmp in sorted(_ranked_quotes(b), key=_number, reverse=True):
         tender = cmp["references"]["tender_rate_paise"]
         ranked = sorted((q for q in cmp["quotes"] if q["rank"]), key=lambda q: q["rank"])
-        if not tender or len(ranked) < 2 or not _in(rfq, rfq_ids):
+        if not tender or len(ranked) < 3 or not _in(rfq, rfq_ids):
             continue
         shares = [round(int(q["landed_rate_paise"]) * 10_000 / tender) for q in ranked[:3]]
         rows.append(
@@ -69,12 +74,13 @@ def _prices(b: Book, rfq_ids: set[str] | None) -> list[dict[str, Any]]:
                 "rfq_id": rfq["id"],
                 "rfq": rfq["number"],
                 "item": rfq["description"],
-                "share_of_tender_bp": shares + [None] * (3 - len(shares)),
+                "item_id": wants.get(rfq["requisition_id"] or "", {}).get("item_id"),
+                "share_of_tender_bp": shares,
             }
         )
         if len(rows) == PRICED:
             break
-    return rows
+    return rows[::-1]
 
 
 def _top_vendors(b: Book) -> list[dict[str, Any]]:
@@ -87,11 +93,7 @@ def _top_vendors(b: Book) -> list[dict[str, Any]]:
             "vendor_org_id": vid,
             "name": b.vendor(vid),
             "score": int(c["score"]),
-            "on_time_pct": (
-                round(c["orders_on_time"] * 100 / c["orders_counted_for_delivery"])
-                if c["orders_counted_for_delivery"]
-                else None
-            ),
+            "on_time_pct": None if c["on_time_pct"] is None else round(float(c["on_time_pct"])),
         }
         for vid, c in cards[:VENDORS]
     ]

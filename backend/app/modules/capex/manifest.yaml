@@ -23,6 +23,7 @@ owns_tables:
   - capex_allocations
   - capex_tender_documents
   - capex_tender_conditions
+  - capex_openings
 api_prefix: /capex
 events_published:
   - capex.plan_created

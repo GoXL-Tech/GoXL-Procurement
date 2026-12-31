@@ -25,7 +25,16 @@ from app.core.config import get_settings
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.vendors import bank, compliance, dashboard, expiry, service, tax_check, team
+from app.modules.vendors import (
+    bank,
+    compliance,
+    dashboard,
+    expiry,
+    opening,
+    service,
+    tax_check,
+    team,
+)
 from app.modules.vendors.public import CAPABILITY
 from app.platform.documents.public import InvalidDocument
 from app.platform.entitlements.public import requires
@@ -73,6 +82,7 @@ VendorType = Literal["manufacturer", "trader", "stockist", "fabricator", "distri
 Category = Annotated[str, Field(min_length=1, max_length=60)]
 Categories = Annotated[list[Category], Field(max_length=30)]
 Certificates = Annotated[list[Annotated[str, Field(max_length=200)]], Field(max_length=30)]
+Percent = Annotated[int, Field(ge=0, le=100)]
 Reason = Annotated[str | None, Field(default=None, max_length=500)]
 
 
@@ -494,6 +504,24 @@ def patch_relationship(
         )
     except service.InvalidVendorData as exc:
         raise _invalid(exc) from exc
+
+
+class OpeningRecordIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    orders: Annotated[int, Field(ge=1, le=10**6)]
+    price_pct: Percent
+    delivery_pct: Percent
+    quality_pct: Percent
+    terms_pct: Percent
+    on_time_pct: Percent
+
+
+@router.put("/vendors/relationships/{relationship_id}/opening-record")
+def set_opening_record(
+    relationship_id: uuid.UUID, body: OpeningRecordIn, ctx: BuyerManage
+) -> dict[str, int]:
+    """How this vendor had performed before the company used this system."""
+    return opening.set_opening_record(ctx.db, ctx.principal, relationship_id, body.model_dump())
 
 
 @router.post("/vendors/relationships/{relationship_id}/tax-check", status_code=201)

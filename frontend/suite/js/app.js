@@ -33,7 +33,7 @@ const BUYER = [
     ['budget', 'Projects & Budget', plan.budget, null, ['projects.view', 'projects.view_all']],
     ['materials', 'Material Master', plan.materialMaster, 'materials.catalogue', ['materials.view']],
     ['svcmaster', 'Service Master', plan.serviceMaster, 'services.catalogue', ['services.view']],
-    ['requisitions', 'Requisitions', plan.requisitions, 'requisitions.core', ['requisitions.view', 'requisitions.view_all']],
+    ['requisitions', 'Material Requisitions', plan.requisitions, 'requisitions.core', ['requisitions.view', 'requisitions.view_all']],
   ]],
   ['Source', [
     ['vendors', 'Vendor Management', source.vendors, 'vendors.management', ['vendors.view']],
@@ -45,13 +45,13 @@ const BUYER = [
   ['Approve & Buy', [
     ['approvals', 'Approval Workflow', buy.approvals],
     ['bulk', 'Bulk Orders & Call-offs', buy.bulk, 'bulk_orders.core', ['bulk_orders.view']],
-    ['orders', 'POs, Delivery & Invoices', buy.orders, 'purchase_orders.core', ['purchase_orders.view', 'purchase_orders.view_all', 'invoices.view', 'invoices.verify']],
-    ['receiving', 'Receive Material (Challan & GRN)', stock.receiving, 'receiving.core', ['receiving.view', 'receiving.record', 'receiving.confirm']],
-    ['services', 'Service Orders', buy.serviceOrders, 'service_orders.orders', ['service_orders.view']],
     ['payables', 'Bills & Payables', money.payables, 'payables.ledger', ['payables.view', 'payables.pay']],
+    ['services', 'Service Orders', buy.serviceOrders, 'service_orders.orders', ['service_orders.view']],
     ['ledger', 'Party Ledger & Payments', money.ledger, 'payables.ledger', ['payables.view', 'payables.pay']],
     ['gst', 'GST Verification', money.gst, 'payables.ledger', ['payables.gst.view']],
     ['inventory', 'Inventory & Assets', stock.inventory, 'inventory.core', ['inventory.view']],
+    ['orders', 'POs, Delivery & Invoices', buy.orders, 'purchase_orders.core', ['purchase_orders.view', 'purchase_orders.view_all', 'invoices.view', 'invoices.verify']],
+    ['receiving', 'Receive Material (Challan & GRN)', stock.receiving, 'receiving.core', ['receiving.view', 'receiving.record', 'receiving.confirm']],
   ]],
   ['Insights', [
     ['reports', 'Analytics & Reports', insights.reports, 'reporting.insights', ['reporting.reports.view']],
@@ -88,9 +88,9 @@ const PLATFORM = [['GoXL Platform', [
   ['wpi', 'Market Rate Files', admin.wpi],
 ]]];
 
-const ICONS = { ceo: 'bar', dashboard: 'grid', departments: 'users', tender: 'file', planner: 'spark', budget: 'wallet', materials: 'box', svcmaster: 'file', requisitions: 'file',
+const ICONS = { ceo: 'bar', dashboard: 'grid', departments: 'users', tender: 'file', planner: 'spark', budget: 'wallet', materials: 'box', svcmaster: 'gear', requisitions: 'file',
   vendors: 'users', rfq: 'send', comparison: 'scale', market: 'trend', negotiation: 'swap', approvals: 'check', bulk: 'box', orders: 'receipt', receiving: 'truck', services: 'file', payables: 'wallet',
-  ledger: 'receipt', gst: 'shield', inventory: 'store', reports: 'bar', history: 'trend', notifications: 'bell', assistant: 'spark', company: 'users', setup: 'gear', teams: 'users', workflow: 'check',
+  ledger: 'wallet', gst: 'shield', inventory: 'box', reports: 'bar', history: 'trend', notifications: 'bell', assistant: 'spark', company: 'users', setup: 'gear', teams: 'users', workflow: 'check',
   config: 'gear', access: 'shield', activity: 'clock', portal: 'grid', rfqs: 'send', bids: 'swap', myorders: 'receipt', work: 'file', myinvoices: 'wallet', mymoney: 'bar', companies: 'users', profile: 'users',
   papers: 'file', platform: 'users', wpi: 'trend' };
 /** The screens the project in the top bar narrows. */
@@ -154,12 +154,16 @@ function bell() {
 async function counts() {
   const user = me.access?.user_id;
   const [alerts, board] = await Promise.all([get('notifications/summary').catch(() => null),
-    has('analytics.dashboard') && can('analytics.dashboard.view') ? get('analytics/dashboard', { view: 'procurement' }).catch(() => null) : null]);
+    has('analytics.dashboard') && can('analytics.dashboard.view') ? get('analytics/dashboard').catch(() => null) : null]);
   if (!me.access || me.access.user_id !== user) return;
   const dot = document.querySelector('#bell .dot');
   if (dot) { dot.hidden = !alerts?.unread; dot.textContent = Math.min(alerts?.unread ?? 0, 99); }
   const p = board?.panels ?? {};
-  const found = { approvals: p.approvals?.waiting_for_me, rfq: p.requisitions_awaiting_rfq, comparison: p.rfqs?.ready_to_compare, orders: p.purchase_orders?.awaiting_acknowledgement, planner: p.procurement_plan?.overdue_to_procure };
+  // Who sees the whole company's approvals sees how many are open; anyone else, their own.
+  const waiting = (ladder) => { const a = p.approvals?.by_ladder?.[ladder]; return p.approvals?.scope === 'company' ? a?.open : a?.waiting_for_me; };
+  const found = { approvals: waiting('order'), requisitions: waiting('requisition'), rfq: p.rfq_board?.material_waiting ?? p.requisitions_awaiting_rfq, services: p.rfq_board?.service_waiting,
+    comparison: p.to_compare?.count ?? p.rfqs?.ready_to_compare, orders: (p.purchase_orders?.awaiting_acknowledgement ?? 0) + (p.invoices ? p.invoices.to_verify.count + p.invoices.failed_match.count : 0),
+    planner: p.procurement_plan?.overdue_to_procure };
   document.querySelectorAll('#side .nav a').forEach((a) => {
     a.querySelector('.cnt')?.remove();
     if (found[a.dataset.id]) a.append(h('span.cnt', null, String(found[a.dataset.id])));
