@@ -3,6 +3,7 @@
 The company's material catalogue on the real back end. **Phase 1** reads it; **phase 2**
 adds and edits materials, switches them off and on, and manages categories. **Phase 3**
 puts materials on projects, with their rates and quantities, and shows what was paid.
+**Phase 4** uploads many materials, or many project rates, from one Excel or CSV file.
 Plain HTML, CSS and JavaScript with no build step and no dependencies, following
 `../notification-center/`. The prototype in `../prototype/` is only the reference and is
 not touched.
@@ -50,6 +51,10 @@ All under `/api/v1`.
 | Assign a material, edit its rates or approved quantity | `PUT /materials/projects/{project_id}/items/{item_id}` |
 | Ordered, received, cancelled, movements | `GET /materials/projects/{project_id}/items/{item_id}/quantities` |
 | Purchase prices | `GET /materials/items/{item_id}/prices` with `limit=50`, then `200` |
+| Upload templates | `GET /materials/imports/columns` |
+| Check a file | `POST /materials/imports`, multipart: `file`, `kind`, `project_id` for project rates |
+| Previous uploads, one report | `GET /materials/imports` with `limit=20`, then `100`; `GET /materials/imports/{import_id}` |
+| Confirm, cancel | `POST /materials/imports/{import_id}/confirm` and `/cancel` |
 
 A project line comes without specification or category. The page completes it from
 `GET /materials/items`, up to 2,000 materials, and says "Not loaded" beyond that.
@@ -71,6 +76,10 @@ The count is the back end's `total`.
   project's materials the person must also be on it (a Super Admin is on all).
 * **Purchase prices:** `materials.view` and the separate **`materials.price_history`**
   licence.
+
+* **Bulk upload:** `materials.view` reads the templates, the history and the reports;
+  `materials.manage` uploads, confirms and cancels. A project upload also needs the person to
+  be on that project, when checking and again when confirming.
 
 A refusal stays where it happened. No prices, or one closed project, does not switch off
 anything else. Only a refused *change* makes the page read only.
@@ -133,6 +142,37 @@ expired-session states.
 * **Purchase prices** load when asked for and are labelled as the whole company's, not the
   project's.
 
+**Phase 4** (`uploads.js`)
+
+Choose the type → download the template → choose the file → **Upload and validate** → read
+the report → **Confirm** or **Cancel**. Checking changes nothing. An upload that is not decided waits
+under "Previous uploads".
+
+| | Material catalogue (`items`) | Project rates and quantities (`project_lines`) |
+|---|---|---|
+| Needed | `item_code`, `description`, `uom` | `item_code`, and a project chosen on the page |
+| Optional | `specification`, `category_code` (the exact code), `hsn_code` (digits, at most 8), `approved_brands` (`;` between brands) | `tender_rate_paise`, `capex_rate_paise`, `benchmark_rate_paise` (**whole paise, not rupees**), `approved_qty` (at most 4 decimals, no commas) |
+| On confirm | **adds** new materials; a code already in the catalogue is an invalid row, never an update | **replaces the whole line** of each material; it adds the line if there is none |
+| An empty cell | is an empty field | **clears the value stored now** |
+
+* **Files:** `.xlsx` or `.csv` (UTF-8, commas), at most 5 MB and 2,000 rows, first sheet only,
+  column names on the first line. Formulas are not worked out.
+* **Templates** hold only the column names the back end publishes. The Excel one is made in the
+  page without a library, and formats every column as text so that codes keep their zeros.
+  Text that could run as a formula is made harmless.
+* **The report** gives the counts, every invalid row with the back end's reason, and the valid
+  rows. For project rates it compares with what is stored now and marks what would be replaced
+  or cleared; it compares once more before the question.
+* **Silent mistakes are pointed out:** the back end ignores a column it does not know, so the
+  page says when no valid row has a value for a column.
+* **Confirming** is all or nothing and always asks first. Then the catalogue, categories, open
+  project and history are read again.
+* **Cancelling** changes nothing. The page says that the back end keeps a copy of the file.
+* **A lost answer:** the page reads the upload's status. If it is still waiting, both buttons
+  stay locked until it is read again at least a minute later, because the back end may still be
+  working.
+* The file goes to this back end only. The page forgets it after the check and on signing out.
+
 Rules it keeps:
 
 * No sample data and no fallback. A field with no value shows "—".
@@ -153,7 +193,6 @@ Rules it keeps:
   say that everything is still to be ordered.
 * **Remaining budget.** The rule is not decided (BRG-M6).
 * Taking a material off a project: the back end has no way to do it.
-* Bulk upload from Excel or CSV.
 * "Raise requisition", which is another module's screen.
 
 ## Tests
@@ -166,7 +205,7 @@ cd backend && make db
 frontend/material-master/tests/run.sh
 ```
 
-About 30 seconds; add `phase1`, `phase2` or `phase3` to run only that one. It needs Node
+About a minute; add `phase1`, `phase2`, `phase3` or `phase4` to run only that one. It needs Node
 with the `playwright` package and its Chromium, which this repository does not install.
 The project's CI does not run it, and skips changes that only touch `frontend/`.
 
@@ -182,23 +221,35 @@ frontend/material-master/tests/database_test.sh
 
 If a run is killed outright (`kill -9`), its `goxl_material_ui_...` database stays behind.
 
-Results on 30 December 2026, Chromium:
+Results on 31 December 2026, Chromium:
 
 | Suite | Passed | Failed | Blocked |
 |---|---|---|---|
-| `tests/phase3.js`: projects, rates, quantities, prices, licences, isolation, failures, phone | 81 | 0 | 0 |
+| `tests/phase4.js`: templates, checking, confirming, cancelling, history, permissions, isolation, failures, phone, 2,000 rows | 126 | 0 | 0 |
+| `tests/phase3.js`: every phase 3 check, as regression | 81 | 0 | 0 |
 | `tests/database_test.sh`: the test database is safe | 9 | 0 | 0 |
 | `tests/phase2.js`: every phase 2 check, as regression | 64 | 0 | 0 |
 | `tests/phase1.js`: every phase 1 check, as regression | 43 | 0 | 0 |
-| The back end's own four `test_material*.py` files | 108 | 0 | 0 |
+| The back end's own `test_material*.py` files | 114 | 0 | 0 |
 
 In these tests the orders, receipts, cancellations and prices are written through the back
 end's own `ledger` functions, so that every case can be made exactly.
 
-Not tested: Firefox, Safari, screen readers and very large catalogues.
+Not tested: Firefox, Safari, screen readers, very large catalogues and Microsoft Excel itself
+(the template was opened, filled and saved with the openpyxl library).
 
 ## Known limits, all in the back end
 
+* **Bulk upload:**
+  * A few mistakes pass the check and then stop the whole confirm: an item code over 40
+    characters, or a number too large to store. The page points them out. `NaN` or `Infinity`
+    as a quantity fails the whole check with error 500.
+  * Rates must be in paise. A rupee amount without decimals is accepted as paise, so look at
+    the rupee amounts in the report before confirming.
+  * Blank lines are not counted, so below one the reported row number is too low.
+  * Only the first 200 reasons are kept, and the valid rows only until the decision.
+  * The back end does not refuse a file over 5 MB, it only keeps no copy; this page refuses it.
+  * The history has at most 100 uploads and shows the whole company's, project uploads included.
 * **Purchase orders issued before 30 December 2026 are not counted,** and are not filled in
   later. "Awaiting delivery" goes below zero when goods arrive for one (the page explains it).
 * **Project lines have no version check** either. The page reads just before it writes, so

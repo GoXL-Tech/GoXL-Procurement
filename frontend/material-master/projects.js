@@ -142,16 +142,20 @@ function openView(view) {
   say('notice', '');
   show('catalogue');
   if (view === 'project' && !state.projectBusy) refreshProject();
+  if (view === 'upload') openUploads();
 }
 
 function renderProjectChoices() {
   const status = { draft: 'draft', on_hold: 'on hold', closed: 'closed' };
-  $('pProject').replaceChildren(
-    new Option('Choose a project', ''),
-    ...(state.projects ?? []).map((p) => new Option(
-      status[p.status] ? `${projectName(p)} (${status[p.status]})` : projectName(p), p.id)),
-  );
+  for (const id of ['pProject', 'uProject']) {
+    $(id).replaceChildren(
+      new Option('Choose a project', ''),
+      ...(state.projects ?? []).map((p) => new Option(
+        status[p.status] ? `${projectName(p)} (${status[p.status]})` : projectName(p), p.id)),
+    );
+  }
   $('pProject').value = state.projectId;
+  renderUploadProjects();
 }
 
 function lineRow(line) {
@@ -215,6 +219,7 @@ function renderProject() {
   }
   $('pEmpty').textContent = empty;
   $('pEmpty').hidden = !empty;
+  renderUploadForm();                 // it offers the same projects
   renderAccess();
 }
 
@@ -760,5 +765,3 @@ guardEscape('lineForm', leaveLineForm);
 $('priceShow').addEventListener('click', () => loadPrices());
 $('priceRetry').addEventListener('click', () => loadPrices());
 $('priceMore').addEventListener('click', () => loadPrices(MAX_PAGE));
-
-start();
