@@ -2,7 +2,7 @@
 # is inside the image, already filled: what people add is gone when the server sleeps.
 services:
   - type: web
-    name: goxl-procurement-demo
+    name: goxl-procurement
     runtime: docker
     dockerfilePath: ./deploy/demo/Dockerfile
     dockerContext: .
