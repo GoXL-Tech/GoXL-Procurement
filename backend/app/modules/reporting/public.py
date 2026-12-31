@@ -8,6 +8,7 @@
     purchase_forecast(db, actor)             the 12-month forecast, as its screen shows it
     management_figures(db, actor)            the Analytics tab: savings, delivery, cycle time
     purchases_by_year(db, actor)             what was bought each year
+    dashboard_charts(db, actor, ...)         the Dashboard's price, vendor and cycle charts
     vendor_performance(db, actor)            the vendor score report
     vendor_scores(db, actor)                 the overall score (0-100) per vendor id
     savings_by_project(db, actor)            saving against tender rates on live orders
@@ -19,6 +20,7 @@ here. It never reads another module's tables.
 
 from __future__ import annotations
 
+from app.modules.reporting.dashboard_charts import dashboard_charts
 from app.modules.reporting.history import (
     CAPABILITY,
     PurchaseLine,
@@ -37,6 +39,7 @@ from app.modules.reporting.insights import (
 __all__ = [
     "CAPABILITY",
     "PurchaseLine",
+    "dashboard_charts",
     "management_figures",
     "purchase_forecast",
     "purchases_by_year",

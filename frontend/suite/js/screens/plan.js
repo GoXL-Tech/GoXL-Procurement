@@ -112,8 +112,9 @@ export async function budget(route) {
 
 /* ---------- Material Master: the screen already connected, shown here ---------- */
 
-export function materialMaster() {
+export async function materialMaster() {
   document.getElementById('main').className = 'frame';
+  await get('auth/session');   // so that an ended session is noticed here, not inside
   return h('iframe', { src: '/material-master/index.html', title: 'Material Master' });
 }
 

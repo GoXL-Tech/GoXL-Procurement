@@ -1,15 +1,15 @@
 import { get, put } from '../api.js';
 import { can, has } from '../me.js';
-import { names as namesIn, pick, projects } from '../lookups.js';
-import { absent, act, bars, boxes, card, details, h, link, maybe, muted, page, table, tabs } from '../ui.js';
+import { names as namesIn, pick } from '../lookups.js';
+import { absent, act, bars, boxes, card, details, h, link, maybe, muted, page, table } from '../ui.js';
 import { PAL, chart } from '../charts.js';
 import { icon } from '../icons.js';
-import { date, human, isId, money, month, short } from '../format.js';
+import { date, human, money, month, short } from '../format.js';
 import { aiCard, forProject } from './common.js';
 
 const pct = (bp) => (bp === null || bp === undefined ? null : bp / 100);
-const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
-const nameOf = (rows) => new Map(rows.flatMap((p) => [[p.id, p.code], [p.code, p.code]]));
+export const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+export const nameOf = (rows) => new Map(rows.flatMap((p) => [[p.id, p.code], [p.code, p.code]]));
 
 /** A bar with its figure, as the prototype draws "CAPEX used" and "Time elapsed". */
 const meter = (bp, warn, note) => (bp === null || bp === undefined ? '—' : h('div', null,
@@ -17,7 +17,7 @@ const meter = (bp, warn, note) => (bp === null || bp === undefined ? '—' : h('
 
 /* The figures of each module, as [label, text, { note, icon, tone, href }]. A module the
  * person or the company does not have is absent from the answer, and so from the page. */
-const KPI = {
+export const KPI = {
   projects: (d) => ['Projects', String(d.projects_in_scope), { icon: 'folder', note: 'you may see', href: '#/budget' }],
   committed: ({ committed: c }) => c && ['Committed on orders', short(c.committed_paise), { icon: 'trend', tone: 'em', note: c.share_of_capex_bp === null ? 'live purchase orders' : `${Math.round(c.share_of_capex_bp / 100)}% of the CAPEX budget`, href: '#/orders' }],
   savings: ({ savings: s }) => s && ['Savings achieved', short(s.achieved_paise), { icon: 'shield', tone: 'em', note: 'against tender rates' }],
@@ -66,44 +66,12 @@ const CHARTS = {
   assets: ({ stock: s }) => s?.assets_gross_paise > 0 && ['Assets', 'cost and value today', lines(['Cost', 'Depreciation so far', 'Value today'], (x) => x, [{ values: [s.assets_gross_paise, s.assets_accumulated_paise, s.assets_book_value_paise], color: PAL.navy2 }])],
 };
 
-/** What to look at first. Each line is a count the back end gave; nothing is judged here. */
-function attention(p) {
-  const say = [];
-  const add = (n, text, href) => { if (n) say.push(link(text, href)); };
-  add(p.purchase_orders?.overdue, `${many(p.purchase_orders?.overdue, 'order')} past the delivery date`, '#/orders');
-  add(p.procurement_plan?.overdue_to_procure, `${many(p.procurement_plan?.overdue_to_procure, 'item')} should already have been bought, the worst ${many(p.procurement_plan?.worst_delay_days ?? 0, 'day')} late`, '#/planner');
-  add(p.payables?.overdue_bills, `${many(p.payables?.overdue_bills, 'bill')} overdue, ${short(p.payables?.overdue_paise)}`, '#/payables');
-  add(p.invoices?.failed_match.count, `${many(p.invoices?.failed_match.count, 'invoice')} not matching the order and receipt`, '#/orders?tab=invoices');
-  add(p.requisitions_awaiting_rfq, `${many(p.requisitions_awaiting_rfq, 'approved requisition')} without an RFQ`, '#/rfq?tab=queue');
-  add(p.stock?.low_or_out_of_stock, `${many(p.stock?.low_or_out_of_stock, 'item')} low or finished in the stores`, '#/inventory');
-  add(p.approvals?.waiting_for_me, `${many(p.approvals?.waiting_for_me, 'approval')} waiting for you`, '#/approvals');
-  return say.length > 0 && h('div.notice', null, h('b', null, 'Needs attention'), say.map((x) => h('div', null, x)));
-}
+export const drawn = (names, panels, called) => names.map((n) => CHARTS[n](panels, called)).filter(Boolean).map(([title, note, picture]) => card(title, picture, null, note));
 
-const VIEWS = {
-  management: [['capex', 'committed', 'savings', 'orders'], ['rfqs', 'approvals', 'mine', 'late'], ['budget', 'spend', 'trend', 'vendor', 'past', 'ladder']],
-  procurement: [['queue', 'rfqs', 'compare', 'negotiations'], ['approvals', 'ack', 'savings', 'late'], ['requisitions', 'savings', 'ladder']],
-  engineering: [['raised', 'queue', 'deliveries', 'mine'], ['stock', 'low'], ['requisitions', 'assets', 'ladder']],
-  finance: [['verify', 'mismatch', 'ready', 'mine'], ['owed', 'overdue', 'committed', 'services'], ['trend', 'ageing', 'ladder']],
-};
-const drawn = (names, panels, called) => names.map((n) => CHARTS[n](panels, called)).filter(Boolean).map(([title, note, picture]) => card(title, picture, null, note));
-
-export const dashboard = (route) => page('Dashboard', 'Live figures from every module, for the projects you may see.', [
-  has('reporting.insights') && can('reporting.reports.view') && h('a.btn', { href: '#/reports' }, icon('bar'), 'Reports'),
-  has('requisitions.core') && can('requisitions.create') && h('a.btn.primary', { href: '#/requisitions' }, icon('plus'), 'New requisition')],
-tabs(route, Object.entries(VIEWS).map(([view, [first, second, charts]]) => [view, human(view), async () => {
-  const [d, all] = await Promise.all([get('analytics/dashboard', { view }), projects()]);
-  const p = { ...d.panels, projects_in_scope: d.projects_in_scope };
-  const kpis = (names) => { const rows = names.map((n) => KPI[n](p)).filter(Boolean); return rows.length > 0 && boxes(rows); };
-  return [attention(d.panels), kpis(first), kpis(second), h('div.grid2', null, drawn(charts, d.panels, nameOf(all))),
-    d.panels.by_project && card('Projects at a glance', await byProject(d.panels.by_project), null, 'time, budget and orders'),
-    absent(d.not_available), muted(`As of ${date(d.generated_at)}.`)];
-}])));
-
-const byProject = (rows) => table(rows, [
+export const byProject = (rows) => table(rows, [
   ['Project', (r) => h('div', null, link(r.code, `#/budget/${r.project_id}`), h('small', null, r.name))], ['Model', (r) => human(r.business_model)],
   ['Time elapsed', (r) => meter(r.elapsed_bp)], ['CAPEX used', (r) => meter(r.capex_used_bp, r.elapsed_bp !== null && r.capex_used_bp > r.elapsed_bp + 1500, ` of ${short(r.approved_capex_paise)}`)],
-  ['committed_paise', 'Ordered'], ['invoiced_paise', 'Invoiced'], ['achieved_saving_paise', 'Saved'], ['late_orders', 'Late orders'],
+  ['Ordered', (r) => short(r.committed_paise)], ['Invoiced', (r) => short(r.invoiced_paise)], ['Saved', (r) => short(r.achieved_saving_paise)], ['late_orders', 'Late orders'],
   ['High-risk clauses', (r) => String(r.tender_conditions?.high ?? '—')], 'status',
 ]);
 

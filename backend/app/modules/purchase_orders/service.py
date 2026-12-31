@@ -774,7 +774,9 @@ def counts(db: Session, actor: Principal) -> dict[str, Any]:
 COMMITTED_STATUSES = ("issued", "acknowledged", "closed")
 
 
-def committed(db: Session, actor: Principal) -> dict[str, Any]:
+def committed(
+    db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
+) -> dict[str, Any]:
     """What this company has **committed** through purchase orders, per project and per month.
 
     Committed means an order exists: `issued`, `acknowledged` or `closed`. A **cancelled**
@@ -793,6 +795,9 @@ def committed(db: Session, actor: Principal) -> dict[str, Any]:
     _buyer_or_refuse(actor)
     where, params = _scope(db, actor)
     params["statuses"] = list(COMMITTED_STATUSES)
+    if project_id is not None:
+        where += " AND project_id = :only"
+        params["only"] = project_id
     rows = db.execute(
         text(
             "SELECT project_id, count(*) AS orders,"  # noqa: S608

@@ -17,8 +17,8 @@ The four dashboards are the reference prototype's four, and so is the mapping fr
 person's designation to the one they land on (`ROLE_VIEW`, taken from its `viewOf`): the
 Super Admin and the Project Manager see the management dashboard, Procurement the
 procurement one, Engineering and a Department Head the engineering one, Accounts the
-finance one. A person may ask for another view by name, and gets it if their permission
-covers the screen - the mapping chooses a default, it does not fence anybody in.
+finance one. Each person sees their own dashboard only; a Super Admin may open all four
+(founder, 31 Dec 2026). The lists and boards behind the boxes are in `desk.py`.
 """
 
 from __future__ import annotations
@@ -29,9 +29,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.core.errors import Conflict, NotAvailable
+from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.principal import Principal
 from app.modules.analytics import sources
+from app.modules.analytics.desk import Desk
 from app.platform.access.public import SUPER_ADMIN, user_roles
 
 MODULE = "analytics"
@@ -125,7 +126,17 @@ def _risk(db: Session, projects: list[dict[str, Any]]) -> dict[str, Any]:
 # -- the company's figures --------------------------------------------------------------
 
 
-def _money(db: Session, actor: Principal, projects: list[dict[str, Any]]) -> dict[str, Any]:
+def _only(project_id: uuid.UUID | None) -> dict[str, uuid.UUID]:
+    """What to tell a reader when the screen is narrowed to one project."""
+    return {} if project_id is None else {"project_id": project_id}
+
+
+def _money(
+    db: Session,
+    actor: Principal,
+    projects: list[dict[str, Any]],
+    project_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
     """Approved CAPEX and what has been committed against it, per project and in total.
 
     `capex.plans` is every plan in the company, so it is narrowed here to the projects
@@ -133,7 +144,7 @@ def _money(db: Session, actor: Principal, projects: list[dict[str, Any]]) -> dic
     be the one screen that shows somebody a project they may not open.
     """
     plans = _in_scope({str(p["project_id"]): p for p in (_call("capex_plans", db) or ())}, projects)
-    committed = _call("po_committed", db, actor) or {}
+    committed = _call("po_committed", db, actor, **_only(project_id)) or {}
     per_project = {str(row["project_id"]): row for row in committed.get("projects", ()) if row}
     return {
         "plans": plans,
@@ -148,12 +159,18 @@ def _money(db: Session, actor: Principal, projects: list[dict[str, Any]]) -> dic
     }
 
 
-def _rfq_counts(db: Session, actor: Principal) -> dict[str, Any] | None:
-    rfqs = _call("rfqs", db, actor)
+def _rfq_counts(
+    db: Session, actor: Principal, rows: list[dict[str, Any]] | None = None
+) -> dict[str, Any] | None:
+    """An RFQ stays `open` after its award, so one with an award that stands is not counted
+    as open here: it is no longer collecting quotations."""
+    rfqs = _call("rfqs", db, actor) if rows is None else rows
     if rfqs is None:
         return None
     rfqs = list(rfqs)
     open_rfqs = [r for r in rfqs if r.get("status") == "open"]
+    awards = _call("award_statuses", db, [uuid.UUID(str(r["id"])) for r in open_rfqs]) or {}
+    open_rfqs = [r for r in open_rfqs if str(r["id"]) not in awards]
     ready: int | None = None
     quote_counts = _call("quote_counts", db, [uuid.UUID(str(r["id"])) for r in open_rfqs])
     if quote_counts is not None:
@@ -165,18 +182,40 @@ def _rfq_counts(db: Session, actor: Principal) -> dict[str, Any] | None:
     return {
         "total": len(rfqs),
         "open": len(open_rfqs),
-        "awarded": sum(1 for r in rfqs if r.get("status") == "awarded"),
+        "awarded": len(awards),
         "ready_to_compare": ready,
         "min_quotations": minimum if quote_counts is not None else None,
     }
 
 
-def _po_summary(db: Session, actor: Principal) -> dict[str, Any] | None:
-    counts = _call("po_counts", db, actor)
+def _po_counts(orders: list[dict[str, Any]]) -> dict[str, int]:
+    """The same four counts `purchase_orders` gives, for the orders of a narrowed screen."""
+    today = dt.date.today()
+    live = [o for o in orders if o["status"] in ("issued", "acknowledged")]
+    return {
+        "live": len(live),
+        "live_value_paise": sum(int(o["total_paise"]) for o in live),
+        "awaiting_acknowledgement": sum(1 for o in live if o["status"] == "issued"),
+        "overdue": sum(1 for o in live if dt.date.fromisoformat(str(o["delivery_due"])) < today),
+    }
+
+
+def _po_summary(
+    db: Session,
+    actor: Principal,
+    orders: list[dict[str, Any]] | None = None,
+    *,
+    narrowed: bool = False,
+) -> dict[str, Any] | None:
+    if orders is None:
+        orders = _call("po_listing", db, actor)
+    if narrowed and orders is not None:
+        counts: dict[str, Any] | None = _po_counts(orders)
+    else:
+        counts = _call("po_counts", db, actor)
     if counts is None:
         return None
     out = dict(counts)
-    orders = _call("po_listing", db, actor)
     if orders is not None:
         today = dt.date.today()
         soon = today + dt.timedelta(days=DELIVERY_SOON_DAYS)
@@ -197,11 +236,17 @@ def _po_summary(db: Session, actor: Principal) -> dict[str, Any] | None:
     return out
 
 
-def _requisition_summary(db: Session, actor: Principal) -> dict[str, Any] | None:
+def _requisition_summary(
+    db: Session, actor: Principal, project_id: uuid.UUID | None = None
+) -> dict[str, Any] | None:
     summary = _call("requisitions", db, actor)
     if summary is None:
         return None
-    projects = list(summary.get("projects", ()))
+    projects = [
+        p
+        for p in summary.get("projects", ())
+        if project_id is None or str(p["project_id"]) == str(project_id)
+    ]
     return {
         "projects": projects,
         "departments": list(summary.get("departments", ())),
@@ -229,7 +274,9 @@ def _vendor_counts(db: Session, actor: Principal) -> dict[str, int] | None:
     }
 
 
-def _approvals(db: Session, actor: Principal) -> dict[str, Any] | None:
+def _approvals(
+    db: Session, actor: Principal, project_id: uuid.UUID | None = None
+) -> dict[str, Any] | None:
     """What is waiting for a decision, company-wide and for this one person (O-11).
 
     `workflow` scopes the summary exactly as it scopes the inbox: a person who may see
@@ -237,14 +284,14 @@ def _approvals(db: Session, actor: Principal) -> dict[str, Any] | None:
     acted on, or can act on now. The "waiting for me" count is the person's own inbox,
     so the same box reads correctly for a Super Admin and for an engineer.
 
-    It counts and values; it does not name who holds each approval, because `workflow`
-    does not publish that.
+    It counts and values, and counts the open ones by the designation whose turn it is; it
+    names nobody.
     """
-    summary = _call("approvals", db, actor)
+    summary = _call("approvals", db, actor, **_only(project_id))
     if summary is None:
         return None
     out = dict(summary)
-    mine = _call("approvals_mine", db, actor)
+    mine = _call("approvals_mine", db, actor, **_only(project_id))
     if mine is not None:
         out["waiting_for_me"] = int(mine.get("count", 0))
         out["waiting_for_me_value_paise"] = int(mine.get("value_paise", 0))
@@ -255,10 +302,12 @@ def _approvals(db: Session, actor: Principal) -> dict[str, Any] | None:
 # -- figures that need their own screen's permission -------------------------------------
 
 
-def _spend(db: Session, actor: Principal, projects_seen: int) -> dict[str, Any] | None:
+def _spend(
+    db: Session, actor: Principal, projects_seen: int, project_id: uuid.UUID | None = None
+) -> dict[str, Any] | None:
     """Purchase invoices accounts has accepted (verified, approved or paid), with GST. For
     the projects the invoice screen would show this person; Accounts sees every one."""
-    invoices = _call("invoices", db, actor)
+    invoices = _call("invoices", db, actor, **_only(project_id))
     if invoices is None or not (invoices or projects_seen):
         return None  # seeing no project is not "nothing spent"
     projects: dict[str, dict[str, int]] = {}
@@ -280,10 +329,9 @@ def _spend(db: Session, actor: Principal, projects_seen: int) -> dict[str, Any] 
     }
 
 
-def _invoices(db: Session, actor: Principal, projects_seen: int) -> dict[str, Any] | None:
-    invoices = _call("invoices", db, actor)
+def _invoices(invoices: list[dict[str, Any]] | None, projects_seen: int) -> dict[str, Any] | None:
     if invoices is None or not (invoices or projects_seen):
-        return None  # seeing no project is not "nothing spent"
+        return None  # seeing no project is not "nothing to pay"
 
     def box(status: str) -> dict[str, int]:
         rows = [i for i in invoices if i["status"] == status]
@@ -297,16 +345,17 @@ def _invoices(db: Session, actor: Principal, projects_seen: int) -> dict[str, An
     }
 
 
-def _payables(db: Session, actor: Principal) -> dict[str, Any] | None:
-    found = _call("payables", db, actor)
+def _payables(
+    db: Session, actor: Principal, project_id: uuid.UUID | None = None
+) -> dict[str, Any] | None:
+    found = _call("payables", db, actor, **_only(project_id))
     if found is None:
         return None
     # The vendor and project breakdowns stay on their own screen.
     return {k: v for k, v in found.items() if k not in ("by_project", "by_vendor")}
 
 
-def _service_orders(db: Session, actor: Principal) -> dict[str, Any] | None:
-    orders = _call("service_orders", db, actor)
+def _service_orders(orders: list[dict[str, Any]] | None) -> dict[str, Any] | None:
     if orders is None:
         return None
     live = [o for o in orders if o["status"] in ("released", "acknowledged", "in_progress")]
@@ -325,14 +374,27 @@ def _stock(db: Session, actor: Principal) -> dict[str, Any] | None:
     return None if found is None else dict(found["kpis"])
 
 
-def _negotiations(db: Session, actor: Principal) -> dict[str, Any] | None:
+def _negotiations(
+    db: Session, actor: Principal, rfq_ids: set[str] | None = None
+) -> dict[str, Any] | None:
     found = _call("negotiations", db, actor)
-    return None if found is None else dict(found["counts"])
+    if found is None or rfq_ids is None:
+        return None if found is None else dict(found["counts"])
+    rows = [n for n in found["negotiations"] if str(n["rfq_id"]) in rfq_ids]
+    counts = {k: 0 for k in found["counts"]}
+    for n in rows:
+        counts[n["status"]] += 1
+        counts["negotiated_saving_paise"] += int((n["final"] or {}).get("saving_paise") or 0)
+    return counts
 
 
-def _plan(db: Session, actor: Principal) -> dict[str, Any] | None:
+def _plan(
+    db: Session, actor: Principal, project_id: uuid.UUID | None = None
+) -> dict[str, Any] | None:
     """Nothing in the plan is not "nothing overdue", so then there is no box."""
-    counts = [c for c in (_call("plan", db, actor) or ()) if c["items_in_plan"]]
+    counts = [
+        c for c in (_call("plan", db, actor, **_only(project_id)) or ()) if c["items_in_plan"]
+    ]
     if not counts:
         return None
     exposures = [c["ld_exposure_paise"] for c in counts if c["ld_exposure_paise"] is not None]
@@ -382,6 +444,9 @@ SERVES = {
     "vendor_performance": "vendor_performance",
     "procurement_plan": "overdue_to_procure",
     "past_purchases": "purchase_history",
+    "price_distribution": "price_distribution",
+    "cycle_time": "cycle_time",
+    "top_vendors": "vendor_performance",
     "negotiations": "negotiations",
     "stock": "stock_on_hand",
     "invoices": "invoices",
@@ -391,7 +456,7 @@ SERVES = {
 
 
 def _served(drawn: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(SERVES[name] for name in drawn)
+    return tuple(SERVES[name] for name in drawn if name in SERVES)
 
 
 def _without(absent: tuple[str, ...], *served: str) -> tuple[str, ...]:
@@ -402,209 +467,300 @@ def _without(absent: tuple[str, ...], *served: str) -> tuple[str, ...]:
 # -- the dashboard ----------------------------------------------------------------------
 
 
+def views_for(db: Session, actor: Principal) -> tuple[str, ...]:
+    """The dashboards this person may open: their designation's own, and all four for a
+    Super Admin (founder, 31 Dec 2026)."""
+    roles = set(user_roles(db, actor.user_id))
+    if SUPER_ADMIN in roles:
+        return VIEWS
+    mine = {ROLE_VIEW[r] for r in roles if r in ROLE_VIEW}
+    return tuple(v for v in VIEWS if v in mine) or (DEFAULT_VIEW,)
+
+
 def default_view(db: Session, actor: Principal) -> str:
     """Which dashboard this person lands on, by the reference's own designation map. A
     person holding several designations gets the first in `VIEWS` order, so a Procurement
     Manager who is also an Engineer-in-charge is not quietly moved to engineering."""
-    roles = set(user_roles(db, actor.user_id))
-    mine = {ROLE_VIEW[r] for r in roles if r in ROLE_VIEW}
-    for view in VIEWS:
-        if view in mine:
-            return view
-    return DEFAULT_VIEW
+    return views_for(db, actor)[0]
 
 
-def dashboard(db: Session, actor: Principal, *, view: str | None = None) -> dict[str, Any]:
+# Kept whole when the screen is narrowed to a category: an approval, a bill or a budget is
+# not recorded against one, and stock and past purchases are not recorded against a project.
+NOT_BY_CATEGORY = ("approvals", "budget", "bills", "planner")
+
+
+class _Asked:
+    """One request for a dashboard: who asks, narrowed to what, and what was found."""
+
+    def __init__(
+        self,
+        db: Session,
+        actor: Principal,
+        projects: list[dict[str, Any]],
+        project_id: uuid.UUID | None,
+        category: str | None,
+    ) -> None:
+        self.db, self.actor, self.projects = db, actor, projects
+        self.project_id, self.category = project_id, category
+        self.narrowed = project_id is not None or category is not None
+        self.desk = Desk(
+            db,
+            actor,
+            _call,
+            codes={str(p["id"]): p["code"] for p in projects},
+            project_id=str(project_id) if project_id else None,
+            category=category,
+        )
+        self.panels: dict[str, Any] = {}
+        self.served: tuple[str, ...] = ()
+
+    def add(self, **found: Any) -> None:
+        self.served += _served(_add(self.panels, **found))
+
+    def absent(self, *keys: str) -> tuple[str, ...]:
+        if self.project_id is not None:
+            keys = _without(keys, "stock_on_hand", "purchase_history")
+        return _without(keys, *self.served)
+
+    # -- panels more than one dashboard shows
+
+    def approvals(self) -> None:
+        found = _approvals(self.db, self.actor, self.project_id)
+        if found is not None:
+            self.panels["approvals"] = found
+            self.served += ("pending_approvals",)
+
+    def orders(self) -> dict[str, Any] | None:
+        return _po_summary(self.db, self.actor, self.desk.orders, narrowed=self.narrowed)
+
+    def rfqs(self) -> dict[str, Any] | None:
+        if self.desk.rfqs is None:
+            return None
+        return _rfq_counts(self.db, self.actor, self.desk.rfqs)
+
+    def awaiting_rfq(self) -> int | None:
+        waiting = self.desk.waiting_for_rfq
+        if waiting is not None:
+            return len(waiting)
+        return None if self.narrowed else _awaiting_rfq(self.db, self.actor)
+
+    def plan(self) -> dict[str, Any] | None:
+        return _plan(self.db, self.actor, self.project_id)
+
+    def performance(self) -> dict[str, Any] | None:
+        found: dict[str, Any] | None = _call(
+            "performance", self.db, self.actor, **_only(self.project_id)
+        )
+        return found
+
+    def spend(self) -> dict[str, Any] | None:
+        return _spend(self.db, self.actor, len(self.projects), self.project_id)
+
+    def of_company(self, name: str) -> Any:
+        """A figure no project is recorded on: nothing to show once one is chosen."""
+        return None if self.project_id is not None else _call(name, self.db, self.actor)
+
+    def stock(self) -> dict[str, Any] | None:
+        found = self.of_company("stock")
+        return None if found is None else dict(found["kpis"])
+
+    def money(self) -> dict[str, Any]:
+        found = _money(self.db, self.actor, self.projects, self.project_id)
+        if found["has_committed"]:
+            self.panels["committed"] = {
+                "committed_paise": found["committed_total"],
+                "share_of_capex_bp": _share_bp(found["committed_total"] or 0, found["capex_total"]),
+                "by_month": found["by_month"],
+            }
+        return found
+
+    def by_project(
+        self,
+        money: dict[str, Any],
+        pos: dict[str, Any] | None,
+        spend: dict[str, Any] | None,
+        savings: dict[str, Any] | None,
+    ) -> None:
+        if not self.projects:
+            return
+        rows = _project_rows(self.db, self.actor, self.projects, money, pos, spend, savings)
+        received = self.desk.received_value() if self.category is None else {}
+        for row in rows:
+            ordered = row["committed_paise"] is not None
+            row["received_paise"] = received.get(row["project_id"], 0) if ordered else None
+        self.panels["by_project"] = rows
+
+    def service_board(self) -> list[dict[str, Any]] | None:
+        orders: list[dict[str, Any]] | None = _call(
+            "service_orders", self.db, self.actor, **_only(self.project_id)
+        )
+        self.panels |= self.desk.service_board(orders)
+        return orders
+
+    def buying(self, rfqs: dict[str, Any] | None) -> None:
+        """The boards and charts the management and procurement dashboards share."""
+        self.panels |= self.desk.requisition_panels()
+        self.panels |= self.desk.rfq_panels((rfqs or {}).get("min_quotations"))
+        self.panels |= self.desk.order_panels()
+        self.service_board()
+        ids = None
+        if self.category is not None:
+            ids = {r["id"] for r in self.desk.rfqs or ()}
+        found = _call("charts", self.db, self.actor, rfq_ids=ids, **_only(self.project_id))
+        self.add(**(found or {}))
+
+
+def dashboard(
+    db: Session,
+    actor: Principal,
+    *,
+    view: str | None = None,
+    project_id: uuid.UUID | None = None,
+    category: str | None = None,
+) -> dict[str, Any]:
     """One of the four dashboards. `view` defaults to this person's own."""
-    chosen = view or default_view(db, actor)
+    allowed = views_for(db, actor)
+    chosen = view or allowed[0]
     if chosen not in VIEWS:
         raise Conflict(f"a dashboard view is one of {list(VIEWS)}")
+    if chosen not in allowed:
+        raise Forbidden()
     projects = _projects(db, actor)
-    body: dict[str, Any] = {
-        "view": chosen,
-        "method": METHOD,
-        "generated_at": dt.datetime.now(dt.UTC).isoformat(),
-        "projects_in_scope": len(projects),
-        "sources_wired": list(sources.wired()),
-    }
+    if project_id is not None:
+        projects = [p for p in projects if str(p["id"]) == str(project_id)]
+        if not projects:
+            raise NotAvailable()
+    asked = _Asked(db, actor, projects, project_id, category)
     builder = {
         MANAGEMENT: _management,
         PROCUREMENT: _procurement,
         ENGINEERING: _engineering,
         FINANCE: _finance,
     }[chosen]
-    panels, absent = builder(db, actor, projects)
-    body["panels"] = panels
-    body["not_available"] = sources.absences(*absent)
-    return body
+    absent = builder(asked)
+    return {
+        "view": chosen,
+        "views": list(allowed),
+        "method": METHOD,
+        "generated_at": dt.datetime.now(dt.UTC).isoformat(),
+        "projects_in_scope": len(projects),
+        "categories": asked.desk.categories,
+        "not_by_category": list(NOT_BY_CATEGORY) if category is not None else [],
+        "sources_wired": list(sources.wired()),
+        "panels": asked.panels,
+        "not_available": sources.absences(*absent),
+    }
 
 
-def _management(
-    db: Session, actor: Principal, projects: list[dict[str, Any]]
-) -> tuple[dict[str, Any], tuple[str, ...]]:
-    money = _money(db, actor, projects)
-    pos = _po_summary(db, actor)
-    rfqs = _rfq_counts(db, actor)
-    panels: dict[str, Any] = {}
-    served: tuple[str, ...] = ()
-    approvals = _approvals(db, actor)
-    if approvals is not None:
-        panels["approvals"] = approvals
-        served = ("pending_approvals",)
+def _management(a: _Asked) -> tuple[str, ...]:
+    a.approvals()
+    money = a.money()
     if money["has_plans"]:
-        panels["budget"] = {
+        a.panels["budget"] = {
             "projects": len(money["plans"]),
             "tender_value_paise": money["tender_total"],
             "approved_capex_paise": money["capex_total"],
             # The saving the plan was approved with - not a saving achieved on any award.
             "planned_saving_paise": money["planned_saving_total"],
         }
-    if money["has_committed"]:
-        panels["committed"] = {
-            "committed_paise": money["committed_total"],
-            "share_of_capex_bp": _share_bp(money["committed_total"] or 0, money["capex_total"]),
-            "by_month": money["by_month"],
-        }
-    performance = _call("performance", db, actor)
-    spend, savings = _spend(db, actor, len(projects)), _savings(performance)
-    served += _served(
-        _add(
-            panels,
-            spend=spend,
-            savings=savings,
-            vendor_performance=_vendors_perform(performance),
-            procurement_plan=_plan(db, actor),
-            past_purchases=_call("past_purchases", db, actor) or None,
-        )
+    pos, rfqs, performance = a.orders(), a.rfqs(), a.performance()
+    spend, savings = a.spend(), _savings(performance)
+    a.add(
+        rfqs=rfqs,
+        purchase_orders=pos,
+        spend=spend,
+        savings=savings,
+        vendor_performance=_vendors_perform(performance),
+        procurement_plan=a.plan(),
+        past_purchases=a.of_company("past_purchases") or None,
+        payables=_payables(a.db, a.actor, a.project_id),
+        stock=a.stock(),
     )
-    if projects:
-        panels["by_project"] = _project_rows(db, actor, projects, money, pos, spend, savings)
-    if rfqs is not None:
-        panels["rfqs"] = rfqs
+    a.by_project(money, pos, spend, savings)
+    a.buying(rfqs)
+    return a.absent(
+        "actual_spend",
+        "savings_achieved",
+        "pending_approvals",
+        "overdue_to_procure",
+        "cycle_time",
+        "vendor_performance",
+        "price_distribution",
+        "purchase_history",
+    )
+
+
+def _procurement(a: _Asked) -> tuple[str, ...]:
+    a.approvals()
+    a.money()
+    rfqs = a.rfqs()
+    negotiated = {r["id"] for r in a.desk.rfqs or ()} if a.narrowed else None
+    a.add(
+        requisitions_awaiting_rfq=a.awaiting_rfq(),
+        rfqs=rfqs,
+        purchase_orders=a.orders(),
+        requisitions=_requisition_summary(a.db, a.actor, a.project_id),
+        negotiations=_negotiations(a.db, a.actor, negotiated),
+        savings=_savings(a.performance()),
+        procurement_plan=a.plan(),
+    )
+    a.buying(rfqs)
+    return a.absent(
+        "negotiations",
+        "pending_approvals",
+        "savings_achieved",
+        "overdue_to_procure",
+        "price_distribution",
+        "cycle_time",
+        "vendor_performance",
+    )
+
+
+def _engineering(a: _Asked) -> tuple[str, ...]:
+    a.approvals()
+    pos = a.orders()
+    a.add(
+        requisitions=_requisition_summary(a.db, a.actor, a.project_id),
+        requisitions_awaiting_rfq=a.awaiting_rfq(),
+        stock=a.stock(),
+        procurement_plan=a.plan(),
+    )
     if pos is not None:
-        panels["purchase_orders"] = pos
-    return panels, _without(
-        (
-            "actual_spend",
-            "savings_achieved",
-            "pending_approvals",
-            "overdue_to_procure",
-            "cycle_time",
-            "vendor_performance",
-            "price_distribution",
-            "purchase_history",
-        ),
-        *served,
-    )
-
-
-def _procurement(
-    db: Session, actor: Principal, projects: list[dict[str, Any]]
-) -> tuple[dict[str, Any], tuple[str, ...]]:
-    panels: dict[str, Any] = {}
-    served: tuple[str, ...] = ()
-    approvals = _approvals(db, actor)
-    if approvals is not None:
-        panels["approvals"] = approvals
-        served = ("pending_approvals",)
-    awaiting = _awaiting_rfq(db, actor)
-    if awaiting is not None:
-        panels["requisitions_awaiting_rfq"] = awaiting
-    rfqs = _rfq_counts(db, actor)
-    if rfqs is not None:
-        panels["rfqs"] = rfqs
-    pos = _po_summary(db, actor)
-    if pos is not None:
-        panels["purchase_orders"] = pos
-    requisitions = _requisition_summary(db, actor)
-    if requisitions is not None:
-        panels["requisitions"] = requisitions
-    served += _served(
-        _add(
-            panels,
-            negotiations=_negotiations(db, actor),
-            savings=_savings(_call("performance", db, actor)),
-            procurement_plan=_plan(db, actor),
-        )
-    )
-    return panels, _without(
-        (
-            "negotiations",
-            "pending_approvals",
-            "savings_achieved",
-            "overdue_to_procure",
-            "price_distribution",
-            "cycle_time",
-        ),
-        *served,
-    )
-
-
-def _engineering(
-    db: Session, actor: Principal, projects: list[dict[str, Any]]
-) -> tuple[dict[str, Any], tuple[str, ...]]:
-    panels: dict[str, Any] = {}
-    served: tuple[str, ...] = ()
-    approvals = _approvals(db, actor)
-    if approvals is not None:
-        panels["approvals"] = approvals
-        served = ("pending_approvals",)
-    requisitions = _requisition_summary(db, actor)
-    if requisitions is not None:
-        panels["requisitions"] = requisitions
-    awaiting = _awaiting_rfq(db, actor)
-    if awaiting is not None:
-        panels["requisitions_awaiting_rfq"] = awaiting
-    pos = _po_summary(db, actor)
-    if pos is not None:
-        panels["deliveries"] = {
+        a.panels["deliveries"] = {
             "live": pos.get("live"),
             "overdue": pos.get("overdue"),
             "due_soon": pos.get("due_soon"),
             "due_within_days": pos.get("due_within_days"),
         }
-    served += _served(_add(panels, stock=_stock(db, actor), procurement_plan=_plan(db, actor)))
-    return panels, _without(("pending_approvals", "stock_on_hand", "overdue_to_procure"), *served)
+    a.by_project(a.money(), pos, None, None)
+    a.panels |= a.desk.requisition_panels()
+    a.panels |= a.desk.order_panels()
+    a.service_board()
+    return a.absent("pending_approvals", "stock_on_hand", "overdue_to_procure")
 
 
-def _finance(
-    db: Session, actor: Principal, projects: list[dict[str, Any]]
-) -> tuple[dict[str, Any], tuple[str, ...]]:
+def _finance(a: _Asked) -> tuple[str, ...]:
     """What is committed, what vendors have invoiced, and what is waiting to be paid."""
-    panels: dict[str, Any] = {}
-    served: tuple[str, ...] = ()
-    approvals = _approvals(db, actor)
-    if approvals is not None:
-        panels["approvals"] = approvals
-        served = ("pending_approvals",)
-    money = _money(db, actor, projects)
-    if money["has_committed"]:
-        panels["committed"] = {
-            "committed_paise": money["committed_total"],
-            "share_of_capex_bp": _share_bp(money["committed_total"] or 0, money["capex_total"]),
-            "by_month": money["by_month"],
-        }
-    pos = _po_summary(db, actor)
-    if pos is not None:
-        panels["purchase_orders"] = pos
-    served += _served(
-        _add(
-            panels,
-            spend=_spend(db, actor, len(projects)),
-            invoices=_invoices(db, actor, len(projects)),
-            payables=_payables(db, actor),
-            service_orders=_service_orders(db, actor),
-        )
+    a.approvals()
+    money = a.money()
+    pos, spend = a.orders(), a.spend()
+    found = _call("invoices", a.db, a.actor, **_only(a.project_id))
+    bills = a.desk.invoices_of_category(found)
+    a.add(
+        purchase_orders=pos,
+        spend=spend,
+        invoices=_invoices(bills, len(a.projects)),
+        payables=_payables(a.db, a.actor, a.project_id),
+        service_orders=_service_orders(a.service_board()),
     )
-    return panels, _without(
-        (
-            "invoices",
-            "payables",
-            "pending_approvals",
-            "service_order_accrual",
-            "actual_spend",
-        ),
-        *served,
+    a.by_project(money, pos, spend, None)
+    a.panels |= a.desk.invoice_panels(bills if "invoices" in a.panels else None)
+    return a.absent(
+        "invoices",
+        "payables",
+        "pending_approvals",
+        "service_order_accrual",
+        "actual_spend",
     )
 
 
@@ -676,7 +832,7 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
             figures,
             spend=spend,
             savings=savings,
-            invoices=_invoices(db, actor, len(projects)),
+            invoices=_invoices(_call("invoices", db, actor), len(projects)),
             payables=_payables(db, actor),
             stock=_stock(db, actor),
             negotiations=_negotiations(db, actor),

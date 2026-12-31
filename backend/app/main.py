@@ -183,19 +183,23 @@ def committed_reader(
     """
     from app.platform.entitlements.public import is_available
 
-    def committed(db: Session, actor: Principal) -> dict[str, Any] | None:
+    def committed(
+        db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
+    ) -> dict[str, Any] | None:
         parts = []
         if "purchase_orders" in registry.modules:
             from app.modules.purchase_orders import public as orders
 
             if is_available(db, actor.org_id, orders.CAPABILITY):
-                parts.append(orders.committed(db, actor))
+                parts.append(orders.committed(db, actor, project_id=project_id))
         if "service_orders" in registry.modules:
             from app.modules.service_orders import public as services
 
             if is_available(db, actor.org_id, services.CAPABILITY):
                 everything = "purchase_orders.view_all" in actor.permissions
-                parts.append(services.committed(db, actor, everything=everything))
+                parts.append(
+                    services.committed(db, actor, everything=everything, project_id=project_id)
+                )
         if not parts:
             return None
         out: dict[str, Any] = {}
@@ -365,14 +369,32 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     from app.platform.entitlements.public import available_capabilities
 
     def gated(name: str, module: Any, read: Callable[..., Any], *permissions: str) -> None:
-        def reader(db: Session, actor: Principal) -> Any:
+        def reader(db: Session, actor: Principal, **narrowed: Any) -> Any:
             if not actor.permissions.intersection(permissions):
                 raise NotAvailable()
             if module.CAPABILITY not in available_capabilities(db, actor.org_id):
                 raise NotAvailable()
-            return read(db, actor)
+            return read(db, actor, **narrowed)
 
         register(name, reader)
+
+    # The Dashboard's lists name records and vendors, which its count boxes do not.
+    if requisitions is not None:
+        see_all = ("requisitions.view", "requisitions.view_all")
+        gated("requisition_list", requisitions, requisitions.listing, *see_all)
+    if rfq is not None:
+        gated("rfq_list", rfq, rfq.listing, "rfq.view", "rfq.view_all")
+        register("rfq_vendors", rfq.vendors_of)
+    if quotations is not None:
+        register("quoted_vendors", quotations.quoted_vendors)
+        register("award_statuses", quotations.award_statuses)
+    if orders is not None:
+        see_all = ("purchase_orders.view", "purchase_orders.view_all")
+        gated("order_list", orders, orders.listing, *see_all)
+        register("order_lines", orders.po_lines)
+    materials = public_of("materials")
+    if materials is not None:
+        register("item_categories", materials.item_categories)
 
     invoices = public_of("invoices")
     if invoices is not None:
@@ -387,7 +409,7 @@ def wire_analytics(registry: ModuleRegistry) -> None:
         gated(
             "service_orders",
             service_orders,
-            lambda db, actor: service_orders.list_orders(db),
+            lambda db, actor, **narrowed: service_orders.list_orders(db, **narrowed),
             "service_orders.view",
         )
 
@@ -403,13 +425,29 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     if reporting is not None:
         see = "reporting.reports.view"
         gated("performance", reporting, reporting.management_figures, see)
+        # Each chart checks its own screen's permission.
+        gated(
+            "charts",
+            reporting,
+            reporting.dashboard_charts,
+            see,
+            "quotations.view",
+            "quotations.view_all",
+            "vendors.view",
+        )
         gated("past_purchases", reporting, reporting.purchases_by_year, "reporting.view")
 
     planner = public_of("planner")
     if planner is not None:
 
-        def plan(db: Session, actor: Principal) -> list[dict[str, Any]]:
-            return [planner.plan(db, actor, p.id)["counts"] for p in project_listing(db, actor)]
+        def plan(
+            db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
+        ) -> list[dict[str, Any]]:
+            return [
+                planner.plan(db, actor, p.id)["counts"]
+                for p in project_listing(db, actor)
+                if project_id is None or p.id == project_id
+            ]
 
         gated("plan", planner, plan, "planner.view")
 
@@ -478,6 +516,7 @@ def wire_reports(registry: ModuleRegistry) -> None:
 
     if "negotiation" in registry.modules:
         from app.modules.negotiation.public import CAPABILITY as NEGOTIATION
+        from app.modules.negotiation.public import dates as rfq_negotiation_dates
         from app.modules.negotiation.public import in_negotiation as rfq_in_negotiation
 
         def in_negotiation(db: Session, actor: Principal, rfq_id: uuid.UUID | None) -> bool | None:
@@ -486,6 +525,12 @@ def wire_reports(registry: ModuleRegistry) -> None:
                 return None
             return False if rfq_id is None else rfq_in_negotiation(db, uuid.UUID(str(rfq_id)))
 
+        def negotiation_dates(db: Session, actor: Principal) -> dict[str, tuple[Any, Any]]:
+            if not is_available(db, actor.org_id, NEGOTIATION):
+                return {}
+            return rfq_negotiation_dates(db)
+
+        register("negotiation_dates", negotiation_dates)
         register("in_negotiation", in_negotiation)
 
 

@@ -730,13 +730,17 @@ def summary(db: Session, principal: Principal) -> dict[str, int]:
     return {**{k: int(v) for k, v in row.items()}, "waiting_for_me": len(inbox(db, principal))}
 
 
-def approvals_summary(db: Session, principal: Principal) -> dict[str, Any]:
+def approvals_summary(
+    db: Session, principal: Principal, *, project_id: uuid.UUID | None = None
+) -> dict[str, Any]:
     """O-11: the approvals still open, counted and valued, scoped as the inbox is.
 
     With `workflow.view_all`, the whole company. Otherwise the open requests this person
     may see: the ones they raised, acted on, or can act on now. Open = pending or waiting
     for clarification; `on_hold` counts open ones with a hold (GST and the like, which
-    block approval). `waiting_for_me` is the person's own inbox. Amounts in paise."""
+    block approval). `waiting_for_me` is the person's own inbox. `waiting_on` counts the
+    open ones by the designation whose turn it is; it names nobody. Amounts in paise.
+    With `project_id`, that project's only."""
     empty: dict[str, Any] = {
         "scope": "none",
         "open": 0,
@@ -748,6 +752,7 @@ def approvals_summary(db: Session, principal: Principal) -> dict[str, Any]:
         "on_hold": 0,
         "oldest_open_at": None,
         "by_ladder": {},
+        "waiting_on": {},
         "waiting_for_me": 0,
         "waiting_for_me_value_paise": 0,
     }
@@ -759,6 +764,8 @@ def approvals_summary(db: Session, principal: Principal) -> dict[str, Any]:
             " WHERE status IN ('pending', 'clarification') ORDER BY created_at"
         )
     ).all()
+    if project_id is not None:
+        rows = [r for r in rows if r.project_id == project_id]
     everything = VIEW_ALL in principal.permissions
     seen = [r for r in rows if everything or _visible(db, principal, r)]
     out = dict(empty)
@@ -776,17 +783,28 @@ def approvals_summary(db: Session, principal: Principal) -> dict[str, Any]:
         lad["open"] += 1
         lad["open_value_paise"] += amount
     out["by_ladder"] = by_ladder
+    turns = db.execute(
+        text(
+            "SELECT s.role, count(*) AS n FROM approval_steps s JOIN approval_requests r"
+            " ON r.id = s.request_id AND r.round = s.round"
+            " WHERE s.request_id = ANY(:ids) AND s.status = 'pending' GROUP BY s.role"
+        ),
+        {"ids": [r.id for r in seen]},
+    ).all()
+    out["waiting_on"] = {t.role: int(t.n) for t in turns}
     out["oldest_open_at"] = seen[0].created_at.isoformat() if seen else None
-    mine = waiting_for(db, principal)
+    mine = waiting_for(db, principal, project_id=project_id)
     out["waiting_for_me"] = mine["count"]
     out["waiting_for_me_value_paise"] = mine["value_paise"]
     return out
 
 
-def waiting_for(db: Session, principal: Principal) -> dict[str, Any]:
+def waiting_for(
+    db: Session, principal: Principal, *, project_id: uuid.UUID | None = None
+) -> dict[str, Any]:
     """O-11: how many approvals wait for this one person, and what they are worth (the
     "My approvals" inbox, including what only a Super Admin can approve)."""
-    items = inbox(db, principal)
+    items = [i for i in inbox(db, principal) if project_id is None or i["project_id"] == project_id]
     return {
         "count": len(items),
         "value_paise": sum(int(i["amount_paise"] or 0) for i in items),

@@ -346,6 +346,17 @@ def _item_view(row: Any) -> dict[str, Any]:
     }
 
 
+def item_categories(db: Session) -> dict[str, str]:
+    """Item id -> the name of its category, for the company's own catalogue."""
+    rows = db.execute(
+        text(
+            "SELECT i.id, c.name FROM material_items i"
+            " JOIN material_categories c ON c.id = i.category_id"
+        )
+    ).all()
+    return {str(r.id): r.name for r in rows}
+
+
 def get_item(db: Session, item_id: uuid.UUID) -> dict[str, Any]:
     return dict(remembered(db, ("material item", str(item_id)), lambda: _get_item(db, item_id)))
 

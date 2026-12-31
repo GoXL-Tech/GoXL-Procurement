@@ -236,7 +236,14 @@ def test_one_purchase_from_need_to_payment(acx: Acx) -> None:
     assert boards["procurement"]["panels"]["requisitions_awaiting_rfq"] == 0, "it has its RFQ"
     assert boards["finance"]["panels"]["payables"]["total_pending_paise"] == 0
     left = {a["id"] for board in boards.values() for a in board["not_available"]}
-    assert left == {"cycle_time", "price_distribution"}
+    assert left == set(), "every figure of the four dashboards has its records"
+    desk = boards["management"]["panels"]
+    assert (desk["rfq_board"]["total"], desk["orders_total"]) == (1, 1)
+    assert desk["rfq_board"]["rows"][0]["stage"] == "order_released"
+    assert {s["stage"]: s["count"] for s in desk["requisition_stages"]}["delivered"] == 1
+    assert desk["to_receive"]["count"] == desk["late_orders"]["count"] == 0
+    assert desk["by_project"][0]["received_paise"] > 0
+    assert boards["finance"]["panels"]["invoice_queue"]["count"] == 0, "it is paid"
     assert str(po["total_paise"]) in json.dumps(ceo), "the CEO sees the order placed"
 
     # -- and it is all on the record, and none of it another company's

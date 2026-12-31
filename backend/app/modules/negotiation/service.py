@@ -895,6 +895,16 @@ def negotiated_rates(db: Session, rfq_id: uuid.UUID) -> dict[str, Any] | None:
     }
 
 
+def dates(db: Session) -> dict[str, tuple[dt.datetime, dt.datetime | None]]:
+    """RFQ id -> when its negotiation was proposed and when it was finalised, own company.
+    A cancelled one is left out: it settled nothing."""
+    rows = db.execute(
+        text("SELECT rfq_id, proposed_at, finalised_at FROM negotiations WHERE status <> :s"),
+        {"s": "cancelled"},
+    ).all()
+    return {str(r.rfq_id): (r.proposed_at, r.finalised_at) for r in rows}
+
+
 def in_negotiation(db: Session, rfq_id: uuid.UUID) -> bool:
     """Buyer context: whether the RFQ has a negotiation not yet finalised or cancelled (the
     RFQ's "Negotiation" stage)."""
