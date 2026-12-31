@@ -25,6 +25,7 @@ from app.demo.people import COMPANY, PASSWORD, SELLERS, STAFF, Seller, email, se
 
 API = "/api/v1"
 PAST = Path(__file__).with_name("past-purchases.csv")
+PRICES = Path(__file__).with_name("prices")
 FILLING = f"{COMPANY} (being filled)"
 PDF = b"%PDF-1.4 invented document for the demonstration "
 TODAY = dt.date.today()
@@ -879,8 +880,22 @@ def accounts(f: Filler) -> None:
         )
 
 
+def government_file(url: str) -> bytes:
+    """The government's own two files, kept here as downloaded on 31 December 2026, so that a
+    demonstration does not depend on its website. The daily job looks there for newer ones."""
+    from app.modules.market_rates.fetch import HISTORY_PAGE_URL, PAGE_URL
+
+    page = {
+        PAGE_URL: "/indx_download_2223/wpi_monthly_index_202612.xlsx",
+        HISTORY_PAGE_URL: "/indx_download_1112/monthly_index_202606.xls",
+    }.get(url)
+    if page:
+        return f'<a href="{page}">Monthly Index</a>'.encode()
+    return (PRICES / url.rsplit("/", 1)[-1]).read_bytes()
+
+
 def prices(f: Filler) -> None:
-    """The company's own past purchases, and the government's price index from its website."""
+    """The company's own past purchases, and the government's price index."""
     f.call(
         "admin",
         "POST",
@@ -888,16 +903,15 @@ def prices(f: Filler) -> None:
         data={"confirm": "true"},
         files={"file": ("past-purchases.csv", PAST.read_bytes(), "text/csv")},
     )
-    from app.modules.market_rates.fetch import FetchError, fetch_and_load
+    from app.modules.market_rates.fetch import fetch_and_load
 
     platform = uuid.UUID(f.ids["platform"])
-    try:
-        with tenant_session(org_id=platform, org_kind=OrgKind.PLATFORM) as db:
-            f.ids["prices"] = fetch_and_load(db, org_id=platform)["last_month"]
-        print("Government prices up to", f.ids["prices"])
-    except FetchError as exc:
-        # The rest of the company is worth having; `app.cli fetch-market-rates` loads them later.
-        print("The government's prices did not load:", exc)
+    with tenant_session(org_id=platform, org_kind=OrgKind.PLATFORM) as db:
+        done = fetch_and_load(db, org_id=platform, get=government_file)
+    if done["history"]["status"] != "loaded":
+        raise RuntimeError(f"the older government prices did not load: {done['history']}")
+    f.ids["prices"] = done["last_month"]
+    print("Government prices up to", f.ids["prices"])
 
 
 def main() -> int:
