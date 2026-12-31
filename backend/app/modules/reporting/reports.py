@@ -140,6 +140,13 @@ class Book:
         return [po for po in self.orders if po["status"] in LIVE_PO]
 
     @property
+    def service_committed(self) -> dict[str, int]:
+        """Released service orders ex-GST, per project; empty without Service Orders."""
+        return self._once(  # type: ignore[no-any-return]
+            "service_committed", lambda: readers.service_committed(self.db, self.actor) or {}
+        )
+
+    @property
     def vendor_names(self) -> dict[str, str]:
         def make() -> dict[str, str]:
             try:
@@ -290,7 +297,8 @@ def _project_wise(b: Book) -> dict[str, Any]:
                 "requisitions": sum(1 for r in b.requisitions if r["project_id"] == pid),
                 "rfqs": sum(1 for r in b.rfqs if r["project_id"] == pid),
                 "pos": len(pos),
-                "committed_paise": sum(po["landed_value_paise"] for po in pos),
+                "committed_paise": sum(po["landed_value_paise"] for po in pos)
+                + b.service_committed.get(pid, 0),
                 "legacy_committed_paise": b.legacy_by_project.get(p.code, 0),
                 "savings_paise": sum(savings) if savings else None,
             }
@@ -462,6 +470,7 @@ def _budget_variance(b: Book) -> dict[str, Any] | str:
         if plan is None:
             continue
         committed = sum(po["landed_value_paise"] for po in b.live_orders if po["project_id"] == pid)
+        committed += b.service_committed.get(pid, 0)
         committed += b.legacy_by_project.get(p.code, 0)
         capex = plan["capex_budget_paise"]
         rows.append(
@@ -842,7 +851,7 @@ def analytics(db: Session, actor: Principal, project_id: uuid.UUID | None = None
 
     rfq_of = {}
     for rfq in sorted(b.rfqs, key=lambda r: r["created_at"]):
-        if rfq["status"] != "cancelled":
+        if rfq["status"] != "cancelled" and rfq["requisition_id"]:
             rfq_of[rfq["requisition_id"]] = rfq
     funnel: dict[str, int] = dict.fromkeys(FUNNEL, 0)
     for req in b.requisitions:

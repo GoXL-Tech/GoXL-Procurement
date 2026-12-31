@@ -39,6 +39,15 @@ def vendor_performance(db: Session, actor: Principal) -> dict[str, Any]:
     return reports.report(db, actor, "vendor_performance")
 
 
+def vendor_scores(db: Session, actor: Principal) -> dict[str, int]:
+    """The overall score (out of 100) per vendor id, over the orders and quotes this person
+    may see. A vendor with no order yet, or no score, is left out."""
+    cards = reports.Book(db, actor, None).vendor_scores
+    return {
+        vid: int(c["score"]) for vid, c in cards.items() if c["orders"] and c["score"] is not None
+    }
+
+
 def savings_by_project(db: Session, actor: Principal) -> list[dict[str, Any]]:
     """Saving against tender rates on live orders, per project code; None where no order
     line has a tender rate."""

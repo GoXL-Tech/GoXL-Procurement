@@ -41,7 +41,7 @@ purchase order at the bulk rate. The vendor bills only what was called off.
 | Part | Waits for |
 |---|---|
 | ~~The call-off PO itself~~ | **Built 26 Dec 2026** (Ayush, `purchase_orders`): the call-off order is raised from `bulk_orders.call_off_released` at the bulk rate, with no second approval (the bulk order carried it), one order per call-off, and `call_off_id` in `purchase_orders.po_issued` — which is what this module's own handler was already waiting for. |
-| "Bulk RFQ (compare vendors)" | **Ayush** (`rfq`, `quotations`): a bulk flag on the RFQ and, on award, a bulk order instead of a PO (prototype `bulkFromRfq`). The bulk order would be created here from an award event. |
+| ~~"Bulk RFQ (compare vendors)"~~ | **Built 30 Dec 2026** (`awards.py`; rfq.md "Bulk RFQ"). The approved award makes the bulk order **active at once**: the whole value was just approved. Freight and other charges are shared per unit. A site whose project no longer has the approved quantity free is left unassigned and the buyer is told; a contract whose valid-till has passed is not made, the award is withdrawn and the buyer is told. `rfq_id` and `rfq_number` show where it came from. |
 | The automatic requisition per call-off | The prototype raises an already-approved requisition for each call-off. Needs Ayush's `requisitions` to accept one from the call-off event; whether it is wanted at all is a question (a call-off is already approved by the bulk order). |
 | Real invoiced / paid figures | Unblocked 26 Dec: call-off POs now exist, so an invoice has something to be against. |
-| Expiry notice | A scheduler for "bulk order expires in N days" (later list). |
+| ~~Expiry notice~~ | **Built 30 Dec 2026** (`reminders.py`): within 30 days of valid-till with quantity left, to the Procurement Managers and Engineers-in-charge; urgent in the last 7 days. |

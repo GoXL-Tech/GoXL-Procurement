@@ -15,10 +15,11 @@ from app.core.db import set_tenant_context
 from app.core.errors import Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
+from app.modules.invoices import events as _events  # noqa: F401
 
 # Importing these registers the payables sources and the relay handler: the module
 # registry imports `api` at start-up, and nothing else would pull them in.
-from app.modules.invoices import events as _events  # noqa: F401
+from app.modules.invoices import reminders as _reminders  # noqa: F401 - registers the source
 from app.modules.invoices import service
 from app.modules.invoices import sources as _sources  # noqa: F401
 from app.modules.payables.public import InvalidPayment

@@ -3,6 +3,7 @@
     CAPABILITY                       the licence this module needs
     comparison(db, actor, rfq_id)    the comparative statement: quotes, ranks, flags, counts
     quote_counts(db, rfq_ids)        live quotes per RFQ, for the RFQ queue
+    quoted_vendors(db, rfq_ids)      which vendors have a live quote on which RFQ
     award_of(db, actor, rfq_id)      the award on an RFQ, or None
     approved_award(db, approval_id)  what purchase orders needs to raise the PO
     standing_awards(db, rfq_ids)     which of these RFQs have a pending or approved award
@@ -31,6 +32,7 @@ from app.modules.quotations.service import (
     award_of,
     comparison,
     quote_counts,
+    quoted_vendors,
     quotes_for_vendor,
     reference_rates_available,
     register_reference_rates,
@@ -47,6 +49,7 @@ __all__ = [
     "award_of",
     "comparison",
     "quote_counts",
+    "quoted_vendors",
     "quotes_for_vendor",
     "reference_rates_available",
     "register_negotiated",

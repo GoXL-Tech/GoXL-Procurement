@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
 from app.modules.bulk_orders import events as _events  # noqa: F401 - registers the handler
+from app.modules.bulk_orders import reminders as _reminders  # noqa: F401 - registers the source
 from app.modules.bulk_orders import service
 from app.platform.entitlements.public import requires
 

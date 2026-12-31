@@ -48,7 +48,7 @@ typo would otherwise show as a permanently absent panel nobody could explain.
 | `capex_plans`, `tender_risk` | `capex` | tender value, approved CAPEX, planned saving; tender conditions by the risk a person set |
 | `requisitions`, `awaiting_rfq` | `requisitions` | counts and values per project and department; approved and not yet sent to RFQ |
 | `rfqs`, `quote_counts` | `rfq`, `quotations` | RFQs and their status; live quotes per RFQ |
-| `po_counts`, `po_committed`, `po_listing` | `purchase_orders` | the four count boxes, committed value per project and month, the orders themselves |
+| `po_counts`, `po_committed`, `po_listing` | `purchase_orders` (and `service_orders` for `po_committed`, 30 Dec 2026) | the four count boxes, committed value per project and month (purchase orders and released service orders), the orders themselves |
 | `vendors` | `vendors` | this company's vendors and their relationship status |
 | `approvals`, `approvals_mine` | `workflow` | what is open, counted and valued, and how much waits for this one person (O-11) |
 | `invoices` | `invoices` | purchase invoices with their status: spend, what to verify, what is ready to pay |

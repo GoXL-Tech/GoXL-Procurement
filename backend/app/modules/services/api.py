@@ -20,7 +20,8 @@ from pydantic import BaseModel, Field
 
 from app.core.errors import Forbidden
 from app.core.http import RequestContext
-from app.modules.services import imports, ledger, service, sheets
+from app.modules.services import boq, imports, ledger, service, sheets
+from app.modules.services import events as _events  # noqa: F401 - registers the handler
 from app.modules.services.public import CAPABILITY
 from app.platform.entitlements.public import requires
 
@@ -234,6 +235,41 @@ def set_project_item(
             source_ref=body.source_ref,
         )
     )
+
+
+# -- the project's BOQ lines waiting for a person --------------------------------------------
+
+
+class ProposalIn(BaseModel):
+    """Which service the BOQ line is: `item_id` of one in the Master, or `new_code` to add it."""
+
+    item_id: uuid.UUID | None = None
+    new_code: Annotated[str, Field(min_length=1, max_length=40)] | None = None
+
+
+@router.get("/services/boq-proposals")
+def boq_proposals(
+    ctx: View,
+    project_id: uuid.UUID,
+    status: Literal["pending", "accepted", "dismissed", "all"] = "pending",
+) -> list[dict[str, Any]]:
+    """BOQ lines the Master could not place by their code, for a person to decide."""
+    wanted = None if status == "all" else status
+    return _guard(lambda: boq.listing(ctx.db, ctx.principal, project_id, wanted))
+
+
+@router.post("/services/boq-proposals/{proposal_id}/accept")
+def accept_boq_proposal(proposal_id: uuid.UUID, body: ProposalIn, ctx: Manage) -> dict[str, Any]:
+    return _guard(
+        lambda: boq.accept(
+            ctx.db, ctx.principal, proposal_id, item_id=body.item_id, new_code=body.new_code
+        )
+    )
+
+
+@router.post("/services/boq-proposals/{proposal_id}/dismiss")
+def dismiss_boq_proposal(proposal_id: uuid.UUID, ctx: Manage) -> dict[str, Any]:
+    return _guard(lambda: boq.dismiss(ctx.db, ctx.principal, proposal_id))
 
 
 # -- how much has been awarded -----------------------------------------------------------

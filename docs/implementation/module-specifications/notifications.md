@@ -228,15 +228,15 @@ Three things are deliberately told apart, because they are not the same thing:
 | `bill_overdue`, `bill_due` | yes — `payables` (bills, party ledger, payments, bank statements) | **yes** | nothing | Aarya |
 | `approval` | yes — `workflow` (the approval engine) | **yes** | nothing. The earlier change request is **closed**: no public list of pending steps was needed, because the engine registers its own source and reads only its own tables. | Aarya |
 | `vendor_doc_expiry` | yes — `vendors` (vendor documents with an expiry date, the 30-day scan and the company's alert settings, built 10 Dec 2026) | **yes** (11 Dec 2026) | nothing for a buyer company. The vendor-team half of V10 is **still pending**: the source produces the vendor's own reminder correctly, but no authorised path delivers it (see the row below). | Aarya (source) + Savitri (the event) |
-| `rfq_deadline` | yes — `rfq` (RFQ Management, built 4 Dec 2026). An RFQ stores a `quotation_deadline`, so the data is there. | no | a source in `rfq` that offers RFQs whose deadline falls inside the company's `rfq` lead time, and a decision on who is reminded (the raiser, the Procurement Manager, the invited vendors) | Ayush |
-| `po_ack` | yes — `purchase_orders`. An order carries `status` (`issued` / `acknowledged`), `acknowledged_at` and publishes `purchase_orders.po_acknowledged`, so an order waiting for acknowledgement is already known. | no | a source in `purchase_orders` that offers orders still `issued` after the lead time. Note the **instant** notice already works: `po_acknowledged` writes an in-app alert to the buyer, and `vendor_portal` writes "please acknowledge" into the vendor's own company when the order is issued. | Ayush |
-| `invoice_issue` (invoice mismatch) | **partly** — `payables` GST Verification part 1 checks each invoice against GSTR-2B and marks `value_mismatch`, `not_in_gstr2b`, `gstin_cancelled` / `gstin_suspended`, `awaiting_gstr1`, `reconciled_manual` (BR-505). Invoices arrive from the modules that own them through `register_gst_invoice_source` (today Service Orders' RA bills and payables' own bills). | no | a source in `payables` that offers the invoices in a bad state, and agreement on which of those states is worth a reminder | Aarya |
-| `gst_risk` (GST filing / ITC risk) | **partly** — same module: GSTR-2B upload and matching, ITC eligible against ITC at risk, and the payment hold a mismatch causes (BR-504, `payables.public.hold_reason`). "GST not paid by the vendor" (GSTR-3B) is **not** built: it needs a GST data provider, which is GST Verification part 2. | no | a source in `payables` over ITC at risk, and part 2 for anything that depends on GSTR-3B | Aarya |
-| `low_stock` | yes — `inventory` (stores and sites, stock and movements, built 5 Dec 2026). Each stock item carries a `min_qty` and the overview already works out the shortfall. | no | a source in `inventory` over items at or below their minimum, and a decision on who is reminded (the store manager and in-charge, the Procurement Manager) | Aarya |
-| `delivery` (delivery due) | **no** — delivery / goods receipt (GRN) is not built. `inventory.public.receive(...)` is the door waiting for it. | no | the Delivery & GRN module itself, then a source in it | Aarya |
-| `bulk_expiry` (bulk order validity) | **no** — Bulk Orders & Call-offs is not built. `purchase_orders` already reports `call_off_id` as not available for exactly this reason. | no | the Bulk Orders module itself, then a source in it | Aarya |
+| `rfq_deadline` | yes — `rfq` | **yes** (30 Dec 2026) | nothing. To each invited vendor that has not quoted; after the deadline, to whoever made the RFQ. | Ayush |
+| `po_ack` | yes — `purchase_orders` | **yes** (30 Dec 2026) | nothing. To the vendor, from the day after the order was issued. | Ayush |
+| `invoice_issue` (invoice mismatch) | yes — `invoices` | **yes** (30 Dec 2026) | nothing. Accounts is told what does not match; the vendor only that its invoice needs attention. A GST hold is `gst_risk`. | Aarya |
+| `gst_risk` (GST filing / ITC risk) | yes — `payables` | **yes** | nothing | Aarya |
+| `low_stock` | yes — `inventory` | **yes** | nothing | Aarya |
+| `delivery` (delivery due) | yes — `purchase_orders`, with receipts from `receiving` | **yes** (30 Dec 2026) | nothing. To the vendor and the Engineers-in-charge. | Aarya |
+| `bulk_expiry` (bulk order validity) | yes — `bulk_orders` | **yes** (30 Dec 2026) | nothing. To the Procurement Managers and Engineers-in-charge, 30 days ahead. | Aarya |
 | project names on an event | yes — `projects.public` exists (`get`, `visible`, `require_visible`) | n/a | a source that looks the name up. `payables` passes the project **id** as text today, and `workflow` passes none, so Upcoming Events shows no project name yet. | the owning module |
-| vendor-facing **reminder** delivery | — | — | still open, and `vendor_doc_expiry` is the first event that needs it. Two separate gaps: (a) a `vendor` recipient of a **buyer's** reminder has no inbox inside the buyer's company, so it is recorded as `failed`, never as sent; (b) a reminder a vendor company's own scan produces for its own team (V10, second level) cannot be sent, because every Notification Center endpoint is buyer-only (`_buyer`, 403 for a vendor org) and there is no scheduler. Nothing founder-approved authorises a vendor-facing Rules tab or send endpoint, so none was built; `vendor_portal` separately **does** reach a vendor's team by writing instant alerts inside the vendor's own company, which is a different path and not a substitute for this decision. | Savitri + founder |
+| vendor-facing **reminder** delivery | — | — | **Built 30 Dec 2026** (`vendor_inbox.py`): a `vendor` recipient of a buyer's in-app reminder is told in the **vendor's own inbox**, in the vendor's own tenant, once a day per reminder. Only for a vendor in the company's vendor directory; anybody else is recorded as `failed` with the reason. E-mail and SMS still wait for a provider. | — |
 
 ### Business rules that need approval (Phase 3)
 
@@ -317,15 +317,8 @@ answers, filters included.
 The counters are honest about whatever is really registered. They are no longer zero by
 construction: a company with overdue bills or a waiting approval step now has real events
 to count, because `payables` and `workflow` register sources.
-`event_types_without_a_source` lists the remaining **seven** (`rfq_deadline`, `delivery`,
-`po_ack`, `bulk_expiry`, `invoice_issue`, `gst_risk`, `low_stock`), so the tile strip shows
-what is covered and what is not.
-
-Most of those seven are no longer waiting for a module: RFQs, purchase orders, inventory
-and GST Verification part 1 are built and hold the data. What is missing is the source
-registration in each owning module, which only that module can write. Delivery / GRN and
-Bulk Orders & Call-offs are the two that still have no module at all. See the table in
-Phase 3.
+Since 30 Dec 2026 every event type has a source, so `event_types_without_a_source` is empty.
+See the table in Phase 3.
 
 ### Business rule that needs approval (Phase 4)
 
@@ -573,7 +566,7 @@ real scheduler.
 
 | Gap | Note |
 |---|---|
-| The remaining seven event sources | Three modules now register sources — `payables` (`bill_due`, `bill_overdue`), `workflow` (`approval`) and `vendors` (`vendor_doc_expiry`). The other seven event types find nothing until the module that owns the data registers one: `rfq_deadline`, `po_ack`, `invoice_issue`, `gst_risk` and `low_stock` need only the registration (the data is built), while `delivery` and `bulk_expiry` need the Delivery / GRN and Bulk Orders modules first. See the table in Phase 3. Not this module's work: it must not read another module's tables. |
+| ~~The remaining seven event sources~~ | **All registered** (the last five on 30 Dec 2026). |
 | Reminding a vendor's own team | **Delivered since 26 Dec 2026** by the job in Phase 8, into the vendor's own inbox, daily at 09:00 IST through the scheduler. A vendor-facing reminder *screen* is still not built and still needs a founder decision. |
 | Project names in Upcoming Events | `projects.public` exists, but no source looks the name up: `payables` passes the project id as text and `workflow` passes none. |
 | Automatic scanning | **Runs since 29 Dec 2026** (Phase 9), daily at 09:00 IST, where the server runs the scheduler. |

@@ -64,9 +64,8 @@ refused; the benchmark source is always `manual`; and rates may be left empty.
 
 ### Still to build (needs other modules)
 
-Consuming the BOQ, purchase-order and goods-receipt events so the ledger and the price
-history fill themselves. The doors are built and tested; nothing is wired, because those
-modules do not exist yet. The three events this module publishes are built (see "Published
+Nothing: orders and receipts fill the ledger and the price history, and the BOQ fills the
+project lines (all 30 Dec 2026). The three events this module publishes are built (see "Published
 events").
 
 ## Capabilities
@@ -305,12 +304,27 @@ All tables: `org_id`, forced RLS, audit on every change.
 2. Set project rates and approved quantity for a project (`materials.manage` + project scope).
 3. Bulk upload (Excel / CSV) through `documents`; parsing is deterministic; row-level
    errors returned; nothing partially applied unless the user confirms the valid rows.
-4. Consume `capex.boq_confirmed.v1`: create or link catalogue items and project lines for
-   BOQ lines classified as material. Matching rule (by item code? description?) is BRG-M2.
+4. Consume `capex.boq_confirmed.v1`: **built 30 Dec**, see "The project's BOQ" below.
 5. Ordered / received quantities and price history: **built 30 Dec**, by direct calls in the
    order's and the receipt's own transaction, not by events. `approved_left(db, line_id)` is
    what may still be ordered.
 6. Public read for other modules: `get_item`, `list_project_lines`, `available_quantity`.
+
+### The project's BOQ (30 Dec 2026)
+
+`boq.py` consumes `capex.boq_confirmed.v1`, published when a project is created from its BOQ:
+
+- a line whose item code is **exactly** that of an active material in the same unit fills the
+  project line by itself: quantity, tender rate, and CAPEX rate (tender rate less the plan's
+  target saving), with `source = boq`;
+- every other line waits in `material_boq_proposals` with the reason. A person accepts it as an
+  existing material, accepts it as a new one with a code they type, or dismisses it.
+- Lines with one code are added together and their rates averaged by quantity. Figures already
+  on the project are never overwritten. The same event twice changes nothing.
+
+`GET /materials/boq-proposals?project_id=` (`materials.view`),
+`POST …/{id}/accept` `{item_id | new_code}` and `POST …/{id}/dismiss` (`materials.manage`).
+No code is ever generated (BRG-M1) and no name is matched by guessing (BRG-M2).
 
 ## Item code and classification
 **Not implemented until decided (BRG-M1, BRG-M3).** The reference shows codes like

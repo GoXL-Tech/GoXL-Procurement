@@ -21,7 +21,7 @@ must not silently change the question.
 | The release rule | A Procurement **Manager** (`rfq.release`) releases at once. An **Officer** prepares and hands it over: the RFQ waits as `pending_release`. Nothing reaches a vendor until the status is `open`. |
 | Deadline | An RFQ goes out with a quotation deadline, and not with one already past. |
 | The screen's tabs and boxes | `GET /rfq/queue` (approved requisitions with no live RFQ), `GET /rfq/counts` (awaiting RFQ, open, pending release, closed), `GET /rfq` filtered by project and status. |
-| Suggested vendors | `GET /rfq/suggested-vendors/{requisition_id}`: approved vendors that offer the requisition's category, with the ones in the project's own state first, and a plain reason for each. |
+| Suggested vendors | `GET /rfq/suggested-vendors/{requisition_id}` (or `?project_id=` for a bulk RFQ): approved vendors, best first, by the prototype's ranking: performance score out of 100, +12 in the project's own state or +6 if the vendor serves it, +4 for a manufacturer. A vendor with no score yet is ranked as an average one and says "no performance record yet". Without Analytics & Reports there are no scores and only the points count. |
 | Chase and close | "Send reminder" records that the vendors were chased; closing an open RFQ closes it, closing one that never went out cancels it. |
 | Who sees what | `rfq.view_all` sees every RFQ of the company — which is what a procurement officer holds, since they work across projects. Everyone else sees the RFQs of the projects they are on, and an RFQ they may not see answers **404, not 403**. |
 | Events | `rfq.released` (with the vendors and the deadline) and `rfq.closed`, delivered by the relay. |
@@ -54,21 +54,32 @@ Negotiation publishes one RFQ at a time, so a listing asks once per row. If that
 a cost on a long queue, the thing to ask for is a reader that takes many ids, not a copy
 of its tables here.
 
+## Bulk RFQ (30 Dec 2026)
+
+`POST /rfq/bulk` asks at least two approved vendors for one rate on a large quantity that sites
+call off until a date. It has no requisition (`requisition_id` is null) and keeps the contract in
+`bulk`: material, quantity, valid-till, call-off notice, smallest call-off, terms and site
+allocations, checked by Bulk Orders' own rules (`bulk_orders.public.prepare`, wired in
+`app.main`). The vendors are told the total quantity, the validity and the notice, never the
+sites. From there it is an RFQ like any other: quotes, comparison, negotiation, award, approval.
+The approved award makes a **bulk order**, not a purchase order. Needs the Bulk Orders licence.
+
+## Reminders (30 Dec 2026)
+
+`rfq_deadline`: each invited vendor that has not quoted, when the deadline is within the
+company's RFQ lead time, in its own portal; once the deadline has passed, whoever made the RFQ.
+
 ## Not built yet
 
 1. **The quotes themselves.** A vendor submitting a rate is the `quotations` module and the
    Vendor Portal, under contract X2. "Quotes received" is therefore not among the counts
    yet, and neither is opening a comparison.
-2. **AI vendor matching.** The reference ranks vendors by past performance and shows a
-   "why matched" line written by AI. Past performance is not stored by anybody — a
-   vendor's on-time percentage and order count are still placeholders — and `ai_gateway`
-   is not built. What *can* be known is offered instead: the category match and whether
-   the vendor is in the project's state, with a plain reason.
+2. **AI vendor matching.** The "why matched" line is a plain statement of facts (state, type,
+   performance score), not written by AI.
 3. **The Final approval tab**, where Finance or the CEO approve and the order releases
    automatically. That is the `order` approval ladder plus purchase orders, neither of
    which exists here yet.
-4. **Bulk RFQ** (a rate contract with site call-offs) is Bulk Orders & Call-offs, Aarya's
-   screen.
+4. ~~**Bulk RFQ**~~ **built 30 Dec 2026**, above.
 5. **Delivering the invitation.** The RFQ is marked as sent and the event is published; an
    e-mail or portal notice to the vendor waits on the Vendor Portal's RFQ inbox.
 6. **"Simulate vendor responses"** is a prototype device and, per the production note, does
