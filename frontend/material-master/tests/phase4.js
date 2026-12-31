@@ -243,7 +243,7 @@ print(",".join(re.findall("<t>(.*?)</t>", a.read("xl/worksheets/sheet1.xml").dec
   await yes(p);
   check('one row that no longer fits stops them all, and it is said', /not even the other rows.*LATE-2/.test(await text(p, '#rErrorText')) && !has('LATE-1') && status('late.csv') === 'checked', await text(p, '#rErrorText'));
   await send(p, csv('longcode.csv', HEAD, `${'Z'.repeat(41)},Long,Nos`));
-  check('a code the back end checks too late is pointed out', /longer than 40/.test(await text(p, '#rWarnings')), await text(p, '#rWarnings'));
+  check('a code that is too long is an invalid row', await counts(p) === '1/0/1' && /longer than 40/.test((await errors(p)).join()) && !await p.isEnabled('#rConfirm'), await errors(p));
   await send(p, csv('typo.csv', 'item_code,description,uom,HSN', 'T-1,Typo,Nos,7208'));
   check('a column name the back end ignores is pointed out', /No valid row has a value for:.*hsn_code/.test(await text(p, '#rWarnings')), await text(p, '#rWarnings'));
 
@@ -262,7 +262,7 @@ print(",".join(re.findall("<t>(.*?)</t>", a.read("xl/worksheets/sheet1.xml").dec
   check('13 quantities with too many decimals or letters', /CBL-005.*at most 4 decimal/.test(bad) && /STL-006.*must be a number/.test(bad), bad);
   check('a material that is not in the catalogue', /PMP-404.*not in the catalogue/.test(bad));
   const steel = await text(p, '#rRows tr:has-text("STL-003")');
-  check('paise are shown as rupees, with the old value', steel.includes('₹72,000.60was ₹72,000.50'), steel);
+  check('paise are shown as rupees, with the old value', steel.includes('₹72,000.6072,00,060 paisewas ₹72,000.50'), steel);
   check('a value that would be cleared is marked', steel.includes('—clears ₹70,500.00') && /1 value stored now will be cleared/.test(await text(p, '#rWarnings')), steel);
   check('new and replaced are told apart', /1 material will be added/.test(await text(p, '#rWarnings')) && /1 material already on it/.test(await text(p, '#rWarnings')), await text(p, '#rWarnings'));
   check('17 the rates did not change', line('STL-003').tender_rate_paise === 7200050 && line('CEM-001') === null);
@@ -293,11 +293,9 @@ print(",".join(re.findall("<t>(.*?)</t>", a.read("xl/worksheets/sheet1.xml").dec
   await send(p, path.join(dir, 'rates.xlsx'), plant);
   check('3 rates from the Excel template', await counts(p) === '1/1/0' && (await text(p, '#rRows')).includes('₹980.00') && (await text(p, '#rRows')).includes('10.5'), await text(p, '#rRows'));
   await send(p, csv('nan.csv', RATES, 'CBL-002,1,,,NaN'), plant);
-  check('13 a cell that breaks the check is explained', /not checked and nothing was changed.*NaN/.test(await text(p, '#uError')), await text(p, '#uError'));
+  check('13 a quantity that is not a number is an invalid row', await counts(p) === '1/0/1' && /must be a number/.test((await errors(p)).join()), await errors(p));
   await send(p, csv('huge.csv', RATES, `CBL-002,${'9'.repeat(25)}`), plant);
-  check('12 a number too large to store is pointed out', /too large to be stored/.test(await text(p, '#rWarnings')), await text(p, '#rWarnings'));
-  await yes(p);
-  check('12 confirming it fails whole, and that is said', /Nothing was applied/.test(await text(p, '#rErrorText')) && line('CBL-002') === null && status('huge.csv') === 'checked', await text(p, '#rErrorText'));
+  check('12 a number too large to store is an invalid row', await counts(p) === '1/0/1' && /too large/.test((await errors(p)).join()) && line('CBL-002') === null, await errors(p));
   await p.click('#rClose');
 
   // -- history ---------------------------------------------------------------------------------
@@ -404,9 +402,8 @@ print(",".join(re.findall("<t>(.*?)</t>", a.read("xl/worksheets/sheet1.xml").dec
   check('24 its name is not shown', (await text(e, '#hRows tr:has-text("two.csv")')).includes('A project you cannot see'));
   await e.click('#hRows .link:text-is("two.csv")');
   await still(e);
-  check('24 what it would replace cannot be read, and that is said', /could not be read/.test(await text(e, '#rWarnings')), await text(e, '#rWarnings'));
-  await yes(e);
-  check('24 nor can it be confirmed', /do not have access/.test(await text(e, '#rErrorText')) && line('STL-003', closed) === null && status('two.csv') === 'checked', await text(e, '#rErrorText'));
+  check('24 what it would replace cannot be read, and that is said', /could not be read.*do not have access/.test(await text(e, '#rStored')), await text(e, '#rStored'));
+  check('24 nor can it be confirmed', !await e.isEnabled('#rConfirm') && line('STL-003', closed) === null && status('two.csv') === 'checked');
   const o = await enter(seed.bulkOverseer);
   await send(o, csv('overseer.csv', RATES, 'STL-003,1'), closed);
   check('24 seeing every project is not working on it', /do not have access/.test(await text(o, '#uError')), await text(o, '#uError'));

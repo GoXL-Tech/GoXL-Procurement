@@ -488,10 +488,22 @@ async function compare(run) {
   } catch (err) {
     if (run !== state.reportRun || pageLevel(err)) return false;
     state.stored = null;
-    state.storedProblem = `The values stored now could not be read, so this page cannot say what would be replaced or cleared. ${projectRefusal(err) ?? err.message}`;
+    state.storedProblem = `This upload cannot be confirmed yet: the values stored now could not be read, so nobody can see what would be replaced or cleared. ${projectRefusal(err) ?? err.message}`;
   }
   renderReport();
-  return true;
+  return state.stored !== null;
+}
+
+/** Nobody may replace values that could not be shown to them first. */
+const unseen = () => comparable(state.report) && !state.stored;
+
+async function compareAgain() {
+  if (state.saving || !state.report) return;
+  const run = state.reportRun;
+  state.storedProblem = '';
+  renderReport();                     // "Comparing…"
+  const read = await compare(run);
+  if (run === state.reportRun) $(read ? 'rConfirm' : 'rStored').focus();
 }
 
 /** What confirming one row would do to the project's line for that material. */
@@ -501,10 +513,19 @@ function effect(row) {
   const cleared = [];
   for (const name of Object.keys(LINE)) {
     const now = name === 'approved_qty' ? tidyQuantity(row[name]) : row[name];
-    if (before && before[name] !== now) (now === null ? cleared : changed).push(name);
+    // Two numbers this large may differ and still look the same to JavaScript.
+    const differs = before?.[name] !== now || tooLarge(now);
+    if (before && differs) (now === null ? cleared : changed).push(name);
   }
   return { before, changed, cleared };
 }
+
+const RATES = Object.keys(LINE).filter((name) => name.endsWith('_paise'));
+const tooLarge = (value) => typeof value === 'number' && !Number.isSafeInteger(value);
+
+/** The rupees a rate of the file stands for. Above ₹90 lakh crore only roughly: see tooLarge. */
+const inRupees = (paise) => (tooLarge(paise) ? `about ₹${grouped(String(BigInt(paise) / 100n))}` : rupees(paise));
+const inPaise = (paise) => `${tooLarge(paise) ? 'about ' : ''}${grouped(String(BigInt(paise)))} paise`;
 
 /** "010.50" in the file and "10.5" in the database are the same quantity. */
 const tidyQuantity = (text) => (text !== null && /^\d+(\.\d*)?$/.test(text)
@@ -515,20 +536,8 @@ const count = (n, one, many = `${one}s`) => `${n.toLocaleString('en-IN')} ${n ==
 function reportWarnings({ kind, status, accepted_rows: rows }) {
   if (status !== 'checked' || !rows.length) return [];
   const out = [];
-  if (kind === 'items') {
-    const long = rows.filter((r) => clean(r.item_code).length > 40);
-    if (long.length) {
-      out.push(`${count(long.length, 'item code is', 'item codes are')} longer than 40 characters (${long[0].item_code}). The back end will refuse the whole upload because of that. Cancel it and shorten the code.`);
-    }
-  } else {
-    // The columns hold 8-byte whole numbers and 14 digits before the decimal point.
-    const huge = rows.filter((r) => Number(r.approved_qty) >= 1e14
-      || ['tender_rate_paise', 'capex_rate_paise', 'benchmark_rate_paise'].some((name) => r[name] >= 2 ** 63));
-    if (huge.length) {
-      out.push(`${count(huge.length, 'row has', 'rows have')} a number too large to be stored (${huge[0].item_code}). The back end will refuse the whole upload because of that. Cancel it and correct the number.`);
-    }
-    out.push(...(state.storedProblem ? [state.storedProblem]
-      : !state.stored ? ['Comparing with the values stored now…'] : replacementNotes(rows)));
+  if (kind === 'project_lines' && !state.storedProblem) {
+    out.push(...(state.stored ? replacementNotes(rows) : ['Comparing with the values stored now…']));
   }
   // A misspelt column name is ignored by the back end without a word.
   const optional = kind === 'items'
@@ -536,7 +545,9 @@ function reportWarnings({ kind, status, accepted_rows: rows }) {
   const empty = optional.filter((name) => rows.every((r) => r[name] === null || r[name]?.length === 0))
     .map((name) => (name === 'category_id' ? 'category_code' : name));
   if (empty.length) {
-    out.push(`No valid row has a value for: ${empty.join(', ')}. If your file does have them, check that the column names are spelt exactly like this.`);
+    const lost = kind === 'items' || !state.stored ? 0
+      : rows.reduce((sum, row) => sum + effect(row).cleared.filter((name) => empty.includes(name)).length, 0);
+    out.push(`No valid row has a value for: ${empty.join(', ')}. The column is missing or empty in your file${lost ? `, and that alone clears ${count(lost, 'stored value')}` : ''}. If your file does have them, check that the column names are spelt exactly like this.`);
   }
   return out;
 }
@@ -545,7 +556,8 @@ function replacementNotes(rows) {
   const effects = rows.map(effect);
   const added = effects.filter((e) => !e.before).length;
   const replaced = effects.filter((e) => e.changed.length + e.cleared.length > 0).length;
-  const cleared = effects.reduce((sum, e) => sum + e.cleared.length, 0);
+  const clearing = effects.filter((e) => e.cleared.length);
+  const cleared = clearing.reduce((sum, e) => sum + e.cleared.length, 0);
   const same = rows.length - added - replaced;
   const notes = [[
     added && `${count(added, 'material')} will be added to the project`,
@@ -553,9 +565,27 @@ function replacementNotes(rows) {
     same && `${count(same, 'material')} already ${same === 1 ? 'has' : 'have'} exactly these values`,
   ].filter(Boolean).join('; ') + '.'];
   if (cleared) {
-    notes.push(`${count(cleared, 'value')} stored now will be cleared, because the file has nothing in that place. They are marked below.`);
+    const which = Object.entries(LINE)
+      .map(([name, f]) => [f.label, clearing.filter((e) => e.cleared.includes(name)).length])
+      .filter(([, n]) => n).map(([label, n]) => `${label} ${n}`).join(', ');
+    notes.push(`${count(cleared, 'value')} stored now will be cleared, because the file has nothing in that place: ${which}. They are marked below, first in the list.`);
   }
   return notes;
+}
+
+/** What a rate in the file means in rupees, with one of its own as the example. */
+function paiseNote(rows) {
+  const row = rows.find((r) => RATES.some((name) => r[name]));
+  if (!row) return '';
+  const name = RATES.find((each) => row[each]);
+  return `Rates in the file are read as paise, not rupees. ${row.item_code}, ${LINE[name].label}: ${inPaise(row[name])} = ${inRupees(row[name])}.`;
+}
+
+/** Rows that would clear something come first, so that "Show more" never hides one. */
+function inOrder(record) {
+  if (!comparable(record) || !state.stored) return record.accepted_rows;
+  const clears = (row) => effect(row).cleared.length > 0;
+  return [...record.accepted_rows.filter(clears), ...record.accepted_rows.filter((row) => !clears(row))];
 }
 
 function goodRow(record, row) {
@@ -577,14 +607,17 @@ function goodRow(record, row) {
   const tr = tableRow([
     ['Item code', row.item_code, 'code'],
     ...Object.entries(LINE).map(([name, f]) => [
-      f.label, name === 'approved_qty' ? f.show(tidyQuantity(row[name])) : f.show(row[name]), 'num']),
+      f.label, name === 'approved_qty' ? f.show(tidyQuantity(row[name])) : inRupees(row[name]), 'num']),
     ['On confirm', outcome],
   ]);
   Object.keys(LINE).forEach((name, i) => {
+    if (RATES.includes(name) && row[name] !== null) {
+      tr.children[i + 1].firstChild.append(el('small', 'paise', inPaise(row[name])));
+    }
     const gone = cleared.includes(name);
     if (gone || changed.includes(name)) {
       tr.children[i + 1].firstChild.append(el('small', gone ? 'gone' : 'was',
-        `${gone ? 'clears' : 'was'} ${LINE[name].show(before[name])}`));
+        `${gone ? 'clears' : 'was'} ${RATES.includes(name) ? inRupees(before[name]) : LINE[name].show(before[name])}`));
     }
   });
   return tr;
@@ -626,6 +659,11 @@ function renderReport() {
 
   $('rGood').hidden = !good;
   $('rGoodTitle').textContent = count(good, 'valid row');
+  $('rStored').hidden = !waiting || !state.storedProblem;
+  $('rStoredText').textContent = state.storedProblem;
+  const paise = waiting && record.kind === 'project_lines' ? paiseNote(rows) : '';
+  $('rPaise').hidden = !paise;
+  $('rPaise').textContent = paise ? `${paise} Check the rupee amounts below before you confirm.` : '';
   $('rWarnings').replaceChildren(...(good && !rows.length
     ? ['The back end keeps the rows themselves only until the decision, so they are not listed any more.']
     : reportWarnings(record)).map((text) => el('li', '', text)));
@@ -638,7 +676,7 @@ function renderReport() {
     return th;
   }));
   $('rHead').closest('table').hidden = !rows.length;
-  $('rRows').replaceChildren(...rows.slice(0, state.shownRows).map((row) => goodRow(record, row)));
+  $('rRows').replaceChildren(...inOrder(record).slice(0, state.shownRows).map((row) => goodRow(record, row)));
   $('rMore').hidden = rows.length <= state.shownRows;
   $('rMore').textContent = `Show more rows (${rows.length - state.shownRows} left)`;
 
@@ -655,7 +693,7 @@ function renderReport() {
 function renderDecision() {
   if (!state.report) return;
   const locked = state.saving || state.unsure.has(state.report.id);
-  $('rConfirm').disabled = locked || !state.report.rows_accepted;
+  $('rConfirm').disabled = locked || !state.report.rows_accepted || unseen();
   $('rCancel').disabled = locked;
   $('rState').hidden = state.unsure.has(state.report.id);     // the message above says more
 }
@@ -663,7 +701,7 @@ function renderDecision() {
 function forgetReport() {
   state.reportRun += 1;
   Object.assign(state, { report: null, reportId: null, stored: null, storedProblem: '' });
-  for (const id of ['rCounts', 'rAbout', 'rErrors', 'rWarnings', 'rRows']) $(id).replaceChildren();
+  for (const id of ['rCounts', 'rAbout', 'rErrors', 'rWarnings', 'rRows', 'rPaise', 'rStoredText']) $(id).replaceChildren();
   $('rTitle').textContent = '';
 }
 
@@ -680,14 +718,14 @@ function confirmQuestion(record) {
   if (record.kind === 'items') {
     return `${count(good, 'new material')} will be added to the catalogue. Materials that are already there do not change.${left} Added materials can be deactivated later, but not deleted.`;
   }
-  const what = state.stored ? replacementNotes(record.accepted_rows).join(' ').replace(' They are marked below.', '')
-    : `${count(good, 'material')} will get the rates and quantity from the file. Empty cells clear what is stored now, and this page could not check which.`;
-  return `${uploadProjectName(record.project_id)}: ${what}${left} The old values are not kept.`;
+  const what = replacementNotes(record.accepted_rows).join(' ').replace(' They are marked below, first in the list.', '');
+  return `${uploadProjectName(record.project_id)}: ${what}${left} The old values are not kept. ${paiseNote(record.accepted_rows)}`.trim();
 }
 
 async function decide(action) {
   const record = state.report;
   if (state.saving || !record || state.unsure.has(record.id)) return;
+  if (action === 'confirm' && unseen()) return;
   const run = state.reportRun;
   const confirming = action === 'confirm';
   say('rNotice', '');
@@ -696,7 +734,10 @@ async function decide(action) {
   let sure = false;
   try {
     // The project may have changed since the report was opened: ask about it as it is now.
-    if (confirming && comparable(record) && !(await compare(run))) return;
+    if (confirming && comparable(record) && !(await compare(run))) {
+      if (run === state.reportRun) $('rStored').focus();
+      return;
+    }
     sure = await ask(confirming ? {
       title: `Apply ${count(record.rows_accepted, 'valid row')}?`, text: confirmQuestion(record), yes: 'Confirm upload', no: 'Go back',
     } : {
@@ -865,6 +906,7 @@ $('rClose').addEventListener('click', leaveReport);
 $('report').addEventListener('close', forgetReport);
 guardEscape('report', leaveReport);
 $('rRetry').addEventListener('click', checkAgain);
+$('rCompare').addEventListener('click', compareAgain);
 $('rMore').addEventListener('click', () => { state.shownRows += 4 * PREVIEW; renderReport(); });
 $('rConfirm').addEventListener('click', () => decide('confirm'));
 $('rCancel').addEventListener('click', () => decide('cancel'));
