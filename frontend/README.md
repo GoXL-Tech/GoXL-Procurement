@@ -19,12 +19,15 @@ cdnjs.
 
 ### Plan
 
-For now the front end and the back end are built **separately** (decision, Aarya,
-25 Nov 2026). The prototype is only the reference for which features the back end must
-support; it is **not** connected to the back end. Only once every back-end component and
-service has been built and checked will its in-browser data layer (`DB`) be replaced,
-screen by screen, with calls to the back end API (`backend/`, `/api/v1/...`). Until then it
-stays as supplied.
+The prototype was only the reference while the back end was built (decision, Aarya,
+25 Nov 2026). It stays as supplied. The connected screens are in `suite/` below.
+
+## `suite/`
+
+**The whole product on the real back end**: every screen of the prototype for the company,
+the vendor's portal and GoXL's own page, in one app with one sign-in and one menu
+(30 Dec 2026). Material Master and the Notification Center keep their own folders and open
+inside it. Start here: `suite/README.md`.
 
 ## `notification-center/`
 
@@ -37,9 +40,7 @@ HTML, CSS and JavaScript, no build step and no dependencies, with a small develo
 server that serves it from the same origin as the API so the session cookie works. See
 `notification-center/README.md` for how to run it and what it deliberately leaves out.
 
-It is an isolated screen, not the start of a front-end application: the decision on a real
-front end (framework, build, routing, shared components) is still open, and this folder
-adds none of them.
+It can be opened by itself, and `suite/` shows it as one of its screens.
 
 The prototype itself is untouched by it and stays as supplied.
 

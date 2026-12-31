@@ -72,6 +72,8 @@ class PendingBill:
     due_date: date
     status: str
     order_ref: str | None = None
+    # What to open for it: the imported bill, the purchase invoice, or the service order.
+    record_id: uuid.UUID | None = None
 
 
 BillSource = Callable[[Session], Sequence[PendingBill]]
@@ -618,6 +620,7 @@ def _legacy_pending(db: Session) -> list[PendingBill]:
             invoice_date=r.invoice_date,
             due_date=r.due_date,
             status=_sync(db, r),
+            record_id=r.id,
         )
         for r in rows
     ]
@@ -646,6 +649,7 @@ def pending(
         out.append(
             {
                 "ref": b.ref,
+                "record_id": b.record_id,
                 "kind": b.kind,
                 "vendor_org_id": b.vendor_org_id,
                 "vendor_name": ref.name if ref else None,

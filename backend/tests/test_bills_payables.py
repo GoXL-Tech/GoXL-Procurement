@@ -61,6 +61,7 @@ def test_a_legacy_bill_is_owed_in_the_ledger_and_listed_as_pending(acx: Acx) -> 
     assert [(x["ref"], x["kind"], x["days_overdue"]) for x in rows] == [
         ("INV-AB-1042", "legacy", 15)
     ]
+    assert rows[0]["record_id"] == r.json()["id"], "a screen can open the bill from this list"
     # Credit days instead of a due date (default 30).
     r = post(
         acx,
@@ -179,6 +180,7 @@ def test_service_order_bills_are_listed_with_their_due_dates(acx: Acx) -> None:
     service = [x for x in rows if x["kind"] == "service"]
     assert len(service) == 1
     assert service[0]["order_ref"] == o["order_no"]
+    assert service[0]["record_id"] == o["id"]
     assert service[0]["amount_paise"] == 1_998_000  # the net payable of the RA bill
     assert service[0]["due_date"] == day(30)  # bill date + the order's 30 payment days
 

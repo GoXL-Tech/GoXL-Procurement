@@ -7,6 +7,7 @@ must be able to ask which RFQs a vendor was invited to.
     get(db, actor, rfq_id)            one RFQ with its vendors
     for_order(db, rfq_id)             what a purchase order copies from the RFQ
     listing(db, actor, ...)           the RFQs this person may see
+    queue(db, actor)                  approved requisitions with no live RFQ
     vendors_of(db, rfq_id)            who was invited
     invitations_for_vendor(db)        vendor context: the RFQs released to this vendor
     remind(db, actor, rfq_id)         mark an open RFQ as reminded in its vendors' portals

@@ -22,7 +22,7 @@ def _pending_bills(db: Session) -> list[PendingBill]:
     order's credit days, for its total incl. GST."""
     rows = db.execute(
         text(
-            "SELECT i.invoice_no, i.invoice_date, i.due_date, i.status, i.total_paise,"
+            "SELECT i.id, i.invoice_no, i.invoice_date, i.due_date, i.status, i.total_paise,"
             " i.vendor_org_id, i.project_id, i.po_number, (SELECT l.description FROM"
             " purchase_invoice_lines l WHERE l.invoice_id = i.id ORDER BY l.line_ref LIMIT 1)"
             " AS item FROM purchase_invoices i WHERE i.status NOT IN ('paid', 'returned')"
@@ -41,6 +41,7 @@ def _pending_bills(db: Session) -> list[PendingBill]:
             due_date=r.due_date,
             status=r.status,
             order_ref=r.po_number,
+            record_id=r.id,
         )
         for r in rows
     ]

@@ -130,7 +130,8 @@ def test_vendor_invoice_matches_then_payment_approval_and_utr(acx: Acx, bill: Bi
     ]
     # In Bills & Payables as a purchase invoice.
     rows = acx.client.get(f"{API}/payables/bills/pending", headers=bill.accounts).json()
-    assert any(x["ref"] == "INV-SS-1001" and x["kind"] == "invoice" for x in rows)
+    [row] = [x for x in rows if x["ref"] == "INV-SS-1001"]
+    assert (row["kind"], row["record_id"]) == ("invoice", inv["id"])
 
     approve_all(acx, bill.b, r.json()["payment_request_id"])
     drain()

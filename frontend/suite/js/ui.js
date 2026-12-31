@@ -1,0 +1,401 @@
+/* The parts every screen is made of. Text from the back end is only ever put on the page
+ * with textContent (through `h`), never as HTML. */
+import { get } from './api.js';
+import { forget, names as namesIn } from './lookups.js';
+import {
+  NOTHING, STATE, fromBp, fromPaise, human, isId, label, toBp, toPaise, toQty, tone, value,
+} from './format.js';
+
+/** h('div.card', { onclick }, child, 'text', [more]) */
+export function h(spec, props, ...children) {
+  const [tag, ...classes] = spec.split('.');
+  const node = document.createElement(tag || 'div');
+  if (classes.length) node.className = classes.join(' ');
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (k in node && k !== 'list' && k !== 'form') node[k] = v;
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  node.append(...children.flat(3).filter((c) => c !== null && c !== undefined && c !== false));
+  return node;
+}
+
+export const muted = (text) => h('p.muted', null, text);
+export const badge = (v, text) => h(`span.badge.${tone(v)}`, null, text ?? human(v));
+
+export function toast(text, bad = false) {
+  const node = h(`div.toast${bad ? '.bad' : ''}`, null, text);
+  document.getElementById('toasts').append(node);
+  setTimeout(() => node.remove(), bad ? 9000 : 5000);
+}
+
+/* ---------- loading ---------- */
+
+/** Fill `node` with what `read` resolves to. One part failing leaves the others alone. */
+export function load(node, read) {
+  const run = {};
+  node.run = run;
+  node.replaceChildren(h('p.muted.loading', null, 'Loading…'));
+  const draw = (...what) => { if (node.run === run) node.replaceChildren(...what.flat(3).filter(Boolean)); };
+  Promise.resolve().then(read).then((what) => draw(what), (err) => {
+    if (err.status === undefined) console.error(err);
+    const text = err.status === undefined ? 'This part could not be shown.' : err.message;
+    draw(h('div.notice', { role: 'alert' }, text, ' ',
+      [0, 500, 503].includes(err.status) && h('button.link', { type: 'button', onclick: () => load(node, read) }, 'Try again')));
+  });
+  return node;
+}
+export const loaded = (read, spec = 'div') => load(h(spec), read);
+
+/** What a person may not read is left out rather than breaking the part around it. */
+export const maybe = (path, params) => get(path, params).catch((err) => {
+  if ([403, 404].includes(err.status)) return null;
+  throw err;
+});
+
+/* ---------- pages ---------- */
+
+export function page(title, sub, actions, ...body) {
+  return [
+    h('div.pagehead', null, h('div', null, h('h1', null, title), sub && h('p', null, sub)),
+      h('div.acts', null, actions)),
+    ...body,
+  ];
+}
+export const card = (title, body, actions) => h('section.card', null,
+  title && h('div.hd', null, h('h2', null, title), h('div.r', null, actions)), h('div.bd', null, body));
+
+/** Tabs that live in the address, so Back and a reload keep the place. */
+export function tabs(route, list) {
+  const shown = list.filter(Boolean);
+  const open = shown.find(([id]) => id === route.params.get('tab')) ?? shown[0];
+  return [
+    h('div.tabs', { role: 'tablist' }, shown.map(([id, text]) => h(`a${id === open[0] ? '.on' : ''}`, {
+      role: 'tab', 'aria-selected': String(id === open[0]), href: route.link({ tab: id }),
+    }, text))),
+    loaded(open[2]),
+  ];
+}
+
+/** Boxes of figures: { key: value } from the back end, or [label, text] pairs. */
+export function boxes(figures, only) {
+  const pairs = Array.isArray(figures) ? figures
+    : (only ?? Object.keys(figures)).filter((k) => typeof figures[k] !== 'object' || figures[k] === null)
+      .map((k) => [label(k), value(k, figures[k])]);
+  return h('div.kpis', null, pairs.map(([name, text]) => h('div.kpi', null, h('span', null, name), h('b', null, text))));
+}
+
+/** One bar per point, longest = the largest value; the figure is always written out. */
+export function bars(points) {
+  const top = Math.max(...points.map((p) => Math.abs(p.value)), 1);
+  return h('div.bars', null, points.map((p) => h('div.bar', null, h('span', null, p.name),
+    h('i', null, h('u', { style: `width:${Math.max(0, (p.value / top) * 100).toFixed(1)}%` })), h('b', null, p.text))));
+}
+
+function show(key, v, names) {
+  const text = value(key, v, names);
+  return text !== NOTHING && STATE.test(key) && typeof v === 'string' && !isId(v) ? badge(v, text) : text;
+}
+
+const cell = (col, row, names) => {
+  if (typeof col[1] === 'function') return col[1](row, names);
+  return show(col[0], row[col[0]], names);
+};
+const heading = (col) => (typeof col[1] === 'function' ? col[0] : col[1] ?? label(col[0]));
+const RIGHT = /(_paise|_bp|_pct|qty|quantity|count|days|rank|score)$/;
+
+/** Columns are 'field', ['field', 'Heading'] or ['Heading', (row, names) => content].
+ * options: open(row) -> address, acts(row) -> buttons, empty, names. */
+export async function table(rows, columns, options = {}) {
+  if (!rows.length) return h('p.empty', null, options.empty ?? 'Nothing here yet.');
+  const cols = columns.filter(Boolean).map((c) => (Array.isArray(c) ? c : [c]));
+  const names = options.names ?? await namesIn(rows);
+  const acts = options.acts && rows.map((r) => [options.acts(r)].flat(4).filter(Boolean));
+  const wide = acts?.some((a) => a.length);
+  return h('div.scroll', null, h('table', null,
+    h('thead', null, h('tr', null, cols.map((c) => h(`th${RIGHT.test(c[0]) ? '.num' : ''}`, { scope: 'col' }, heading(c))),
+      wide && h('th', { scope: 'col' }, h('span.sr', null, 'Actions')))),
+    h('tbody', null, rows.map((row, i) => h('tr', null,
+      cols.map((c, n) => {
+        const inside = cell(c, row, names);
+        const to = n === 0 && options.open?.(row);
+        return h(`td${RIGHT.test(c[0]) ? '.num' : ''}`, { 'data-label': heading(c) },
+          to ? h('a', { href: to }, inside) : inside);
+      }),
+      wide && h('td.acts', null, acts[i]))))));
+}
+
+const HIDE = /^(id|org_id|company_org_id|created_by|updated_by|updated_at|policy_id|subject_id|rule|steps|history)$/;
+
+/** Every field of an object, nested tables included; ids only where they have a name. */
+export async function details(data, { only, skip = [], names } = {}) {
+  names ??= await namesIn(data);
+  const keys = (only ?? Object.keys(data)).filter((k) => k in data && (only || !HIDE.test(k)) && !skip.includes(k));
+  const plain = keys.filter((k) => data[k] === null || typeof data[k] !== 'object'
+    || (Array.isArray(data[k]) && data[k].every((x) => typeof x !== 'object')));
+  const nested = keys.filter((k) => !plain.includes(k) && data[k]);
+  const shown = plain.filter((k) => !(isId(data[k]) && !names.has(data[k]))
+    && !(Array.isArray(data[k]) && data[k].some(isId) && !data[k].some((x) => names.has(x))));
+  return [
+    shown.length > 0 && h('dl.facts', null, shown.map((k) => h('div', null, h('dt', null, label(k)), h('dd', null, show(k, data[k], names))))),
+    ...await Promise.all(nested.map(async (k) => {
+      const v = data[k];
+      const inner = Array.isArray(v) ? await anyTable(v, names) : await details(v, { names });
+      return h('div.sub', null, h('h3', null, label(k)), inner);
+    })),
+  ];
+}
+
+/** A table of whatever fields the rows have. */
+export async function anyTable(rows, names, options = {}) {
+  if (!rows.length) return h('p.empty', null, 'None.');
+  names ??= await namesIn(rows);
+  const keys = [...new Set(rows.flatMap((r) => Object.keys(r)))].filter((k) => !HIDE.test(k)
+    && rows.some((r) => r[k] !== null && (!isId(r[k]) || names.has(r[k])))
+    && !rows.some((r) => r[k] && typeof r[k] === 'object' && !(Array.isArray(r[k]) && r[k].every((x) => typeof x !== 'object'))));
+  return table(rows, keys, { names, ...options });
+}
+
+/** What the back end says it cannot give, in its own words. */
+export function absent(list) {
+  if (!list?.length) return null;
+  return h('details.absent', null, h('summary', null, `Not shown here (${list.length})`),
+    h('ul', null, list.map((a) => h('li', null, typeof a === 'string' ? human(a)
+      : [h('b', null, `${human(a.id)}: `), String(a.reason).replace(/[`*]/g, '')]))));
+}
+
+/* ---------- filters ---------- */
+
+/** Drop-downs and a search box that write to the address. [name, label, choices|'text'|'date'] */
+export function filters(route, list) {
+  return h('form.filters', { onsubmit: (e) => e.preventDefault() }, list.filter(Boolean).map(([name, text, kind]) => {
+    const change = (e) => { location.hash = route.link({ [name]: e.target.value }).slice(1); };
+    const now = route.params.get(name) ?? '';
+    let input;
+    if (typeof kind === 'string') input = h('input', { type: kind === 'date' ? 'date' : 'search', value: now, onchange: change });
+    else {
+      input = h('select', { onchange: change }, h('option', { value: '' }, 'All'));
+      Promise.resolve(typeof kind === 'function' ? kind() : kind).then((found) => {
+        input.append(...found.map((c) => (Array.isArray(c) ? new Option(c[1], c[0]) : new Option(human(c), c))));
+        input.value = now;
+      });
+    }
+    return h('label', null, text, input);
+  }));
+}
+
+/* ---------- changing something ---------- */
+
+let refresh = () => {};
+export const onChanged = (fn) => { refresh = fn; };
+
+/** After a change every list is read again: another screen's figures may have moved. */
+export function changed(text) {
+  forget();
+  if (text) toast(text);
+  refresh();
+}
+
+/** A button. With `fields` or `ask` it opens a dialog first; `run(values)` then makes the
+ * change. A refusal is shown where the person is, with what they typed still there. */
+export function act(text, { run, fields, ask, done, primary, danger, title, after, submit } = {}) {
+  const button = h(`button.btn${primary ? '.primary' : ''}${danger ? '.danger' : ''}`, { type: 'button' }, text);
+  button.addEventListener('click', async () => {
+    if (fields || ask) {
+      dialog({ title: title ?? text, ask, fields: fields ?? [], run, done, danger, after, submit: submit ?? text });
+      return;
+    }
+    button.disabled = true;
+    try {
+      const reply = await run({});
+      if (after) after(reply); else changed(done ?? 'Done.');
+    } catch (err) {
+      report(err);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return button;
+}
+export const report = (err) => {
+  if (err.status === undefined) console.error(err);
+  toast(err.status === undefined ? 'Something went wrong on this page.' : err.message, true);
+};
+export const go = (hash) => { forget(); if (location.hash === hash) refresh(); else location.hash = hash; };
+
+/** One input. Returns { node, read(), name }. read() throws an Error with `.field`. */
+function field(f) {
+  const id = `f${Math.random().toString(36).slice(2)}`;
+  const start = f.value ?? '';
+  const say = h('small.bad', { id: `${id}e` });
+  let input;
+  let read;
+  const base = { id, name: f.name, required: Boolean(f.required), 'aria-describedby': `${id}e` };
+  if (f.type === 'select' || f.type === 'many') {
+    input = h('select', { ...base, multiple: f.type === 'many', size: f.type === 'many' ? 6 : undefined, disabled: true },
+      h('option', { value: '' }, 'Loading…'));
+    input.fill = async (all) => {
+      const found = typeof f.options === 'function' ? await f.options(all) : f.options;
+      const rows = found.map((c) => (Array.isArray(c) ? new Option(c[1], c[0]) : new Option(human(c), c)));
+      const chosen = f.type === 'many' ? new Set([...start].map(String)) : null;
+      input.replaceChildren(...(f.type === 'many' ? [] : [new Option(found.length ? (f.required ? 'Choose…' : 'None') : 'Nothing to choose from', '')]), ...rows);
+      if (chosen) for (const o of input.options) o.selected = chosen.has(o.value);
+      else input.value = rows.some((o) => o.value === String(start)) ? String(start) : '';
+      input.disabled = false;
+      input.dispatchEvent(new Event('filled'));
+    };
+    read = () => (f.type === 'many' ? [...input.selectedOptions].map((o) => o.value) : input.value || null);
+  } else if (f.type === 'lines') {
+    return lines(f);
+  } else {
+    const kind = { date: 'date', file: 'file', check: 'checkbox', password: 'password', number: 'number', email: 'email' }[f.type] ?? 'text';
+    input = f.type === 'area' ? h('textarea', { ...base, rows: f.rows ?? 3 }) : h('input', { ...base, type: kind, multiple: Boolean(f.multiple), accept: f.accept });
+    if (['money', 'pct', 'qty'].includes(f.type)) input.inputMode = 'decimal';
+    if (f.autocomplete) input.autocomplete = f.autocomplete;
+    if (f.type === 'check') input.checked = Boolean(f.value);
+    else if (kind !== 'file') input.value = f.type === 'money' ? fromPaise(f.value) : f.type === 'pct' ? fromBp(f.value) : String(start);
+    read = () => {
+      if (f.type === 'check') return input.checked;
+      if (kind === 'file') return f.multiple ? [...input.files] : input.files[0] ?? null;
+      const text = input.value.trim();
+      if (!text) return null;
+      if (f.type === 'money') return toPaise(text);
+      if (f.type === 'pct') return toBp(text);
+      if (f.type === 'qty') return toQty(text);
+      if (f.type === 'number') return Number(text);
+      if (f.type === 'list') return text.split(',').map((x) => x.trim()).filter(Boolean);
+      return kind === 'password' ? input.value : text;
+    };
+  }
+  const node = h(`label.field${f.type === 'check' ? '.check' : ''}${f.wide || f.type === 'area' || f.type === 'many' ? '.wide' : ''}`, { htmlFor: id },
+    h('span', null, f.label ?? label(f.name), f.required && h('em', null, ' *')), input, f.help && h('small', null, f.help), say);
+  const wrong = (text) => { say.textContent = text ?? ''; input.setAttribute('aria-invalid', String(Boolean(text))); };
+  return {
+    name: f.name, node, input, wrong,
+    read: () => {
+      wrong();
+      let v;
+      try { v = read(); } catch (err) { wrong(err.message); throw Object.assign(err, { typed: true }); }
+      if (f.required && (v === null || (Array.isArray(v) && !v.length))) {
+        wrong('This is needed.');
+        throw Object.assign(new Error('Some fields are still empty.'), { typed: true });
+      }
+      return v;
+    },
+  };
+}
+
+/** Repeated rows of fields, such as the lines of an order. */
+function lines(f) {
+  const rows = [];
+  const body = h('div');
+  const add = (given = {}) => {
+    const cells = f.fields.map((c) => field({ ...c, value: given[c.name] ?? c.value }));
+    const row = { cells, given };
+    row.node = h('div.line', null, cells.map((c) => c.node),
+      !f.fixed && h('button.link', { type: 'button', onclick: () => { rows.splice(rows.indexOf(row), 1); row.node.remove(); } }, 'Remove'));
+    rows.push(row);
+    body.append(row.node);
+    cells.forEach((c) => c.input?.fill?.({}));
+  };
+  (f.value?.length ? f.value : f.start === 0 ? [] : [{}]).forEach(add);
+  return {
+    name: f.name,
+    node: h('fieldset.wide', null, h('legend', null, f.label ?? label(f.name)), f.help && h('small', null, f.help), body,
+      !f.fixed && h('button.link', { type: 'button', onclick: () => add() }, `+ ${f.more ?? 'Add a line'}`)),
+    wrong: () => {},
+    read: () => {
+      if (f.required && !rows.length) throw Object.assign(new Error(`${f.label ?? label(f.name)}: add at least one.`), { typed: true });
+      return rows.map((r) => ({ ...(f.keep ? Object.fromEntries(f.keep.map((k) => [k, r.given[k]])) : {}),
+        ...Object.fromEntries(r.cells.map((c) => [c.name, c.read()])) }));
+    },
+  };
+}
+
+/** A form on the page itself. `depends: 'project_id'` re-reads a drop-down when that changes. */
+export function form({ fields, run, submit = 'Save', danger, cancel }) {
+  const parts = fields.filter(Boolean).map((f) => ({ f, ...field(f) }));
+  const say = h('p.formError', { role: 'alert', hidden: true });
+  const button = h(`button.btn.primary${danger ? '.danger' : ''}`, { type: 'submit' }, submit);
+  const current = (name) => parts.find((p) => p.name === name)?.input?.value || null;
+  const values = () => Object.fromEntries(parts.map((p) => [p.name, current(p.name)]));
+  const node = h('form.form', { noValidate: true }, h('div.fields', null, parts.map((p) => p.node)), say,
+    h('div.formActs', null, cancel, button));
+  parts.forEach((p) => {
+    if (!p.input?.fill) return;
+    const fill = () => p.input.fill(values()).catch(console.error);
+    if (!p.f.depends) { fill(); return; }
+    const parent = parts.find((o) => o.name === p.f.depends);
+    parent.input.addEventListener('change', fill);
+    parent.input.addEventListener('filled', fill);
+    if (!parent.input.fill) fill();
+  });
+  node.addEventListener('input', () => { node.dirty = true; });
+  node.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (button.disabled) return;
+    say.hidden = true;
+    const out = {};
+    let stop = null;
+    for (const p of parts) {
+      try { out[p.name] = p.read(); } catch (err) { stop ??= err; }
+    }
+    if (stop) { say.textContent = stop.message; say.hidden = false; return; }
+    button.disabled = true;
+    try {
+      await run(out);
+      node.dirty = false;
+    } catch (err) {
+      if (err.status === undefined) console.error(err);
+      say.textContent = err.status === undefined ? 'Something went wrong on this page.' : err.message;
+      say.hidden = false;
+      for (const p of parts) if (err.fields?.[p.name]) p.wrong(err.fields[p.name]);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return node;
+}
+
+export function dialog({ title, ask, fields = [], run, done, danger, submit = 'Save', after, body }) {
+  const box = h('dialog', { 'aria-label': title });
+  const close = () => {
+    if (box.querySelector('form')?.dirty && !window.confirm('Leave without saving what you typed?')) return;
+    box.close();
+  };
+  const content = run ? form({
+    fields, submit, danger,
+    cancel: h('button.btn', { type: 'button', onclick: close }, 'Cancel'),
+    run: async (values) => {
+      const reply = await run(values);
+      box.close();
+      if (after) after(reply); else changed(done ?? 'Saved.');
+    },
+  }) : h('div.formActs', null, h('button.btn', { type: 'button', onclick: close }, 'Close'));
+  box.append(h('h2', null, title), ask ? h('p', null, ask) : '', body ?? '', content);
+  box.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  box.addEventListener('close', () => box.remove());
+  document.body.append(box);
+  box.showModal();
+}
+export const closeDialogs = () => document.querySelectorAll('dialog').forEach((d) => d.close());
+
+/** Keep only what was filled in; the back end's own defaults apply to the rest. */
+export const filled = (values) => Object.fromEntries(Object.entries(values).filter(([, v]) => v !== null && v !== ''));
+export const link = (text, href, cls = '') => h(`a${cls}`, { href }, text);
+
+/** Two steps for a file: the back end reports first, and saves only when told to. */
+export function importer(text, { fields = [], send, note, accept = '.csv,.xlsx' }) {
+  return act(text, {
+    ask: note ?? 'The file is checked first. Nothing is saved until you confirm.', submit: 'Check the file',
+    fields: [...fields, { name: 'file', type: 'file', required: true, accept }],
+    run: async (values) => ({ values, found: await send(values, false) }),
+    after: async ({ values, found }) => {
+      dialog({
+        title: 'What the file holds', body: h('div', null, await details(found)), submit: 'Save it',
+        run: () => send(values, true), done: 'Imported.',
+      });
+    },
+  });
+}

@@ -1067,3 +1067,18 @@ def test_explanation_shows_sources(acx: Acx) -> None:
     }
     assert e["denied_overrides"] == ["organisations.configure"]
     assert e["effective"] == STORE_IN_CHARGE
+
+
+def test_a_person_reads_their_own_access_and_only_their_own(acx: Acx) -> None:
+    b = acx.buyer()
+    user, h = acx.member(b, "store_in_charge")
+    put(acx, b.admin, "designations", {"names": {"store_in_charge": "Godown keeper"}})
+    me = acx.client.get("/api/v1/me/access", headers=h).json()
+    assert (me["user_id"], me["org_id"], me["org_kind"]) == (str(user), str(b.org_id), "buyer")
+    assert me["full_name"] == "User" and me["org_name"] == f"org-{b.org_id}"
+    assert me["roles"] == [{"code": "store_in_charge", "name": "Godown keeper"}]
+    assert me["permissions"] == acx.perms(b, user)
+    admin = acx.client.get("/api/v1/me/access", headers=b.admin).json()
+    assert "access.manage" in admin["permissions"] and "access.manage" not in me["permissions"]
+    acx.client.cookies.clear()
+    assert acx.client.get("/api/v1/me/access").status_code == 401

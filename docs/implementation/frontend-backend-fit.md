@@ -7,19 +7,13 @@ disagreements are unchanged from 25 Nov). Compares the front-end prototype
 (`frontend/prototype/meridian-procurement-suite.html`) with the back end as built on
 `main` at `7084931`.
 
-## Not connected yet (decision, Aarya, 25 Nov 2026)
+## Connected (30 Dec 2026)
 
-The front end and the back end are built **separately**. The prototype is used only as the
-reference for which features and screens the back end must support. Nothing is connected
-until every back-end component and service it needs has been built and the team is sure
-of it.
+The screens run on the back end in `frontend/suite/`; its README lists what each one uses
+and what is still missing. The prototype (`DB.data` in the browser) stays as supplied, as
+the reference. The table below still says what each screen's back end can and cannot do.
 
-The prototype keeps all data in the browser (`DB.data`, `localStorage`) and has no server
-calls; its own comment says "Replace DB.load/save with REST calls … later" (L438). When the
-time comes, it is connected by replacing `DB` reads and writes, screen by screen, with
-calls to the back end (`/api/v1/...`).
-
-Technical points for that later work:
+Points it follows:
 - **Same site.** Serve the front end from the same domain as the API. Sign-in uses an
   HttpOnly cookie, and every change request must send the header `X-Goxl-Csrf: 1`.
   A different domain would need CORS settings, which are not configured.
@@ -158,4 +152,4 @@ What is holding the 20 half-built screens, in order of how many it blocks:
    here), and Project Teams once Ayush's `projects` module publishes its interface.
 5. **Later pool:** empty. What is left of the AI Procurement Assistant (questions in free
    words) waits on **D24**.
-6. **Only when all of that is built and checked:** connect the front end, screen by screen.
+6. Connect the front end, screen by screen: **done 30 Dec 2026** (`frontend/suite/`).

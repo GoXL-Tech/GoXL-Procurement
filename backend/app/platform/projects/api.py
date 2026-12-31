@@ -140,6 +140,26 @@ def list_projects(
     return [_view(p) for p in service.listing(ctx.db, ctx.principal, status=status)]
 
 
+@router.get("/mine")
+def my_projects(ctx: Annotated[RequestContext, Depends(_buyer)]) -> list[dict[str, Any]]:
+    """The names of my projects and of their departments, for the drop-downs of the other
+    modules. People who raise requisitions or receive goods need these without holding
+    `projects.view`, so nothing here says more than what the project is called."""
+    mine = service.listing(ctx.db, ctx.principal)
+    return [
+        {
+            "id": str(p.id),
+            "code": p.code,
+            "name": p.name,
+            "status": p.status,
+            "departments": [
+                {"id": str(d.id), "name": d.name} for d in service.departments(ctx.db, p.id)
+            ],
+        }
+        for p in mine
+    ]
+
+
 @router.post("", status_code=201)
 def create_project(body: ProjectIn, ctx: ManagerCtx) -> dict[str, Any]:
     return _view(service.create(ctx.db, ctx.principal, **body.model_dump()))
