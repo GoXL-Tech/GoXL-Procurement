@@ -1,9 +1,12 @@
 /* The parts every screen is made of. Text from the back end is only ever put on the page
  * with textContent (through `h`), never as HTML. */
 import { get } from './api.js';
+import { chart } from './charts.js';
+import { icon } from './icons.js';
 import { forget, names as namesIn } from './lookups.js';
+import { view } from './me.js';
 import {
-  NOTHING, STATE, fromBp, fromPaise, human, isId, label, toBp, toPaise, toQty, tone, value,
+  NOTHING, STATE, fromBp, fromPaise, human, isId, label, number, short, toBp, toPaise, toQty, tone, value,
 } from './format.js';
 
 /** h('div.card', { onclick }, child, 'text', [more]) */
@@ -63,8 +66,8 @@ export function page(title, sub, actions, ...body) {
     ...body,
   ];
 }
-export const card = (title, body, actions) => h('section.card', null,
-  title && h('div.hd', null, h('h2', null, title), h('div.r', null, actions)), h('div.bd', null, body));
+export const card = (title, body, actions, note) => h('section.card', null,
+  title && h('div.hd', null, h('h2', null, title), note && h('small', null, note), h('div.r', null, actions)), h('div.bd', null, body));
 
 /** Tabs that live in the address, so Back and a reload keep the place. */
 export function tabs(route, list) {
@@ -78,19 +81,38 @@ export function tabs(route, list) {
   ];
 }
 
-/** Boxes of figures: { key: value } from the back end, or [label, text] pairs. */
+const ICONS = [[/late|overdue|mismatch|failed|risk|delay|exposure|low|finished|reject|blacklist|cancel/i, 'alert'], [/sav|verified|accepted|approved vendor|on time/i, 'shield'],
+  [/pending|wait|due|open since|oldest|days|elapsed|expir/i, 'clock'], [/approv|decision|award|passed|completed/i, 'check'], [/vendor|people|user|member|team|depart/i, 'users'],
+  [/rfq|sent|invited/i, 'send'], [/invoice|bill|order|po|grn/i, 'receipt'], [/deliver|receiv|dispatch|challan/i, 'truck'], [/quot|compar|rank|score/i, 'scale'], [/negotiat|round|auction|bid/i, 'swap'],
+  [/paid|pay|budget|capex|value|amount|balance|gst|credit|committed|spend|rate|price|money/i, 'wallet'], [/material|stock|store|asset|item|quantity|lot/i, 'box'], [/forecast|month|year|trend/i, 'trend'], [/project/i, 'folder']];
+const iconFor = (name) => (ICONS.find(([test]) => test.test(name)) ?? [0, 'bar'])[1];
+/** Green for good news, red or amber only when there is something to look at. */
+const toneFor = (name, text) => {
+  const none = /^(—|0|₹0|0%|No)$/.test(text);
+  if (/overdue|\blate\b|mismatch|failed|over 60|out of stock|finished|blacklist|reject|high.risk/i.test(name)) return none ? 'em' : 'red';
+  if (/pending|wait|awaiting|due|to verify|clarification|on hold|\blow\b|expir/i.test(name)) return none ? '' : 'amb';
+  return /sav|paid|approved|committed|on time|verified|received|completed|ready/i.test(name) ? 'em' : '';
+};
+
+/** One figure. more: { note, icon, tone, href } */
+export const kpi = (name, text, more = {}) => h(`${more.href ? 'a' : 'div'}.kpi${(more.tone ?? toneFor(name, text)) ? `.${more.tone ?? toneFor(name, text)}` : ''}`,
+  { href: more.href }, h('span.lb', null, icon(more.icon ?? iconFor(name)), name), h('b', null, text), more.note && h('small', null, more.note));
+
+/** Boxes of figures: { key: value } from the back end, or [label, text, more] rows. */
 export function boxes(figures, only) {
-  const pairs = Array.isArray(figures) ? figures
+  const rows = Array.isArray(figures) ? figures
     : (only ?? Object.keys(figures)).filter((k) => typeof figures[k] !== 'object' || figures[k] === null)
-      .map((k) => [label(k), value(k, figures[k])]);
-  return h('div.kpis', null, pairs.map(([name, text]) => h('div.kpi', null, h('span', null, name), h('b', null, text))));
+      .map((k) => [label(k), /_paise$/.test(k) ? short(figures[k]) : value(k, figures[k])]);
+  return h(`div.kpis${rows.length < 3 ? '.few' : ''}`, null, rows.map(([name, text, more]) => kpi(name, text, more)));
 }
 
-/** One bar per point, longest = the largest value; the figure is always written out. */
-export function bars(points) {
-  const top = Math.max(...points.map((p) => Math.abs(p.value)), 1);
-  return h('div.bars', null, points.map((p) => h('div.bar', null, h('span', null, p.name),
-    h('i', null, h('u', { style: `width:${Math.max(0, (p.value / top) * 100).toFixed(1)}%` })), h('b', null, p.text))));
+/** One bar per point of { name, value, text }; months and years stand up, names lie down. */
+export function bars(points, { money, kind, name } = {}) {
+  if (!points.some((p) => p.value)) return h('p.empty', null, 'Nothing to draw yet.');
+  const rupees = money ?? points.some((p) => String(p.text).includes('₹'));
+  const upright = points.every((p) => /^([A-Z][a-z]{2}( \d{2,4})?|\d{4})$/.test(p.name));
+  return chart({ kind: kind ?? (upright ? 'bar' : 'across'), money: rupees, labels: points.map((p) => p.name),
+    sets: [{ name: name ?? '', values: points.map((p) => p.value) }], format: !rupees && points.some((p) => /%$/.test(p.text)) ? (v) => `${number(v)}%` : undefined });
 }
 
 function show(key, v, names) {
@@ -170,7 +192,10 @@ export function absent(list) {
 /** Drop-downs and a search box that write to the address. [name, label, choices|'text'|'date'] */
 export function filters(route, list) {
   return h('form.filters', { onsubmit: (e) => e.preventDefault() }, list.filter(Boolean).map(([name, text, kind]) => {
-    const change = (e) => { location.hash = route.link({ [name]: e.target.value }).slice(1); };
+    const change = (e) => {
+      if (/^project(_id)?$/.test(name)) view.project = null;
+      location.hash = route.link({ [name]: e.target.value }).slice(1);
+    };
     const now = route.params.get(name) ?? '';
     let input;
     if (typeof kind === 'string') input = h('input', { type: kind === 'date' ? 'date' : 'search', value: now, onchange: change });
@@ -200,7 +225,7 @@ export function changed(text) {
 /** A button. With `fields` or `ask` it opens a dialog first; `run(values)` then makes the
  * change. A refusal is shown where the person is, with what they typed still there. */
 export function act(text, { run, fields, ask, done, primary, danger, title, after, submit } = {}) {
-  const button = h(`button.btn${primary ? '.primary' : ''}${danger ? '.danger' : ''}`, { type: 'button' }, text);
+  const button = h(`button.btn${primary ? '.primary' : ''}${danger ? '.danger' : ''}`, { type: 'button' }, /^(Add|New|Create|Raise|Register|Request) /.test(text) && icon('plus'), text);
   button.addEventListener('click', async () => {
     if (fields || ask) {
       dialog({ title: title ?? text, ask, fields: fields ?? [], run, done, danger, after, submit: submit ?? text });

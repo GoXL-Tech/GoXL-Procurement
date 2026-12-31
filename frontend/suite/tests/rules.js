@@ -19,7 +19,7 @@ suite('rules', async (t) => {
   // -- the menu is the person's own
   const store = await t.as(seed.store_manager);
   const menu = await store.innerText('#side');
-  t.check('a store manager gets the stores', /Inventory/.test(menu) && /Receiving/.test(menu), menu);
+  t.check('a store manager gets the stores', /Inventory/.test(menu) && /Receive Material/.test(menu), menu);
   t.check('and not the money or the settings', !/Payables|Users & Access|CEO Summary/.test(menu), menu);
   await t.go(store, '#/payables');
   t.check('typing the address does not open it', /Not available/.test(await store.innerText('#main')));

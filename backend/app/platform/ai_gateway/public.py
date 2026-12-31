@@ -4,6 +4,8 @@
     submit(db, *, capability, org_id, requested_by, inputs, document_ids=()) -> AiRequestRef
     run(db, request_id)                            -> AiResult | None   (the worker step)
     result(db, request_id)                         -> AiResult | None
+    ready()                                        -> is there an AI to ask at all
+    ask(db, ...) / explain(db, ...)                -> submit and run in one step
     usage(db, org_id)                              -> what has been asked, and what it cost
 
 A module calls `submit` inside its own route, **after** its own permission check: the
@@ -26,6 +28,7 @@ from __future__ import annotations
 
 from app.platform.ai_gateway.capabilities import REGISTRY, Capability, UnknownCapability
 from app.platform.ai_gateway.capabilities import get as get_capability
+from app.platform.ai_gateway.explain import ask, explain, figures, ready
 from app.platform.ai_gateway.service import (
     METHOD,
     AiRequestRef,
@@ -46,8 +49,12 @@ __all__ = [
     "Capability",
     "InvalidRequest",
     "UnknownCapability",
+    "ask",
     "catalogue",
+    "explain",
+    "figures",
     "get_capability",
+    "ready",
     "result",
     "run",
     "submit",

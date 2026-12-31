@@ -18,6 +18,7 @@ from app.core.http import RequestContext
 from app.modules.market_rates import benchmarks, links, service
 from app.modules.market_rates import jobs as _jobs  # noqa: F401 - schedules the download
 from app.modules.market_rates.basket import GROUPS
+from app.platform.ai_gateway import public as ai
 from app.platform.entitlements.public import requires, requires_platform
 
 router = APIRouter(tags=["market_rates"])
@@ -68,6 +69,20 @@ def material_forecast(
     is today's price of one unit, to see the same figures in rupees."""
     return service.material_forecast(
         ctx.db, code, by=by, months=months, history=history, rate_paise=rate_paise
+    )
+
+
+@router.post("/market-rates/materials/{code}/forecast/explain")
+def explain_forecast(
+    code: str, ctx: ViewCtx, by: Literal["month", "year"] = "month"
+) -> dict[str, Any]:
+    """The same forecast put into words by AI. The formula's figures stay as they are."""
+    return ai.explain(
+        ctx.db,
+        capability="market.explain_forecast.v1",
+        org_id=ctx.principal.org_id,
+        user_id=ctx.principal.user_id,
+        data=service.material_forecast(ctx.db, code, by=by),
     )
 
 

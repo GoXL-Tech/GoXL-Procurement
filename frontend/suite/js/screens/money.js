@@ -15,7 +15,7 @@ export async function payables(route) {
   const pay = can('payables.pay');
   const project_id = route.params.get('project_id');
   const at = (b) => ({ legacy: `#/payables/${b.record_id}`, invoice: `#/orders/invoice/${b.record_id}`, service: `#/services/${b.record_id}` }[b.kind]);
-  return page('Payables', 'Every unpaid bill, and when it falls due.', pay && [
+  return page('Bills & Payables', 'Every unpaid bill, and when it falls due.', pay && [
     act('Add an old bill', { fields: [vendorField(), { name: 'invoice_no', label: 'Invoice number', required: true }, { name: 'invoice_date', type: 'date', required: true }, { name: 'amount_paise', label: 'Amount with GST (₹)', type: 'money', required: true }, { name: 'gst_rate_bp', label: 'GST %', type: 'pct', required: true, value: 1800 }, { name: 'description', required: true, wide: true }, { name: 'due_date', type: 'date' }, { name: 'credit_days', label: 'Or credit days', type: 'number' }, { name: 'hsn_sac', label: 'HSN / SAC' }, projectField({ required: false }), { name: 'note', type: 'area' }], run: (v) => post('payables/bills', filled(v)) }),
     importer('Import old bills', { send: (v, confirm) => upload('payables/bills/import', { ...v, confirm }) })],
   tabs(route, [
@@ -38,7 +38,7 @@ export async function ledger(route) {
   if (route.id) return party(route);
   const pay = can('payables.pay');
   const manage = can('payables.manage');
-  return page('Party Ledger & Bank', 'What is owed to each vendor, every payment, and the bank’s side of it.', [h('button.btn', { type: 'button', onclick: () => download('payables/parties.csv') }, 'Download CSV'),
+  return page('Party Ledger & Payments', 'What is owed to each vendor, every payment, and the bank’s side of it.', [h('button.btn', { type: 'button', onclick: () => download('payables/parties.csv') }, 'Download CSV'),
     pay && act('Ask for an advance', { primary: true, ask: 'The payment goes for approval first.', fields: [vendorField(), { name: 'amount_paise', label: 'Amount (₹)', type: 'money', required: true }, projectField({ required: false }), { name: 'purpose' }], run: (v) => post('payables/payments', filled(v)), done: 'Sent for approval.' }),
     manage && act('Opening balance', { fields: [vendorField(), { name: 'amount_paise', label: 'Amount (₹)', type: 'money', required: true }, { name: 'direction', type: 'select', required: true, options: [['we_owe', 'We owe them'], ['advance', 'They hold our advance']] }, { name: 'as_on', type: 'date', required: true, value: today() }, { name: 'note' }], run: (v) => post('payables/opening-balances', filled(v)) })],
   big(await get('payables/summary')), tabs(route, [
@@ -74,7 +74,7 @@ export async function gst(route) {
   const [s, conf] = await Promise.all([get('payables/gst/summary'), get('payables/gst/settings')]);
   const { by_vendor: vendors, by_hsn: codes, ...boxesOf } = s;
   const of = ({ source_module, subject_type, subject_id }) => ({ source_module, subject_type, subject_id });
-  return page('GST & ITC', 'Which vendors’ invoices are in GSTR-2B, and what credit is at risk.', [
+  return page('GST Verification', 'Which vendors’ invoices are in GSTR-2B, and what credit is at risk.', [
     pay && act('Upload GSTR-2B', { primary: true, fields: [{ name: 'file', type: 'file', required: true, accept: '.csv,.xlsx,.json' }, { name: 'period', label: 'Month (YYYY-MM)' }], run: (v) => upload('payables/gst/gstr2b', v) }), pay && act('Check all again', { run: () => post('payables/gst/reconcile'), done: 'Checked again.' }),
     can('payables.manage') && act('Settings', { fields: [{ name: 'filing_frequency', type: 'select', required: true, value: conf.filing_frequency, options: conf.frequencies.map((f) => [f.code, f.label]) }, { name: 'gsp_provider', label: 'GST service', type: 'select', value: conf.gsp_provider, options: conf.providers.map((f) => [f.code, f.label]) }], run: (v) => put('payables/gst/settings', v), submit: 'Save' })],
   big(boxesOf), !conf.gsp_connected && muted('No GST service is connected, so returns are checked only against the GSTR-2B file you upload.'), tabs(route, [

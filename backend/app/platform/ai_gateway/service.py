@@ -240,13 +240,33 @@ def _documents(
     return tuple(out), skipped
 
 
-def _finish(db: Session, request_id: uuid.UUID, status: str, note: str, started: float) -> None:
+def _spent_this_month(db: Session, org_id: uuid.UUID) -> int:
+    return int(
+        db.execute(
+            text(
+                "SELECT coalesce(sum(cost_micro), 0) FROM ai_requests"
+                " WHERE org_id = :o AND created_at >= date_trunc('month', now())"
+            ),
+            {"o": org_id},
+        ).scalar_one()
+    )
+
+
+def _finish(
+    db: Session,
+    request_id: uuid.UUID,
+    status: str,
+    note: str,
+    started: float,
+    cost_micro: int = 0,  # an answer nobody could use is still paid for
+) -> None:
     db.execute(
         text(
             "UPDATE ai_requests SET status = :s, note = :n, answered_at = now(),"
-            " latency_ms = :ms WHERE id = :id"
+            " latency_ms = :ms, cost_micro = :cost WHERE id = :id"
         ),
         {
+            "cost": max(0, cost_micro),
             "s": status,
             "n": note[:2000],
             "ms": int((time.monotonic() - started) * 1000),
@@ -301,6 +321,13 @@ def run(db: Session, request_id: uuid.UUID) -> AiResult | None:
         )
         return result(db, request_id)
 
+    limit = get_settings().ai_monthly_limit_rupees
+    if limit and not row.simulated and _spent_this_month(db, row.org_id) >= limit * 1_000_000:
+        _finish(
+            db, request_id, FAILED, "This month's AI limit for the company is used up.", started
+        )
+        return result(db, request_id)
+
     owner_module = get_registry().module_of(row.requires)
     documents, skipped = _documents(db, row, owner_module)
     # Whatever could not be read is said on the request, whichever way the call then goes.
@@ -311,6 +338,7 @@ def run(db: Session, request_id: uuid.UUID) -> AiResult | None:
         inputs=dict(row.inputs or {}),
         documents=documents,
         fixtures_allowed=bool(get_settings().ai_fixtures),
+        output_schema=cap.output_schema(),
     )
     try:
         produced = configured.run(call)
@@ -319,7 +347,14 @@ def run(db: Session, request_id: uuid.UUID) -> AiResult | None:
         return result(db, request_id)
 
     if produced.output is None:
-        _finish(db, request_id, FAILED, (produced.note or NO_PROVIDER_NOTE) + aside, started)
+        _finish(
+            db,
+            request_id,
+            FAILED,
+            (produced.note or NO_PROVIDER_NOTE) + aside,
+            started,
+            produced.cost_micro,
+        )
         return result(db, request_id)
     try:
         validated = _validate_output(cap, produced.output)
@@ -332,6 +367,7 @@ def run(db: Session, request_id: uuid.UUID) -> AiResult | None:
             f"The provider's answer did not fit {cap.id}: {exc.error_count()} problem(s)."
             f" {NO_PROVIDER_NOTE}{aside}",
             started,
+            produced.cost_micro,
         )
         return result(db, request_id)
 

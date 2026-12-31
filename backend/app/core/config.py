@@ -5,6 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,6 +28,9 @@ class Settings(BaseSettings):
     environment: Environment = Environment.DEVELOPMENT
     product_name: str = "Go Procurement Suite"
 
+    # A public demonstration (app/demo): the sign-in page shows the invented company's logins.
+    demo: bool = False
+
     # Runtime connection: the non-owner role, subject to row-level security.
     database_url: str = "postgresql+psycopg://goxl_app:goxl_app_dev@localhost:5433/goxl"
     # Owner connection: migrations and registry sync only. Never used to serve requests.
@@ -48,8 +52,16 @@ class Settings(BaseSettings):
     tax_identity_provider: str = "simulated"
     # AI provider (app/integrations/ai.py): "simulated" (development only) or "none"
     # (no provider: every capability answers "no extraction available", D24 default).
-    # No paid provider is integrated without the founder's approval.
+    # "anthropic" is Claude (app/integrations/ai_anthropic.py): it needs the key and the model
+    # name below, and costs money with every question.
     ai_provider: str = "simulated"
+    anthropic_api_key: SecretStr = SecretStr("")
+    ai_model: str = ""
+    # What a million tokens cost in rupees, to count each company's spending (about the
+    # provider's list price), and where a company's asking stops each calendar month. 0: never.
+    ai_rupees_per_million_in: float = 360.0
+    ai_rupees_per_million_out: float = 1800.0
+    ai_monthly_limit_rupees: int = 1000
     # Whether the simulated AI provider may return its fixtures. Off by default, so a
     # simulated result is empty rather than a realistic-looking invention. Production
     # refuses it. Per installation, not per tenant: nothing records a demo tenant yet.
@@ -114,6 +126,14 @@ def validate_for_environment(settings: Settings) -> None:
         problems.append(
             "GOXL_AI_PROVIDER is 'simulated'; use 'none' (manual entry) or an approved provider"
         )
+    if settings.ai_provider == "anthropic" and not (
+        settings.anthropic_api_key.get_secret_value() and settings.ai_model
+    ):
+        problems.append(
+            "GOXL_AI_PROVIDER is 'anthropic'; set GOXL_ANTHROPIC_API_KEY and GOXL_AI_MODEL"
+        )
+    if settings.demo:
+        problems.append("GOXL_DEMO is on; it shows logins to everyone who opens the page")
     if settings.ai_fixtures:
         problems.append("GOXL_AI_FIXTURES is on; simulated AI examples must not reach production")
     if problems:

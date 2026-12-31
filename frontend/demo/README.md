@@ -29,7 +29,7 @@ needed (see `docs/implementation/module-specifications/market-rates.md`).
 |---|---|
 | `screens.js` | The three pages. `api()` is the only place that knows live from recorded |
 | `demo.py` | The sample company, the recording, the local server |
-| `past-purchases.csv` | The prototype's own past purchases (invented) |
+| `../../backend/app/demo/past-purchases.csv` | The prototype's own past purchases (invented) |
 | `check.js` | Opens the page in a browser and uses every filter, tab and button |
 
 What is real: the government index and everything calculated. What is sample: the company,
