@@ -17,11 +17,14 @@ owns_tables:
   - service_project_lines
   - service_imports
   - service_quantity_ledger
+  - service_boq_proposals
 api_prefix: /services
 events_published:
   - services.item_created
   - services.item_updated
   - services.project_line_changed
+events_consumed:
+  - capex.boq_confirmed
 document_purposes:
   - id: service_import
     types: [xlsx, csv]

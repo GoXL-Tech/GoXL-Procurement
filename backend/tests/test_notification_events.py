@@ -111,12 +111,8 @@ def test_no_source_means_nothing_to_remind(acx: Acx, buyer: Buyer) -> None:
     assert upcoming(acx, buyer.admin) == []
     body = acx.client.get(f"{EVENTS}/summary", headers=buyer.admin).json()
     assert body["total"] == 0
-    # "approval" reminders come from the approval engine; bill and GST ones from payables;
-    # low stock from inventory; vendor certificate expiry from vendors.
-    assert sorted(body["event_types_without_a_source"]) == sorted(
-        set(ALL_KINDS)
-        - {"approval", "bill_due", "bill_overdue", "gst_risk", "low_stock", "vendor_doc_expiry"}
-    )
+    # Every event type has a module that offers it.
+    assert body["event_types_without_a_source"] == []
 
 
 def test_every_event_type_is_listed_with_its_details(
@@ -340,8 +336,10 @@ def test_a_role_reminder_reaches_everybody_holding_the_role(acx: Acx, source: Fa
     assert inbox(acx, outsider) == []
 
 
-def test_a_vendor_reminder_cannot_be_delivered_yet(acx: Acx, source: FakeSource) -> None:
-    """A vendor has no inbox inside the buyer's company; it is recorded, not claimed."""
+def test_a_reminder_for_a_vendor_the_company_does_not_work_with_is_not_sent(
+    acx: Acx, source: FakeSource
+) -> None:
+    """Nobody can write into just any vendor's inbox; it is recorded, not claimed."""
     b = acx.buyer()
     source.add(
         event(
@@ -354,7 +352,7 @@ def test_a_vendor_reminder_cannot_be_delivered_yet(acx: Acx, source: FakeSource)
     assert body["sent"] == 0 and body["failed"] == 1
     entry = log(acx, b.admin)[0]
     assert entry["status"] == "failed" and entry["delivered"] is False
-    assert "no person of this company" in entry["last_error"]
+    assert "not a vendor your company works with" in entry["last_error"]
 
 
 def test_the_same_reminder_is_not_sent_twice_in_one_day(acx: Acx, source: FakeSource) -> None:

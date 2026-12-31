@@ -9,6 +9,7 @@
     management_figures(db, actor)            the Analytics tab: savings, delivery, cycle time
     purchases_by_year(db, actor)             what was bought each year
     vendor_performance(db, actor)            the vendor score report
+    vendor_scores(db, actor)                 the overall score (0-100) per vendor id
     savings_by_project(db, actor)            saving against tender rates on live orders
                                              (the caller has checked the permission)
 
@@ -30,6 +31,7 @@ from app.modules.reporting.insights import (
     purchases_by_year,
     savings_by_project,
     vendor_performance,
+    vendor_scores,
 )
 
 __all__ = [
@@ -42,4 +44,5 @@ __all__ = [
     "savings_by_project",
     "unregister_purchase_source",
     "vendor_performance",
+    "vendor_scores",
 ]

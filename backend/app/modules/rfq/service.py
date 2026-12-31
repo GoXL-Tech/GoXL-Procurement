@@ -18,7 +18,9 @@ must not receive the RFQ (ADR-0004, contract X1).
 from __future__ import annotations
 
 import datetime as dt
+import json
 import uuid
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import text
@@ -27,9 +29,10 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
+from app.modules.requisitions.public import approved_left_for
 from app.modules.requisitions.public import get as get_requisition
 from app.modules.requisitions.public import listing as requisition_listing
-from app.modules.rfq import negotiation
+from app.modules.rfq import awards, bulk, negotiation, scores
 from app.modules.vendors.public import VendorRef, eligible_vendors, is_eligible
 from app.platform.audit.public import record
 from app.platform.projects.public import projects_of, require_visible, sees_every_project
@@ -45,7 +48,7 @@ VIEW_ALL = "rfq.view_all"
 _COLUMNS = (
     "id, number, requisition_id, project_id, description, uom, quantity, category,"
     " required_by, status, quotation_deadline, send_via, commercial_terms, created_by,"
-    " created_at, released_by, released_at, closed_at, close_reason"
+    " created_at, released_by, released_at, closed_at, close_reason, bulk_spec"
 )
 
 
@@ -58,7 +61,9 @@ def _view(
     out = {
         "id": str(row.id),
         "number": row.number,
-        "requisition_id": str(row.requisition_id),
+        # None for a bulk RFQ, which has the contract it asks for in `bulk` instead.
+        "requisition_id": str(row.requisition_id) if row.requisition_id else None,
+        "bulk": row.bulk_spec,
         "project_id": str(row.project_id),
         "description": row.description,
         "uom": row.uom,
@@ -114,7 +119,8 @@ def for_order(db: Session, rfq_id: uuid.UUID) -> dict[str, Any]:
     return {
         "id": str(row.id),
         "number": row.number,
-        "requisition_id": str(row.requisition_id),
+        "requisition_id": str(row.requisition_id) if row.requisition_id else None,
+        "bulk": row.bulk_spec,
         "project_id": str(row.project_id),
         "description": row.description,
         "uom": row.uom,
@@ -193,16 +199,48 @@ def listing(
 
 
 def queue(db: Session, actor: Principal) -> list[dict[str, Any]]:
-    """The "Requisition queue" tab: approved requisitions with no live RFQ yet."""
+    """The "Requisition queue" tab: approved requisitions with no live RFQ yet, and not
+    already bought through one that has been closed since."""
     approved = requisition_listing(db, actor, status="approved")
     taken = {
         str(r.requisition_id)
         for r in db.execute(
-            text("SELECT requisition_id FROM rfqs WHERE status = ANY(CAST(:live AS text[]))"),
+            text(
+                "SELECT requisition_id FROM rfqs WHERE requisition_id IS NOT NULL"
+                " AND status = ANY(CAST(:live AS text[]))"
+            ),
             {"live": list(LIVE)},
         ).all()
     }
-    return [r for r in approved if r["id"] not in taken]
+    waiting = [r for r in approved if r["id"] not in taken]
+    bought = _bought(db, [uuid.UUID(r["id"]) for r in waiting])
+    return [r for r in waiting if uuid.UUID(r["id"]) not in bought]
+
+
+def rfqs_of_requisition(db: Session, requisition_id: uuid.UUID) -> list[uuid.UUID]:
+    """Every RFQ ever made for one requisition, whatever its status."""
+    rows = db.scalars(
+        text("SELECT id FROM rfqs WHERE requisition_id = :r ORDER BY created_at"),
+        {"r": requisition_id},
+    )
+    return [uuid.UUID(str(i)) for i in rows]
+
+
+def _bought(db: Session, requisition_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Which of these requisitions have an award that still stands on any of their RFQs."""
+    if not requisition_ids:
+        return set()
+    of = {
+        uuid.UUID(str(r.id)): uuid.UUID(str(r.requisition_id))
+        for r in db.execute(
+            text(
+                "SELECT id, requisition_id FROM rfqs"
+                " WHERE requisition_id = ANY(CAST(:ids AS uuid[]))"
+            ),
+            {"ids": [str(i) for i in requisition_ids]},
+        ).all()
+    }
+    return {of[i] for i in awards.awarded(db, list(of))}
 
 
 def counts(db: Session, actor: Principal) -> dict[str, int]:
@@ -219,39 +257,73 @@ def counts(db: Session, actor: Principal) -> dict[str, int]:
 def suggest_vendors(
     db: Session, actor: Principal, requisition_id: uuid.UUID
 ) -> list[dict[str, Any]]:
-    """Approved vendors that could quote, best first.
-
-    The reference calls this an AI suggestion and shows a "why matched" line. What can be
-    known from the data today is the category match and whether the vendor is in the
-    project's own state, so that is what is offered and that is what the reason says. The
-    rest of the reference's ranking - past performance score, on-time percentage - is not
-    stored by anybody yet, and `ai_gateway` is not built.
-    """
+    """Approved vendors that could quote, best first, each with why it is suggested."""
     requisition = get_requisition(db, actor, requisition_id)
     project = require_visible(db, actor, uuid.UUID(requisition["project_id"]))
-    category = requisition.get("category")
+    return ranked_vendors(db, actor, project.state, requisition.get("category"))
+
+
+SAME_STATE, SERVES_STATE, MANUFACTURER = 12, 6, 4  # the prototype's points
+
+
+def suggest_for_project(
+    db: Session, actor: Principal, project_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    """The same suggestions for a bulk RFQ, which has a project and no requisition."""
+    return ranked_vendors(db, actor, require_visible(db, actor, project_id).state)
+
+
+def ranked_vendors(
+    db: Session, actor: Principal, state: str | None, category: str | None = None
+) -> list[dict[str, Any]]:
+    """The prototype's ranking: the vendor's performance score out of 100, plus points for
+    the project's own state (or serving it) and for being the manufacturer.
+
+    A vendor with no score yet is neither good nor bad: it is placed as an average scored
+    vendor of this company would be, and its reason says "no performance record yet".
+    Without Analytics & Reports there are no scores, and only the points decide.
+    """
+    known = scores.scores(db, actor)
     found: list[VendorRef] = eligible_vendors(db, actor.org_id, [category] if category else [])
-    out = []
+    rated = [known[str(v.vendor_org_id)] for v in found if known and str(v.vendor_org_id) in known]
+    average = sum(rated) / len(rated) if rated else 0
+    out: list[tuple[float, dict[str, Any]]] = []
     for vendor in found:
-        same_state = bool(project.state and vendor.state == project.state)
-        reasons = []
-        if category:
-            reasons.append(f"offers {category}")
+        same_state = bool(state and vendor.state == state)
+        serves = bool(state and state in vendor.operating_states)
+        score = (known or {}).get(str(vendor.vendor_org_id))
+        reasons = [f"offers {category}"] if category else []
+        points = 0
         if same_state:
-            reasons.append(f"in {project.state}")
-        out.append(
-            {
-                "vendor_org_id": str(vendor.vendor_org_id),
-                "name": vendor.name,
-                "city": vendor.city,
-                "state": vendor.state,
-                "categories": list(vendor.categories),
-                "same_state": same_state,
-                "why": ", ".join(reasons) or "an approved vendor of this company",
-            }
-        )
-    out.sort(key=lambda v: (not v["same_state"], v["name"]))
-    return out
+            points += SAME_STATE
+            reasons.append(f"in {state}")
+        elif serves:
+            points += SERVES_STATE
+            reasons.append(f"serves {state}")
+        elif state:
+            reasons.append("outside its usual area")
+        if vendor.vendor_type:
+            reasons.append(vendor.vendor_type)
+        if vendor.vendor_type == "manufacturer":
+            points += MANUFACTURER
+        if score is not None:
+            reasons.append(f"performance {score}/100")
+        elif known is not None:
+            reasons.append("no performance record yet")
+        view = {
+            "vendor_org_id": str(vendor.vendor_org_id),
+            "name": vendor.name,
+            "city": vendor.city,
+            "state": vendor.state,
+            "vendor_type": vendor.vendor_type,
+            "categories": list(vendor.categories),
+            "same_state": same_state,
+            "performance_score": score,
+            "why": ", ".join(reasons) or "an approved vendor of this company",
+        }
+        out.append((points + (average if score is None else score), view))
+    out.sort(key=lambda x: (-x[0], x[1]["name"]))
+    return [view for _, view in out]
 
 
 # -- writing ----------------------------------------------------------------------------------
@@ -283,8 +355,84 @@ def create(
         {"r": requisition_id, "live": list(LIVE)},
     ):
         raise Conflict("this requisition already has an RFQ out")
+    if _bought(db, [requisition_id]):
+        raise Conflict(
+            "this requisition is already bought: a vendor was awarded on its earlier RFQ."
+            " Cancel that order first if it must be bought again"
+        )
+    left = approved_left_for(db, requisition_id)
+    if left is not None and Decimal(str(requisition["quantity"])) > left:
+        raise Conflict(
+            f"only {left} {requisition['uom']} of the approved project quantity is still"
+            " free: the rest has been ordered since this requisition was approved"
+        )
     _check_vendors(db, actor, vendor_org_ids)
 
+    return _insert(
+        db,
+        actor,
+        {
+            "requisition_id": requisition_id,
+            "bulk_spec": None,
+            "project_id": project_id,
+            "description": requisition["description"],
+            "uom": requisition["uom"],
+            "quantity": requisition["quantity"],
+            "category": requisition.get("category"),
+            "required_by": requisition["required_by"],
+            "commercial_terms": commercial_terms,
+        },
+        vendor_org_ids,
+        quotation_deadline=quotation_deadline,
+        send_via=send_via,
+    )
+
+
+def create_bulk(
+    db: Session,
+    actor: Principal,
+    *,
+    project_id: uuid.UUID,
+    vendor_org_ids: list[uuid.UUID],
+    quotation_deadline: dt.date | None = None,
+    send_via: str = "portal",
+    commercial_terms: str | None = None,
+    **fields: Any,
+) -> dict[str, Any]:
+    """Ask vendors for a bulk rate; `project_id` is the project it is measured against."""
+    spec = bulk.contract(
+        db, actor, project_id=project_id, quotation_deadline=quotation_deadline, **fields
+    )
+    _check_vendors(db, actor, vendor_org_ids)
+    return _insert(
+        db,
+        actor,
+        {
+            "requisition_id": None,
+            "bulk_spec": json.dumps(spec),
+            "project_id": project_id,
+            "description": spec["description"],
+            "uom": spec["uom"],
+            "quantity": spec["quantity"],
+            "category": None,
+            "required_by": spec["valid_till"],  # the last day a site may still need it
+            "commercial_terms": bulk.for_vendors(spec, commercial_terms),
+        },
+        vendor_org_ids,
+        quotation_deadline=quotation_deadline,
+        send_via=send_via,
+    )
+
+
+def _insert(
+    db: Session,
+    actor: Principal,
+    asked: dict[str, Any],
+    vendor_org_ids: list[uuid.UUID],
+    *,
+    quotation_deadline: dt.date | None,
+    send_via: str,
+) -> dict[str, Any]:
     rfq_id = uuid.uuid4()
     number = db.scalar(
         text("SELECT rfq_next_number(:o, :y)"),
@@ -292,26 +440,20 @@ def create(
     )
     db.execute(
         text(
-            "INSERT INTO rfqs (id, org_id, number, requisition_id, project_id, description,"
-            " uom, quantity, category, required_by, quotation_deadline, send_via,"
+            "INSERT INTO rfqs (id, org_id, number, requisition_id, bulk_spec, project_id,"
+            " description, uom, quantity, category, required_by, quotation_deadline, send_via,"
             " commercial_terms, created_by)"
-            " VALUES (:id, :o, :no, :req, :p, :desc, :uom, :qty, :cat, :req_by, :deadline,"
-            " :via, :terms, :by)"
+            " VALUES (:id, :o, :no, :requisition_id, CAST(:bulk_spec AS jsonb), :project_id,"
+            " :description, :uom, :quantity, :category, :required_by, :deadline, :via,"
+            " :commercial_terms, :by)"
         ),
         {
+            **asked,
             "id": rfq_id,
             "o": actor.org_id,
             "no": number,
-            "req": requisition_id,
-            "p": project_id,
-            "desc": requisition["description"],
-            "uom": requisition["uom"],
-            "qty": requisition["quantity"],
-            "cat": requisition.get("category"),
-            "req_by": requisition["required_by"],
             "deadline": quotation_deadline,
             "via": send_via,
-            "terms": commercial_terms,
             "by": actor.user_id,
         },
     )
@@ -323,6 +465,7 @@ def create(
             ),
             {"r": rfq_id, "o": actor.org_id, "v": vendor_org_id},
         )
+    requisition_id = asked["requisition_id"]
     record(
         db,
         org_id=actor.org_id,
@@ -330,7 +473,10 @@ def create(
         actor_user_id=actor.user_id,
         subject_type="rfq",
         subject_id=str(rfq_id),
-        data={"requisition_id": str(requisition_id), "vendors": len(vendor_org_ids)},
+        data={
+            "requisition_id": str(requisition_id) if requisition_id else None,
+            "vendors": len(vendor_org_ids),
+        },
     )
     return _view(_row(db, rfq_id), vendors_of(db, rfq_id))
 
@@ -424,7 +570,7 @@ def release(
         payload={
             "rfq_id": str(rfq_id),
             "number": row.number,
-            "requisition_id": str(row.requisition_id),
+            "requisition_id": str(row.requisition_id) if row.requisition_id else None,
             "vendor_org_ids": [str(v) for v in invited],
             "quotation_deadline": deadline.isoformat(),
         },

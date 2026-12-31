@@ -171,6 +171,47 @@ def wire_negotiation_alerts(registry: ModuleRegistry) -> None:
     register_vendor_round_reader(vendor_requests)
 
 
+def committed_reader(
+    registry: ModuleRegistry,
+) -> Callable[[Session, Principal], dict[str, Any] | None]:
+    """What a company has committed: its purchase orders and its service orders together.
+
+    An award for work becomes a service order and no purchase order, so nothing is counted
+    twice. Each module is asked only when the company has it; None when it has neither,
+    which the screens show as "not recorded" and never as zero.
+    """
+    from app.platform.entitlements.public import is_available
+
+    def committed(db: Session, actor: Principal) -> dict[str, Any] | None:
+        parts = []
+        if "purchase_orders" in registry.modules:
+            from app.modules.purchase_orders import public as orders
+
+            if is_available(db, actor.org_id, orders.CAPABILITY):
+                parts.append(orders.committed(db, actor))
+        if "service_orders" in registry.modules:
+            from app.modules.service_orders import public as services
+
+            if is_available(db, actor.org_id, services.CAPABILITY):
+                everything = "purchase_orders.view_all" in actor.permissions
+                parts.append(services.committed(db, actor, everything=everything))
+        if not parts:
+            return None
+        out: dict[str, Any] = {}
+        for name, key in (("projects", "project_id"), ("by_month", "month")):
+            rows: dict[str, dict[str, Any]] = {}
+            for part in parts:
+                for r in part[name]:
+                    row = rows.setdefault(r[key], {key: r[key], "orders": 0, "committed_paise": 0})
+                    row["orders"] += r["orders"]
+                    row["committed_paise"] += r["committed_paise"]
+            out[name] = [rows[k] for k in sorted(rows)]
+        out["total_committed_paise"] = sum(p["total_committed_paise"] for p in parts)
+        return out
+
+    return committed
+
+
 def wire_reference_rates(registry: ModuleRegistry) -> None:
     """Join the comparative statement to the project's tender, CAPEX and market rates.
 
@@ -187,13 +228,32 @@ def wire_reference_rates(registry: ModuleRegistry) -> None:
         return
     from app.modules.quotations.public import register_reference_rates
     from app.modules.requisitions.public import get as get_requisition
+    from app.platform.entitlements.public import is_available
+
+    def market_rate(
+        db: Session, actor: Principal, module_id: str, line: dict[str, Any]
+    ) -> int | None:
+        """The official index's rupee rate where the company linked this material to it
+        (Market Rate Intelligence, MR-1); else the benchmark rate typed in the Master."""
+        typed: int | None = line.get("benchmark_rate_paise")
+        if module_id != "materials" or "market_rates" not in registry.modules:
+            return typed
+        from app.modules.market_rates import public as market
+
+        if not is_available(db, actor.org_id, market.CAPABILITY):
+            return typed
+        return market.rate_of(db, uuid.UUID(str(line["item_id"])), typed) or typed
 
     def rates(db: Session, actor: Principal, rfq: dict[str, Any]) -> dict[str, int | None]:
-        try:
-            requisition = get_requisition(db, actor, uuid.UUID(str(rfq["requisition_id"])))
-        except NotAvailable:
-            return {}  # the requisition is gone or out of this person's reach: no rates
-        line_id = requisition.get("project_line_id")
+        requisition: dict[str, Any] = {}
+        if rfq.get("bulk"):  # no requisition; its contract names the project's material line
+            line_id = rfq["bulk"].get("project_line_id")
+        else:
+            try:
+                requisition = get_requisition(db, actor, uuid.UUID(str(rfq["requisition_id"])))
+            except NotAvailable:
+                return {}  # the requisition is gone or out of this person's reach: no rates
+            line_id = requisition.get("project_line_id")
         if line_id is None:
             return {}
         module_id = "services" if requisition.get("kind") == "service" else "materials"
@@ -206,9 +266,7 @@ def wire_reference_rates(registry: ModuleRegistry) -> None:
                 return {
                     "tender_rate_paise": line.get("tender_rate_paise"),
                     "capex_rate_paise": line.get("capex_rate_paise"),
-                    # Market Rate Intelligence has no data source; Material Master's
-                    # benchmark rate is the only market figure anyone records.
-                    "market_rate_paise": line.get("benchmark_rate_paise"),
+                    "market_rate_paise": market_rate(db, actor, module_id, line),
                 }
         return {}
 
@@ -265,13 +323,14 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     requisitions = public_of("requisitions")
     if requisitions is not None:
         register("requisitions", requisitions.summary)
-        register("awaiting_rfq", requisitions.approved_for_rfq)
 
     rfq = public_of("rfq")
     if rfq is not None:
         register("rfqs", rfq.listing)
-        # With RFQs in the suite, "awaiting" means approved and not yet in one.
+        # The same list as the "Requisition queue" tab, so the two never disagree.
         register("awaiting_rfq", rfq.queue)
+    elif requisitions is not None:
+        register("awaiting_rfq", requisitions.approved_for_rfq)
 
     quotations = public_of("quotations")
     if quotations is not None:
@@ -280,8 +339,11 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     orders = public_of("purchase_orders")
     if orders is not None:
         register("po_counts", orders.counts)
-        register("po_committed", orders.committed)
         register("po_listing", orders.listing)
+
+    # Named for the screens' "committed" figure: purchase orders and service orders.
+    if orders is not None or "service_orders" in registry.modules:
+        register("po_committed", committed_reader(registry))
 
     vendors = public_of("vendors")
     if vendors is not None:
@@ -401,6 +463,17 @@ def wire_reports(registry: ModuleRegistry) -> None:
 
         register("received", received)
         register("deliveries", deliveries)
+
+    if "service_orders" in registry.modules:
+        from app.modules.service_orders import public as services
+
+        def service_committed(db: Session, actor: Principal) -> dict[str, int] | None:
+            if not is_available(db, actor.org_id, services.CAPABILITY):
+                return None
+            found = services.committed(db, actor)["projects"]
+            return {r["project_id"]: r["committed_ex_gst_paise"] for r in found}
+
+        register("service_committed", service_committed)
 
     if "negotiation" in registry.modules:
         from app.modules.negotiation.public import CAPABILITY as NEGOTIATION
@@ -755,9 +828,10 @@ def wire_assistant(registry: ModuleRegistry) -> None:
 
     orders = public_of("purchase_orders")
     if orders is not None:
-        opens = {"purchase_orders.view", "purchase_orders.view_all", "purchase_orders.cancel"}
+        opens = {f"purchase_orders.{p}" for p in ("view", "view_all", "cancel", "close")}
         register("orders", orders.listing, capability=orders.CAPABILITY, permissions=opens)
-        register("committed", orders.committed, capability=orders.CAPABILITY, permissions=opens)
+        committed = committed_reader(registry)
+        register("committed", committed, capability=orders.CAPABILITY, permissions=opens)
 
     vendors = public_of("vendors")
     if vendors is not None:
@@ -972,23 +1046,20 @@ def wire_negotiation(registry: ModuleRegistry) -> None:
 def wire_capex(registry: ModuleRegistry) -> None:
     """Put what has been committed beside the CAPEX that was approved.
 
-    Projects & Budget and Department Views show both. The commitment is Purchase Orders',
-    an optional module, and `capex` depends on nothing, so the reader is registered here
-    and answers None for a company that has not licensed it - which makes the screen say
-    the figure is not recorded rather than draw an empty budget bar.
+    Projects & Budget and Department Views show both. The commitment is Purchase Orders'
+    and Service Orders', two optional modules, and `capex` depends on nothing, so the reader
+    is registered here and answers None for a company that has licensed neither - which makes
+    the screen say the figure is not recorded rather than draw an empty budget bar.
     """
-    if "capex" not in registry.modules or "purchase_orders" not in registry.modules:
+    if "capex" not in registry.modules:
         return
     from app.modules.capex.public import register_committed
-    from app.modules.purchase_orders.public import CAPABILITY as ORDERS
-    from app.modules.purchase_orders.public import committed as po_committed
-    from app.platform.entitlements.public import is_available
+
+    read = committed_reader(registry)
 
     def committed(db: Session, actor: Principal) -> dict[str, Any] | None:
-        if not is_available(db, actor.org_id, ORDERS):
-            return None
-        figures = po_committed(db, actor)
-        return {row["project_id"]: row for row in figures["projects"]}
+        figures = read(db, actor)
+        return None if figures is None else {r["project_id"]: r for r in figures["projects"]}
 
     register_committed(committed)
 
@@ -1020,8 +1091,50 @@ def wire_requisitions(registry: ModuleRegistry) -> None:
     register_stock(on_hand)
 
 
+def wire_rfq(registry: ModuleRegistry) -> None:
+    """Tell RFQ Management what the modules that depend on it know, which it may not import
+    back: which RFQs have an award that still stands, so a requisition that is already bought
+    is not sent out a second time (Quotations), and the vendors' performance scores for the
+    suggested vendors (Analytics & Reports)."""
+    if "rfq" not in registry.modules:
+        return
+    from app.modules.rfq import public as rfq
+    from app.platform.entitlements.public import is_available
+
+    if "quotations" in registry.modules:
+        from app.modules.quotations.public import quoted_vendors, standing_awards
+
+        rfq.register_awards(standing_awards)
+        rfq.register_quotes(quoted_vendors)
+
+    if "reporting" in registry.modules:
+        from app.modules.reporting import public as reporting
+
+        def scores(db: Session, actor: Principal) -> dict[str, int] | None:
+            if not is_available(db, actor.org_id, reporting.CAPABILITY):
+                return None
+            return reporting.vendor_scores(db, actor)
+
+        rfq.register_scores(scores)
+
+    if "bulk_orders" in registry.modules:
+        from app.modules.bulk_orders import public as bulk
+
+        def desk(db: Session, actor: Principal, fields: dict[str, Any]) -> dict[str, Any] | None:
+            if not is_available(db, actor.org_id, bulk.CAPABILITY):
+                return None
+            return bulk.prepare(db, actor, fields)
+
+        rfq.register_bulk_desk(desk)
+
+
 def wire_purchase_orders(registry: ModuleRegistry) -> None:
-    """Tell Purchase Orders what has actually arrived.
+    """Tell Purchase Orders what has actually arrived, and give it Service Orders' and
+    Bulk Orders' desks.
+
+    An approved award for work ends in a service order (founder, screen 12). Service Orders
+    is bought separately, so the desk answers None for a company without it, and Purchase
+    Orders then tells the buyer that no order could be issued.
 
     `receiving` already depends on `purchase_orders`, so the order module may not import
     it back, and a company can have orders without having bought Receive Material. The
@@ -1031,13 +1144,47 @@ def wire_purchase_orders(registry: ModuleRegistry) -> None:
     """
     if "purchase_orders" not in registry.modules:
         return
-    from app.modules.purchase_orders.public import register_receipts
+    from app.modules.purchase_orders.public import (
+        register_arrivals,
+        register_bulk_desk,
+        register_receipts,
+        register_service_desk,
+    )
+    from app.platform.entitlements.public import is_available
+
+    if "bulk_orders" in registry.modules:
+        from app.modules.bulk_orders import public as bulk
+
+        def bulk_desk(
+            db: Session, org_id: uuid.UUID, award: dict[str, Any]
+        ) -> dict[str, Any] | None:
+            if not is_available(db, org_id, bulk.CAPABILITY):
+                return None
+            return bulk.create_from_award(db, org_id, award)
+
+        register_bulk_desk(bulk_desk)
+
+    if "service_orders" in registry.modules:
+        from app.modules.service_orders.public import CAPABILITY as SERVICE_ORDERS
+        from app.modules.service_orders.public import create_from_award
+
+        def desk(db: Session, org_id: uuid.UUID, award: dict[str, Any]) -> dict[str, Any] | None:
+            if not is_available(db, org_id, SERVICE_ORDERS):
+                return None
+            return create_from_award(db, org_id, award)
+
+        register_service_desk(desk)
 
     if "receiving" not in registry.modules:
         return
     from app.modules.receiving.public import CAPABILITY as RECEIVING
-    from app.modules.receiving.public import received_by_order
-    from app.platform.entitlements.public import is_available
+    from app.modules.receiving.public import goods_arrived, received_by_order
+
+    def arrivals(db: Session, org_id: uuid.UUID, po_id: uuid.UUID) -> bool:
+        # Whatever the licence says today: goods recorded earlier still arrived.
+        return goods_arrived(db, po_id)
+
+    register_arrivals(arrivals)
 
     def receipts(
         db: Session, actor: Principal, po_ids: list[str] | None = None
@@ -1106,6 +1253,7 @@ def wire_modules(registry: ModuleRegistry) -> None:
     wire_negotiation(registry)
     wire_capex(registry)
     wire_requisitions(registry)
+    wire_rfq(registry)
     wire_purchase_orders(registry)
     wire_receiving(registry)
     wire_reports(registry)

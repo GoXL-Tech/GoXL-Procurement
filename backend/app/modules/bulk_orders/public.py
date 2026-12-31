@@ -6,6 +6,8 @@ register_sites(reader)      the composition root gives the project's sites and s
 register_invoices(reader)   invoiced / paid per call-off PO (purchase invoices)
 utilisation(db, actor)      the bulk order utilisation report's rows (Analytics & Reports)
 site_in_use(db, store_id)   BR-007: why a site may not be switched off, or None
+prepare(db, actor, fields)  check the contract of a bulk RFQ (RFQ Management)
+create_from_award(db, org_id, award)  the bulk order an approved bulk award makes
 
 Event `bulk_orders.call_off_released.v1` (one per call-off): call_off_id, call_off_number,
 bulk_order_id, bulk_order_number, vendor_org_id, project_id, project_line_id, department_id,
@@ -17,6 +19,7 @@ send `call_off_id` in `purchase_orders.po_issued`, and the call-off shows the PO
 
 from __future__ import annotations
 
+from app.modules.bulk_orders.awards import create_from_award, prepare
 from app.modules.bulk_orders.service import (
     CAPABILITY,
     register_invoices,
@@ -25,4 +28,12 @@ from app.modules.bulk_orders.service import (
     utilisation,
 )
 
-__all__ = ["CAPABILITY", "register_invoices", "register_sites", "site_in_use", "utilisation"]
+__all__ = [
+    "CAPABILITY",
+    "create_from_award",
+    "prepare",
+    "register_invoices",
+    "register_sites",
+    "site_in_use",
+    "utilisation",
+]

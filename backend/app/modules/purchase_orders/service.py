@@ -33,16 +33,21 @@ from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.money import to_paise
 from app.core.principal import OrgKind, Principal
+from app.modules.materials.public import approved_left, record_price, record_quantity
 from app.modules.purchase_orders import ports
 from app.modules.requisitions.public import for_order as requisition_for_order
 from app.modules.rfq.public import for_order as rfq_for_order
+from app.modules.vendors.public import party_refs
+from app.platform.access.public import SUPER_ADMIN, user_roles
 from app.platform.audit.public import record
+from app.platform.organisations.public import business_model
 from app.platform.projects.public import projects_of, sees_every_project
 
 MODULE = "purchase_orders"
 CAPABILITY = "purchase_orders.core"
 VIEW_ALL = "purchase_orders.view_all"
 CANCEL = "purchase_orders.cancel"
+CLOSE = "purchase_orders.close"
 OPEN_STATUSES = ("issued", "acknowledged")
 
 _COLUMNS = (
@@ -51,12 +56,17 @@ _COLUMNS = (
     " credit_days, delivery_days, delivery_due, basic_value_paise, landed_value_paise,"
     " gst_amount_paise, total_paise, awarded_by, issued_at, acknowledged_at,"
     " acknowledged_by, dispatched_on, dispatch_reference, cancelled_at, cancelled_by,"
-    " cancel_reason, closed_at, call_off_id, source_reference"
+    " cancel_reason, closed_at, closed_by, close_reason, call_off_id, source_reference"
 )
 
 # Figures Aarya's goods receipt will fill in. Returned as None and named, never as 0,
 # which would read as "nothing has arrived yet" when in fact nobody is recording it.
 NOT_AVAILABLE = ("received",)
+
+
+class NotIssued(Exception):
+    """An approved purchase that may not become an order. Nothing has been written; the
+    message is the reason the buyer is told."""
 
 
 class NotFound(NotAvailable):
@@ -106,6 +116,12 @@ def _receipts_for(
     return out
 
 
+def receipt_status(db: Session, actor: Principal, po_ids: list[uuid.UUID]) -> dict[str, str] | None:
+    """none / part / full per order, or None when nobody records what arrives."""
+    found = _receipts_for(db, actor, po_ids)
+    return None if found is None else {po: entry["status"] for po, entry in found.items()}
+
+
 def _view(
     row: Any,
     lines: list[dict[str, Any]] | None = None,
@@ -146,6 +162,8 @@ def _view(
         "cancelled_at": row.cancelled_at.isoformat() if row.cancelled_at else None,
         "cancel_reason": row.cancel_reason,
         "closed_at": row.closed_at.isoformat() if row.closed_at else None,
+        "closed_by": str(row.closed_by) if row.closed_by else None,
+        "close_reason": row.close_reason,
         "overdue": row.status in OPEN_STATUSES and row.delivery_due < dt.date.today(),
         # Receive Material, when the company has it, says what has been accepted.
         "received": received if receipts_known else None,
@@ -163,9 +181,12 @@ def _view(
     return out
 
 
-def _row(db: Session, po_id: uuid.UUID) -> Any:
+def _row(db: Session, po_id: uuid.UUID, *, lock: bool = False) -> Any:
     row = db.execute(
-        text(f"SELECT {_COLUMNS} FROM purchase_orders WHERE id = :p"),  # noqa: S608
+        text(
+            f"SELECT {_COLUMNS} FROM purchase_orders WHERE id = :p"  # noqa: S608
+            + (" FOR UPDATE" if lock else "")
+        ),
         {"p": po_id},
     ).one_or_none()
     if row is None:
@@ -195,6 +216,156 @@ def _lines(db: Session, po_id: uuid.UUID) -> list[dict[str, Any]]:
 # -- raising the order ------------------------------------------------------------------------
 
 
+def _vendor_may_be_sent(db: Session, org_id: uuid.UUID, vendor_org_id: Any) -> None:
+    vendor_id = uuid.UUID(str(vendor_org_id))
+    vendor = party_refs(db, org_id, [vendor_id]).get(vendor_id)
+    if vendor is None or vendor.status != "approved":
+        name = vendor.name if vendor else "the vendor"
+        raise NotIssued(f"{name} is not approved by your company at the moment")
+
+
+def _within_approved(db: Session, project_line_id: Any, quantity: Decimal, uom: str) -> None:
+    """Requisitions only ask; the approved quantity is used up when orders are issued. Two
+    requisitions can each fit on their own and not together, so the last word is here."""
+    if not project_line_id:
+        return
+    left = approved_left(db, uuid.UUID(str(project_line_id)))
+    if left is not None and quantity > left:
+        raise NotIssued(
+            f"only {left.normalize():f} {uom} of the approved project quantity is still free"
+            f" and this order is for {quantity.normalize():f}"
+        )
+
+
+def _report_ordered(
+    db: Session,
+    *,
+    org_id: uuid.UUID,
+    po_id: uuid.UUID,
+    number: str,
+    project_id: Any,
+    item_id: Any,
+    project_line_id: Any,
+    quantity: Decimal,
+    rate_paise: int,
+) -> None:
+    """Tell Material Master what was ordered and at what rate, in the order's own
+    transaction. A small-store item is in no catalogue, so there is nothing to tell."""
+    if project_line_id:
+        record_quantity(
+            db,
+            org_id=org_id,
+            project_line_id=uuid.UUID(str(project_line_id)),
+            kind="ordered",
+            qty=quantity,
+            source_module=MODULE,
+            source_event_id=f"po:{po_id}:1:ordered",
+        )
+    if item_id:
+        record_price(
+            db,
+            org_id=org_id,
+            item_id=uuid.UUID(str(item_id)),
+            unit_rate_paise=rate_paise,
+            source_module=MODULE,
+            source_event_id=f"po:{po_id}:1:price",
+            project_id=uuid.UUID(str(project_id)),
+            po_ref=number,
+        )
+
+
+def _issue_service_order(
+    db: Session,
+    org_id: uuid.UUID,
+    approval_id: uuid.UUID,
+    award: dict[str, Any],
+    rfq: dict[str, Any],
+    requisition: dict[str, Any],
+) -> None:
+    try:
+        with db.begin_nested():
+            made = ports.service_order(
+                db,
+                org_id,
+                {
+                    "approval_id": approval_id,
+                    "vendor_org_id": uuid.UUID(str(award["vendor_org_id"])),
+                    "project_id": uuid.UUID(str(rfq["project_id"])),
+                    "reference": rfq["number"],
+                    "title": rfq["description"],
+                    "scope": requisition["scope"],
+                    "sac_code": requisition["sac_code"],
+                    "site": requisition["location"],
+                    "unit": rfq["uom"],
+                    "qty": Decimal(str(award["quantity"])),
+                    # With the quoted freight and other charges in it, so the order is
+                    # worth what was approved.
+                    "rate_paise": int(award["landed_rate_paise"]),
+                    "gst_bp": int(award["gst_bp"]),
+                    "advance_bp": int(award["advance_bp"]),
+                    "credit_days": int(award["credit_days"]),
+                    "days": int(award["delivery_days"]),
+                    "awarded_by": uuid.UUID(str(award["decided_by"])),
+                },
+            )
+    except Conflict as exc:
+        raise NotIssued(str(exc)) from exc
+    if made is None:
+        raise NotIssued("this is work, and your company does not have Service Orders")
+
+
+def _make_bulk_order(
+    db: Session,
+    org_id: uuid.UUID,
+    approval_id: uuid.UUID,
+    award: dict[str, Any],
+    rfq: dict[str, Any],
+) -> None:
+    try:
+        with db.begin_nested():
+            made = ports.bulk_order(
+                db,
+                org_id,
+                {
+                    "approval_id": approval_id,
+                    "rfq_id": uuid.UUID(rfq["id"]),
+                    "rfq_number": rfq["number"],
+                    "contract": rfq["bulk"],
+                    "vendor_org_id": uuid.UUID(str(award["vendor_org_id"])),
+                    "quantity": Decimal(str(award["quantity"])),
+                    "rate_paise": int(award["basic_rate_paise"]),
+                    "charges_paise": int(award["freight_paise"])
+                    + int(award["other_charges_paise"]),
+                    "gst_bp": int(award["gst_bp"]),
+                    "advance_bp": int(award["advance_bp"]),
+                    "credit_days": int(award["credit_days"]),
+                    "awarded_by": uuid.UUID(str(award["decided_by"])),
+                },
+            )
+    except Conflict as exc:
+        raise NotIssued(str(exc)) from exc
+    if made is None:
+        raise NotIssued(
+            "this is a bulk contract, and your company does not have Bulk Orders & Call-offs"
+        )
+
+
+def award_not_issued(
+    db: Session, *, org_id: uuid.UUID, approval_id: uuid.UUID, reason: str
+) -> dict[str, Any] | None:
+    """The approved award cannot become an order: withdraw it, so that another vendor can
+    be awarded, and return who must be told about which RFQ."""
+    from app.modules.quotations.public import approved_award, withdraw_award
+
+    award = approved_award(db, approval_id)
+    if award is None:
+        return None
+    by = uuid.UUID(str(award["decided_by"]))
+    withdraw_award(db, org_id=org_id, approval_id=approval_id, by=by, reason=reason)
+    rfq = rfq_for_order(db, uuid.UUID(str(award["rfq_id"])))
+    return {"recipient": by, "rfq_id": rfq["id"], "rfq_number": rfq["number"]}
+
+
 def issue_from_approval(db: Session, *, org_id: uuid.UUID, approval_id: uuid.UUID) -> str | None:
     """Write the purchase order the approval just created (BR-401).
 
@@ -203,11 +374,14 @@ def issue_from_approval(db: Session, *, org_id: uuid.UUID, approval_id: uuid.UUI
     twice - one PO per award is a database constraint, and a repeat delivery finds the
     order already there and changes nothing.
 
-    The vendor relationship is deliberately **not** re-checked here. A company that
-    suspends a vendor between the award and the final approval has a decision to make, and
-    a purchase order that silently fails to appear is the worst way to present it. The
-    order is issued, the suspension is visible on the vendor, and cancelling is a person's
-    call.
+    **Nothing may be issued to a vendor who is not approved** (founder, PO-3), however far
+    the purchase has come, nor beyond the project's approved quantity. Then `NotIssued` is
+    raised before anything is written, and the handler withdraws the award and tells the
+    buyer why, so an order never silently fails to appear.
+
+    An award for **work** ends in a Service Order instead (founder, screen 12), made by
+    Service Orders through its port; an award on a **bulk RFQ** ends in a bulk order, made by
+    Bulk Orders the same way. This module then has no order of its own.
     """
     from app.modules.quotations.public import approved_award
 
@@ -215,13 +389,23 @@ def issue_from_approval(db: Session, *, org_id: uuid.UUID, approval_id: uuid.UUI
     if award is None:
         return None  # the approval was not an award of ours, or it was not approved
     existing = db.scalar(
-        text("SELECT id FROM purchase_orders WHERE award_id = :a"), {"a": award["award_id"]}
+        text("SELECT id FROM purchase_orders WHERE approval_id = :a"), {"a": approval_id}
     )
     if existing is not None:
         return str(existing)
 
     rfq = rfq_for_order(db, uuid.UUID(str(award["rfq_id"])))
+    _vendor_may_be_sent(db, org_id, award["vendor_org_id"])
+    if rfq["bulk"] is not None:
+        _make_bulk_order(db, org_id, approval_id, award, rfq)
+        return None
     requisition = requisition_for_order(db, uuid.UUID(str(rfq["requisition_id"])))
+    if requisition["kind"] == "service":
+        _issue_service_order(db, org_id, approval_id, award, rfq, requisition)
+        return None
+    _within_approved(
+        db, requisition["project_line_id"], Decimal(str(award["quantity"])), rfq["uom"]
+    )
     today = dt.date.today()
     delivery_days = int(award["delivery_days"])
     number = db.scalar(text("SELECT po_next_number(:o, :y)"), {"o": org_id, "y": today.year})
@@ -285,6 +469,17 @@ def issue_from_approval(db: Session, *, org_id: uuid.UUID, approval_id: uuid.UUI
             "value": award["basic_value_paise"],
         },
     )
+    _report_ordered(
+        db,
+        org_id=org_id,
+        po_id=po_id,
+        number=str(number),
+        project_id=rfq["project_id"],
+        item_id=requisition["item_id"],
+        project_line_id=requisition["project_line_id"],
+        quantity=quantity,
+        rate_paise=int(award["basic_rate_paise"]),
+    )
     record(
         db,
         org_id=org_id,
@@ -345,7 +540,8 @@ def issue_from_call_off(db: Session, *, org_id: uuid.UUID, call_off: dict[str, A
 
     The rate is the bulk rate, copied as the event gives it. Nothing here re-prices a
     call-off: what the company agreed when it placed the bulk order is what the vendor is
-    sent.
+    sent. Bulk Orders checked the project's approved quantity when the site called it off.
+    A vendor suspended since then is sent nothing (PO-3): `NotIssued`, as for an award.
     """
     call_off_id = call_off.get("call_off_id")
     if not isinstance(call_off_id, str):
@@ -356,6 +552,7 @@ def issue_from_call_off(db: Session, *, org_id: uuid.UUID, call_off: dict[str, A
     if existing is not None:
         return str(existing)
 
+    _vendor_may_be_sent(db, org_id, call_off["vendor_org_id"])
     today = dt.date.today()
     required_by = dt.date.fromisoformat(str(call_off["required_by"]))
     # A call-off names the day the site needs it, not a number of days. Where that day has
@@ -424,6 +621,17 @@ def issue_from_call_off(db: Session, *, org_id: uuid.UUID, call_off: dict[str, A
             "gst": gst_bp,
             "value": basic,
         },
+    )
+    _report_ordered(
+        db,
+        org_id=org_id,
+        po_id=po_id,
+        number=str(number),
+        project_id=call_off["project_id"],
+        item_id=call_off["item_id"],
+        project_line_id=call_off.get("project_line_id"),
+        quantity=quantity,
+        rate_paise=rate,
     )
     record(
         db,
@@ -691,6 +899,11 @@ def acknowledgement_notice(db: Session, po_id: uuid.UUID) -> dict[str, Any] | No
 def cancel(db: Session, actor: Principal, po_id: uuid.UUID, *, reason: str) -> dict[str, Any]:
     """Withdraw a purchase order, with a reason that is kept.
 
+    Only while nothing has been delivered against it: once goods have arrived the vendor
+    must be able to bill for them, and a cancelled order cannot be billed. The vendor is
+    told, the quantity is free again on the project, and the award no longer stands, so
+    the need can be bought again.
+
     This is the only way out: a PO cannot be edited, because it is the contract and a
     revision raises a question nobody has answered (does it go back up the `order` ladder,
     and from what value?). Cancel and award again is the honest path until it is answered.
@@ -702,6 +915,16 @@ def cancel(db: Session, actor: Principal, po_id: uuid.UUID, *, reason: str) -> d
         raise Conflict("a cancelled purchase order carries a reason")
     if row.status not in OPEN_STATUSES:
         raise Conflict(f"a purchase order that is {row.status} cannot be cancelled")
+    if ports.arrived(db, actor.org_id, po_id):
+        raise Conflict(
+            "goods have already arrived against this order, so it cannot be cancelled:"
+            " the vendor must be able to bill for them"
+        )
+    # Again, now that a delivery being recorded at this moment has been waited for.
+    row = _row(db, po_id, lock=True)
+    if row.status not in OPEN_STATUSES:
+        raise Conflict(f"a purchase order that is {row.status} cannot be cancelled")
+    lines = _lines(db, po_id)
     db.execute(
         text(
             "UPDATE purchase_orders SET status = 'cancelled', cancelled_at = now(),"
@@ -709,6 +932,27 @@ def cancel(db: Session, actor: Principal, po_id: uuid.UUID, *, reason: str) -> d
         ),
         {"by": actor.user_id, "reason": reason.strip(), "p": po_id},
     )
+    for line in lines:
+        if line["project_line_id"]:
+            record_quantity(
+                db,
+                org_id=actor.org_id,
+                project_line_id=uuid.UUID(str(line["project_line_id"])),
+                kind="cancelled",
+                qty=line["quantity"],
+                source_module=MODULE,
+                source_event_id=f"po:{po_id}:{line['line_ref']}:cancelled",
+            )
+    if row.approval_id:
+        from app.modules.quotations.public import withdraw_award
+
+        withdraw_award(
+            db,
+            org_id=actor.org_id,
+            approval_id=uuid.UUID(str(row.approval_id)),
+            by=actor.user_id,
+            reason=f"purchase order {row.number} cancelled: {reason.strip()}",
+        )
     record(
         db,
         org_id=actor.org_id,
@@ -730,9 +974,94 @@ def cancel(db: Session, actor: Principal, po_id: uuid.UUID, *, reason: str) -> d
             "version": row.version,
             "vendor_org_id": str(row.vendor_org_id),
             "reason": reason.strip(),
+            # Bulk Orders gives the quantity back to the site that called it off.
+            "call_off_id": str(row.call_off_id) if row.call_off_id else None,
         },
     )
-    return _view(_row(db, po_id), _lines(db, po_id))
+    return _view(_row(db, po_id), lines)
+
+
+def _closer(db: Session, org_id: uuid.UUID) -> str | None:
+    """Whose decision closing an order is (founder, PO-2): the Project Manager where the
+    company's business is carrying out projects (EPC, civil, general contractor), the
+    Procurement Manager in a materials or manufacturing business. None: the company has not
+    said what it is, so either may."""
+    model = business_model(db, org_id)
+    if model is None:
+        return None
+    return "procurement_manager" if model == "manufacturer" else "project_manager"
+
+
+CLOSERS = {"project_manager": "Project Manager", "procurement_manager": "Procurement Manager"}
+
+
+def close(
+    db: Session, actor: Principal, po_id: uuid.UUID, *, reason: str | None = None
+) -> dict[str, Any]:
+    """Finish a purchase order: everything on it has arrived and nothing more is expected.
+
+    Closing is final and changes no figure: the order still counts as committed, its goods
+    stay received, and the vendor can still bill for them. Only its deliveries end.
+
+    **On what** it may be closed is the founder's to settle. Until then only the case nobody
+    can dispute is allowed: every line fully accepted by Receive Material. A company without
+    that module has no record to go by, so the person closing writes the reason down. An order
+    that arrived short stays open.
+    """
+    row = _po_or_refuse(db, actor, po_id)
+    if CLOSE not in actor.permissions:
+        raise Forbidden()
+    who = _closer(db, actor.org_id)
+    allowed = {SUPER_ADMIN, who} if who else {SUPER_ADMIN, *CLOSERS}
+    if not allowed & set(user_roles(db, actor.user_id)):
+        raise Forbidden(
+            f"in your company the {CLOSERS[who]} closes a purchase order"
+            if who
+            else "the Project Manager or the Procurement Manager closes a purchase order"
+        )
+    row = _row(db, po_id, lock=True)
+    if row.status not in OPEN_STATUSES:
+        raise Conflict(f"a purchase order that is {row.status} cannot be closed")
+    why = (reason or "").strip() or None
+    received = receipt_status(db, actor, [po_id])
+    if received is None:
+        if why is None:
+            raise Conflict(
+                "nobody records deliveries in your company, so write why this order is finished"
+            )
+    elif received.get(str(po_id)) != "full":
+        raise Conflict("a purchase order is closed once everything on it has been accepted")
+    db.execute(
+        text(
+            "UPDATE purchase_orders SET status = 'closed', closed_at = now(), closed_by = :by,"
+            " close_reason = :why, updated_at = now() WHERE id = :p"
+        ),
+        {"by": actor.user_id, "why": why, "p": po_id},
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="purchase_orders.closed",
+        actor_user_id=actor.user_id,
+        subject_type="purchase_order",
+        subject_id=str(po_id),
+        data={"number": row.number, "reason": why},
+    )
+    publish(
+        db,
+        module=MODULE,
+        org_id=actor.org_id,
+        event_type="purchase_orders.po_closed",
+        version=1,
+        payload={
+            "po_id": str(po_id),
+            "number": row.number,
+            "version": row.version,
+            "vendor_org_id": str(row.vendor_org_id),
+            "project_id": str(row.project_id),
+        },
+    )
+    return get(db, actor, po_id)
 
 
 # -- the vendor's side ------------------------------------------------------------------------

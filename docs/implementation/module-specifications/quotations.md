@@ -87,8 +87,9 @@ Not built, and not faked:
   built, and vendor performance figures, which nothing records yet. Inventing a scoring
   formula here and labelling it AI would be a made-up number in a financial decision
   (BR-905). The statement gives the figures; the person decides.
-- **The market rate** beyond `benchmark_rate_paise`. Market Rate Intelligence has no chosen
-  data source.
+- ~~**The market rate** beyond `benchmark_rate_paise`.~~ Since 30 Dec 2026 a material the
+  company linked to the official index uses that index's rupee rate today
+  (`market_rates.public.rate_of`); an unlinked one keeps the benchmark typed in the Master.
 - **Negotiation rounds.** In the later pool.
 
 ## Open question for the founder
@@ -179,3 +180,10 @@ While a negotiation is still running, nothing changes: a statement is refreshed 
 negotiation that has been **finalised**. A company without the Negotiation licence has no
 reader at all and sees every rate as submitted.
 
+
+## When an award no longer stands (30 Dec 2026)
+
+An award is refused for a vendor who is not approved, and while the same requisition has a
+standing award on another RFQ. When its order is cancelled, or cannot be issued, the award
+becomes `withdrawn` (`withdraw_award`) and the RFQ can be awarded again. `standing_awards`
+tells RFQ Management which RFQs are already buying something.

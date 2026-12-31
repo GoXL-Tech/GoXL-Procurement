@@ -43,8 +43,9 @@ class Recipient:
     * `user` — one person of this company, by user id; reaches the in-app inbox.
     * `role` — everybody of this company holding that role (e.g. `accounts`); resolved to
       people through `access.public.role_holders`.
-    * `vendor` — a vendor organisation. It has no inbox in this company, so a vendor
-      reminder waits for a real e-mail / SMS provider (see the module specification).
+    * `vendor` — a vendor organisation this company works with. In-app, it goes to the
+      vendor's own team in the vendor's own inbox (`vendor_inbox`), so the message must
+      hold nothing the vendor may not read.
     """
 
     kind: str

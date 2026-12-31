@@ -26,6 +26,7 @@ owns_tables:
 api_prefix: /capex
 events_published:
   - capex.plan_created
+  - capex.boq_confirmed
 document_purposes:
   - id: tender
     types: [pdf, docx]

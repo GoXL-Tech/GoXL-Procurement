@@ -100,6 +100,16 @@ def rupee(
     }
 
 
+def rate_of(db: Session, item_id: uuid.UUID, material_rate_paise: int | None) -> int | None:
+    """Today's rupee market rate of one material, for another module; None when the company
+    has not linked it to the index, or the index has no figure for its starting month."""
+    link = links(db).get(str(item_id))
+    if link is None:
+        return None
+    found = rupee(link, material_rate_paise, _points(db))
+    return int(found["rate_paise"]) if found else None
+
+
 def set_link(
     db: Session,
     actor: Principal,

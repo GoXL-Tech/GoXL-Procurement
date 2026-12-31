@@ -13,6 +13,8 @@
     acknowledge(db, actor, po_id)          X4, BR-402: the vendor confirms
     record_dispatch(db, actor, po_id, ...) X4: dispatch date and LR or docket number
     register_receipts(reader)              wiring: who tells this module what arrived
+    register_arrivals(reader)              wiring: has anything been delivered on an order?
+    register_service_desk(desk)            wiring: who makes the service order of an award
 
 There is deliberately **no** way to create a purchase order. It is written by the relay
 handler when the `order` ladder approves an award (BR-401), and the only entry point for
@@ -28,7 +30,12 @@ uses `for_vendor` and `vendor_view` (X3) and the two vendor writes (X4).
 
 from __future__ import annotations
 
-from app.modules.purchase_orders.ports import register_receipts
+from app.modules.purchase_orders.ports import (
+    register_arrivals,
+    register_bulk_desk,
+    register_receipts,
+    register_service_desk,
+)
 from app.modules.purchase_orders.service import (
     CAPABILITY,
     acknowledge,
@@ -56,6 +63,9 @@ __all__ = [
     "po_lines",
     "print_view",
     "record_dispatch",
+    "register_arrivals",
+    "register_bulk_desk",
     "register_receipts",
+    "register_service_desk",
     "vendor_view",
 ]

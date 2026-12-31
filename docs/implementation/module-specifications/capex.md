@@ -138,6 +138,10 @@ rather than a row of zeros that would read as "nothing here is risky".
 
 ## Committed against the plan (26 Dec 2026)
 
+Since 30 Dec 2026 committed is **purchase orders and released service orders together**
+(`app.main.committed_reader`), with GST: an award for work makes no purchase order, so
+nothing is counted twice.
+
 `GET /capex/plans` and `GET /capex/projects/{id}/plan` now carry, beside the approved
 CAPEX, what has been **committed** against it: `committed_paise`, `orders`,
 `remaining_paise` and `capex_used_bp`. That is what Projects & Budget and Department
@@ -168,10 +172,9 @@ source, and the same figure twice would be the figure to doubt.
 3. **Demo projects** ("try a ready-made one"). Which organisations may have them, and how
    they are kept away from real workspaces, is **BRG-P5**. Nothing is offered until that
    is decided.
-4. **Writing the BOQ into Material Master.** The founder's "Builds: item list" means the
-   BOQ should become catalogue items and project lines. Material Master publishes reads
-   but no way to create an item, so this module cannot do it without Savitri exposing one.
-   The BOQ lives here in the meantime, which is enough for the plan and the figures.
+4. ~~**Writing the BOQ into the Masters.**~~ **Built 30 Dec 2026**: creating the project
+   publishes `capex.boq_confirmed.v1` with every line, and Material Master and Service Master
+   fill the project's lines from it or ask a person (see materials.md).
 5. **The procurement calendar.** Listed under "Builds" on the screen; no dates are
    modelled yet.
 6. **Changing a plan after it is created.** A plan is made once. Revising a budget is a
@@ -183,7 +186,7 @@ source, and the same figure twice would be the figure to doubt.
 | # | Question | Now |
 |---|---|---|
 | C-1 | Who may revise a CAPEX budget after the project is live, and what happens to commitments already made against an allocation? | A plan is created once and not changed. |
-| C-2 | Should the BOQ become Material Master items automatically, or should somebody review them first? | It stays in `capex`; Material Master has no create interface for another module. |
+| C-2 | Should the BOQ become Material Master items automatically, or should somebody review them first? | Both, since 30 Dec 2026: a line with a known code fills itself; any other waits for a person. |
 | C-3 | Is the target saving a percentage of the tender value, or a figure a person types? | A percentage, as the screen shows. |
 | C-4 | Who may settle a tender condition (**O-10**)? | **Answered 11 Dec 2026: the Super Admin alone**, replacing the 8 Dec instruction (see `docs/founder-requirements/founder-answers-11dec2026.md`). `acc_0014` still grants `capex.tender.review` to eight designations; taking it back is a new access migration, not a code change here. |
 | C-5 | Who rates a clause's risk (**BRG-T5**)? | **Answered 11 Dec 2026: AI rates it** from the tender document, as a labelled suggestion a person can change. Nothing is built: `risk` is still empty until a person sets it, and it needs the Claude key (**D24**). The screen and the CEO Summary count ratings as human judgements today, so both must start saying which came from the model. |

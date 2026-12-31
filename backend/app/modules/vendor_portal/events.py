@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.db import set_tenant_context
 from app.core.principal import OrgKind, Principal
 from app.modules.vendor_portal import service
+from app.modules.vendors.public import approved_companies
 from app.platform.identity.public import tenant_users
 from app.platform.notifications.public import notify_many
 from app.platform.relay.public import Event, on
@@ -105,10 +106,13 @@ def rfq_closed(db: Session, event: Event) -> None:
         _as_vendor(db, event.org_id, vendor, rfq_id, alert)
 
 
-@on("purchase_orders.po_issued", version=1, consumer=service.MODULE, capability=PO_CAPABILITY)
-def po_issued(db: Session, event: Event) -> None:
-    """The approval raised a purchase order: tell the vendor's team it is waiting for their
-    acknowledgement (prototype "Action required: Acknowledge PO")."""
+def _team(db: Session) -> list[Any]:
+    return [u["user_id"] for u in tenant_users(db) if u["status"] == "active"]
+
+
+def _tell_about_order(db: Session, event: Event, alert: Any) -> None:
+    """Write an alert about one purchase order in its vendor's own context, after the
+    vendor's own read of its orders has shown it is really theirs."""
     po_id, vendor = _uuid(event.payload.get("po_id")), _uuid(event.payload.get("vendor_org_id"))
     if po_id is None or vendor is None:
         return
@@ -119,21 +123,80 @@ def po_issued(db: Session, event: Event) -> None:
         order = next((o for o in service.purchase_orders(db, reader) if o["id"] == po_id), None)
         if order is None or order["company_org_id"] != event.org_id:
             return
-        users: list[Any] = [u["user_id"] for u in tenant_users(db) if u["status"] == "active"]
         notify_many(
             db,
             org_id=vendor,
-            recipient_user_ids=users,
+            recipient_user_ids=_team(db),
             source_module=service.MODULE,
-            event_type="po_issued",
-            kind="action",
-            title=f"New purchase order {order['number']} from {order['company_name']}",
-            body=f"{order['description']}: {order['quantity']} {order['uom']}. Delivery due "
-            f"{order['delivery_due'].strftime('%d %b %Y')}. Please acknowledge it.",
             subject_type="purchase_order",
             subject_id=str(po_id),
             link_path=f"/portal/purchase-orders/{po_id}",
-            dedupe_key=f"po_issued:{po_id}",
+            **alert(order),
+        )
+    finally:
+        set_tenant_context(db, org_id=event.org_id, org_kind=OrgKind.BUYER, user_id=None)
+
+
+@on("purchase_orders.po_issued", version=1, consumer=service.MODULE, capability=PO_CAPABILITY)
+def po_issued(db: Session, event: Event) -> None:
+    """The approval raised a purchase order: tell the vendor's team it is waiting for their
+    acknowledgement (prototype "Action required: Acknowledge PO")."""
+    _tell_about_order(
+        db,
+        event,
+        lambda order: {
+            "event_type": "po_issued",
+            "kind": "action",
+            "title": f"New purchase order {order['number']} from {order['company_name']}",
+            "body": f"{order['description']}: {order['quantity']} {order['uom']}. Delivery due "
+            f"{order['delivery_due'].strftime('%d %b %Y')}. Please acknowledge it.",
+            "dedupe_key": f"po_issued:{order['id']}",
+        },
+    )
+
+
+@on("purchase_orders.po_cancelled", version=1, consumer=service.MODULE, capability=PO_CAPABILITY)
+def po_cancelled(db: Session, event: Event) -> None:
+    """The company withdrew the order: tell the vendor's team before anything is sent."""
+    _tell_about_order(
+        db,
+        event,
+        lambda order: {
+            "event_type": "po_cancelled",
+            "kind": "action",
+            "title": f"Purchase order {order['number']} from {order['company_name']} is cancelled",
+            "body": f"{order['description']}: {order['quantity']} {order['uom']}. Please do not"
+            f" deliver against it. Reason: {event.payload.get('reason')}",
+            "dedupe_key": f"po_cancelled:{order['id']}",
+        },
+    )
+
+
+@on("service_orders.order_released", version=1, consumer=service.MODULE)
+def service_order_released(db: Session, event: Event) -> None:
+    """A service order was issued to the vendor: tell its team to acknowledge it."""
+    order_id = _uuid(event.payload.get("order_id"))
+    vendor = _uuid(event.payload.get("vendor_org_id"))
+    if order_id is None or vendor is None:
+        return
+    set_tenant_context(db, org_id=vendor, org_kind=OrgKind.VENDOR, user_id=None)
+    try:
+        company = approved_companies(db).get(event.org_id)
+        if company is None:
+            return  # the company does not approve this vendor
+        notify_many(
+            db,
+            org_id=vendor,
+            recipient_user_ids=_team(db),
+            source_module=service.MODULE,
+            event_type="service_order_released",
+            kind="action",
+            title=f"New service order {event.payload.get('order_no')} from {company}",
+            body=f"{event.payload.get('title')}. Please acknowledge it.",
+            subject_type="service_order",
+            subject_id=str(order_id),
+            link_path=f"/portal/service-orders/{order_id}",
+            dedupe_key=f"service_order_released:{order_id}",
         )
     finally:
         set_tenant_context(db, org_id=event.org_id, org_kind=OrgKind.BUYER, user_id=None)

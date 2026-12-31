@@ -34,3 +34,25 @@ def approval_decided(db: Session, event: Event) -> None:
     if not isinstance(request_id, str) or not isinstance(outcome, str):
         return
     service.apply_decision(db, request_id=uuid.UUID(request_id), outcome=outcome)
+
+
+@on(
+    "service_orders.order_cancelled",
+    version=1,
+    consumer="quotations",
+    capability=service.CAPABILITY,
+)
+def service_order_cancelled(db: Session, event: Event) -> None:
+    """The service order an award led to was cancelled before release: the award no longer
+    stands, so the work can be awarded again. (A cancelled purchase order says so directly:
+    Purchase Orders depends on this module and calls `withdraw_award`.)"""
+    approval_id, by = event.payload.get("award_approval_id"), event.payload.get("cancelled_by")
+    if not isinstance(approval_id, str) or not isinstance(by, str):
+        return  # an order nobody awarded
+    service.withdraw_award(
+        db,
+        org_id=event.org_id,
+        approval_id=uuid.UUID(approval_id),
+        by=uuid.UUID(by),
+        reason=f"service order {event.payload.get('order_no')} cancelled",
+    )

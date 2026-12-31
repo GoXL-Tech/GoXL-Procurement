@@ -2,7 +2,7 @@ id: purchase_orders
 name: Purchase Orders
 version: 0.1.0
 kind: optional
-depends_on: [quotations, rfq, requisitions, vendors]
+depends_on: [quotations, rfq, requisitions, materials, vendors]
 capabilities:
   - id: purchase_orders.core
     name: Purchase orders raised from an approved award
@@ -14,6 +14,8 @@ permissions:
     description: See every purchase order of the company, not only those of your own projects
   - id: purchase_orders.cancel
     description: Cancel a purchase order, with a reason (Procurement Manager)
+  - id: purchase_orders.close
+    description: Close a purchase order whose goods have all arrived (Project Manager, or Procurement Manager in a manufacturing company)
 owns_tables:
   - purchase_orders
   - purchase_order_lines
@@ -21,8 +23,11 @@ api_prefix: /purchase-orders
 events_published:
   - purchase_orders.po_issued
   - purchase_orders.po_cancelled
+  - purchase_orders.po_closed
   - purchase_orders.po_acknowledged
+  - purchase_orders.call_off_refused
 events_consumed:
   - workflow.approval_decided
+  - bulk_orders.call_off_released
   - purchase_orders.po_acknowledged
 docs: docs/implementation/module-specifications/purchase-orders.md

@@ -4,10 +4,9 @@ Both are **read models**: they are filled from what other modules report, never 
 anything this module decides. Both are append-only and counted once per source event, so a
 module that reports the same event twice changes nothing.
 
-**Nothing fills them yet.** The purchase-order and goods-receipt modules are not built, and
-this phase invents no purchase or receipt data. The two `record_*` functions below are the
-doors those modules will use, and they are tested with made-up event ids so the counting,
-the idempotency and the isolation are proven before the first real event arrives.
+**Who fills them.** Purchase Orders records what it orders (and at what rate) and what it
+cancels, and Receive Material records what was accepted, each through the two `record_*`
+functions below and in the same transaction as the order or the receipt itself.
 
 What is worked out from the ledger, and what is not:
 
@@ -122,6 +121,30 @@ def quantities(db: Session, project_line_id: uuid.UUID) -> dict[str, str]:
         "net_ordered": str(net),
         "awaiting_delivery": str(net - received),
     }
+
+
+def approved_left(db: Session, project_line_id: uuid.UUID) -> Decimal | None:
+    """How much of a material's approved quantity on a project is not ordered yet, or None
+    when no approved quantity is set (then there is no limit).
+
+    Anyone who is about to order against the line calls this inside the ordering
+    transaction: it holds the line until that transaction ends, so two orders placed at
+    the same moment cannot both take the same last quantity.
+    """
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"materials:line:{project_line_id}"},
+    )
+    approved = db.scalar(
+        text(
+            "SELECT approved_qty FROM material_project_lines"
+            " WHERE org_id = app_current_org() AND id = :line"
+        ),
+        {"line": project_line_id},
+    )
+    if approved is None:
+        return None
+    return Decimal(approved) - Decimal(quantities(db, project_line_id)["net_ordered"])
 
 
 def movements(db: Session, project_line_id: uuid.UUID, *, limit: int = 50) -> list[dict[str, Any]]:

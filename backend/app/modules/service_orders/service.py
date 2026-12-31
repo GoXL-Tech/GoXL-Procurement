@@ -31,6 +31,7 @@ from app.modules.services.public import get_item, project_line_id, record_awarde
 from app.modules.vendors.public import party_refs
 from app.platform.audit.public import record
 from app.platform.projects.public import get as get_project
+from app.platform.projects.public import projects_of, sees_every_project
 from app.platform.workflow import public as workflow
 
 MODULE = "service_orders"
@@ -99,7 +100,7 @@ ORDER_COLUMNS = (
     " approval_request_id, created_by, created_at, released_by, released_at,"
     " acknowledged_by, acknowledged_at, completed_by, completed_at, updated_at,"
     " retention_paise, retention_request_id, retention_payment_id, retention_released_at,"
-    " closed_at"
+    " closed_at, award_approval_id, source_reference"
 )
 
 
@@ -216,6 +217,19 @@ def _check_project(db: Session, project_id: uuid.UUID | None) -> None:
         raise InvalidOrder("the project is closed")
 
 
+def _next_no(db: Session, org_id: uuid.UUID) -> str:
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"so:{org_id}"})
+    year = date.today().year
+    seq = 1 + int(
+        db.scalar(
+            text("SELECT count(*) FROM service_orders WHERE order_no LIKE :p"),
+            {"p": f"SO-{year}-%"},
+        )
+        or 0
+    )
+    return f"SO-{year}-{seq:04d}"
+
+
 def create_order(
     db: Session,
     actor: Principal,
@@ -224,7 +238,7 @@ def create_order(
     lines: list[dict[str, Any]],
     **fields: Any,
 ) -> dict[str, Any]:
-    """A draft order directly to an approved vendor (the from-award path comes with RFQs)."""
+    """A draft order directly to an approved vendor (an awarded one: `awards.py`)."""
     ref = party_refs(db, actor.org_id, [vendor_org_id]).get(vendor_org_id)
     if ref is None:
         raise NotAvailable()
@@ -239,15 +253,7 @@ def create_order(
     _check_terms(fields)
     _check_project(db, fields.get("project_id"))
     checked = _check_lines(db, lines)
-    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"so:{actor.org_id}"})
-    year = date.today().year
-    seq = 1 + int(
-        db.scalar(
-            text("SELECT count(*) FROM service_orders WHERE order_no LIKE :p"),
-            {"p": f"SO-{year}-%"},
-        )
-        or 0
-    )
+    order_no = _next_no(db, actor.org_id)
     order_id = uuid.uuid4()
     db.execute(
         text(
@@ -259,7 +265,7 @@ def create_order(
         {
             "id": order_id,
             "o": actor.org_id,
-            "no": f"SO-{year}-{seq:04d}",
+            "no": order_no,
             "v": vendor_org_id,
             "p": fields.get("project_id"),
             "site": fields.get("site"),
@@ -423,20 +429,47 @@ def release(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[str, Any
     if std is None:
         # Founder, S1 / S2: the company sets its standard TDS and retention first.
         raise Conflict("set the company's standard TDS and retention before releasing orders")
+    ref = party_refs(db, actor.org_id, [order.vendor_org_id]).get(order.vendor_org_id)
+    if ref is None or ref.status != "approved":
+        # Founder, PO-3: nothing may be issued to a vendor who is not approved.
+        raise Conflict("the vendor is not approved by your company at the moment")
+    if order.award_approval_id is not None and order.tds_section is None:
+        # Made from an award before the company had set its standard: it takes it now.
+        db.execute(
+            text(
+                "UPDATE service_orders SET tds_section = :s, tds_bp = :t, retention_bp = :r"
+                " WHERE id = :id"
+            ),
+            {
+                "s": std["tds_section"],
+                "t": std["tds_bp"],
+                "r": std["retention_bp"],
+                "id": order_id,
+            },
+        )
+        order = _order(db, order_id)
     if order.tds_section is None:
         raise Conflict("choose this order's TDS (section and rate) before releasing it")
+    _issue(db, actor.org_id, actor.user_id, order)
+    return order_view(db, order_id)
+
+
+def _issue(db: Session, org_id: uuid.UUID, user_id: uuid.UUID, order: Any) -> None:
+    order_id = order.id
     db.execute(
         text(
             "UPDATE service_orders SET status = 'released', released_by = :u,"
             " released_at = now(), updated_at = now() WHERE id = :id"
         ),
-        {"u": actor.user_id, "id": order_id},
+        {"u": user_id, "id": order_id},
     )
     for line in _lines(db, order_id):
-        _record_awarded(db, actor.org_id, order, line)
+        if line["item_id"] is None:
+            continue  # awarded work that names no service of Service Master
+        _record_awarded(db, org_id, order, line)
         publish(
             db,
-            org_id=actor.org_id,
+            org_id=org_id,
             module=MODULE,
             event_type="service_orders.quantity_ordered",
             version=1,
@@ -449,8 +482,20 @@ def release(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[str, Any
                 "rate_paise": line["rate_paise"],
             },
         )
-    _audit(db, actor.org_id, actor.user_id, "order_released", "service_order", order_id)
-    return order_view(db, order_id)
+    publish(
+        db,
+        org_id=org_id,
+        module=MODULE,
+        event_type="service_orders.order_released",
+        version=1,
+        payload={
+            "order_id": str(order_id),
+            "order_no": order.order_no,
+            "title": order.title,
+            "vendor_org_id": str(order.vendor_org_id),
+        },
+    )
+    _audit(db, org_id, user_id, "order_released", "service_order", order_id)
 
 
 def _record_awarded(db: Session, org_id: uuid.UUID, order: Any, line: dict[str, Any]) -> None:
@@ -493,6 +538,21 @@ def cancel(db: Session, actor: Principal, order_id: uuid.UUID, reason: str) -> d
     _audit(
         db, actor.org_id, actor.user_id, "order_cancelled", "service_order", order_id, reason=reason
     )
+    if order.award_approval_id is not None:
+        # The award no longer stands: Quotations lets the work be awarded again.
+        publish(
+            db,
+            org_id=actor.org_id,
+            module=MODULE,
+            event_type="service_orders.order_cancelled",
+            version=1,
+            payload={
+                "order_id": str(order_id),
+                "order_no": order.order_no,
+                "award_approval_id": str(order.award_approval_id),
+                "cancelled_by": str(actor.user_id),
+            },
+        )
     return order_view(db, order_id)
 
 
@@ -886,6 +946,53 @@ def list_orders(
             }
         )
     return out
+
+
+COMMITTED = ("released", "acknowledged", "in_progress", "completed", "closed")
+
+
+def committed(db: Session, actor: Principal, *, everything: bool = False) -> dict[str, Any]:
+    """What the company has committed through service orders, per project and per month, in
+    the shape of `purchase_orders.public.committed` so the two can be added.
+
+    Committed means the order went to the vendor. The value is the work with its GST, as a
+    purchase order's total is. Somebody who may not see the company's service orders gets
+    their own projects only, unless the caller says they see `everything`.
+    """
+    scope = ""
+    params: dict[str, Any] = {"s": list(COMMITTED)}
+    if not (
+        everything or "service_orders.view" in actor.permissions or sees_every_project(db, actor)
+    ):
+        scope = " AND project_id = ANY(:p)"
+        params["p"] = list(projects_of(db, actor.user_id))
+    rows = db.execute(
+        text(
+            "SELECT project_id, value_paise, gst_bp,"  # noqa: S608 - a fixed filter
+            " to_char(date_trunc('month', released_at), 'YYYY-MM') AS month"
+            f" FROM service_orders WHERE status = ANY(:s){scope}"
+        ),
+        params,
+    ).all()
+    projects: dict[str, dict[str, Any]] = {}
+    months: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        value = r.value_paise + _pct(r.value_paise, r.gst_bp)
+        for key, name, into in (
+            (str(r.project_id), "project_id", projects),
+            (r.month, "month", months),
+        ):
+            row = into.setdefault(
+                key, {name: key, "orders": 0, "committed_paise": 0, "committed_ex_gst_paise": 0}
+            )
+            row["orders"] += 1
+            row["committed_paise"] += value
+            row["committed_ex_gst_paise"] += r.value_paise
+    return {
+        "projects": list(projects.values()),
+        "by_month": [months[m] for m in sorted(months)],
+        "total_committed_paise": sum(p["committed_paise"] for p in projects.values()),
+    }
 
 
 def summary(db: Session) -> dict[str, int]:
