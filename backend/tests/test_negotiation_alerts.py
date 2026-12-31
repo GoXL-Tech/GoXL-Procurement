@@ -93,7 +93,13 @@ def test_the_vendor_is_told_the_deadline_and_nothing_confidential(n: Negotiating
     drain()
 
     [alert] = alerts(n.acx, n.a.h, ROUND_EVENT)
-    words = f"{alert['title']} {alert['body']}".lower()
+    # The company's own name is no secret, and its random part can hold any digits.
+    with owner_engine().connect() as conn:
+        company = conn.execute(
+            text("SELECT name FROM organisations WHERE id = :id"), {"id": n.b.org_id}
+        ).scalar_one()
+    assert company in alert["body"]
+    words = f"{alert['title']} {alert['body']}".replace(company, "").lower()
     assert "submit it by" in words  # the deadline is there
     for secret in ("380", "target", "40000", "40500", "rank", "l1", "l2"):
         assert secret not in words, f"{secret!r} must never reach a vendor"
