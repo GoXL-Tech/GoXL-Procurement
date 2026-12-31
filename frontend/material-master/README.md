@@ -67,8 +67,8 @@ The count is the back end's `total`.
   does not claim to know why.
 
 * **Projects:** `projects.view` shows the projects a person is on the team of, and
-  `projects.view_all` lists every project. To open a project's materials the person must
-  also be on it (a Super Admin is on all).
+  `projects.view_all` lists and reads every project (since 30 December 2026). To change a
+  project's materials the person must also be on it (a Super Admin is on all).
 * **Purchase prices:** `materials.view` and the separate **`materials.price_history`**
   licence.
 
@@ -186,7 +186,7 @@ Results on 30 December 2026, Chromium:
 
 | Suite | Passed | Failed | Blocked |
 |---|---|---|---|
-| `tests/phase3.js`: projects, rates, quantities, prices, licences, isolation, failures, phone | 80 | 0 | 0 |
+| `tests/phase3.js`: projects, rates, quantities, prices, licences, isolation, failures, phone | 81 | 0 | 0 |
 | `tests/database_test.sh`: the test database is safe | 9 | 0 | 0 |
 | `tests/phase2.js`: every phase 2 check, as regression | 64 | 0 | 0 |
 | `tests/phase1.js`: every phase 1 check, as regression | 43 | 0 | 0 |
