@@ -49,6 +49,8 @@ ITEM_STATUSES = ("active", "inactive")
 LINE_SOURCES = ("manual", "boq", "import")
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
+MAX_PAISE = 2**63 - 1  # the rate columns are bigint
+QUANTITY_LIMIT = Decimal(10) ** 14  # approved_qty is numeric(18, 4)
 SAC = re.compile(r"^[0-9]{1,8}$")  # BRG-M4: digits only; the agreed length is still open
 
 LIMITS = {
@@ -122,6 +124,8 @@ def _money(name: str, value: int | None) -> int | None:
         raise InvalidService(f"{name} must be a whole number of paise")
     if value < 0:
         raise InvalidService(f"{name} cannot be negative")
+    if value > MAX_PAISE:
+        raise InvalidService(f"{name} is too large: at most {MAX_PAISE} paise")
     return value
 
 
@@ -133,11 +137,15 @@ def _quantity(value: str | int | float | None) -> str | None:
         amount = Decimal(str(value))
     except (ArithmeticError, TypeError, ValueError) as exc:
         raise InvalidService("approved_qty must be a number") from exc
+    if not amount.is_finite():  # "NaN" and "Infinity" are numbers to Python
+        raise InvalidService("approved_qty must be a number")
     if amount < 0:
         raise InvalidService("approved_qty cannot be negative")
+    if amount >= QUANTITY_LIMIT:
+        raise InvalidService("approved_qty is too large: at most 14 digits before the point")
     if amount.as_tuple().exponent < -4:  # type: ignore[operator]
         raise InvalidService("approved_qty allows at most 4 decimal places")
-    return str(amount)
+    return f"{amount:f}"  # a spreadsheet writes 0.0001 as "1E-4"
 
 
 def _audit(
@@ -191,6 +199,7 @@ def _exists(db: Session, table: str, column: str, value: str) -> bool:
 
 def validate_item_fields(row: dict[str, Any]) -> None:
     """Check a service's fields without writing anything (used by the bulk import)."""
+    _text("service_code", row.get("service_code"), required=True)
     _text("title", row.get("title"), required=True)
     _text("unit", row.get("unit"), required=True)
     _text("scope_of_work", row.get("scope_of_work"))
@@ -201,7 +210,7 @@ def validate_line_fields(row: dict[str, Any]) -> None:
     """Check a project line's figures without writing anything."""
     for name in ("tender_rate_paise", "capex_rate_paise"):
         _money(name, row.get(name))
-    _quantity(row.get("approved_qty"))
+    row["approved_qty"] = _quantity(row.get("approved_qty"))  # as it will be stored
 
 
 def find_line_id(db: Session, project_id: uuid.UUID, item_id: uuid.UUID) -> uuid.UUID:

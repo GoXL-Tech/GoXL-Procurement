@@ -5,12 +5,15 @@ read with the standard library; no formulas are worked out, only the value Excel
 saved in the cell. Everything comes back as text, and the caller decides what each column
 means, so a number never changes on the way in.
 
-Limits: the first worksheet only, a header row on the first line, and `MAX_ROWS` rows.
-
 This module keeps its own copy of the reader on purpose: a module may use another module's
 code only through that module's public interface (ADR-0007), and a sheet reader is not part
 of any module's public interface. Moving one shared reader to the platform is a change to
 shared code and is for the platform owner to decide, so it is left alone here.
+
+Limits: the first worksheet only, a header row on the first line, and `MAX_ROWS` rows.
+
+Every row keeps the number a spreadsheet program shows beside it, blank rows included, so a
+problem can be found in the file.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import csv
 import io
 import re
 import zipfile
+import zlib
 from xml.etree import ElementTree
 
 MAX_ROWS = 2000
@@ -29,6 +33,9 @@ MAX_UNPACKED_BYTES = 40 * 1024 * 1024
 DOCTYPE = re.compile(rb"<!(?:DOCTYPE|ENTITY)", re.IGNORECASE)
 SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 CELL_REF = re.compile(r"^([A-Z]+)")
+LAST_EXCEL_ROW = 1_048_576
+
+Row = tuple[int, list[str]]  # its number in the file, and its cells
 
 
 class InvalidSheet(ValueError):
@@ -58,10 +65,10 @@ def _header_key(value: str) -> str:
     return "_".join(value.strip().lower().split())
 
 
-def _rows_to_table(rows: list[list[str]]) -> list[dict[str, str]]:
+def _rows_to_table(rows: list[Row]) -> list[tuple[int, dict[str, str]]]:
     if not rows:
         raise InvalidSheet("the file is empty")
-    header = [_header_key(c) for c in rows[0]]
+    header = [_header_key(c) for c in rows[0][1]]
     if not any(header):
         raise InvalidSheet("the first line must name the columns")
     if len(header) > MAX_COLUMNS:
@@ -69,28 +76,31 @@ def _rows_to_table(rows: list[list[str]]) -> list[dict[str, str]]:
     body = rows[1:]
     if len(body) > MAX_ROWS:
         raise InvalidSheet(f"at most {MAX_ROWS} rows in one sheet")
-    table: list[dict[str, str]] = []
-    for row in body:
+    table: list[tuple[int, dict[str, str]]] = []
+    for number, row in body:
         if not any(cell.strip() for cell in row):
             continue  # skip a blank line
-        table.append(
-            {
-                name: (row[i].strip() if i < len(row) else "")
-                for i, name in enumerate(header)
-                if name
-            }
-        )
+        cells = {
+            name: (row[i].strip() if i < len(row) else "") for i, name in enumerate(header) if name
+        }
+        table.append((number, cells))
     if not table:
         raise InvalidSheet("the file has no rows under the column names")
     return table
 
 
-def _read_csv(data: bytes) -> list[list[str]]:
+def _read_csv(data: bytes) -> list[Row]:
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise InvalidSheet("the file must be saved as UTF-8 text") from exc
-    return [list(row) for row in csv.reader(io.StringIO(text))]
+    if "\0" in text:  # not text at all, and the database refuses it
+        raise InvalidSheet("the file must be saved as UTF-8 text")
+    try:
+        # newline="" leaves every kind of line ending to the csv reader.
+        return list(enumerate(csv.reader(io.StringIO(text, newline="")), start=1))
+    except csv.Error as exc:
+        raise InvalidSheet("the file is not a readable CSV file") from exc
 
 
 def _column_index(reference: str) -> int:
@@ -103,7 +113,16 @@ def _column_index(reference: str) -> int:
     return index - 1
 
 
-def _read_xlsx(data: bytes) -> list[list[str]]:
+def _row_number(written: str | None, previous: int) -> int:
+    """The number Excel shows. It leaves out rows nobody touched, so they cannot be counted."""
+    if written and written.isascii() and written.isdigit() and len(written) <= 7:
+        number = int(written)
+        if previous < number <= LAST_EXCEL_ROW:
+            return number
+    return previous + 1
+
+
+def _read_xlsx(data: bytes) -> list[Row]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
         names = archive.namelist()
@@ -124,11 +143,20 @@ def _read_xlsx(data: bytes) -> list[list[str]]:
         sheet = _parse_xml(_unpack(archive, sheet_name))
     except InvalidSheet:
         raise
-    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError) as exc:
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        KeyError,
+        EOFError,
+        RuntimeError,  # a password, or a way of packing Python does not know
+        ElementTree.ParseError,
+    ) as exc:
         raise InvalidSheet("the file is not a readable Excel workbook") from exc
 
-    rows: list[list[str]] = []
+    rows: list[Row] = []
+    number = 0
     for row in sheet.iter(f"{SHEET_NS}row"):
+        number = _row_number(row.get("r"), number)
         cells: dict[int, str] = {}
         for cell in row.iter(f"{SHEET_NS}c"):
             index = _column_index(cell.get("r", ""))
@@ -143,14 +171,14 @@ def _read_xlsx(data: bytes) -> list[list[str]]:
             cells[index] = value
         if cells:
             width = max(cells) + 1
-            rows.append([cells.get(i, "") for i in range(width)])
+            rows.append((number, [cells.get(i, "") for i in range(width)]))
         if len(rows) > MAX_ROWS + 1:
             raise InvalidSheet(f"at most {MAX_ROWS} rows in one sheet")
     return rows
 
 
-def read_table(data: bytes, filename: str) -> list[dict[str, str]]:
-    """One dictionary per row, keyed by the column names on the first line.
+def read_table(data: bytes) -> list[tuple[int, dict[str, str]]]:
+    """Each row's number in the file, and its cells keyed by the column names on the first line.
 
     The file type is decided by what the file **is**, not by its name: an .xlsx file always
     starts with the zip marker `PK`.
