@@ -11,7 +11,24 @@ const around = (...body) => h('div.gate', null,
 const frame = (title, note, ...body) => around(h('h1', { style: 'margin-bottom:14px' }, title), card(null, [note && h('p.muted', null, note), ...body]));
 
 /** The logins of the invented company. The back end gives none unless it runs a demonstration. */
-export const demo = { logins: [], async read() { demo.logins = (await get('demo/logins').catch(() => null))?.logins ?? []; } };
+export const demo = {
+  logins: [],
+  /** The page's first question. A free server sleeps when nobody visits, so while there is no
+   * proper answer yet, say so and ask again for up to four minutes. */
+  async read(waiting) {
+    const slow = setTimeout(waiting, 2500);
+    for (const until = Date.now() + 240_000; ;) {
+      const said = await get('demo/logins').catch((err) => err);
+      if (Array.isArray(said?.logins)) { demo.logins = said.logins; break; }
+      const asleep = !(said instanceof Error) || [0, 502, 503, 504].includes(said.status);
+      if (!asleep || Date.now() > until) break;
+      await new Promise((done) => { setTimeout(done, 3000); });
+    }
+    clearTimeout(slow);
+    // An open page keeps a demonstration awake, and with it what was added.
+    if (demo.logins.length) setInterval(() => get('demo/logins').catch(() => {}), 300_000);
+  },
+};
 
 function signIn(root, note, signedIn) {
   const enter = async (v) => { await post('auth/login', v); await signedIn(); };   // the token in the reply is ignored

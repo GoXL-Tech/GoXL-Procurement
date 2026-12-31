@@ -8,7 +8,7 @@ come only from an authenticated Principal or a job envelope, never from client i
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import lru_cache
 
@@ -45,6 +45,21 @@ def _session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, expire_on_commit=False)
 
 
+def remember_reads(session: Session) -> None:
+    """For a request that only reads (GET): what `remembered` finds once is not asked again
+    before the request ends. A request that changes something always asks afresh."""
+    session.info["remembered"] = {}
+
+
+def remembered[T](session: Session, key: tuple[object, ...], find: Callable[[], T]) -> T:
+    kept: dict[tuple[object, ...], T] | None = session.info.get("remembered")
+    if kept is None:
+        return find()
+    if key not in kept:
+        kept[key] = find()
+    return kept[key]
+
+
 def set_tenant_context(
     session: Session,
     *,
@@ -53,6 +68,8 @@ def set_tenant_context(
     user_id: uuid.UUID | None,
 ) -> None:
     """Set transaction-local context read by RLS (app.org_id, app.org_kind, app.user_id)."""
+    if "remembered" in session.info:
+        remember_reads(session)  # another company may see other things
     session.execute(
         text(
             "SELECT set_config('app.org_id', :org, true),"

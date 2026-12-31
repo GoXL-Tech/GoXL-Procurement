@@ -268,4 +268,4 @@ async function signOut() {
 onChanged(() => { draw(); if (me.access) counts(); });
 window.addEventListener('hashchange', () => { closeDialogs(); draw(); });
 if (location.pathname.startsWith('/reset-password')) draw();
-else demo.read().then(start).catch((err) => { if (err.status !== 401) note = err.message; draw(); });
+else demo.read(() => root.replaceChildren(h('p.muted.pad', { role: 'status' }, 'Starting the server. This can take a minute or two…'))).then(start).catch((err) => { if (err.status !== 401) note = err.message; draw(); });

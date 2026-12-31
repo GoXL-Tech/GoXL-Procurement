@@ -14,6 +14,7 @@ from fastapi import Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.db import remembered
 from app.core.errors import Forbidden, NotAvailable
 from app.core.http import RequestContext, get_context, requires_platform
 from app.core.registry_state import get_registry
@@ -37,6 +38,10 @@ def validate_declared() -> None:
 def available_capabilities(db: Session, org_id: uuid.UUID) -> set[str]:
     """Effective capabilities: workspace active ∩ entitled ∩ not switched off (by the
     organisation or its business-model profile) ∩ dependencies met."""
+    return set(remembered(db, ("capabilities", org_id), lambda: _available(db, org_id)))
+
+
+def _available(db: Session, org_id: uuid.UUID) -> set[str]:
     if get_status(db, org_id) is not OrgStatus.ACTIVE:
         return set()
     entitled = set(

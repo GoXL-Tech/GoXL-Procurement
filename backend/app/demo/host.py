@@ -3,7 +3,8 @@
 It brings the database up to date, fills an empty one with the invented company, and then
 serves the screens and the API at one address, which the sign-in cookie needs. The same
 process carries news between the modules and runs what is due, so a small server is enough.
-Data people add stays: a database that is already filled is left alone.
+Data people add stays: a database that is already filled is left alone. With `fill` it stops
+after the filling (deploy/demo/fill.sh keeps the filled database inside the image).
 
 Only with GOXL_DEMO=true. A real company's system runs `app.asgi`, `relay` and
 `run-scheduler` as separate programs behind a reverse proxy.
@@ -46,7 +47,9 @@ def build() -> FastAPI:
         reply = await answer(request)
         for name, value in HEADERS.items():
             reply.headers.setdefault(name, value)
-        if not request.url.path.startswith("/api/"):
+        if request.url.path.startswith("/api/"):
+            reply.headers.setdefault("Cache-Control", "private, no-store")  # nothing in between
+        else:
             reply.headers["Cache-Control"] = "no-cache"  # ask again after a new version
         return reply
 
@@ -75,7 +78,7 @@ def repeat(seconds: float, work: Callable[[], object]) -> None:
     threading.Thread(target=loop, daemon=True).start()
 
 
-def main() -> int:
+def main(only_fill: bool = False) -> int:
     import uvicorn
     from alembic import command
     from alembic.config import Config
@@ -94,6 +97,8 @@ def main() -> int:
     sync_registry(build_registry())
     if fill():
         return 1
+    if only_fill:
+        return 0
     app = build()
     repeat(3, run_once)
     repeat(60, run_due)
@@ -110,4 +115,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(only_fill=sys.argv[1:] == ["fill"]))
