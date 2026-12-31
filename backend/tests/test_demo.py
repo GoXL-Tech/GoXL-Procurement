@@ -39,3 +39,20 @@ def test_the_filling_needs_the_switch(
     monkeypatch.setattr(get_settings(), "demo", False)
     assert seed.main() == 1
     assert "GOXL_DEMO" in capsys.readouterr().out
+
+
+def test_the_governments_prices_come_with_the_demonstration() -> None:
+    """Nothing is downloaded: a hosted demonstration once opened with an empty price screen."""
+    from app.modules.market_rates import fetch, service
+    from app.modules.market_rates.basket import BASKET
+
+    for page, name in (
+        (fetch.PAGE_URL, fetch.MONTHLY_WPI),
+        (fetch.HISTORY_PAGE_URL, fetch.OLD_MONTHLY_WPI),
+    ):
+        html = seed.government_file(page).decode()
+        parsed = service.parse_wpi(
+            seed.government_file(fetch.find_file_url(html, page, named_like=name))
+        )
+        assert len(parsed["points"]) + len(parsed["missing"]) == len(BASKET)
+        assert not parsed["missing"]
