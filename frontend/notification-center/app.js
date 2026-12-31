@@ -19,14 +19,21 @@
  *    requires of a cookie-authenticated POST (identity/public.py).
  *  - Being signed out is a normal state, not an error: any 401 clears the list and shows
  *    the sign-in card.
+ *  - The cookie is shared by every tab, so somebody else can be signed in without this tab
+ *    knowing. Nothing is sent, and no reply is used, unless the session is still the
+ *    person this page was loaded for (`stillMe`).
  */
 'use strict';
 
 const API = '/api/v1';
 const PAGE = 20;        // inbox rows per page
 const LOG_PAGE = 25;    // sent-log rows per page (the back end allows up to 200)
+const NOTHING = '—';    // a figure that has not been read
+const LOG_FILTERS = ['fStatus', 'fKind', 'fChannel', 'fRecipient', 'fReference', 'fFrom', 'fTo'];
 
 const state = {
+  session: null,      // who this page was loaded for: exactly what GET /auth/session said
+  visit: 0,           // goes up whenever that person's data is wiped; see call()
   // "My alerts"
   items: [],          // what the back end has given us so far, in order
   next: null,         // the cursor it returned, or null when there is no more
@@ -70,7 +77,42 @@ class Unauthenticated extends Error {}
 class Forbidden extends Error {}
 class Unprocessable extends Error {}
 
-async function call(path, { method = 'GET', body } = {}) {
+/* Every request but the sign-in ones goes through here. A change asks who is signed in
+   before it is sent; a read asks after its reply came, because a reply fetched with somebody
+   else's cookie is somebody else's data. When the page has moved on to another person, the
+   caller is left waiting for ever instead of being answered: nothing it would do next,
+   its error message and its `finally` included, belongs on the new person's page. */
+async function call(path, options = {}) {
+  const visit = state.visit;
+  const reading = (options.method ?? 'GET') === 'GET';
+  try {
+    if (!reading) await stillMe();
+    if (visit === state.visit) {
+      const reply = await request(path, options);
+      if (reading) await stillMe();
+      if (visit === state.visit) return reply;
+    }
+  } catch (err) {
+    if (visit === state.visit) throw err;
+  }
+  return new Promise(() => {});
+}
+
+/* Is the session still the person on this page? If not, start again as the new one. */
+async function stillMe() {
+  const { session: mine, visit } = state;
+  const now = await api.session();
+  if (visit !== state.visit) return;
+  if (mine && now.user_id === mine.user_id && now.org_id === mine.org_id) return;
+  const unsaved = isDirty();
+  start();
+  if (mine) {
+    notice('Somebody else signed in from another tab, so this page now shows their account.'
+      + ` ${unsaved ? 'The changed rules were not saved.' : 'Nothing was changed or sent.'}`);
+  }
+}
+
+async function request(path, { method = 'GET', body } = {}) {
   const headers = { Accept: 'application/json' };
   if (method !== 'GET') {
     headers['X-Goxl-Csrf'] = '1';           // required for a cookie-authenticated write
@@ -141,10 +183,10 @@ const api = {
   rules: () => call('/notifications/rules'),
   ruleOptions: () => call('/notifications/rules/options'),
   saveRules: (body) => call('/notifications/rules', { method: 'PUT', body }),
-  session: () => call('/auth/session'),
+  session: () => request('/auth/session'),
   login: (identifier, password) =>
-    call('/auth/login', { method: 'POST', body: { identifier, password } }),
-  logout: () => call('/auth/logout', { method: 'POST' }),
+    request('/auth/login', { method: 'POST', body: { identifier, password } }),
+  logout: () => request('/auth/logout', { method: 'POST' }),
 };
 
 /* ---------- drawing ---------- */
@@ -298,7 +340,22 @@ function setLoading(on) {
 
 /* ---------- signed in or not ---------- */
 
-function showSignedOut() {
+function notice(text) {
+  $('notice').textContent = text;
+  $('notice').hidden = !text;
+}
+
+/* Wipe everything that belongs to the person or the company, and drop what is still on its
+   way for them. */
+function forget() {
+  state.visit += 1;
+  state.session = null;
+  notice('');
+  // The callers these belonged to never come back to switch them off.
+  setLoading(false);
+  state.sending = false;
+  state.logBusy = false;
+  for (const id of ['eventsLoading', 'logLoading', 'rulesLoading']) $(id).hidden = true;
   state.signedIn = false;
   state.items = [];
   state.next = null;
@@ -333,21 +390,38 @@ function showSignedOut() {
   // Wipe the company's own data out of the page, not just out of sight: the next person
   // to sign in on this machine must never see the last one's.
   for (const id of ['eventList', 'channelList', 'leadList', 'autoScanBox', 'upcomingList',
-    'logList']) {
+    'logList', 'resultCounts', 'resultNote', 'resultWhen', 'rulesSource', 'autoStrip', 'eventsSub',
+    'logSub', 'eventsError', 'logError', 'listError']) {
     $(id).textContent = '';
   }
+  for (const id of ['eTotal', 'eHigh', 'ePriority', 'dEvents', 'dHigh', 'dSentToday', 'dDay',
+    'dSentTotal', 'dWaiting', 'dWaitingToday', 'dFailed', 'dFailedToday', 'dAuto', 'dAutoNote']) {
+    $(id).textContent = NOTHING;
+  }
+  for (const id of LOG_FILTERS) $(id).value = '';
+  $('kindFilter').replaceChildren(new Option('All types', ''));
+  clearError();
   $('rulesReadOnly').hidden = true;
   clearRulesMessages();
-  $('signedIn').hidden = true;
-  $('signinCard').hidden = false;
-  $('signOut').hidden = true;
   $('whoami').textContent = 'not signed in';
-  $('bellDot').hidden = true;
   closePopover();
   render();
 }
 
+/* `ended`: the session went away by itself, so the person has to be told why. */
+function showSignedOut({ ended = state.session !== null } = {}) {
+  const unsaved = isDirty();
+  forget();
+  $('signedIn').hidden = true;
+  $('signinCard').hidden = false;
+  $('signOut').hidden = true;
+  if (ended) {
+    notice(`Your session has ended. Please sign in again.${unsaved ? ' The changed rules were not saved.' : ''}`);
+  }
+}
+
 function showSignedIn(session) {
+  state.session = session;
   state.signedIn = true;
   $('signinCard').hidden = true;
   $('signedIn').hidden = false;
@@ -448,7 +522,7 @@ async function signIn(event) {
     // The reply also carries a bearer token. We deliberately ignore it: the browser
     // already holds the HttpOnly cookie, which no script can read.
     await api.login($('identifier').value.trim(), $('password').value);
-    $('password').value = '';
+    $('signinForm').reset();
     await start();
   } catch (err) {
     error.textContent = err instanceof Unauthenticated
@@ -466,7 +540,7 @@ async function signOut() {
   } catch {
     // Already gone as far as this page is concerned.
   }
-  showSignedOut();
+  showSignedOut({ ended: false });
 }
 
 /* ---------- popover ---------- */
@@ -1350,7 +1424,7 @@ async function loadLog({ more = false } = {}) {
 }
 
 function clearFilters() {
-  for (const id of ['fStatus', 'fKind', 'fChannel', 'fRecipient', 'fReference', 'fFrom', 'fTo']) {
+  for (const id of LOG_FILTERS) {
     $(id).value = '';
   }
   loadLog();
@@ -1377,10 +1451,14 @@ function showTab(name) {
 /* ---------- start ---------- */
 
 async function start() {
+  forget();
+  const { visit } = state;
   try {
     const session = await api.session();
+    if (visit !== state.visit) return;     // a later start has taken over
     showSignedIn(session);
   } catch (err) {
+    if (visit !== state.visit) return;
     if (err instanceof Unauthenticated) return showSignedOut();
     // The back end is there but unhappy, or unreachable: say so, do not invent an inbox.
     showSignedIn(null);
@@ -1389,8 +1467,23 @@ async function start() {
     render();
     return;
   }
-  await loadFirstPage();
+  loadFirstPage();      // not awaited: it may be dropped, and Sign in must not wait for it
 }
+
+/* Coming back to this tab: find out before the person reads or presses anything. */
+async function recheckSession() {
+  if (document.hidden || !state.session) return;
+  const { visit } = state;
+  try {
+    await stillMe();
+  } catch (err) {
+    // Unreachable is not signed out: the next thing the person does will say so.
+    if (err instanceof Unauthenticated && visit === state.visit) showSignedOut();
+  }
+}
+document.addEventListener('visibilitychange', recheckSession);
+window.addEventListener('focus', recheckSession);
+window.addEventListener('pageshow', (e) => { if (e.persisted) recheckSession(); });
 
 $('signinForm').addEventListener('submit', signIn);
 $('signOut').addEventListener('click', signOut);

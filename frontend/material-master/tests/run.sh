@@ -8,10 +8,14 @@
 # its Chromium. Each run makes its own database on localhost, fills it with invented
 # companies and deletes that one at the end (see database.sh). Ports are free ones picked per
 # suite, so runs side by side do not meet. Screenshots go to $SHOTS when that is set.
+#
+# SCREEN is the folder of the screen under test. ../../notification-center/tests/run.sh sets
+# it to run its own checks with this same kit.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 backend="$(cd "$here/../../../backend" && pwd)"
 source "$here/database.sh"
+export SCREEN="${SCREEN:-$(dirname "$here")}"
 
 work="$(mktemp -d)"
 kids=()
@@ -33,12 +37,12 @@ export GOXL_STORAGE_LOCAL_DIR="$work/storage" SEED="$work/seed.json"
 cd "$backend"
 uv run --quiet alembic upgrade heads >/dev/null
 uv run --quiet python -m app.cli sync-registry >/dev/null
-PYTHONPATH=. uv run --quiet python -W ignore "$here/seed.py" "$SEED"
+PYTHONPATH=. uv run --quiet python -W ignore "$SCREEN/tests/seed.py" "$SEED"
 
 suites=("$@")
 [ $# -gt 0 ] || suites=(phase1 phase2 phase3)
 for suite in "${suites[@]}"; do
-  node "$here/$suite.js" >"$work/$suite" 2>&1 & kids+=($!)
+  node "$SCREEN/tests/$suite.js" >"$work/$suite" 2>&1 & kids+=($!)
 done
 result=0
 for kid in "${kids[@]}"; do wait "$kid" || result=1; done
