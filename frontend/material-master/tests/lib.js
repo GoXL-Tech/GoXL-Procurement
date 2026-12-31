@@ -48,7 +48,7 @@ async function suite(name, body) {
   const down = () => new Promise((r) => { api.once('exit', r); api.kill(); });
 
   await up();
-  web = spawn('python3', [path.resolve(__dirname, '../serve.py'),
+  web = spawn('python3', [path.join(process.env.SCREEN, 'serve.py'),
     '--port', String(webPort), '--api', base], { stdio: 'ignore' });
   await sleep(700);
   const browser = await chromium.launch();

@@ -165,6 +165,21 @@ What the page does with credentials:
 * a `401` from any call is treated as "not signed in": the list is cleared and the sign-in
   card comes back. It is never shown as a failure, and never papered over with sample data.
 
+**One cookie, many tabs.** Somebody can sign in as another person, or to another company, in
+a second tab, and this tab is not told. Until 31 December 2026 it then went on showing the
+first company while everything it sent was carried out in the second: rules saved, reminders
+sent, alerts marked read. The back end was right each time; the page was out of date. Now:
+
+* before every change the page asks `GET /auth/session` who is signed in, and sends nothing
+  if that is not the person it was loaded for;
+* after every read it asks the same, so one company's answer never lands on another's page;
+* it asks again whenever the tab is looked at;
+* on a difference, a sign-out or an expired session, everything on the page is wiped,
+  answers still on their way are dropped, and the page says what happened.
+
+What is left is the instant between the question and the change. Only the back end could
+close that, by refusing a change that names a different person than the cookie does.
+
 The back end decides what a person may see; this page has no say in it. Every row comes
 from `GET /notifications`, which filters to the signed-in person, and the database enforces
 the same rule again with row-level security.
@@ -196,5 +211,19 @@ to build on.
   no websocket. Due reminders go out daily from the server's scheduler, or when a person presses send.
 * Anything that would let this page decide who may send or save. It asks, and believes the
   answer.
-* Any build, test runner or lint configuration for front-end code — none exists in this
-  repository, so there is nothing to hook into.
+* Any build or lint configuration for front-end code — none exists in this repository, so
+  there is nothing to hook into.
+
+## Tests
+
+```bash
+cd backend && make db
+```
+
+```bash
+frontend/notification-center/tests/run.sh
+```
+
+33 browser checks of the session rules above, about 45 seconds, on the real back end with
+two invented companies in a throwaway database. The kit, and what it needs, is Material
+Master's (`../material-master/tests/`). CI does not run it.
