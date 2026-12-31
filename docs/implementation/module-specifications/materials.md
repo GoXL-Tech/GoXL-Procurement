@@ -198,6 +198,12 @@ history) when an order is issued and `cancelled` when it is cancelled; Receive M
 records `received`. Each uses `materials.public.record_quantity(...)`, which stores at most one row per `source_event_id`,
 so the same event reported twice changes nothing.
 
+**Orders issued before 30 Dec 2026** were never reported and are not looked up or back-filled.
+Cancelling one now is not counted either (`record_quantity` answers False): it would leave
+less than nothing ordered, and the project could then buy more than was approved. Their
+quantity does not use up the approved quantity, and a receipt against one still counts as
+received, so `awaiting_delivery` can be below zero.
+
 ### Purchase price history
 
 `material_price_history` is append-only, one row per source event, and only prices from
@@ -207,6 +213,10 @@ orders raised inside the suite are ever stored (BRG-M7 — no legacy import).
 only the catalogue licence gets 404. It returns the purchases newest first with the last,
 lowest, highest and average rate in paise. The door for the orders module is
 `materials.public.record_price(...)`, idempotent in the same way.
+
+The price of a **cancelled** order stays stored but is left out of the list and of every
+figure (31 Dec 2026). It is found by the event ids Purchase Orders sends for one order line:
+`po:<id>:<line>:ordered`, `:price` and `:cancelled`.
 
 ### Public reads for other modules
 

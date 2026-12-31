@@ -193,16 +193,14 @@ Results on 30 December 2026, Chromium:
 | The back end's own four `test_material*.py` files | 108 | 0 | 0 |
 
 In these tests the orders, receipts, cancellations and prices are written through the back
-end's own `ledger` functions, because no module reports most of them yet.
+end's own `ledger` functions, so that every case can be made exactly.
 
 Not tested: Firefox, Safari, screen readers and very large catalogues.
 
 ## Known limits, all in the back end
 
-* **Orders and prices are not reported yet.** Only goods receipts call `record_quantity`.
-  Purchase orders report neither orders nor cancellations, and nothing calls `record_price`.
-  Until they do, "Ordered" stays 0, "Awaiting delivery" goes below zero after a receipt (the
-  page explains it), and price history is empty.
+* **Purchase orders issued before 30 December 2026 are not counted,** and are not filled in
+  later. "Awaiting delivery" goes below zero when goods arrive for one (the page explains it).
 * **Project lines have no version check** either. The page reads just before it writes, so
   only two saves within the same moment can still overwrite each other.
 * **Two people editing the same catalogue field:** the last save wins. The back end has no version
