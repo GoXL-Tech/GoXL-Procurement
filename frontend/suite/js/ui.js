@@ -29,7 +29,9 @@ export const badge = (v, text) => h(`span.badge.${tone(v)}`, null, text ?? human
 
 export function toast(text, bad = false) {
   const node = h(`div.toast${bad ? '.bad' : ''}`, null, text);
-  document.getElementById('toasts').append(node);
+  const all = document.getElementById('toasts');
+  all.append(node);
+  while (all.children.length > 2) all.firstChild.remove();        // never more than two at once
   setTimeout(() => node.remove(), bad ? 9000 : 5000);
 }
 

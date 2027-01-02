@@ -10,6 +10,7 @@ proxy a real deployment would have:
     /api/...  -> forwarded to the back end (default http://127.0.0.1:8000), for
                  GET, HEAD, POST, PUT, PATCH and DELETE alike
     /material-master/ and /notification-center/ -> those two screens, shown inside this one
+    /prototype/ -> the final design, whose unconnected screens run as previews
     anything else -> this directory, with index.html for the page itself
 
 It is for local development only: it binds to the loopback address, speaks plain HTTP and
@@ -33,7 +34,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FRONTEND = HERE.parent
-FOLDERS = ("suite", "material-master", "notification-center")
+FOLDERS = ("suite", "material-master", "notification-center", "prototype")
 
 # Headers worth passing on in each direction. Everything else (hop-by-hop headers,
 # Content-Length, Host) is left to the two ends to work out for themselves.

@@ -88,7 +88,7 @@ const services = async ({ service_board: s }) => s && panel('Service orders – 
 { names: NONE, empty: 'No bills pending. Nothing accrued.', acts: (o) => h('a.btn', { href: `#/services/${o.id}` }, 'Open') }));
 
 const board = async ({ rfq_board: b }) => {
-  if (!b) return null;
+  if (!b || (isRole('project_manager') && !isRole('super_admin'))) return null;     // as in the prototype
   const rows = h('div');
   const pick = h('div.pickrow', { role: 'group', 'aria-label': 'Kind of RFQ' });
   const show = async (kind) => {
@@ -192,7 +192,7 @@ function narrow(route, d, all, v) {
     return select;
   };
   return h('div.filters.line1', { role: 'group', 'aria-label': 'Filters' }, h('span', null, 'Filters'),
-    v.charts.includes('trend') && pick('months', 'Purchase trend', [['6', 'Last 6 months'], ['3', 'Last 3 months']], '6'),
+    pick('months', 'Purchase trend', [['6', 'Last 6 months'], ['3', 'Last 3 months']], '6'),
     pick('category', 'Category', [['', 'All categories'], ...d.categories.map((c) => [c, c])], ''),
     pick('project_id', 'Project', [['', 'All projects'], ...all.map((x) => [x.id, `${x.code} · ${x.name}`])], '', 'select.phone'),
     h('span.say', null, 'Project filter: use the selector in the top bar · viewing as ', h('b', null, roles())));
@@ -228,7 +228,7 @@ export async function dashboard(route) {
   const chosen = all.find((x) => x.id === route.params.get('project_id'));
   const draw = () => body(route, d, all);
   return page(`${TITLES[d.view]} Dashboard`, `${[roles(), me.access.full_name].filter(Boolean).join(' · ')} · ${chosen ? `${chosen.code} – ${chosen.name}` : 'All projects'}`, [
-    has('reporting.insights') && can('reporting.reports.view') && h('a.btn', { href: '#/reports' }, icon('bar'), 'Reports'),
+    has('reporting.insights') && h('a.btn', { href: '#/reports' }, icon('bar'), 'Reports'),
     has('requisitions.core') && can('requisitions.raise') && h('a.btn.primary', { href: '#/requisitions' }, icon('plus'), 'New requisition')],
   d.views.length > 1 ? tabs(route, d.views.map((v) => [v, TITLES[v], draw])) : loaded(draw));
 }

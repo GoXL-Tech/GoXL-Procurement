@@ -472,6 +472,7 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     if reporting is not None:
         see = "reporting.reports.view"
         gated("performance", reporting, reporting.management_figures, see)
+        gated("savings", reporting, savings_only(reporting), see, "quotations.award")
         # Each chart checks its own screen's permission.
         gated(
             "charts",
@@ -497,6 +498,17 @@ def wire_analytics(registry: ModuleRegistry) -> None:
             ]
 
         gated("plan", planner, plan, "planner.view")
+
+
+def savings_only(reporting: Any) -> Callable[..., Any]:
+    """The saving against tender rates without the vendors' scores beside it."""
+
+    def read(db: Session, actor: Principal, **narrowed: Any) -> dict[str, Any]:
+        found = reporting.management_figures(db, actor, **narrowed)
+        kpis = {"savings_vs_tender_paise": found["kpis"]["savings_vs_tender_paise"]}
+        return {"kpis": kpis, "savings_by_project": found["savings_by_project"]}
+
+    return read
 
 
 def wire_reports(registry: ModuleRegistry) -> None:

@@ -2,7 +2,7 @@
 
 ## `prototype/meridian-procurement-suite.html`
 
-The reference prototype of the whole suite (supplied 25 Nov 2026): one HTML file, plain
+The reference prototype of the whole suite (first supplied 25 Nov 2026, replaced by the final version on 2 Jan 2027): one HTML file, plain
 JavaScript, no build step. Open it in a browser. It loads Chart.js and SheetJS from
 cdnjs.
 

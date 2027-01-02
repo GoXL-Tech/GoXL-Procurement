@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview</title>
+<!-- Shown only in a sandboxed frame (js/screens/preview.js): it has no access to the page
+     around it, to the sign-in cookie or to the back end. The final design runs in here. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src data: blob:; worker-src blob: https://cdnjs.cloudflare.com; connect-src blob: https://cdnjs.cloudflare.com; base-uri 'none'; form-action 'none'">
+</head>
+<body>
+<script>
+/* Runs after the design's own scripts: signs in the same kind of person, puts a sample
+ * project in, hides the design's own menu and bar, and passes page changes to the app. */
+function begin(given) {
+  const tell = (what) => parent.postMessage(what, '*');
+  const accounts = DB.data.accounts;
+  const who = accounts.find((a) => a.name === given.name && a.role === given.role) || accounts.find((a) => a.role === given.role);
+  const look = document.createElement('style');
+  look.textContent = '.sidebar,.topbar,#aiw,#edgeTab,#tourOffer{display:none!important}.main{margin-left:0!important}.content{padding:16px 22px 40px!important}';
+  document.head.append(look);
+  DB.login('admin');
+  if (!Object.keys(PSUI.data().boq).length) PSUI.fromSample('civil');
+  DB.login(who.id);
+  DB.data.ui.project = 'ALL';
+  document.querySelectorAll('.toast').forEach((t) => t.remove());
+  const show = (name) => { App.cur = name; App.mount(); };
+  App.nav = function (to) {
+    const name = String(to || '').replace(/^#/, '').replace(/\.html$/, '');
+    if (given.pages.includes(name)) show(name);
+    tell({ open: name });
+  };
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href^="#"]');
+    if (!a) return;
+    e.preventDefault();
+    if (a.getAttribute('href').length > 1) App.nav(a.getAttribute('href'));
+  }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') tell({ escape: true }); });
+  addEventListener('message', (e) => {
+    if (e.source !== parent) return;
+    if (e.data.page) show(e.data.page);
+    if (e.data.find) {
+      let found = null;
+      for (const css of e.data.find.split(',')) { found = document.querySelector(css.trim()); if (found && found.offsetParent) break; found = null; }
+      if (found) { found.scrollIntoView({ block: 'start' }); scrollBy(0, -12); }
+      const r = found ? found.getBoundingClientRect() : null;
+      tell({ found: r && { left: r.left, top: r.top, width: r.width, height: r.height }, key: e.data.key });
+    }
+  });
+  show(given.page);
+  tell({ shown: given.page });
+}
+addEventListener('message', (e) => {
+  if (e.source !== parent || !e.data.html) return;
+  const { html, ...given } = e.data;
+  const added = `<script>${begin};begin(${JSON.stringify(given).replace(/</g, '\\u003c')});<\/script>`;
+  document.open();
+  document.write(html, added);
+  document.close();
+});
+parent.postMessage({ ready: true }, '*');
+</script>
+</body>
+</html>

@@ -66,6 +66,16 @@ def dashboard(
     )
 
 
+@router.get("/start", dependencies=[Licensed])
+def start(
+    ctx: Annotated[RequestContext, Depends(_buyer)],
+    project_id: Annotated[uuid.UUID | None, Query()] = None,
+) -> dict[str, Any]:
+    """The first page after signing in. Anybody in the company has it: each step needs the
+    permission of its own screen, and a step without it is left out."""
+    return service.start(ctx.db, ctx.principal, project_id=project_id)
+
+
 @router.get("/ceo-summary", dependencies=[Licensed])
 def ceo_summary(ctx: CeoCtx) -> dict[str, Any]:
     """One page for the whole company: every project, every department, and what is absent."""
