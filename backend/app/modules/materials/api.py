@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -20,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from app.core.errors import Forbidden
 from app.core.http import RequestContext
-from app.modules.materials import boq, imports, ledger, service, sheets
+from app.modules.materials import boq, imports, ledger, opening, service, sheets
 from app.modules.materials import events as _events  # noqa: F401 - registers the handler
 from app.modules.materials.public import CAPABILITY, PRICE_HISTORY
 from app.platform.entitlements.public import requires
@@ -239,6 +240,30 @@ def set_project_item(
             approved_qty=body.approved_qty,
             source=body.source,
             source_ref=body.source_ref,
+        )
+    )
+
+
+class OpeningIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    ordered_qty: Annotated[Decimal, Field(ge=0, le=10**12)]
+    value_paise: Annotated[int, Field(ge=0, le=10**15)]
+
+
+@router.put("/materials/projects/{project_id}/items/{item_id}/opening")
+def set_opening(
+    project_id: uuid.UUID, item_id: uuid.UUID, body: OpeningIn, ctx: Manage
+) -> dict[str, Any]:
+    """What the project had ordered of it before this system was used, and its value ex-GST."""
+    return _guard(
+        lambda: opening.set_opening(
+            ctx.db,
+            ctx.principal,
+            project_id,
+            item_id,
+            ordered_qty=body.ordered_qty,
+            value_paise=body.value_paise,
         )
     )
 

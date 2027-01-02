@@ -63,10 +63,10 @@ def test_reports_follow_the_prototype_and_name_what_is_missing(acx: Acx) -> None
     quotes = c.rows("vendor_comparison")
     assert [q["rank"] for q in quotes] == ["L1", "L2"]
     [l123] = c.rows("l1_l2_l3")
-    assert l123["l1"].endswith("@ 400.00") and l123["l3"] == ""
+    assert l123["l1"].endswith("@ ₹400") and l123["l3"] == "\u2013"
 
     [po] = c.rows("po_register")
-    assert (po["po"], po["status"], po["qty"]) == (c.order["number"], "issued", "4000.000")
+    assert (po["po"], po["status"], po["qty"]) == (c.order["number"], "Issued", "4000.000")
 
     [mat] = c.rows("material_consumption")
     assert (mat["approved"], mat["ordered"], mat["pending"]) == (
@@ -157,3 +157,21 @@ def test_the_forecast_shows_the_live_project_boq_balance(acx: Acx) -> None:
         "Expect additional demand from new projects",
         "BOQ balance covers most of the forecast",
     )
+
+
+def test_what_was_bought_before_counts_as_ordered(acx: Acx) -> None:
+    c = Chain(acx)
+    path = f"{API}/materials/projects/{c.ready.project_id}/items/{c.ready.item_id}/opening"
+    before = {"ordered_qty": "2500", "value_paise": 100_000_000}
+    _, officer = acx.member(c.b, "ceo")
+    assert acx.client.put(path, json=before, headers=officer).status_code == 403
+    assert acx.client.put(path, json=before, headers=c.h).status_code == 200
+
+    [mat] = c.rows("material_consumption")
+    assert (mat["ordered"], mat["pending"]) == ("6500.000", "3500.000")
+
+    more = c.get("analytics/more").json()
+    assert "price_distribution" not in more, "two quotes: nothing to chart"
+    assert more["cycle_time"] and more["top_vendors"]
+    _, store = acx.member(c.b, "store_manager")
+    assert c.get("analytics/more", store).status_code == 403

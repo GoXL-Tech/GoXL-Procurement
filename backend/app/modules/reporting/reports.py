@@ -14,7 +14,7 @@ from __future__ import annotations
 import csv
 import io
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -28,14 +28,16 @@ from app.core.errors import NotAvailable
 from app.core.principal import Principal
 from app.modules.purchase_orders.public import listing as po_listing
 from app.modules.purchase_orders.public import po_lines
-from app.modules.quotations.public import comparison
+from app.modules.quotations.public import award_statuses, comparison, quoted_vendors
 from app.modules.reporting import readers
 from app.modules.reporting.history import all_lines, guess_category
 from app.modules.reporting.live import every_line
 from app.modules.requisitions.public import listing as requisition_listing
 from app.modules.rfq.public import listing as rfq_listing
+from app.modules.rfq.public import vendors_of as invited_vendors
 from app.modules.vendors.public import SCORE_BANDS as BANDS
 from app.modules.vendors.public import (
+    PartyRef,
     opening_records,
     party_refs,
     score_band,
@@ -48,13 +50,15 @@ from app.platform.projects.public import sees_every_project
 IST = ZoneInfo("Asia/Kolkata")
 LIVE_PO = ("issued", "acknowledged", "closed")  # an order exists; cancelled does not count
 OPEN_PO = ("issued", "acknowledged")
+ESTABLISHED = 10  # a vendor with more orders than this has a delivery record to average
+TOP_CATEGORIES = 8
 IMPORTED = "imported"  # PurchaseLine.source of an imported past purchase
 
 NOT_BUILT = {
     "receiving": "Needs Receive Material (goods receipt): nothing records what arrived.",
     "vendor_scores": "No vendor has a purchase order or a ranked quote yet.",
     "negotiation": "Needs Negotiation & Auction, which this company does not have.",
-    "ai_score": "No AI provider is approved (D24), so no quote carries an AI score.",
+    "ai_score": "Comes with the AI Quotation Comparison; quotes carry no AI score yet.",
     "cycle_time_target": (
         "No target is recorded for requisition-to-PO time; the prototype's 15.5 days is a"
         " number in its own code, not this company's service level."
@@ -76,8 +80,18 @@ def _q(value: Decimal | str) -> str:
     return str(Decimal(value).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP))
 
 
+def _words(status: str) -> str:
+    """'part_delivered' -> 'Part Delivered', for a status in a table or a spreadsheet."""
+    return status.replace("_", " ").title().replace("Rfq", "RFQ").replace("Po ", "PO ")
+
+
 def _round(value: Decimal) -> int:
     return int(value.to_integral_value(ROUND_HALF_UP))
+
+
+def _tenth(value: Decimal) -> int:
+    """Basis points to the nearest tenth of a percent, as these two reports print it."""
+    return _round(value / 10) * 10
 
 
 class Book:
@@ -154,18 +168,52 @@ class Book:
         )
 
     @property
-    def vendor_names(self) -> dict[str, str]:
-        def make() -> dict[str, str]:
+    def vendors(self) -> dict[str, PartyRef]:
+        def make() -> dict[str, PartyRef]:
             try:
                 refs = party_refs(self.db, self.actor.org_id)
             except NotAvailable:
                 return {}
-            return {str(k): v.name for k, v in refs.items()}
+            return {str(k): v for k, v in refs.items()}
 
         return self._once("vendors", make)  # type: ignore[no-any-return]
 
     def vendor(self, vendor_org_id: str) -> str:
-        return self.vendor_names.get(vendor_org_id, "")
+        found = self.vendors.get(vendor_org_id)
+        return found.name if found else ""
+
+    def approved(self, vendor_org_id: str) -> bool:
+        found = self.vendors.get(vendor_org_id)
+        return found is not None and found.status == "approved"
+
+    # -- what things are called -------------------------------------------------------
+
+    @property
+    def items(self) -> dict[str, dict[str, str | None]]:
+        return self._once(  # type: ignore[no-any-return]
+            "items", lambda: readers.items(self.db, self.actor)
+        )
+
+    def item_of_line(self, line: dict[str, Any]) -> str:
+        """An order line's material code; its description when it is not from the catalogue."""
+        known = (self.materials or {}).get(line.get("project_line_id") or "", {})
+        return str(known.get("item_code") or line["description"])
+
+    def items_of_order(self, po: dict[str, Any]) -> str:
+        return "; ".join(self.item_of_line(line) for line in po["lines"])
+
+    def item_of_requisition(self, r: dict[str, Any]) -> str:
+        return str(self.items.get(r["item_id"] or "", {}).get("code") or r["description"])
+
+    def item_of_rfq(self, rfq: dict[str, Any]) -> str:
+        asked = self._once("req_by_id", lambda: {r["id"]: r for r in self.requisitions})
+        found = asked.get(rfq["requisition_id"])
+        return self.item_of_requisition(found) if found else str(rfq["description"])
+
+    def category_of_line(self, line: dict[str, Any]) -> str:
+        known = (self.materials or {}).get(line.get("project_line_id") or "", {})
+        found = self.items.get(str(known.get("item_id")), {}).get("category")
+        return str(found or guess_category(line["description"]))
 
     @property
     def received(self) -> dict[str, str] | None:
@@ -217,6 +265,15 @@ class Book:
             Decimal(0),
         )
 
+    def delivery_status(self, po: dict[str, Any]) -> str:
+        """Where the order is: its own status, or how much of it has arrived."""
+        got = self.received_on(po)
+        if po["status"] not in OPEN_PO or not got:
+            # as the prototype: an accepted order is still an issued one
+            return "issued" if po["status"] == "acknowledged" else str(po["status"])
+        ordered = sum((Decimal(line["quantity"]) for line in po["lines"]), Decimal(0))
+        return "delivered" if got >= ordered else "part_delivered"
+
     @property
     def materials(self) -> dict[str, dict[str, Any]] | None:
         """Material lines of the projects in view, by line id (tender rate, approved
@@ -261,6 +318,43 @@ class Book:
 
         return self._once("legacy", make)  # type: ignore[no-any-return]
 
+    @property
+    def openings(self) -> dict[str, dict[str, Any]]:
+        """What each project had bought before this system was used, by project id."""
+        return self._once(  # type: ignore[no-any-return]
+            "openings", lambda: readers.openings(self.db, self.actor)
+        )
+
+    def before(self, project_id: str) -> int:
+        """Bought before this system was used: the figure given for the project, else its
+        imported past purchases."""
+        given = self.openings.get(project_id)
+        if given is not None:
+            return int(given["committed_paise"])
+        return self.legacy_by_project.get(self.code(project_id), 0)
+
+    @property
+    def before_total(self) -> int:
+        """`before` over the projects in view. Imported purchases of projects that are not
+        in the suite count only while no project has a figure of its own."""
+        total = sum(self.before(pid) for pid in self.projects)
+        if not self.openings:
+            known = {p.code for p in self.projects.values()}
+            total += sum(
+                v for c, v in self.legacy_by_project.items() if c not in known and self.in_view(c)
+            )
+        return total
+
+    @property
+    def called_off(self) -> dict[str, str]:
+        """Requisitions answered from a bulk order -> the purchase order, "" until issued."""
+        return self._once(  # type: ignore[no-any-return]
+            "called_off",
+            lambda: readers.called_off(
+                self.db, self.actor, [uuid.UUID(r["id"]) for r in self.requisitions]
+            ),
+        )
+
     def in_view(self, code: str | None) -> bool:
         """Imported lines carry a project code, which may not match a project in the
         suite: they count for someone who sees every project, else only for their own."""
@@ -270,13 +364,29 @@ class Book:
 
     @property
     def ordered_requisitions(self) -> dict[str, dict[str, Any]]:
-        """Requisition id -> its live purchase order (through the RFQ)."""
+        """Requisition id -> its live purchase order, through its RFQ or a bulk order."""
 
         def make() -> dict[str, dict[str, Any]]:
-            by_rfq = {po["rfq_id"]: po for po in self.live_orders}
-            return {r["requisition_id"]: by_rfq[r["id"]] for r in self.rfqs if r["id"] in by_rfq}
+            by_rfq = {po["rfq_id"]: po for po in self.live_orders if po["rfq_id"]}
+            by_id = {po["id"]: po for po in self.live_orders}
+            through_rfq = {
+                r["requisition_id"]: by_rfq[r["id"]] for r in self.rfqs if r["id"] in by_rfq
+            }
+            bulk = {req: by_id[po] for req, po in self.called_off.items() if po in by_id}
+            return {**through_rfq, **bulk}
 
         return self._once("ordered", make)  # type: ignore[no-any-return]
+
+    @property
+    def ordered_before(self) -> dict[str, dict[str, Any]]:
+        """Per material line: what was ordered before this system was used."""
+        return self._once(  # type: ignore[no-any-return]
+            "ordered_before", lambda: readers.material_openings(self.db, self.actor)
+        )
+
+    @property
+    def stages(self) -> dict[str, str]:
+        return self._once("stages", lambda: _stages(self))  # type: ignore[no-any-return]
 
     def comparison(self, rfq_id: str) -> dict[str, Any] | None:
         def make() -> dict[str, Any] | None:
@@ -302,6 +412,11 @@ def _col(key: str, label: str, kind: str = "text") -> dict[str, str]:
     return {"key": key, "label": label, "kind": kind}
 
 
+def _services_column(b: Book) -> list[dict[str, str]]:
+    """Work orders are counted beside the purchase orders, for a company that has any."""
+    return [_col("services_paise", "Service orders", "paise")] if b.service_committed else []
+
+
 def _project_wise(b: Book) -> dict[str, Any]:
     rows = []
     for pid, p in sorted(b.projects.items(), key=lambda kv: kv[1].code):
@@ -313,10 +428,10 @@ def _project_wise(b: Book) -> dict[str, Any]:
                 "requisitions": sum(1 for r in b.requisitions if r["project_id"] == pid),
                 "rfqs": sum(1 for r in b.rfqs if r["project_id"] == pid),
                 "pos": len(pos),
-                "committed_paise": sum(po["landed_value_paise"] for po in pos)
-                + b.service_committed.get(pid, 0),
-                "legacy_committed_paise": b.legacy_by_project.get(p.code, 0),
+                "committed_paise": sum(po["landed_value_paise"] for po in pos),
+                "legacy_committed_paise": b.before(pid),
                 "savings_paise": sum(savings) if savings else None,
+                "services_paise": b.service_committed.get(pid, 0),
             }
         )
     cols = [
@@ -325,8 +440,9 @@ def _project_wise(b: Book) -> dict[str, Any]:
         _col("rfqs", "RFQs", "int"),
         _col("pos", "POs (live)", "int"),
         _col("committed_paise", "Committed (live, ex-GST)", "paise"),
-        _col("legacy_committed_paise", "Legacy committed (imported)", "paise"),
-        _col("savings_paise", "Savings vs tender (live)", "paise"),
+        _col("legacy_committed_paise", "Legacy committed", "paise"),
+        _col("savings_paise", "Savings (live)", "paise"),
+        *_services_column(b),
     ]
     return {"columns": cols, "rows": rows}
 
@@ -335,31 +451,33 @@ def _ranked_quotes(b: Book) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     out = []
     for rfq in b.rfqs:
         cmp = b.comparison(rfq["id"])
-        if cmp is not None and any(q["rank"] for q in cmp["quotes"]):
+        # as the prototype: a lone quote is not a comparison
+        if cmp is not None and sum(1 for q in cmp["quotes"] if q["rank"]) > 1:
             out.append((rfq, cmp))
-    return out
+    return sorted(out, key=lambda x: str(x[0]["number"]))
+
+
+COMPLIANCE = {"compliant": "Full", "deviation": "Partial", "non_compliant": "Non-compliant"}
 
 
 def _vendor_comparison(b: Book) -> dict[str, Any]:
     rows = []
     for rfq, cmp in _ranked_quotes(b):
         tender = cmp["references"]["tender_rate_paise"]
-        for q in cmp["quotes"]:
-            if not q["rank"]:
-                continue
+        for q in sorted((q for q in cmp["quotes"] if q["rank"]), key=lambda q: q["rank"]):
             rate = int(q["landed_rate_paise"])
             rows.append(
                 {
                     "rfq": rfq["number"],
-                    "item": rfq["description"],
+                    "item": b.item_of_rfq(rfq),
                     "vendor": b.vendor(str(q["vendor_org_id"])),
                     "rank": f"L{q['rank']}",
                     "landed_rate_paise": rate,
                     "vs_tender_bp": (
-                        _round(Decimal(rate - tender) * 10000 / tender) if tender else None
+                        _tenth(Decimal(rate - tender) * 10000 / tender) if tender else None
                     ),
                     "delivery_days": q["delivery_days"],
-                    "compliance": q["technical_compliance"],
+                    "compliance": COMPLIANCE.get(q["technical_compliance"], ""),
                 }
             )
     cols = [
@@ -375,19 +493,25 @@ def _vendor_comparison(b: Book) -> dict[str, Any]:
     return {"columns": cols, "rows": rows, "not_shown": {"ai_score": NOT_BUILT["ai_score"]}}
 
 
+def _grouped(paise: int) -> str:
+    """Whole rupees the Indian way: 1092333 -> '₹10,92,333'."""
+    digits = str(_round(Decimal(paise) / 100))
+    head, tail = digits[:-3], digits[-3:]
+    pairs = [head[max(0, i - 2) : i] for i in range(len(head), 0, -2)][::-1]
+    return "₹" + ",".join([*pairs, tail])
+
+
 def _l1_l2_l3(b: Book) -> dict[str, Any]:
     rows = []
     for rfq, cmp in _ranked_quotes(b):
         live = sorted((q for q in cmp["quotes"] if q["rank"]), key=lambda q: q["rank"])
-        if len(live) < 2:
-            continue  # as the prototype: a lone quote is not a comparison
-        row: dict[str, Any] = {"rfq": rfq["number"], "item": rfq["description"]}
+        row: dict[str, Any] = {"rfq": rfq["number"], "item": b.item_of_rfq(rfq)}
         for k in range(3):
             q = live[k] if k < len(live) else None
             row[f"l{k + 1}"] = (
-                f"{b.vendor(str(q['vendor_org_id']))} @ {_rupees(int(q['landed_rate_paise']))}"
+                f"{b.vendor(str(q['vendor_org_id']))} @ {_grouped(int(q['landed_rate_paise']))}"
                 if q
-                else ""
+                else "\u2013"
             )
         rows.append(row)
     cols = [
@@ -410,12 +534,12 @@ def _po_register(b: Book) -> dict[str, Any]:
             "po": po["number"],
             "date": po["issued_at"][:10],
             "vendor": b.vendor(po["vendor_org_id"]),
-            "item": "; ".join(line["description"] for line in po["lines"]),
+            "item": b.items_of_order(po),
             "qty": _q(sum((Decimal(line["quantity"]) for line in po["lines"]), Decimal(0))),
             "rate_paise": po["lines"][0]["basic_rate_paise"] if len(po["lines"]) == 1 else None,
             "total_paise": po["total_paise"],
             "delivery_due": po["delivery_due"],
-            "status": po["status"],
+            "status": _words(b.delivery_status(po)),
         }
         for po in sorted(b.orders, key=lambda po: po["issued_at"], reverse=True)
     ]
@@ -446,8 +570,10 @@ def _material_consumption(b: Book) -> dict[str, Any] | str:
             if lid:
                 ordered[lid] += Decimal(line["quantity"])
                 received[lid] += Decimal(got.get(f"{po['id']}:{line['line_ref']}", "0"))
+    before = b.ordered_before
     rows = []
     for lid, m in mats.items():
+        ordered[lid] += before.get(lid, {"qty": Decimal(0)})["qty"]
         approved = Decimal(m["approved_qty"]) if m.get("approved_qty") is not None else None
         rows.append(
             {
@@ -461,16 +587,33 @@ def _material_consumption(b: Book) -> dict[str, Any] | str:
                 "pending": None if approved is None else _q(approved - ordered[lid]),
             }
         )
-    rows.sort(key=lambda r: (r["project"], r["item"]))
+    for pid in b.projects:
+        services = readers.project_services(b.db, b.actor, uuid.UUID(pid))
+        for s in sorted(services, key=lambda s: str(s["service_code"])):
+            awarded = Decimal(s["awarded"]["net_awarded"])
+            approved = Decimal(s["approved_qty"]) if s.get("approved_qty") is not None else None
+            rows.append(
+                {
+                    "project": b.code(pid),
+                    "item": s["service_code"],
+                    "description": s["title"],
+                    "uom": s["unit"],
+                    "approved": None if approved is None else _q(approved),
+                    "ordered": _q(awarded),
+                    "received": None,  # work is certified in running bills, not received
+                    "pending": None if approved is None else _q(approved - awarded),
+                }
+            )
+    rows.sort(key=lambda r: str(r["project"]))  # stable: as the items were put on the project
     cols = [
-        _col("project", "Project"),
         _col("item", "Item"),
         _col("description", "Description"),
         _col("uom", "UoM"),
         _col("approved", "Approved", "qty"),
         _col("ordered", "Ordered", "qty"),
-        _col("received", "Received (GRN)", "qty"),
-        _col("pending", "Pending to order", "qty"),
+        _col("received", "Received (live GRN)", "qty"),
+        _col("pending", "Pending", "qty"),
+        *([_col("project", "Project")] if len(b.projects) > 1 else []),
     ]
     return {"columns": cols, "rows": rows}
 
@@ -486,8 +629,7 @@ def _budget_variance(b: Book) -> dict[str, Any] | str:
         if plan is None:
             continue
         committed = sum(po["landed_value_paise"] for po in b.live_orders if po["project_id"] == pid)
-        committed += b.service_committed.get(pid, 0)
-        committed += b.legacy_by_project.get(p.code, 0)
+        committed += b.before(pid)
         capex = plan["capex_budget_paise"]
         rows.append(
             {
@@ -496,16 +638,18 @@ def _budget_variance(b: Book) -> dict[str, Any] | str:
                 "capex_paise": capex,
                 "committed_paise": committed,
                 "remaining_paise": None if capex is None else capex - committed,
-                "utilisation_bp": _round(Decimal(committed) * 10000 / capex) if capex else None,
+                "utilisation_bp": _tenth(Decimal(committed) * 10000 / capex) if capex else None,
+                "services_paise": b.service_committed.get(pid, 0),
             }
         )
     cols = [
         _col("project", "Project"),
         _col("tender_paise", "Tender estimate", "paise"),
         _col("capex_paise", "Approved CAPEX", "paise"),
-        _col("committed_paise", "Committed (live + imported)", "paise"),
+        _col("committed_paise", "Committed", "paise"),
         _col("remaining_paise", "Remaining", "paise"),
-        _col("utilisation_bp", "Utilisation", "bp"),
+        _col("utilisation_bp", "Utilisation %", "bp"),
+        *_services_column(b),
     ]
     return {"columns": cols, "rows": rows}
 
@@ -525,7 +669,7 @@ def _savings(b: Book) -> dict[str, Any] | str:
             rows.append(
                 {
                     "po": po["number"],
-                    "item": line["description"],
+                    "item": b.item_of_line(line),
                     "qty": _q(qty),
                     "tender_rate_paise": tender,
                     "landed_rate_paise": _round(Decimal(line["landed_value_paise"]) / qty),
@@ -538,33 +682,29 @@ def _savings(b: Book) -> dict[str, Any] | str:
         _col("qty", "Qty", "qty"),
         _col("tender_rate_paise", "Tender rate", "paise"),
         _col("landed_rate_paise", "Landed PO rate", "paise"),
-        _col("saving_paise", "Saving", "paise"),
+        _col("saving_paise", "Saving (₹)", "paise"),
     ]
     return {"columns": cols, "rows": rows}
 
 
 def _pending_procurement(b: Book) -> dict[str, Any]:
-    ordered = b.ordered_requisitions
+    stages = b.stages
     rows = [
         {
             "requisition": r["number"],
-            "project": b.code(r["project_id"]),
-            "item": r["description"],
+            "item": b.item_of_requisition(r),
             "qty": _q(r["quantity"]),
-            "uom": r["uom"],
             "need_by": r["required_by"],
-            "priority": r["priority"],
-            "status": r["status"],
+            "priority": _words(r["priority"]),
+            "status": _words(stages.get(r["id"], r["status"])),
         }
         for r in b.requisitions
-        if r["id"] not in ordered and r["status"] not in ("rejected", "withdrawn")
+        if stages.get(r["id"]) not in BOUGHT and r["status"] not in ("rejected", "withdrawn")
     ]
     cols = [
         _col("requisition", "Requisition"),
-        _col("project", "Project"),
         _col("item", "Item"),
         _col("qty", "Qty", "qty"),
-        _col("uom", "UoM"),
         _col("need_by", "Need by", "date"),
         _col("priority", "Priority"),
         _col("status", "Status"),
@@ -574,19 +714,23 @@ def _pending_procurement(b: Book) -> dict[str, Any]:
 
 def _vendor_performance(b: Book) -> dict[str, Any]:
     rows = [
-        {"vendor": b.vendor(vid), **card}
+        {"vendor": b.vendor(vid), "city": b.vendors[vid].city, **card}
         for vid, card in b.vendor_scores.items()
-        if card["orders"]  # prototype: "vendors with order history"
+        if card["orders"] and b.approved(vid)  # prototype: "vendors with order history"
     ]
+    # Once there are vendors with a real record, those with a handful of orders are left out.
+    rows = [r for r in rows if r["orders"] > ESTABLISHED] or rows
     rows.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0), r["vendor"]))
     cols = [
         _col("vendor", "Vendor"),
-        _col("orders", "POs", "int"),
-        _col("score", "Score", "int"),
-        _col("price_pct", "Price"),
-        _col("on_time_pct", "On-time %"),
-        _col("quality_pct", "Quality %"),
-        _col("terms_pct", "Terms"),
+        _col("city", "City"),
+        _col("price_pct", "Price", "pct"),
+        _col("delivery_pct", "Delivery", "pct"),
+        _col("quality_pct", "Quality", "pct"),
+        _col("terms_pct", "Terms", "pct"),
+        _col("score", "Overall", "int"),
+        _col("on_time_pct", "On-time %", "pct"),
+        _col("orders", "Orders", "int"),
     ]
     out: dict[str, Any] = {"columns": cols, "rows": rows}
     if b.deliveries is None:
@@ -606,11 +750,13 @@ def _delivery_delay(b: Book) -> dict[str, Any]:
             continue
         ordered = sum((Decimal(line["quantity"]) for line in po["lines"]), Decimal(0))
         got = b.received_on(po)
+        if got is not None and got >= ordered:
+            continue  # everything arrived; only the order is still open
         rows.append(
             {
                 "po": po["number"],
                 "vendor": b.vendor(po["vendor_org_id"]),
-                "item": "; ".join(line["description"] for line in po["lines"]),
+                "item": b.items_of_order(po),
                 "due": po["delivery_due"],
                 "days_late": (today - due).days,
                 "pending_qty": None if got is None else _q(ordered - got),
@@ -643,7 +789,7 @@ def _bulk_utilisation(b: Book) -> dict[str, Any] | str:
             "balance": r["balance"],
             "rate_paise": r["rate_paise"],
             "discount_bp": r["discount_bp"],
-            "status": r["status"].replace("_", " "),
+            "status": _words(r["status"]),
         }
         for r in rows
         # one project chosen: only its sites (the unassigned pool belongs to no project)
@@ -731,16 +877,17 @@ def report(
     db: Session, actor: Principal, key: str, project_id: uuid.UUID | None = None
 ) -> dict[str, Any]:
     title, desc, fn = REPORTS[key]
+    b = Book(db, actor, project_id)
     head = {
         "id": key,
         "title": title,
         "description": desc,
         "generated_at": datetime.now(IST).isoformat(timespec="seconds"),
-        "scope": "one project" if project_id else "all projects you may see",
+        "scope": b.code(str(project_id)) if project_id else "all projects",
     }
     if fn is None:
         return {**head, "available": False, "reason": NOT_BUILT[key], "columns": [], "rows": None}
-    built = fn(Book(db, actor, project_id))
+    built = fn(b)
     if isinstance(built, str):
         return {**head, "available": False, "reason": built, "columns": [], "rows": None}
     return {**head, "available": True, "reason": None, **built}
@@ -753,6 +900,8 @@ def _cell(value: Any, kind: str) -> str:
         return _rupees(int(value))
     if kind == "bp":
         return f"{Decimal(value) / 100:.1f}%"
+    if kind == "pct":
+        return f"{Decimal(value).normalize():f}"
     text = str(value)
     # A cell a spreadsheet would run as a formula (numbers are left alone).
     if kind == "text" and text[:1] in ("=", "+", "-", "@", "\t", "\r"):
@@ -783,70 +932,128 @@ FUNNEL = (
 )
 
 
-def _stage(b: Book, req: dict[str, Any], rfq_of: dict[str, dict[str, Any]]) -> str | None:
-    if req["status"] in ("draft", "rejected", "withdrawn"):
-        return None
-    po = b.ordered_requisitions.get(req["id"])
-    if po is not None:
-        got = b.received_on(po)
-        ordered = sum((Decimal(line["quantity"]) for line in po["lines"]), Decimal(0))
-        return "delivered" if got is not None and got >= ordered else "po_issued"
-    rfq = rfq_of.get(req["id"])
-    if rfq is None:
-        return "submitted"
-    cmp = b.comparison(rfq["id"])
-    award = (cmp or {}).get("award")
-    if award and award["status"] == "pending_approval":
-        return "pending_approval"
-    if readers.in_negotiation(b.db, b.actor, rfq["id"]):
-        return "negotiation"
-    if cmp and cmp["counts"]["quotes"]:
-        return "quotes_received"
-    return "rfq_issued"
+BOUGHT = ("po_issued", "delivered")
+AWAITING_APPROVAL = "awaiting_approval"  # not yet Procurement's, so not in the funnel
+
+
+def _stages(b: Book) -> dict[str, str]:
+    """Where each open requisition is: the same rules as the Dashboard's stage chart."""
+    rfq_of: dict[str, dict[str, Any]] = {}
+    for rfq in sorted(b.rfqs, key=lambda r: r["created_at"]):
+        if rfq["status"] != "cancelled" and rfq["requisition_id"]:
+            rfq_of[rfq["requisition_id"]] = rfq
+    ids = [uuid.UUID(r["id"]) for r in rfq_of.values()]
+    awards = award_statuses(b.db, ids)
+    quoted = Counter(str(rfq) for rfq, _ in quoted_vendors(b.db, ids)) if ids else Counter()
+
+    def stage(req: dict[str, Any]) -> str:
+        po = b.ordered_requisitions.get(req["id"])
+        if po is not None:
+            got = b.received_on(po)
+            ordered = sum((Decimal(line["quantity"]) for line in po["lines"]), Decimal(0))
+            return "delivered" if got is not None and got >= ordered else "po_issued"
+        if req["id"] in b.called_off:
+            return "po_issued"
+        rfq = rfq_of.get(req["id"])
+        if rfq is None:
+            return "submitted" if req["status"] == "approved" else AWAITING_APPROVAL
+        award = awards.get(rfq["id"])
+        if award is not None:
+            return "po_issued" if award == "approved" else "pending_approval"
+        if readers.in_negotiation(b.db, b.actor, rfq["id"]):
+            return "negotiation"
+        answered = quoted[rfq["id"]]
+        asked = len(invited_vendors(b.db, uuid.UUID(rfq["id"])))
+        all_in = answered and (answered >= asked or rfq["status"] == "closed")
+        return "quotes_received" if all_in else "rfq_issued"
+
+    return {
+        r["id"]: stage(r)
+        for r in b.requisitions
+        if r["status"] not in ("draft", "rejected", "withdrawn")
+    }
+
+
+def _on_time(b: Book) -> Decimal | None:
+    """The average on-time record of the active vendor base. Until a vendor has more than
+    `ESTABLISHED` orders there is no such base: then every order that counts, as it is."""
+    records = [
+        Decimal(c["on_time_pct"])
+        for c in b.vendor_scores.values()
+        if c["orders"] > ESTABLISHED and c["on_time_pct"] is not None
+    ]
+    if records:
+        return sum(records, Decimal(0)) / len(records)
+    cards = b.vendor_scores.values()
+    counted = sum(c["orders_counted_for_delivery"] for c in cards)
+    return Decimal(sum(c["orders_on_time"] for c in cards) * 100) / counted if counted else None
+
+
+def _by_category(b: Book) -> list[dict[str, Any]]:
+    """Orders of this system and what was bought before it, per category, the largest first.
+    A project with its own opening figures counts the quantities given with them; another
+    counts its imported past purchases."""
+    out: dict[str, int] = defaultdict(int)
+    for po in b.live_orders:
+        for line in po["lines"]:
+            out[b.category_of_line(line)] += line["landed_value_paise"]
+    opened = {b.code(pid) for pid in b.openings}
+    for lid, given in b.ordered_before.items():
+        line = (b.materials or {}).get(lid)
+        if line is not None and str(line["project_id"]) in b.openings:
+            category = b.items.get(str(line["item_id"]), {}).get("category")
+            out[str(category or guess_category(line["description"]))] += given["value_paise"]
+    for past in all_lines(b.db):
+        known = past.project in {p.code for p in b.projects.values()}
+        counts = past.project not in opened if known else not b.openings
+        if past.source == IMPORTED and counts and b.in_view(past.project):
+            out[past.category] += past.amount_paise
+    return [
+        {"category": k, "value_paise": v}
+        for k, v in sorted(out.items(), key=lambda kv: -kv[1])[:TOP_CATEGORIES]
+        if v
+    ]
 
 
 def analytics(db: Session, actor: Principal, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     b = book(db, actor, project_id)
     live = sum(po["landed_value_paise"] for po in b.live_orders)
-    legacy = sum(v for code, v in b.legacy_by_project.items() if b.in_view(code))
-    total = live + legacy
+    before = b.before_total
+    total = live + before
 
     savings_by_project: list[dict[str, Any]] = []
-    known: list[int] = []
     for pid, p in sorted(b.projects.items(), key=lambda kv: kv[1].code):
         found = [
             s
             for s in (b.po_saving(po) for po in b.live_orders if po["project_id"] == pid)
             if s is not None
         ]
-        live_saving = sum(found) if found else None
-        if live_saving is not None:
-            known.append(live_saving)
+        given = b.openings.get(pid)
         savings_by_project.append(
-            {"project": p.code, "live_paise": live_saving, "legacy_paise": None}
+            {
+                "project": p.code,
+                "live_paise": sum(found) if found else None,
+                "legacy_paise": int(given["saving_paise"]) if given else None,
+            }
         )
-    savings = sum(known) if known else None
+    here = [r["live_paise"] for r in savings_by_project if r["live_paise"] is not None]
+    earlier = [r["legacy_paise"] for r in savings_by_project if r["legacy_paise"] is not None]
+    saved = sum(here) + sum(earlier) if here or earlier else None
 
-    # VP-1: on-time % over every order that counts, and how many vendors fall in each band.
-    cards = b.vendor_scores
-    counted = sum(c["orders_counted_for_delivery"] for c in cards.values())
-    on_time_pct = (
-        str(
-            (Decimal(sum(c["orders_on_time"] for c in cards.values())) * 100 / counted).quantize(
-                Decimal("0.1"), rounding=ROUND_HALF_UP
-            )
-        )
-        if counted
-        else None
-    )
+    # VP-1: the vendors' delivery record, and how many approved vendors fall in each band.
+    on_time = _on_time(b)
     on_time_note = (
-        NOT_BUILT["receiving"]
+        None
+        if on_time is not None
+        else NOT_BUILT["receiving"]
         if b.deliveries is None
-        else None
-        if counted
         else "No order has reached its due date or been fully received yet."
     )
-    scored = [c["score"] for c in cards.values() if c["score"] is not None]
+    scored = [
+        c["score"]
+        for vid, c in b.vendor_scores.items()
+        if c["score"] is not None and b.approved(vid)
+    ]
     distribution = (
         [
             {"band": label, "vendors": sum(1 for s in scored if score_band(s) == label)}
@@ -856,48 +1063,40 @@ def analytics(db: Session, actor: Principal, project_id: uuid.UUID | None = None
         else None
     )
 
-    # Requisition -> PO time, for requisitions that have reached a purchase order.
+    # Requisition -> PO time, for requisitions that have reached a purchase order through an
+    # RFQ; a call-off from a bulk order skips the whole chain.
     days = []
     by_id = {r["id"]: r for r in b.requisitions}
     for req_id, po in b.ordered_requisitions.items():
         req = by_id.get(req_id)
-        if req is not None:
+        if req is not None and req_id not in b.called_off:
             start = datetime.fromisoformat(req["created_at"])
             days.append((datetime.fromisoformat(po["issued_at"]) - start).total_seconds() / 86400)
 
-    rfq_of = {}
-    for rfq in sorted(b.rfqs, key=lambda r: r["created_at"]):
-        if rfq["status"] != "cancelled" and rfq["requisition_id"]:
-            rfq_of[rfq["requisition_id"]] = rfq
-    funnel: dict[str, int] = dict.fromkeys(FUNNEL, 0)
-    for req in b.requisitions:
-        stage = _stage(b, req, rfq_of)
-        if stage is not None:
-            funnel[stage] += 1
-
-    by_category: dict[str, int] = defaultdict(int)
-    for line in every_line(db):
-        if b.in_view(line.project):
-            by_category[line.category] += line.amount_paise
-    top = sorted(by_category.items(), key=lambda kv: -kv[1])[:8]
-
+    funnel = Counter(b.stages.values())
     return {
         "kpis": {
             "total_procurement_value_paise": total,
             "live_committed_paise": live,
-            "imported_committed_paise": legacy,
-            "savings_vs_tender_paise": savings,
+            "imported_committed_paise": before,
+            # the orders made here; `savings_total_paise` adds what was saved before them
+            "savings_vs_tender_paise": sum(here) if here else None,
+            "savings_total_paise": saved,
             "savings_bp_of_value": (
-                _round(Decimal(savings) * 10000 / total) if savings is not None and total else None
+                _round(Decimal(saved) * 10000 / total) if saved is not None and total else None
             ),
             "avg_cycle_days": round(sum(days) / len(days), 1) if days else None,
             "cycle_orders_counted": len(days),
             "cycle_target_days": None,
-            "vendor_on_time_pct": on_time_pct,
+            "vendor_on_time_pct": (
+                None
+                if on_time is None
+                else str(on_time.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+            ),
         },
         "savings_by_project": savings_by_project,
         "funnel": [{"stage": s, "requisitions": funnel[s]} for s in FUNNEL],
-        "committed_by_category": [{"category": k, "value_paise": v} for k, v in top],
+        "committed_by_category": _by_category(b),
         "vendor_score_distribution": distribution,
         "not_available": {
             "cycle_target_days": NOT_BUILT["cycle_time_target"],
@@ -907,7 +1106,7 @@ def analytics(db: Session, actor: Principal, project_id: uuid.UUID | None = None
                 if distribution is None
                 else {}
             ),
-            "legacy_savings": NOT_BUILT["legacy_savings"],
+            **({} if earlier else {"legacy_savings": NOT_BUILT["legacy_savings"]}),
             **(
                 {}
                 if readers.negotiation_wired(b.db, b.actor)
@@ -920,6 +1119,16 @@ def analytics(db: Session, actor: Principal, project_id: uuid.UUID | None = None
             ),
         },
     }
+
+
+def past_by_category(b: Book) -> list[dict[str, Any]]:
+    """Every purchase on record, imported and made here, per category, the largest first."""
+    out: dict[str, int] = defaultdict(int)
+    for line in every_line(b.db):
+        if b.in_view(line.project):
+            out[line.category] += line.amount_paise
+    top = sorted(out.items(), key=lambda kv: -kv[1])[:TOP_CATEGORIES]
+    return [{"category": k, "value_paise": v} for k, v in top]
 
 
 # -- Past Data & Forecast: live-project BOQ balance -------------------------------------
@@ -946,5 +1155,6 @@ def boq_balance(db: Session, actor: Principal) -> dict[tuple[str, str], Decimal]
         if project is None or project.status != "active" or m.get("approved_qty") is None:
             continue
         key = (guess_category(m["description"]), str(m["uom"]).strip().lower())
-        out[key] += Decimal(m["approved_qty"]) - ordered[lid]
+        before = b.ordered_before.get(lid, {"qty": Decimal(0)})["qty"]
+        out[key] += Decimal(m["approved_qty"]) - ordered[lid] - before
     return {k: Decimal(_q(v)) for k, v in out.items()}

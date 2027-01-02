@@ -129,7 +129,11 @@ def _audit(db: Session, actor: Principal, action: str, kind: str, sid: Any, **da
         subject_type=kind,
         subject_id=str(sid),
         data={
-            k: str(v) if isinstance(v, uuid.UUID | Decimal | date) else v for k, v in data.items()
+            "ref": db.scalar(text("SELECT number FROM bulk_orders WHERE id = :i"), {"i": sid}),
+            **{
+                k: str(v) if isinstance(v, uuid.UUID | Decimal | date) else v
+                for k, v in data.items()
+            },
         },
     )
 
@@ -496,7 +500,7 @@ def utilisation(db: Session, actor: Principal) -> list[dict[str, Any]]:
     for v in listing(db, actor):
         common = {
             "bulk_order_number": v["number"],
-            "item": v["description"],
+            "item": v["item_code"],
             "vendor": v["vendor_name"],
             "rate_paise": v["rate_paise"],
             "discount_bp": v["discount_bp"],

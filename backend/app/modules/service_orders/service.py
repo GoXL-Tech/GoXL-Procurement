@@ -75,6 +75,14 @@ def money(taxable: int, order: Any) -> dict[str, int]:
     }
 
 
+# What each record is called in the history log.
+_REFERENCE = {
+    "service_order": "SELECT order_no FROM service_orders WHERE id = :i",
+    "ra_bill": "SELECT o.order_no || ' / bill ' || b.bill_no FROM ra_bills b"
+    " JOIN service_orders o ON o.id = b.order_id WHERE b.id = :i",
+}
+
+
 def _audit(
     db: Session, org_id: uuid.UUID, actor: uuid.UUID, action: str, kind: str, sid: Any, **data: Any
 ) -> None:
@@ -87,7 +95,11 @@ def _audit(
         subject_type=kind,
         subject_id=str(sid),
         data={
-            k: str(v) if isinstance(v, uuid.UUID | Decimal | date) else v for k, v in data.items()
+            "ref": db.scalar(text(_REFERENCE[kind]), {"i": sid}) if kind in _REFERENCE else None,
+            **{
+                k: str(v) if isinstance(v, uuid.UUID | Decimal | date) else v
+                for k, v in data.items()
+            },
         },
     )
 

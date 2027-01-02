@@ -514,7 +514,13 @@ def create(
         actor_user_id=actor.user_id,
         subject_type=SUBJECT,
         subject_id=str(requisition_id),
-        data={"project_id": str(project_id), "kind": kind, "value_paise": value},
+        data={
+            "ref": _row(db, requisition_id).number,
+            "note": f"{description[:120]}: {quantity.normalize():f} {uom}, {priority}",
+            "project_id": str(project_id),
+            "kind": kind,
+            "value_paise": value,
+        },
     )
     view = _view(_row(db, requisition_id))
     view["stock"] = _stock_view(held, guard, covered, item_code)
@@ -615,7 +621,12 @@ def submit(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str
         actor_user_id=actor.user_id,
         subject_type=SUBJECT,
         subject_id=str(requisition_id),
-        data={"approval_request_id": str(request_id), "value_paise": row.estimated_value_paise},
+        data={
+            "ref": row.number,
+            "note": "Sent for approval",
+            "approval_request_id": str(request_id),
+            "value_paise": row.estimated_value_paise,
+        },
     )
     publish(
         db,

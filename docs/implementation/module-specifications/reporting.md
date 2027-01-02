@@ -48,6 +48,7 @@ stored: every figure is read when asked for, from the module that owns it.
 | Endpoint | What it gives |
 |---|---|
 | `GET /reporting/analytics[?project_id]` | **Management analytics**: total procurement value (live orders ex-GST + imported past purchases), savings vs tender (live orders with a tender rate), average requisition-to-PO days, the requisition funnel (submitted, RFQ issued, quotes received, negotiation, pending approval, PO issued, delivered; "negotiation" is counted from Negotiation & Auction through the `in_negotiation` reader, 25 Dec 2026), committed value by category (top 8), and savings by project. |
+| `GET /reporting/analytics/more[?project_id]` | This system's own charts, shown below those of the final design: price distribution, cycle time per stage, top vendors, purchases by year (`reporting.view`) and by category. |
 | `GET /reporting/reports` | The **eleven** report cards of the prototype, each marked available or not, with the reason. |
 | `GET /reporting/reports/{id}[?project_id]` | One report: `columns` (key, label, kind: text / int / qty / paise / bp / date) and `rows`. |
 | `GET /reporting/reports/{id}/export.csv` | The same as a spreadsheet file (money in rupees, percentages as %, formula-looking text made safe). Every export is recorded in the history log (`reporting.report_exported`). |
@@ -95,6 +96,14 @@ all of them, so nothing new has to be licensed. CAPEX, Material Master and Recei
 are bought separately, so they are not dependencies: `app.main.wire_reports` registers
 their public functions (`readers.py`), each answering None for a company without that
 licence, and the report that needs it says "not available" rather than showing a zero.
+
+**As in the final design (2 Jan 2027).** Three tabs: Management analytics, Reports, Audit log
+(see history.md). Total value and the category chart are orders of this system plus what each
+project had bought before it: its opening figures (capex) when entered, split by category with
+the opening quantities (`material_openings`, materials.md), else the imported past purchases. Savings add
+the opening savings. On-time delivery is the average record of vendors with more than 10
+orders. Service orders have a column of their own. AI score and "AI recommended" wait for the
+AI Quotation Comparison; the cycle time target is shown only in the demonstration.
 
 **Who sees it** (`acc_0019`, role-screen-access.md row "Analytics & Reports"):
 `reporting.reports.view` - CEO, Procurement Manager, Accounts / Finance (and the Super

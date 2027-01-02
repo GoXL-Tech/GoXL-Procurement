@@ -534,10 +534,21 @@ def wire_reports(registry: ModuleRegistry) -> None:
             return plans(db) if is_available(db, actor.org_id, CAPEX) else None
 
         register("capex_plans", capex_plans)
+        register("openings", partial(opening_figures, registry))
 
     if "materials" in registry.modules:
         from app.modules.materials.public import CAPABILITY as MATERIALS
-        from app.modules.materials.public import project_items
+        from app.modules.materials.public import item_briefs, project_items
+        from app.modules.materials.public import openings as quantities_before
+
+        def items(db: Session, actor: Principal) -> dict[str, dict[str, str | None]] | None:
+            return item_briefs(db) if is_available(db, actor.org_id, MATERIALS) else None
+
+        def material_openings(db: Session, actor: Principal) -> dict[str, dict[str, Any]] | None:
+            return quantities_before(db) if is_available(db, actor.org_id, MATERIALS) else None
+
+        register("items", items)
+        register("material_openings", material_openings)
 
         def project_materials(
             db: Session, actor: Principal, project_id: uuid.UUID
@@ -547,6 +558,34 @@ def wire_reports(registry: ModuleRegistry) -> None:
             return project_items(db, actor, project_id)
 
         register("project_materials", project_materials)
+
+    if "services" in registry.modules:
+        from app.modules.services import public as service_master
+
+        def project_services(
+            db: Session, actor: Principal, project_id: uuid.UUID
+        ) -> list[dict[str, Any]] | None:
+            if not is_available(db, actor.org_id, service_master.CAPABILITY):
+                return None
+            lines = service_master.project_items(db, actor, project_id)
+            for line in lines:
+                line["awarded"] = service_master.awarded_quantities(db, uuid.UUID(line["id"]))
+            return lines
+
+        register("project_services", project_services)
+
+    if "bulk_orders" in registry.modules:
+        from app.modules.bulk_orders import public as bulk
+
+        def called_off(
+            db: Session, actor: Principal, requisition_ids: list[uuid.UUID]
+        ) -> dict[str, str] | None:
+            if not is_available(db, actor.org_id, bulk.CAPABILITY):
+                return None
+            found = bulk.called_off(db, requisition_ids)
+            return {str(req): str(po or "") for req, po in found.items()}
+
+        register("called_off", called_off)
 
     if "receiving" in registry.modules:
         from app.modules.receiving.public import CAPABILITY as RECEIVING

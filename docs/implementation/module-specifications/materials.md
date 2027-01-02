@@ -376,3 +376,11 @@ deactivation instead of deletion when referenced; boundary checks.
 
 ## Open items
 BRG-M1 … BRG-M8, BRG-O2 (business-rule register).
+
+## Opening quantities (2 Jan 2027)
+
+`PUT /materials/projects/{project_id}/items/{item_id}/opening` (`materials.manage`): the
+quantity a project had ordered of a material before this system was used, and its value ex-GST
+(`mat_0004`, table `material_openings`, one row per project line, audited). It counts as
+ordered against the approved quantity, never as waiting for delivery. There is no screen for
+it yet: the demonstration sets it.

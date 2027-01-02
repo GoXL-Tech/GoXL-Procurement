@@ -31,6 +31,7 @@ LIVE_ORDER = ("issued", "acknowledged", "closed")
 OPEN_ORDER = ("issued", "acknowledged")
 LIVE_RFQ = ("draft", "pending_release", "open")
 SERVICES = "Services"
+STORE = "Store & Consumables"  # asked for as a small store item, not from the catalogue
 OTHER = "Other"
 AWAITING_APPROVAL = "awaiting_approval"  # not yet Procurement's, so not in the stage chart
 STAGES = (
@@ -89,9 +90,9 @@ class Desk:
     @cached_property
     def _category_of_requisition(self) -> dict[str, str]:
         return {
-            r["id"]: SERVICES
-            if r["kind"] == "service"
-            else (self._items.get(r["item_id"] or "", {}).get("category") or OTHER)
+            r["id"]: {"service": SERVICES, "small_store": STORE}.get(r["kind"])
+            or self._items.get(r["item_id"] or "", {}).get("category")
+            or OTHER
             for r in self._all_requisitions or ()
         }
 
@@ -125,9 +126,10 @@ class Desk:
 
     @cached_property
     def categories(self) -> list[str]:
-        """What the category filter offers: the whole catalogue, and what was asked for."""
-        known = {str(i["category"]) for i in self._items.values() if i.get("category")}
-        return sorted(known | set(self._category_of_requisition.values()))
+        """What the category filter offers: the whole catalogue in its own order, as in the
+        final design, then what was asked for outside it."""
+        known = [str(i["category"]) for i in self._items.values() if i.get("category")]
+        return list(dict.fromkeys(known + sorted(set(self._category_of_requisition.values()))))
 
     @cached_property
     def requisitions(self) -> Rows | None:

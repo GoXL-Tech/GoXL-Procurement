@@ -23,6 +23,7 @@ owns_tables:
   - material_quantity_ledger
   - material_boq_proposals
   - material_price_history
+  - material_openings
 api_prefix: /materials
 events_published:
   - materials.item_created

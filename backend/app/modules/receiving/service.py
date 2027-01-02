@@ -571,6 +571,8 @@ def record_grn(
         subject_id=str(grn_id),
         data={
             "number": number,
+            "note": f"{order['number']}: {accepted.normalize():f} accepted"
+            + (f", {rejected.normalize():f} rejected" if rejected else ""),
             "po": order["number"],
             "challan_no": row.challan_no,
             "accepted": str(accepted),

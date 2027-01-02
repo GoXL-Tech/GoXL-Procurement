@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from app.platform.history.service import _safe, action_label, area_name
+from app.platform.history.service import _safe, action_label, area_name, detail, reference
 from tests.access_harness import Acx, Buyer
 from tests.vendor_helpers import API, buyer, invite, register
 
@@ -132,18 +132,56 @@ def test_export_csv_is_safe_and_recorded(acx: Acx) -> None:
     assert r.headers["content-type"].startswith("text/csv")
     assert "attachment" in r.headers["content-disposition"]
     rows = list(csv.reader(io.StringIO(r.text)))
-    assert rows[0] == ["When (India time)", "Who", "Area", "What", "Record type", "Record id"]
-    assert any(row[3] == "Relationship invited" for row in rows[1:])
-    assert {row[2] for row in rows[1:]} == {"Vendors"}
+    assert rows[0] == [
+        "When (India time)",
+        "Who",
+        "Role",
+        "Area",
+        "What",
+        "Reference",
+        "Detail",
+        "Record type",
+        "Record id",
+    ]
+    assert any(row[4] == "Relationship invited" for row in rows[1:])
+    assert {row[3] for row in rows[1:]} == {"Vendors"}
     exported = history(acx, b.admin, action="history.exported").json()["events"]
     assert exported and exported[0]["details"]["filters"] == {"area": "vendors"}
     assert exported[0]["area_name"] == "History log"
 
 
 def test_labels_and_spreadsheet_safety() -> None:
-    assert action_label("workflow.step_approved") == "Step approved"
+    assert action_label("workflow.step_approved") == "Approved"
+    step = {"step_no": 1, "steps": 4}
+    assert action_label("workflow.step_approved", step) == "Approved (step 1/4)"
+    assert action_label("negotiation.round_started", {"round": 2}) == "Negotiation round 2 started"
+    assert reference({"ref": "RFQ-1", "name": "x"}) == "RFQ-1" and reference({}) is None
+    said = {"ref": "A", "value_paise": 1_234_567_00, "qty": "5.000", "user_id": "u", "x": None}
+    assert detail(said) == "value: \u20b912,34,567, qty: 5"
+    assert detail({"note": "4 vendors invited", "qty": 1}) == "4 vendors invited"
     assert area_name("organisation") == "Company settings"
     assert area_name("new_module") == "New module"
     assert _safe("=HYPERLINK(1)") == "'=HYPERLINK(1)"
     assert _safe("+91 98") == "'+91 98" and _safe("Normal") == "Normal" and _safe(None) == ""
     assert isinstance(date.today(), date)
+
+
+def test_the_audit_log_is_searched_by_words_and_by_role(acx: Acx) -> None:
+    b = buyer(acx)
+    grant(acx, b, "vendors.view")
+    invite(acx, b, register(acx, legal_name="Shree Steel"))
+    every = history(acx, b.admin, limit=1).json()
+    assert len(every["events"]) == 1 and every["total"] > 1
+
+    found = history(acx, b.admin, q="shree st").json()
+    assert found["total"] == len(found["events"]) >= 1
+    assert {e["reference"] for e in found["events"]} == {"Shree Steel"}
+    by_action = history(acx, b.admin, q="relationship invited").json()["events"]
+    assert {e["action"] for e in by_action} == {"vendors.relationship_invited"}
+    assert history(acx, b.admin, q="100%_").json()["total"] == 0, "no wildcard from outside"
+
+    mine = history(acx, b.admin, role="super_admin").json()["events"]
+    assert mine and all("Super Admin" in e["who"]["role"] for e in mine)
+    assert history(acx, b.admin, role="ceo").json()["total"] == 0
+    roles = acx.client.get(f"{API}/history/filters", headers=b.admin).json()["roles"]
+    assert {"code": "super_admin", "name": "Super Admin"} in roles

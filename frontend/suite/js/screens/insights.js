@@ -3,43 +3,109 @@ import { can, me } from '../me.js';
 import { pick } from '../lookups.js';
 import { PAL, chart } from '../charts.js';
 import { icon } from '../icons.js';
-import { absent, act, anyTable, bars, boxes, card, filled, filters, h, importer, link, load, loaded, muted, page, table, tabs } from '../ui.js';
+import { absent, act, anyTable, bars, boxes, card, dialog, filled, filters, h, importer, link, load, loaded, muted, page, table, tabs } from '../ui.js';
 import { date, human, isId, label, money, number, short } from '../format.js';
+import { demo } from '../gate.js';
 import { aiCard, reason } from './common.js';
+import { firstWords, graphs } from './dashboard.js';
 
 /* ---------- Reports ---------- */
 
 const many = (n, what) => `${number(n)} ${what}${Number(n) === 1 ? '' : 's'}`;
 const NO_VIEW = () => muted('Not available to you. The reason is listed below.');
+const STAGE = { submitted: 'Submitted', rfq_issued: 'RFQ Issued', quotes_received: 'Quotes Received', negotiation: 'Negotiation', pending_approval: 'Pending Approval', po_issued: 'PO Issued', delivered: 'Delivered' };
+const TARGET = 15.5;                                   // days, requisition to order: the demonstration's own goal
+const lakh = (paise) => paise / 1e7;
+const LAKH = { bare: true, format: (v) => short(v * 1e7) };
+
+/** One chart of the final design, or why this person does not see it. */
+const picture = (title, note, rows, draw) => card(title, !rows ? NO_VIEW() : rows.length ? draw(rows) : muted('Nothing to draw yet.'), null, note);
+
+async function analytics(route) {
+  const project_id = route.params.get('project_id');
+  const a = await get('reporting/analytics', { project_id });
+  const k = a.kpis;
+  const missing = Object.entries(a.not_available ?? {}).map(([id, why]) => ({ id, reason: why }));
+  const goal = demo.logins.length > 0 ? `target ${TARGET}` : many(k.cycle_orders_counted ?? 0, 'order');
+  return [boxes([
+    ['Total procurement value', short(k.total_procurement_value_paise), { icon: 'trend', tone: 'em', note: 'committed (legacy + live)' }],
+    ['Savings vs tender', short(k.savings_total_paise), { icon: 'shield', tone: 'em', up: true, note: k.savings_bp_of_value === null ? 'on orders with a tender rate' : `${(k.savings_bp_of_value / 100).toFixed(1)}% of spend` }],
+    ['Avg cycle time', k.avg_cycle_days === null ? '—' : many(k.avg_cycle_days, 'day'), { icon: 'clock', tone: 'amb', note: `requisition → PO (${goal})` }],
+    ['Vendor on-time delivery', k.vendor_on_time_pct === null ? '—' : `${Math.round(k.vendor_on_time_pct)}%`, { icon: 'truck', note: 'active vendor base' }]]),
+  h('div.grid2', null,
+    picture('Savings by project', '₹ lakh', a.savings_by_project, (rows) => chart({ ...LAKH, legend: true, labels: rows.map((x) => x.project), sets: [
+      { name: 'Legacy POs', color: PAL.navy2, stack: 'a', values: rows.map((x) => lakh(x.legacy_paise)) }, { name: 'Live POs', color: PAL.em, stack: 'a', values: rows.map((x) => lakh(x.live_paise)) }] })),
+    picture('Requisition → PO funnel', null, a.funnel, (rows) => chart({ kind: 'across', bare: true, labels: rows.map((f) => STAGE[f.stage] ?? human(f.stage)), sets: [{ name: 'Requisitions', color: PAL.navy2, values: rows.map((f) => f.requisitions) }] })),
+    picture('Committed value by category', '₹ lakh', a.committed_by_category, (rows) => chart({ ...LAKH, labels: rows.map((c) => firstWords(c.category)), sets: [{ name: 'Committed', color: PAL.em, values: rows.map((c) => lakh(c.value_paise)) }] })),
+    picture('Vendor score distribution', 'approved vendors', a.vendor_score_distribution, (rows) => chart({ kind: 'ring', cutout: '58%', labels: rows.map((b) => b.band.replace('-', '–')), sets: [{ color: [PAL.red, PAL.amb, PAL.navy2, PAL.em], values: rows.map((b) => b.vendors) }] }))),
+  loaded(() => moreCharts(project_id)), absent(missing)];
+}
+
+/** What this system can also draw, below the charts of the final design. */
+async function moreCharts(project_id) {
+  const m = await get('reporting/analytics/more', { project_id });
+  const all = [
+    ...graphs(['prices', 'cycle', 'vendor'], m),
+    m.purchases_by_year && card('Purchases by year', chart({ money: true, labels: m.purchases_by_year.map((y) => String(y.year)), sets: [{ name: 'Bought', color: PAL.navy2, values: m.purchases_by_year.map((y) => y.value_paise) }] }), null, 'past purchases and orders'),
+    m.past_by_category && card('Every purchase on record by category', chart({ kind: 'across', bare: true, format: (v) => short(v * 1e9), labels: m.past_by_category.map((c) => firstWords(c.category)), sets: [{ name: 'Bought', color: PAL.em2, values: m.past_by_category.map((c) => c.value_paise / 1e9) }] }), null, '₹ Cr, past purchases and orders'),
+  ].filter(Boolean);
+  return all.length > 0 && [h('h2.more', null, 'More from this system'), h('div.grid2', null, all)];
+}
+
+const moment = (text) => new Date(text).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).replace(',', '');
+
+/** All eleven reports: read one here, or take it as a file. */
+function reportCards(all, project_id) {
+  const csv = (r) => download(`reporting/reports/${r.id}/export.csv`, { project_id });
+  const open = async (r) => {
+    const d = await get(`reporting/reports/${r.id}`, { project_id });
+    const body = d.available
+      ? [h('p.muted', null, `Generated ${moment(d.generated_at)} · ${many(d.rows.length, 'row')} · scope: ${d.scope}`), await table(d.rows, d.columns.map((c) => [c.key, c.label]), { empty: 'No row in this report now.' }), absent(Object.entries(d.not_shown ?? {}).map(([id, why]) => ({ id, reason: why })))]
+      : h('p.notice', null, d.reason ?? 'This report is not available.');
+    dialog({ title: d.title, wide: true, body: h('div', null, body), also: d.available && h('button.btn.em', { type: 'button', onclick: () => csv(r) }, 'Export CSV / Excel') });
+  };
+  return [h('div.choices', null, all.map((r) => {
+    const preview = act('Preview', { run: () => open(r), after: () => {} });
+    preview.prepend(icon('eye'));
+    preview.setAttribute('aria-label', `Preview: ${r.title}`);
+    return card(null, [h('div', null, h('b', null, r.title), muted(r.description)), preview,
+      h('button.btn.em', { type: 'button', disabled: !r.available, title: r.reason, 'aria-label': `Export: ${r.title}`, onclick: () => csv(r) }, icon('dl'), 'Export')]);
+  })), h('p.notice.sim.row', null, icon('alert'), 'Each report comes as a CSV file, which opens in Excel.')];
+}
+
+/** The audit trail: newest first, narrowed by words and by role. */
+async function auditLog() {
+  const { roles } = await get('history/filters');
+  const sought = h('input', { type: 'search', placeholder: 'Search action, reference, user…', 'aria-label': 'Search the audit log' });
+  const role = h('select', { 'aria-label': 'Role' }, h('option', { value: '' }, 'All roles'), roles.map((r) => h('option', { value: r.code }, r.name)));
+  const said = h('span.muted', { 'aria-live': 'polite' });
+  const list = h('div');
+  const draw = async (before) => {
+    const asked = `${sought.value}|${role.value}`;
+    const d = await get('history/events', { q: sought.value.trim(), role: role.value, before_id: before, limit: 60 });
+    if (asked !== `${sought.value}|${role.value}`) return;    // typed on meanwhile
+    said.textContent = `${many(d.total, 'event')} · append-only`;
+    const rows = await table(d.events, [
+      ['Timestamp', (e) => moment(e.occurred_at)],
+      ['User', (e) => h('span', null, h('b', null, e.who.outside_company ? 'Vendor' : e.who.name), h('small', null, e.who.outside_company ? 'outside the company' : e.who.role))],
+      ['Action', (e) => e.action_label], ['Reference', (e) => h('b', null, e.reference ?? '—')], ['Detail', (e) => e.detail ?? '—']], { empty: 'Nothing matches.' });
+    const more = d.next_before_id && h('button.btn', { type: 'button', onclick: async () => { more.remove(); await draw(d.next_before_id); } }, 'Show older events');
+    if (before) list.append(rows, more || ''); else list.replaceChildren(rows, more || '');
+  };
+  let soon;
+  sought.addEventListener('input', () => { clearTimeout(soon); soon = setTimeout(draw, 300); });
+  role.addEventListener('change', () => draw());
+  await draw();
+  return h('div.log', null, card(null, [h('form.filters', { onsubmit: (e) => e.preventDefault() }, sought, role, said), list]));
+}
+
 export function reports(route) {
-  const list = can('reporting.reports.view');
-  return page('Analytics & Reports', 'Management analytics, and reports to read here or download.', null, tabs(route, [
-    list && ['analytics', 'Analytics', async () => {
-      const a = await get('reporting/analytics', { project_id: route.params.get('project_id') });
-      const missing = Object.entries(a.not_available ?? {}).map(([id, why]) => ({ id, reason: why }));
-      return [filters(route, [['project_id', 'Project', pick.projects]]), boxes([
-          ['Total procurement value', short(a.kpis.total_procurement_value_paise), { icon: 'trend', tone: 'em', note: `${short(a.kpis.imported_committed_paise)} past + ${short(a.kpis.live_committed_paise)} orders` }],
-          ['Savings against tender', short(a.kpis.savings_vs_tender_paise), { icon: 'shield', tone: 'em', note: 'orders made in the system' }],
-          ['Average cycle time', a.kpis.avg_cycle_days === null ? '—' : many(a.kpis.avg_cycle_days, 'day'), { icon: 'clock', tone: 'amb', note: `requisition to order, ${many(a.kpis.cycle_orders_counted ?? 0, 'order')}` }],
-          ['Deliveries on time', a.kpis.vendor_on_time_pct === null ? '—' : `${Number(a.kpis.vendor_on_time_pct)}%`, { icon: 'truck', note: 'orders delivered or due' }]]),
-        h('div.grid2', null,
-          card('Orders by category', !a.committed_by_category ? NO_VIEW() : a.committed_by_category.length ? chart({ kind: 'ring', money: true, labels: a.committed_by_category.map((c) => c.category), sets: [{ values: a.committed_by_category.map((c) => c.value_paise) }] }) : muted('No order yet.')),
-          card('Requisitions at each stage', !a.funnel ? NO_VIEW() : bars(a.funnel.map((f) => ({ name: human(f.stage), value: f.requisitions, text: String(f.requisitions) })))),
-          card('Vendor scores', !a.vendor_score_distribution ? NO_VIEW() : bars(a.vendor_score_distribution.map((b) => ({ name: b.band, value: b.vendors, text: String(b.vendors) })))),
-          card('Savings by project', !a.savings_by_project ? NO_VIEW() : a.savings_by_project.length ? chart({ money: true, labels: a.savings_by_project.map((x) => x.project), sets: [{ name: 'Saved against tender', color: PAL.em, values: a.savings_by_project.map((x) => x.live_paise) }] }) : muted('No saving yet.'))), absent(missing)];
-    }],
-    list && ['reports', 'Reports', async () => {
-      const all = await get('reporting/reports');
-      const key = route.params.get('report') ?? all[0].id;
-      const project_id = route.params.get('project_id');
-      return [filters(route, [['report', 'Report', all.map((r) => [r.id, r.title])], ['project_id', 'Project', pick.projects]]), loaded(async () => {
-        const r = await get(`reporting/reports/${key}`, { project_id });
-        if (!r.available) return card(r.title, h('p.notice', null, r.reason ?? 'This report is not available.'));
-        const keyed = r.columns.map((c) => [c.key, c.label]);
-        return card(r.title, [muted(`${r.description}. Scope: ${r.scope}. As of ${date(r.generated_at)}.`), await table(r.rows, keyed)],
-          h('button.btn', { type: 'button', onclick: () => download(`reporting/reports/${key}/export.csv`, { project_id }) }, 'Download CSV'));
-      })];
-    }],
+  const every = can('reporting.reports.view') && get('reporting/reports');
+  const log = can('history.view');
+  return page('Analytics & Reports', `Management analytics, eleven downloadable reports${log ? ' and the full audit trail' : ''}.`, null, tabs(route, [
+    every && ['analytics', 'Management analytics', () => analytics(route)],
+    every && ['reports', 'Reports', async () => reportCards(await every, route.params.get('project_id')), every.then((all) => all.length)],
+    log && ['audit', 'Audit log', auditLog, get('history/events', { limit: 1 }).then((d) => d.total)],
   ]));
 }
 

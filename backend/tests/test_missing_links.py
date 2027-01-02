@@ -227,8 +227,8 @@ def test_a_released_service_order_counts_as_committed(acx: Acx) -> None:
         assert read is not None and read[project]["committed_paise"] == ex_gst
     # and the project report, which speaks ex-GST
     report = c.call("GET", "reporting/reports/project_wise", ok=200)
-    (row,) = [r for r in report["rows"] if r["committed_paise"]]
-    assert row["committed_paise"] == ex_gst
+    (row,) = [r for r in report["rows"] if r["services_paise"]]
+    assert row["services_paise"] == ex_gst and row["committed_paise"] == 0
 
 
 # -- 5. the reminders -------------------------------------------------------------------------

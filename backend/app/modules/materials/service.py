@@ -352,6 +352,7 @@ def item_briefs(db: Session) -> dict[str, dict[str, str | None]]:
         text(
             "SELECT i.id, i.item_code, i.hsn_code, c.name FROM material_items i"
             " JOIN material_categories c ON c.id = i.category_id"
+            " ORDER BY i.created_at, i.item_code"
         )
     ).all()
     return {str(r.id): {"code": r.item_code, "hsn": r.hsn_code, "category": r.name} for r in rows}
