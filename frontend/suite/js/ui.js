@@ -71,16 +71,24 @@ export function page(title, sub, actions, ...body) {
 export const card = (title, body, actions, note) => h('section.card', null,
   title && h('div.hd', null, h('h2', null, title), note && h('small', null, note), h('div.r', null, actions)), h('div.bd', null, body));
 
-/** Tabs that live in the address, so Back and a reload keep the place. */
+/** Tabs that live in the address, so Back and a reload keep the place: [id, text, draw, how many (or a promise of it)]. */
 export function tabs(route, list) {
   const shown = list.filter(Boolean);
   const open = shown.find(([id]) => id === route.params.get('tab')) ?? shown[0];
   return [
-    h('div.tabs', { role: 'tablist' }, shown.map(([id, text]) => h(`a${id === open[0] ? '.on' : ''}`, {
+    h('div.tabs', { role: 'tablist' }, shown.map(([id, text, , count]) => h(`a${id === open[0] ? '.on' : ''}`, {
       role: 'tab', 'aria-selected': String(id === open[0]), href: route.link({ tab: id }),
-    }, text))),
+    }, text, counted(count)))),
     loaded(open[2]),
   ];
+}
+
+/** The small number beside a tab's name; it comes when it is known. */
+function counted(count) {
+  if (count === undefined) return null;
+  const node = h('small', { hidden: true });
+  Promise.resolve(count).then((n) => { if (n !== null) { node.textContent = number(n); node.hidden = false; } }, () => {});
+  return node;
 }
 
 const ICONS = [[/late|overdue|mismatch|failed|risk|delay|exposure|low|finished|reject|blacklist|cancel/i, 'alert'], [/sav|verified|accepted|approved vendor|on time/i, 'shield'],
@@ -386,8 +394,8 @@ export function form({ fields, run, submit = 'Save', danger, cancel }) {
   return node;
 }
 
-export function dialog({ title, ask, fields = [], run, done, danger, submit = 'Save', after, body }) {
-  const box = h('dialog', { 'aria-label': title });
+export function dialog({ title, ask, fields = [], run, done, danger, submit = 'Save', after, body, wide, also }) {
+  const box = h(`dialog${wide ? '.wide' : ''}`, { 'aria-label': title });
   const close = () => {
     if (box.querySelector('form')?.dirty && !window.confirm('Leave without saving what you typed?')) return;
     box.close();
@@ -400,7 +408,7 @@ export function dialog({ title, ask, fields = [], run, done, danger, submit = 'S
       box.close();
       if (after) after(reply); else changed(done ?? 'Saved.');
     },
-  }) : h('div.formActs', null, h('button.btn', { type: 'button', onclick: close }, 'Close'));
+  }) : h('div.formActs', null, h('button.btn', { type: 'button', onclick: close }, 'Close'), also);
   box.append(h('h2', null, title), ask ? h('p', null, ask) : '', body ?? '', content);
   box.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
   box.addEventListener('close', () => box.remove());

@@ -37,6 +37,8 @@ def _dates(date_from: date | None, date_to: date | None) -> None:
 def list_events(
     ctx: ViewerCtx,
     user_id: uuid.UUID | None = None,
+    role: Text = None,
+    q: Annotated[str | None, Query(max_length=100)] = None,
     area: Text = None,
     action: Text = None,
     subject_type: Annotated[str | None, Query(max_length=64)] = None,
@@ -51,6 +53,8 @@ def list_events(
     return service.events(
         ctx.db,
         user_id=user_id,
+        role=role,
+        q=q,
         area=area,
         action=action,
         subject_type=subject_type,
@@ -71,6 +75,8 @@ def filter_choices(ctx: ViewerCtx) -> dict[str, Any]:
 def export(
     ctx: ViewerCtx,
     user_id: uuid.UUID | None = None,
+    role: Text = None,
+    q: Annotated[str | None, Query(max_length=100)] = None,
     area: Text = None,
     action: Text = None,
     subject_type: Annotated[str | None, Query(max_length=64)] = None,
@@ -84,6 +90,8 @@ def export(
         ctx.db,
         ctx.principal,
         user_id=user_id,
+        role=role,
+        q=q,
         area=area,
         action=action,
         subject_type=subject_type,

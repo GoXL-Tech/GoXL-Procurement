@@ -768,7 +768,16 @@ def _history(
         actor_org_id=actor.org_id,
         subject_type="vendor_relationship",
         subject_id=str(relationship_id),
-        data={"vendor_org_id": str(vendor_org_id), "from": before, "to": after, "reason": reason},
+        data={
+            "ref": db.scalar(
+                text("SELECT display_name FROM vendor_profiles WHERE org_id = :v"),
+                {"v": vendor_org_id},
+            ),
+            "vendor_org_id": str(vendor_org_id),
+            "from": before,
+            "to": after,
+            "reason": reason,
+        },
     )
     publish(
         db,

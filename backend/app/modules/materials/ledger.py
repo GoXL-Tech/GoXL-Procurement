@@ -22,6 +22,8 @@ What is worked out from the ledger, and what is not:
 * `net_ordered` = ordered less cancelled, and `awaiting_delivery` = net_ordered less
   received.
   Both come only from the ledger, so they need no agreement about rates or budgets.
+* What was ordered before this system was used (`opening.py`) is part of `ordered`, and is
+  not awaited.
 * **No remaining budget and no approved-scope value.** Which rate those use is still open
   (BRG-M6), so no such figure is worked out anywhere.
 """
@@ -137,13 +139,16 @@ def quantities(db: Session, project_line_id: uuid.UUID) -> dict[str, str]:
             "SELECT"
             " coalesce(sum(qty) FILTER (WHERE kind = 'ordered'), 0) AS ordered,"
             " coalesce(sum(qty) FILTER (WHERE kind = 'received'), 0) AS received,"
-            " coalesce(sum(qty) FILTER (WHERE kind = 'cancelled'), 0) AS cancelled"
+            " coalesce(sum(qty) FILTER (WHERE kind = 'cancelled'), 0) AS cancelled,"
+            " coalesce((SELECT ordered_qty FROM material_openings"
+            "  WHERE project_line_id = :line), 0) AS before"
             " FROM material_quantity_ledger"
             " WHERE org_id = app_current_org() AND project_line_id = :line"
         ),
         {"line": project_line_id},
     ).one()
-    ordered = Decimal(row.ordered)
+    before = Decimal(row.before)  # ordered, and delivered, before this system was used
+    ordered = Decimal(row.ordered) + before
     received = Decimal(row.received)
     cancelled = Decimal(row.cancelled)
     net = ordered - cancelled
@@ -152,7 +157,7 @@ def quantities(db: Session, project_line_id: uuid.UUID) -> dict[str, str]:
         "received": str(received),
         "cancelled": str(cancelled),
         "net_ordered": str(net),
-        "awaiting_delivery": str(net - received),
+        "awaiting_delivery": str(net - before - received),
     }
 
 

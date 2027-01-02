@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.principal import Principal
 from app.modules.reporting import live, reports
 from app.modules.reporting.analysis import analysis
+from app.modules.reporting.dashboard_charts import dashboard_charts
 from app.modules.reporting.forecast import forecast
 
 
@@ -36,6 +37,16 @@ def management_figures(
 ) -> dict[str, Any]:
     """The Analytics tab: savings, delivery and cycle time on the projects in view."""
     return reports.analytics(db, actor, project_id)
+
+
+def more_charts(db: Session, actor: Principal, project_id: uuid.UUID | None) -> dict[str, Any]:
+    """What this system can also draw: the Dashboard's buying charts, and every purchase on
+    record per category and, for someone who may see the past data, per year."""
+    out = dashboard_charts(db, actor, project_id=project_id)
+    out["past_by_category"] = reports.past_by_category(reports.book(db, actor, project_id))
+    if project_id is None and "reporting.view" in actor.permissions:
+        out["purchases_by_year"] = purchases_by_year(db, actor)
+    return {name: rows for name, rows in out.items() if rows}
 
 
 def vendor_performance(db: Session, actor: Principal) -> dict[str, Any]:

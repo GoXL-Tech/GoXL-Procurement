@@ -2,7 +2,7 @@ id: history
 name: History log
 version: 0.1.0
 kind: platform
-depends_on: [audit, identity]
+depends_on: [audit, identity, access]
 permissions:
   - id: history.view
     description: See the company's history log - who did what and when - and export it (Super Admin)

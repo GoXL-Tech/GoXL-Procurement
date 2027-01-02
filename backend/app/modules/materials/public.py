@@ -11,6 +11,7 @@ Reads for other modules (own company only, under the caller's row-level security
 
     get_item(db, item_id)                   one material
     item_briefs(db)                         code, HSN and category of every material, by id
+    openings(db)                            what each line had ordered before this system
     project_items(db, actor, project_id)    the materials on a project, with their rates
     quantities(db, project_line_id)         ordered, received, cancelled, awaiting delivery
     approved_left(db, project_line_id)      approved quantity not ordered yet; None: no limit
@@ -44,6 +45,7 @@ from app.modules.materials.ledger import (
     record_price,
     record_quantity,
 )
+from app.modules.materials.opening import openings
 from app.modules.materials.service import get_item, item_briefs
 from app.modules.materials.service import list_project_lines as project_items
 
@@ -57,6 +59,7 @@ __all__ = [
     "approved_left",
     "get_item",
     "item_briefs",
+    "openings",
     "price_history",
     "project_directory_available",
     "project_items",

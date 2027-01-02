@@ -70,6 +70,7 @@ def with_opening(card: dict[str, Any], opening: dict[str, int] | None) -> dict[s
         "orders": card["orders"] + opening["orders"],
         "score": score.overall(parts),
         "price_pct": str(opening["price_pct"]),
+        "delivery_pct": str(opening["delivery_pct"]),
         "on_time_pct": str(opening["on_time_pct"]),
         "quality_pct": str(opening["quality_pct"]),
         "terms_pct": str(opening["terms_pct"]),

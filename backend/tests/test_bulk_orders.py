@@ -469,8 +469,9 @@ def test_the_utilisation_report_lists_each_site_and_the_unassigned_pool(acx: Acx
         "1000.000",
         "2000.000",
     )
+    assert dahej["item"] == o["item_code"]
     assert dahej["bulk_order"] == o["number"] and dahej["rate_paise"] == 38_000
-    assert dahej["status"] == "active" and dahej["discount_bp"] == o["discount_bp"]
+    assert dahej["status"] == "Active" and dahej["discount_bp"] == o["discount_bp"]
     assert rows["(unassigned pool)"]["allocated"] == "500.000"
 
     one = acx.client.get(

@@ -99,6 +99,7 @@ def card(
         "orders_on_time": on_time_n,
         "score": overall(parts),
         "price_pct": _str(parts["price"]),
+        "delivery_pct": _str(parts["delivery"]),
         "on_time_pct": _str(parts["delivery"]),
         "quality_pct": _str(parts["quality"]),
         "terms_pct": _str(parts["terms"]),

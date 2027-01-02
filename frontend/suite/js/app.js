@@ -120,7 +120,9 @@ const BY_PROJECT = new Set(['home', 'dashboard', 'departments', 'tender', 'plann
 const everything = () => ({ vendor: VENDOR, platform: PLATFORM }[me.access.org_kind] ?? BUYER);
 const allowed = ([, , , licence, permissions, codes]) => (licence === 'demo' ? demo.logins.length > 0 : !licence || me.access.org_kind !== 'buyer' || has(licence))
   && (!permissions || can(...permissions)) && (!codes || codes.some(isRole));
-const menu = () => everything().map(([group, items]) => [group, items.filter(allowed)]).filter(([, items]) => items.length);
+/** The audit log is a tab of Analytics & Reports; only the Super Admin keeps its own line for it. */
+const twice = ([screen]) => screen === 'activity' && !isRole('super_admin') && has('reporting.insights') && can('reporting.reports.view');
+const menu = () => everything().map(([group, items]) => [group, items.filter((i) => allowed(i) && !twice(i))]).filter(([, items]) => items.length);
 
 /** The address as the screens use it. `link({tab:'x'})` is the same place with one change. */
 function readRoute() {

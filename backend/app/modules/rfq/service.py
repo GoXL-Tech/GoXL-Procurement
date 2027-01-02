@@ -475,6 +475,7 @@ def _insert(
         subject_type="rfq",
         subject_id=str(rfq_id),
         data={
+            "ref": _row(db, rfq_id).number,
             "requisition_id": str(requisition_id) if requisition_id else None,
             "vendors": len(vendor_org_ids),
         },
@@ -560,7 +561,12 @@ def release(
         actor_user_id=actor.user_id,
         subject_type="rfq",
         subject_id=str(rfq_id),
-        data={"vendors": len(invited), "deadline": deadline.isoformat()},
+        data={
+            "ref": row.number,
+            "note": f"{len(invited)} vendors invited",
+            "vendors": len(invited),
+            "deadline": deadline.isoformat(),
+        },
     )
     publish(
         db,
@@ -593,6 +599,7 @@ def remind(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
         actor_user_id=actor.user_id,
         subject_type="rfq",
         subject_id=str(rfq_id),
+        data={"ref": row.number, "note": "Reminder sent to the invited vendors"},
     )
     return _view(_row(db, rfq_id), vendors_of(db, rfq_id))
 
@@ -619,7 +626,7 @@ def close(
         actor_user_id=actor.user_id,
         subject_type="rfq",
         subject_id=str(rfq_id),
-        data={"reason": reason},
+        data={"ref": row.number, "reason": reason},
     )
     publish(
         db,
