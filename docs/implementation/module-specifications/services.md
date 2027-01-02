@@ -167,6 +167,17 @@ a `DOCTYPE` or `ENTITY` declaration is refused before parsing, each unpacked par
 to 40 MB, and a sheet may hold at most 2000 rows and 40 columns. No formula is worked out,
 only the value already saved in the cell, and every value comes back as text.
 
+**What the check catches (31 Dec 2026).** Everything that could not be stored is a refused row
+with its reason, so it never stops the good rows at confirmation: a service code over 40
+characters (codes are compared with single spaces, as the catalogue keeps them), a rate above
+9223372036854775807 paise (`bigint`), a quantity of 10^14 or more (`numeric(18, 4)`), and `NaN` or
+`Infinity`. The same limits answer 422 when a line is set by hand. The line number is the row
+number Excel shows, blank rows included. A damaged file or one over 5 MB is refused with 422.
+An import being decided is locked, so two people cannot both decide it.
+
+`project_lines` replaces the whole line: an empty cell **or a missing column clears** the value
+stored now. The screen does not warn about that yet.
+
 An applied row publishes exactly the event a manual change would —
 `services.item_created.v1` or `services.project_line_changed.v1` — with
 `source: "import"` and `source_ref` naming the import, in the same transaction. A cancelled
@@ -248,6 +259,10 @@ permission and licence; the history log; company isolation for imports; nothing 
 until another module says so; movements added up; the same event counted once; bad movements
 refused; quantities needing the project check; a service not on the project; company
 isolation for movements; no balance-to-award figure offered; and the public interface.
+
+`tests/test_service_import_checks.py` (25): the limits above at and just past the edge, row
+numbers in CSV and Excel, damaged and oversized files, two decisions at the same moment, and
+rates staying whole paise with a blank cell clearing the stored value.
 
 ### Dependencies (verified on `main`, 7 Dec 2026)
 

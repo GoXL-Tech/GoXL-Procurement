@@ -35,6 +35,7 @@ PURPOSE = "service_import"
 KINDS = ("items", "project_lines")
 STATUSES = ("checked", "applied", "cancelled")
 MAX_ERRORS = 200
+MAX_FILE_MB = 5  # the same as `service_import` in manifest.yaml
 
 ITEM_COLUMNS = (
     "service_code",
@@ -81,7 +82,7 @@ def _int(value: str, name: str) -> int | None:
 def _check_item_row(
     db: Session, row: dict[str, str], categories: dict[str, uuid.UUID], seen: set[str]
 ) -> dict[str, Any]:
-    code = row.get("service_code", "").strip()
+    code = " ".join(row.get("service_code", "").split())  # as the catalogue keeps it
     if not code:
         raise service.InvalidService("service_code is required and is never generated")
     if code in seen:
@@ -173,8 +174,10 @@ def check(
         # Keeps the project safeguard: refuses while the projects module is absent.
         service.ensure_project(db, actor, project_id)
 
-    table = sheets.read_table(data, filename)
-    missing = [c for c in REQUIRED[kind] if c not in table[0]]
+    if len(data) > MAX_FILE_MB * 1024 * 1024:
+        raise sheets.InvalidSheet(f"the file is larger than {MAX_FILE_MB} MB")
+    table = sheets.read_table(data)
+    missing = [c for c in REQUIRED[kind] if c not in table[0][1]]
     if missing:
         raise sheets.InvalidSheet(f"the sheet needs these columns: {', '.join(missing)}")
 
@@ -183,7 +186,7 @@ def check(
     accepted: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for number, row in enumerate(table, start=2):  # line 1 holds the column names
+    for number, row in table:
         try:
             if kind == "items":
                 clean = _check_item_row(db, row, categories, seen)
@@ -263,12 +266,15 @@ def _view(row: Any) -> dict[str, Any]:
     }
 
 
-def get(db: Session, import_id: uuid.UUID) -> dict[str, Any]:
+def get(db: Session, import_id: uuid.UUID, *, deciding: bool = False) -> dict[str, Any]:
+    """One upload. `deciding` holds it until the end of the transaction, so that a second
+    person's decision waits, and then finds that it was already decided."""
+    lock = " FOR UPDATE" if deciding else ""
     row = (
         db.execute(
             text(
                 f"SELECT {FIELDS} FROM service_imports"  # noqa: S608 - fixed column list
-                " WHERE id = :id AND org_id = app_current_org()"
+                f" WHERE id = :id AND org_id = app_current_org(){lock}"
             ),
             {"id": import_id},
         )
@@ -297,7 +303,7 @@ def recent(db: Session, *, limit: int = 20) -> list[dict[str, Any]]:
 
 def confirm(db: Session, actor: Principal, import_id: uuid.UUID) -> dict[str, Any]:
     """Step 2: apply the rows that passed. An import is decided only once."""
-    record = get(db, import_id)
+    record = get(db, import_id, deciding=True)
     if record["status"] != "checked":
         raise service.InvalidService(f"this import was already {record['status']}")
     if record["kind"] == "project_lines":
@@ -347,7 +353,7 @@ def confirm(db: Session, actor: Principal, import_id: uuid.UUID) -> dict[str, An
 
 def cancel(db: Session, actor: Principal, import_id: uuid.UUID) -> dict[str, Any]:
     """Throw the import away. Nothing was applied, so nothing has to be undone."""
-    record = get(db, import_id)
+    record = get(db, import_id, deciding=True)
     if record["status"] != "checked":
         raise service.InvalidService(f"this import was already {record['status']}")
     _decide(db, actor, import_id, "cancelled")
