@@ -71,6 +71,31 @@ Bids are append-only (a trigger refuses changes).
 - **No bids once the buying company switches Negotiation off** (or loses the licence): the
   bid is refused with "this round is closed", and the vendor's list shows the round closed.
 
+Smaller problems, fixed the same day (`neg_0003`):
+
+- **One change at a time.** Every change on the buying side (approve, start or close a
+  round, finalise, cancel) first holds the negotiation, so two people acting at once get
+  a clear refusal, never a server error.
+- **A big drop is asked about once more.** A bid more than 20 % below the vendor's current
+  rate is refused until it is sent again with `confirm_big_drop` (the portal's tick box),
+  because a bid can never be taken back (founder question 9).
+- **A repeated bid is answered plainly.** The same bid sent again (a second click, or a
+  retry after the reply was lost) answers 200 with `already_received: true` and stores
+  nothing.
+- **Ties.** At the same landed rate, the vendor that reached it first ranks higher, for the
+  buyer and in the vendor's own rank; vendors still on the same first offer share it
+  (founder question 10).
+- **Exact times.** The deadline check, the bid's stamp, the extension and a manual close
+  use the real clock, so no bid is ever stamped after the close or the deadline.
+- **The audit trail.** The buying company's log now has every bid
+  (`negotiation.bid_submitted`, with the vendor), every extension
+  (`negotiation.round_extended`, old and new deadline) and every round that ran out by
+  itself (`negotiation.round_expired`, written when the negotiation is next read). The
+  vendor's own log has its bids too.
+- **The list** reads the same number of queries however many negotiations there are.
+- **The portal** updates an open round every 15 seconds (never while a bid is being
+  typed); the target box is labelled "Internal target (vendors never see this)".
+
 ## Tables (`neg_0001`, forced RLS on `org_id`)
 
 `negotiations` (one live per RFQ), `negotiation_vendors` (the shortlist with each first
@@ -98,6 +123,8 @@ offer), `negotiation_rounds` (one open per negotiation), `negotiation_bids` (app
 6. May the Simple preset skip the two shortlist approvals? (Yes, as in the prototype.)
 7. Are vendors left off the shortlist told? (No.)
 8. Who inside the company sees the internal target? (Those who may propose or run negotiations.)
+9. How big a drop in one bid should be asked about again? (More than 20 %.)
+10. Who ranks higher at the same rate? (The vendor that reached it first.)
 
 ## Not built
 
@@ -106,5 +133,5 @@ offer), `negotiation_rounds` (one open per negotiation), `negotiation_bids` (app
 | ~~Comparison and award at the negotiated rate (BR-313)~~ | **Built 26 Dec 2026** (Ayush, `quotations`): the statement, the ranking, the award and the purchase order all take the rates a finalised negotiation settled; the RFQ queue and detail carry the Negotiation stage. |
 | Alerts to approvers and invited vendors | Notification Center events are Savitri's; the events are published. |
 | Deadline reminders | Need the scheduler the suite does not have yet. |
-| Live push of auction ranks | The vendor's screen asks again every few seconds; push can come later. |
+| Live push of auction ranks | The vendor's screen reads again every 15 seconds while a round is open; push can come later. |
 | The screens | The new front end (Ayush). |

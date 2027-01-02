@@ -27,6 +27,7 @@ owns_tables:
   - negotiation_rounds
   - negotiation_bids
   - negotiation_settings
+  - negotiation_round_extensions
 api_prefix: /negotiations
 events_published:
   - negotiation.shortlist_proposed
