@@ -54,19 +54,16 @@ ViewerCtx = Annotated[RequestContext, Depends(_viewer)]
 RaiserCtx = Annotated[RequestContext, Depends(_raiser)]
 
 
-class NewRequisition(BaseModel):
+class Asked(BaseModel):
+    """One thing that is needed."""
+
     model_config = ConfigDict(extra="forbid")
 
-    project_id: uuid.UUID
     kind: Kind
     quantity: Decimal = Field(gt=0, max_digits=18, decimal_places=3)
-    required_by: dt.date
-    department_id: uuid.UUID | None = None
     item_id: uuid.UUID | None = None
     description: str | None = Field(default=None, max_length=300)
     uom: str | None = Field(default=None, max_length=16)
-    location: str | None = Field(default=None, max_length=160)
-    priority: Priority = "normal"
     estimated_rate_paise: int | None = Field(default=None, ge=0)
     specification: str | None = Field(default=None, max_length=4000)
     remarks: str | None = Field(default=None, max_length=4000)
@@ -77,7 +74,7 @@ class NewRequisition(BaseModel):
     stock_justification: str | None = Field(default=None, min_length=3, max_length=500)
 
     @model_validator(mode="after")
-    def _kind_fields(self) -> NewRequisition:
+    def _kind_fields(self) -> Asked:
         if self.kind == "material" and self.item_id is None:
             raise ValueError("a material requisition names a material")
         if self.kind in ("service", "small_store") and not self.description:
@@ -85,6 +82,26 @@ class NewRequisition(BaseModel):
         if self.kind == "service" and not self.uom:
             raise ValueError("a service requisition needs a unit of measure, e.g. 'job'")
         return self
+
+
+class Common(BaseModel):
+    """What is the same for everything on one form."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: uuid.UUID
+    required_by: dt.date
+    department_id: uuid.UUID | None = None
+    location: str | None = Field(default=None, max_length=160)
+    priority: Priority = "normal"
+
+
+class NewRequisition(Common, Asked):
+    pass
+
+
+class NewPackage(Common):
+    lines: list[Asked] = Field(min_length=2, max_length=service.MAX_TOGETHER)
 
 
 Purpose = Literal["drawing", "specification", "other"]
@@ -128,6 +145,15 @@ def requisition_summary(
 @router.post("", status_code=201, dependencies=[Depends(requires(service.CAPABILITY))])
 def raise_requisition(body: NewRequisition, ctx: RaiserCtx) -> dict[str, Any]:
     return service.create(ctx.db, ctx.principal, **body.model_dump())
+
+
+@router.post("/package", status_code=201, dependencies=[Depends(requires(service.CAPABILITY))])
+def raise_package(body: NewPackage, ctx: RaiserCtx) -> list[dict[str, Any]]:
+    """Several items on one form: a requisition each, sent for approval as one."""
+    common = body.model_dump(exclude={"lines"})
+    return service.create_package(
+        ctx.db, ctx.principal, [line.model_dump() for line in body.lines], **common
+    )
 
 
 @router.get("/template", dependencies=[Depends(requires(service.CAPABILITY))])

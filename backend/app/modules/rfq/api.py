@@ -58,6 +58,18 @@ class NewRfq(BaseModel):
     commercial_terms: str | None = Field(default=None, max_length=4000)
 
 
+class NewPackage(BaseModel):
+    """Several approved requisitions of one project, to the same vendors."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    requisition_ids: list[uuid.UUID] = Field(min_length=2, max_length=service.MAX_TOGETHER)
+    vendor_org_ids: list[uuid.UUID] = Field(min_length=2, max_length=50)
+    quotation_deadline: dt.date | None = None
+    send_via: SendVia = "portal"
+    commercial_terms: str | None = Field(default=None, max_length=4000)
+
+
 class BulkSite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -103,6 +115,10 @@ class Reason(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class Close(Reason):
+    whole_package: bool = False
+
+
 @router.get("/counts", dependencies=[Licensed])
 def counts(ctx: ViewerCtx) -> dict[str, int]:
     """The four count boxes: awaiting RFQ, open, pending release, closed."""
@@ -133,6 +149,12 @@ def list_rfqs(
 @router.post("", status_code=201, dependencies=[Licensed])
 def create_rfq(body: NewRfq, ctx: CreatorCtx) -> dict[str, Any]:
     return service.create(ctx.db, ctx.principal, **body.model_dump())
+
+
+@router.post("/package", status_code=201, dependencies=[Licensed])
+def create_rfq_package(body: NewPackage, ctx: CreatorCtx) -> list[dict[str, Any]]:
+    """One RFQ for each requisition, sent out together and quoted on one form."""
+    return service.create_package(ctx.db, ctx.principal, **body.model_dump())
 
 
 @router.post("/bulk", status_code=201, dependencies=[Licensed])
@@ -178,5 +200,5 @@ def remind_vendors(rfq_id: uuid.UUID, ctx: CreatorCtx) -> dict[str, Any]:
 
 
 @router.post("/{rfq_id}/close", dependencies=[Licensed])
-def close_rfq(rfq_id: uuid.UUID, body: Reason, ctx: CreatorCtx) -> dict[str, Any]:
-    return service.close(ctx.db, ctx.principal, rfq_id, reason=body.reason)
+def close_rfq(rfq_id: uuid.UUID, body: Close, ctx: CreatorCtx) -> dict[str, Any]:
+    return service.close(ctx.db, ctx.principal, rfq_id, **body.model_dump())
