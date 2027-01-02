@@ -45,13 +45,14 @@ function signIn(root, note, signedIn) {
   if (!demo.logins.length) return;
   const fill = (p) => { box.querySelector('[name=identifier]').value = p.identifier; box.querySelector('[name=password]').value = p.password; scrollTo(0, 0); };
   const groups = [...new Set(demo.logins.map((p) => p.group))];
+  const one = new Set(demo.logins.map((p) => p.password)).size === 1;       // said once, not on every line
   Promise.all(groups.map(async (g) => {
-    const rows = await table(demo.logins.filter((p) => p.group === g), [['Designation', (p) => p.role], ['Name', (p) => p.name], ['User ID', (p) => p.identifier], ['Password', (p) => p.password], ['Sees', (p) => p.sees]],
+    const rows = await table(demo.logins.filter((p) => p.group === g), [['Designation', (p) => p.role], ['Name', (p) => p.name], ['E-mail', (p) => p.identifier], ...(one ? [] : [['Password', (p) => p.password]]), ['Sees', (p) => p.sees]],
       { acts: (p) => [h('button.btn', { type: 'button', onclick: () => fill(p) }, 'Fill'), act('Enter', { primary: true, run: () => enter(p), after: () => {} })] });
     const block = card(null, rows);
     block.classList.add('logins');
     return [h('h3', null, g), block];
-  })).then((blocks) => { if (view.isConnected) view.querySelector('.in').append(...blocks.flat()); });
+  })).then((blocks) => { if (view.isConnected) view.querySelector('.in').append(one ? h('div.notice.info.same', null, 'Everyone below has the same password: ', h('code', null, demo.logins[0].password), '. Only the e-mail changes.') : '', ...blocks.flat()); });
 }
 
 function forgot(root) {

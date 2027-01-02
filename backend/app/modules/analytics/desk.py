@@ -125,8 +125,9 @@ class Desk:
 
     @cached_property
     def categories(self) -> list[str]:
-        """What the category filter offers: only what somebody has asked for."""
-        return sorted(set(self._category_of_requisition.values()))
+        """What the category filter offers: the whole catalogue, and what was asked for."""
+        known = {str(i["category"]) for i in self._items.values() if i.get("category")}
+        return sorted(known | set(self._category_of_requisition.values()))
 
     @cached_property
     def requisitions(self) -> Rows | None:

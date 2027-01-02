@@ -53,6 +53,7 @@ READERS = (
     "stock",  # inventory: stock and asset totals
     "negotiations",  # negotiation: rounds and what they saved
     "performance",  # reporting: savings, vendor delivery and cycle time
+    "savings",  # reporting: the saving alone, also for whoever awards quotations
     "past_purchases",  # reporting: what was bought each year
     "plan",  # planner: planned materials and when their RFQ must go out
     "charts",  # reporting: L1/L2/L3 prices, best vendors, days per buying stage

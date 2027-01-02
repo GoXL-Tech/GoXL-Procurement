@@ -571,3 +571,19 @@ def test_the_headline_counts_the_tender_conditions_a_person_rated(company: Compa
 
     assert "tender_conditions_high_risk" not in headline
     assert headline["projects"] == 1
+
+
+# -- the start page ------------------------------------------------------------------------
+
+
+def test_the_start_page_shows_only_the_steps_a_person_may_open(company: Company) -> None:
+    def steps(headers: Any) -> set[str]:
+        answer = company.world.client.get("/api/v1/analytics/start", headers=headers)
+        assert answer.status_code == 200, answer.text
+        return set(answer.json()["steps"])
+
+    nothing = steps(company.person("store_manager"))
+    some = steps(company.person("store_manager", also=("requisitions.view",)))
+
+    assert "payables" not in nothing and "orders" not in nothing
+    assert "requisitions" in some

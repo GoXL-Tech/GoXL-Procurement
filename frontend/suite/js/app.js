@@ -3,10 +3,14 @@
 import { get, post, session } from './api.js';
 import { demo, gate } from './gate.js';
 import { icon } from './icons.js';
-import { can, has, me, readMe, view } from './me.js';
+import { can, has, isRole, me, readMe, view } from './me.js';
 import { badge, closeDialogs, h, load, onChanged, page, report, toast } from './ui.js';
 import { forget, projects } from './lookups.js';
+import { buildMenu, edge, sideMenu } from './sidemenu.js';
+import { tour } from './tour.js';
 import { dashboard } from './screens/dashboard.js';
+import { home } from './screens/home.js';
+import { isPreview, place, preview } from './screens/preview.js';
 import * as overview from './screens/overview.js';
 import * as plan from './screens/plan.js';
 import * as source from './screens/source.js';
@@ -19,10 +23,19 @@ import * as portal from './screens/portal.js';
 
 const root = document.getElementById('app');
 
+const open = (id) => menu().some(([, items]) => items.some(([known]) => known === id)) || (id === 'boq' && allowed(BOQ));
+/* Screens of the final design without a back end yet, each with the designations that see it. */
+const soon = (id, name, ...codes) => [id, name, preview, 'demo', null, ['super_admin', ...codes]];
+const [PM, PROJ, ENG, SITE, OFFICER, STORE, INCHARGE, BOSS, MONEY] = ['procurement_manager', 'project_manager', 'engineering_head', 'engineer_in_charge', 'procurement_officer', 'store_manager', 'store_in_charge', 'ceo', 'accounts_finance'];
+/** Not in the menu: opened from Start here and from Project & CAPEX Setup. */
+const BOQ = soon('boq', 'Add your BOQ');
+
 /* [address, name, screen, licence, any of these permissions]. No permission listed: anyone
  * in the company. The names are the prototype's own. */
 const BUYER = [
   ['Overview', [
+    ['home', 'Start here', home(open, () => tour.start('main', open)), 'analytics.dashboard'],
+    soon('schedule', 'Project Schedule', PM, PROJ, ENG, OFFICER, SITE, BOSS),
     ['ceo', 'CEO Summary', overview.ceo, 'analytics.dashboard', ['analytics.ceo_summary.view']],
     ['dashboard', 'Dashboard', dashboard, 'analytics.dashboard', ['analytics.dashboard.view']],
     ['departments', 'Department Views', overview.departments, null, ['projects.view', 'projects.view_all']],
@@ -34,6 +47,13 @@ const BUYER = [
     ['materials', 'Material Master', plan.materialMaster, 'materials.catalogue', ['materials.view']],
     ['svcmaster', 'Service Master', plan.serviceMaster, 'services.catalogue', ['services.view']],
     ['requisitions', 'Material Requisitions', plan.requisitions, 'requisitions.core', ['requisitions.view', 'requisitions.view_all']],
+  ]],
+  ['Cost & Control', [
+    soon('costing', 'Cost & Margin Control', PM, PROJ, ENG, BOSS, MONEY),
+    soon('rules', 'Our Rules', PM, PROJ, ENG, OFFICER, SITE, STORE, INCHARGE),
+    soon('reconcile', 'Material Reconciliation', PM, PROJ, ENG, SITE, OFFICER, STORE, INCHARGE),
+    soon('revisions', 'BOQ Revisions & Extras', PM, PROJ, ENG, SITE, BOSS),
+    soon('clientbill', 'Work Done & Client Billing', PM, PROJ, SITE, BOSS, MONEY),
   ]],
   ['Source', [
     ['vendors', 'Vendor Management', source.vendors, 'vendors.management', ['vendors.view']],
@@ -60,6 +80,7 @@ const BUYER = [
     ['assistant', 'AI Procurement Assistant', insights.assistant, 'procurement_assistant.chat', ['procurement_assistant.use']],
   ]],
   ['Super Admin', [
+    soon('brand', 'Brand & Theme'),
     ['company', 'Company Registration', admin.company, null, ['organisations.configure']],
     ['setup', 'Project & CAPEX Setup', admin.setup, 'capex.setup', ['capex.view', 'capex.manage']],
     ['teams', 'Project Teams', admin.teams, null, ['projects.view', 'projects.view_all']],
@@ -88,17 +109,17 @@ const PLATFORM = [['GoXL Platform', [
   ['wpi', 'Market Rate Files', admin.wpi],
 ]]];
 
-const ICONS = { ceo: 'bar', dashboard: 'grid', departments: 'users', tender: 'file', planner: 'spark', budget: 'wallet', materials: 'box', svcmaster: 'gear', requisitions: 'file',
+const ICONS = { home: 'spark', schedule: 'trend', costing: 'wallet', rules: 'gear', reconcile: 'scale', revisions: 'file', clientbill: 'receipt', brand: 'store', ceo: 'bar', dashboard: 'grid', departments: 'users', tender: 'file', planner: 'spark', budget: 'wallet', materials: 'box', svcmaster: 'gear', requisitions: 'file',
   vendors: 'users', rfq: 'send', comparison: 'scale', market: 'trend', negotiation: 'swap', approvals: 'check', bulk: 'box', orders: 'receipt', receiving: 'truck', services: 'file', payables: 'wallet',
   ledger: 'wallet', gst: 'shield', inventory: 'box', reports: 'bar', history: 'trend', notifications: 'bell', assistant: 'spark', company: 'users', setup: 'gear', teams: 'users', workflow: 'check',
   config: 'gear', access: 'shield', activity: 'clock', portal: 'grid', rfqs: 'send', bids: 'swap', myorders: 'receipt', work: 'file', myinvoices: 'wallet', mymoney: 'bar', companies: 'users', profile: 'users',
   papers: 'file', platform: 'users', wpi: 'trend' };
 /** The screens the project in the top bar narrows. */
-const BY_PROJECT = new Set(['dashboard', 'departments', 'tender', 'planner', 'setup', 'teams', 'requisitions', 'rfq', 'orders', 'services', 'payables', 'gst', 'inventory', 'reports', 'receiving']);
+const BY_PROJECT = new Set(['home', 'dashboard', 'departments', 'tender', 'planner', 'setup', 'teams', 'requisitions', 'rfq', 'orders', 'services', 'payables', 'gst', 'inventory', 'reports', 'receiving']);
 
 const everything = () => ({ vendor: VENDOR, platform: PLATFORM }[me.access.org_kind] ?? BUYER);
-const allowed = ([, , , licence, permissions]) => (!licence || me.access.org_kind !== 'buyer' || has(licence))
-  && (!permissions || can(...permissions));
+const allowed = ([, , , licence, permissions, codes]) => (licence === 'demo' ? demo.logins.length > 0 : !licence || me.access.org_kind !== 'buyer' || has(licence))
+  && (!permissions || can(...permissions)) && (!codes || codes.some(isRole));
 const menu = () => everything().map(([group, items]) => [group, items.filter(allowed)]).filter(([, items]) => items.length);
 
 /** The address as the screens use it. `link({tab:'x'})` is the same place with one change. */
@@ -171,7 +192,7 @@ async function counts() {
 }
 
 function projectChooser() {
-  const select = h('select.proj', { 'aria-label': 'Project', hidden: true, onchange: () => {
+  const select = h('select.proj', { id: 'projSel', 'aria-label': 'Project', hidden: true, onchange: () => {
     view.project = select.value || null;
     const [path, search = ''] = location.hash.split('?');
     const params = new URLSearchParams(search);
@@ -197,41 +218,50 @@ function swapPerson() {
   return h('div.swap', null, h('span', null, 'Login as'), select);
 }
 
+function tourButton() {
+  const box = popup(h('button.btn', { id: 'tourBtn', type: 'button', 'aria-haspopup': 'true' }, 'Tour'), (panel) => panel.replaceChildren(...[['main', 'Walk me through the app'], ['page', 'Explain this screen']]
+    .map(([kind, text]) => h('button.it', { type: 'button', onclick: () => { panel.hidden = true; tour.start(kind, open); } }, text))));
+  box.classList.add('tourRel');
+  return box;
+}
+
 function frame() {
   view.project = null;
-  const side = h('nav', { id: 'side', 'aria-label': 'Main menu' },
-    h('div.brand', null, h('div.logo', null, 'G'), h('div', null, h('b', null, 'GoXL'), h('small', null, 'Procurement Suite'))),
-    h('div.nav', null, menu().map(([group, items]) => [h('h2', null, group), items.map(([id, name]) => h('a', { href: `#/${id}`, 'data-id': id }, icon(ICONS[id]), h('span', null, name)))])),
-    h('div.foot', null, demo.logins.length ? 'Demonstration · invented company and figures' : me.access.org_name ?? ''));
+  const buyer = me.access.org_kind === 'buyer';
+  const side = buildMenu([h('div.logo', null, 'G'), h('div', null, h('b', null, 'GoXL'), h('small', null, 'Procurement Suite'))],
+    menu().map(([group, items]) => [group, items.map(([id, name]) => h('a', { href: `#/${id}`, 'data-id': id }, icon(ICONS[id]), h('span', null, name), isPreview(id) && h('em', { title: 'Preview – not connected yet' }, h('span.sr', null, 'preview'))))]),
+    h('div.foot', null, demo.logins.length ? 'Demonstration · invented company and figures' : me.access.org_name ?? ''), buyer);
   const roles = me.access.roles.map((r) => r.name).join(', ');
   root.replaceChildren(side,
     h('header', { id: 'top' },
-      h('button.icon-btn', { id: 'menuBtn', type: 'button', 'aria-label': 'Menu', onclick: () => side.classList.toggle('open') }, icon('menu')),
+      h('button.icon-btn', { id: 'menuBtn', type: 'button', 'aria-label': 'Menu', 'aria-controls': 'side', 'aria-expanded': 'false', title: 'Menu  ( / )', onclick: sideMenu.toggle }, icon('menu')),
       h('div.crumb', null, h('span', null, ''), h('small', null, me.access.org_name ?? '')),
-      h('div.right', null, me.access.org_kind === 'buyer' && projectChooser(), swapPerson(), bell(),
+      h('div.right', null, buyer && tourButton(), buyer && projectChooser(), swapPerson(), bell(),
         h('button.icon-btn', { type: 'button', 'aria-label': 'Sign out', title: 'Sign out', onclick: signOut }, icon('logout')),
         popup(h('button.avatar', { type: 'button', 'aria-label': 'Who is signed in' }, initials(me.access.full_name)),
           (panel) => panel.replaceChildren(h('div.who', null, h('b', null, me.access.full_name ?? ''), h('small', null, me.access.org_name ?? ''), h('p', { style: 'margin:8px 0 0' }, roles && badge(roles, 'note'))))))),
     h('main', { id: 'main', tabIndex: -1 }),
-    menu().some(([, items]) => items.some(([id]) => id === 'assistant')) && h('a', { id: 'ask', href: '#/assistant' }, icon('spark'), 'Ask AI'));
+    menu().some(([, items]) => items.some(([id]) => id === 'assistant')) && h('a', { id: 'ask', href: '#/assistant' }, icon('spark'), h('span', null, 'Ask AI')), edge());
   counts();
+  if (buyer) tour.offer(open);
 }
 
 function draw() {
-  if (!me.access) { gate(root, note, start); note = null; return; }
+  if (!me.access) { tour.stop(); document.body.classList.remove('nav-auto'); gate(root, note, start); note = null; return; }
   const items = menu().flatMap(([, list]) => list);
   const route = readRoute();
   if (!route.screen) {
-    const first = items.find(([id]) => id === 'dashboard') ?? items[0];
+    const first = items.find(([id]) => id === 'home') ?? items.find(([id]) => id === 'dashboard') ?? items[0];
     if (first) { location.replace(`#/${first[0]}`); return; }
   }
-  const item = items.find(([id]) => id === route.screen);
+  const item = [...items, ...(open('boq') ? [BOQ] : [])].find(([id]) => id === route.screen);
   const main = document.getElementById('main');
-  document.getElementById('side').classList.remove('open');
   document.querySelectorAll('#side a').forEach((a) => {
     a.classList.toggle('on', a.dataset.id === route.screen);
     if (a.dataset.id === route.screen) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
+  document.getElementById('side').sort();
+  place(item && route.screen);
   document.querySelector('#top .crumb span').textContent = item?.[1] ?? '';
   document.getElementById('ask')?.toggleAttribute('hidden', route.screen === 'assistant');
   const chooser = document.querySelector('#top .proj');
