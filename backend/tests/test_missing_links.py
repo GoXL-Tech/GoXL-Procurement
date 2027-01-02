@@ -265,11 +265,11 @@ def test_an_invited_vendor_that_has_not_quoted_is_reminded_in_its_own_portal(acx
             {"v": b.q.vendor_b.org_id},
         )
     (due,) = events(b, "rfq_deadline")
-    assert "quote on RFQ" in due["title"]
+    assert "Reminder: quote on" in due["title"]
     send(b, "rfq_deadline")
     send(b, "rfq_deadline")  # twice in a day is once
-    assert sum("quote on RFQ" in t for t in b.titles(b.q.vendor_b.h)) == 1
-    assert not any("quote on RFQ" in t for t in b.titles(b.q.vendor_a.h))  # it quoted
+    assert sum("Reminder: quote on" in t for t in b.titles(b.q.vendor_b.h)) == 1
+    assert not any("Reminder: quote on" in t for t in b.titles(b.q.vendor_a.h))  # it quoted
     assert not any("Reminder: quote" in t for t in b.titles())  # and not in the buyer's inbox
 
     b.suspend(b.q.vendor_b.org_id)
@@ -326,12 +326,12 @@ def test_a_mismatched_invoice_tells_accounts_why_and_the_vendor_only_that(acx: A
         == "mismatch"
     )
     found = {e["title"]: e["message"] for e in events(b, "invoice_issue")}
-    assert set(found) == {"Invoice I-9 is on hold", "Your invoice I-9 needs attention"}
+    assert set(found) == {"Invoice mismatch - I-9", "Your invoice I-9 needs attention"}
     assert "%" not in found["Your invoice I-9 needs attention"]  # nothing of our tolerance
     send(b, "invoice_issue")
-    assert "Invoice I-9 is on hold" in b.titles(accounts)
+    assert "Invoice mismatch - I-9" in b.titles(accounts)
     mine = b.titles(b.o.vendor.h)
-    assert "Your invoice I-9 needs attention" in mine and "Invoice I-9 is on hold" not in mine
+    assert "Your invoice I-9 needs attention" in mine and "Invoice mismatch - I-9" not in mine
 
 
 # -- 6. an RFQ becomes a bulk order -----------------------------------------------------------

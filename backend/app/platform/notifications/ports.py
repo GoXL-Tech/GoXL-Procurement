@@ -26,7 +26,13 @@ VendorRoundReader = Callable[[Session], list[dict[str, Any]]]
 # job to know which vendors to visit; it reads none of that module's tables itself.
 VendorDirectory = Callable[[Session, uuid.UUID], list[uuid.UUID]]
 
+# Which of these alerts ask for something that has been done since. The module that sent them
+# answers for its own alerts, from their `dedupe_key`s: a sender may not change another
+# person's inbox, so this is worked out each time the inbox is read.
+FinishedReader = Callable[[Session, list[str]], set[str]]
+
 _vendor_rounds: VendorRoundReader | None = None
+_finished: dict[str, FinishedReader] = {}
 _vendor_directory: VendorDirectory | None = None
 
 
@@ -50,6 +56,16 @@ def vendor_rounds(db: Session) -> list[dict[str, Any]] | None:
     if _vendor_rounds is None:
         return None
     return _vendor_rounds(db)
+
+
+def register_finished_reader(source_module: str, read: FinishedReader) -> None:
+    """Called once by a module that sends alerts asking for an action."""
+    _finished[source_module] = read
+
+
+def finished(db: Session, source_module: str, keys: list[str]) -> set[str]:
+    read = _finished.get(source_module)
+    return read(db, keys) if read is not None and keys else set()
 
 
 def register_vendor_directory(read: VendorDirectory) -> None:

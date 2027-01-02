@@ -238,6 +238,11 @@ def numbered(function: str, written: str) -> Iterator[None]:
 # -- the company, its people and its vendors --------------------------------------------------
 
 
+def being_filled(name: str) -> str:
+    """What the company is called until its filling is complete."""
+    return f"{name} (being filled)"
+
+
 def company(f: Filler) -> uuid.UUID:
     """A buyer with every module it uses switched on, and its people."""
     from app.cli import bootstrap_platform
@@ -252,7 +257,7 @@ def company(f: Filler) -> uuid.UUID:
                 "INSERT INTO organisations (id, kind, name, status)"
                 " VALUES (:i, 'buyer', :n, 'active')"
             ),
-            {"i": org, "n": f"{name} (being filled)"},
+            {"i": org, "n": being_filled(name)},
         )
         number, pan = gstin(name, "Gujarat")
         conn.execute(
@@ -726,7 +731,7 @@ def calendar(f: Filler) -> dict[str, dict[str, float]]:
             at["awarded"] = at["ordered"] - ORDERING
             at["quoted"] = at["awarded"] - COMPARING
         elif r["id"].endswith("0115"):
-            at |= {"awarded": -2.0, "agreed": -8.0, "talks": -8.0 - TALKING}
+            at |= {"awarded": -2.6, "agreed": -8.0, "talks": -8.0 - TALKING}
             at["quoted"] = at["talks"] - COMPARING
         elif r["id"].endswith("0113"):
             at |= {"talks": -6.0, "quoted": -6.0 - COMPARING}
@@ -828,7 +833,7 @@ def award(f: Filler, rfq: str, code: str, po: dict[str, Any] | None, at: dict[st
     alter("quotation_awards", given["id"], decided_at=at["awarded"])
     alter("approval_requests", given["approval_id"], created_at=at["awarded"])
     if po is None:  # it waits at Accounts
-        approve(f, given["approval_id"], code, 2, done=-1)
+        approve(f, given["approval_id"], code, 2, done=-2.1)
         return
     with numbered("po_next_number", po["no"]):
         approve(f, given["approval_id"], code, done=at["ordered"])
@@ -1200,11 +1205,19 @@ def stock(f: Filler) -> None:
         f.post("admin", f"inventory/reusable/{made['id']}/cycle", cycles=lot["uses"])
 
 
+# The materials whose team the prototype has already told that it is time to buy.
+TOLD = {
+    "P-E101", "TS-E101", "FL-E101", "TC-E101",
+    "C-M101", "RS-M101", "MD-M101", "TS-M101", "V-M101", "PF-M101", "AC-M101", "TC-M101",
+    "C-G101", "RS-G101", "V-G101", "PF-G101", "AC-G101", "MD-G101", "TC-G101",
+}  # fmt: skip
+
+
 def planning(f: Filler) -> None:
     """The prototype's plan. Its time to buy counts 21 days to compare and order as well."""
     for code, p in f.projects.items():
         for row in p["plan"]:
-            f.post(
+            made = f.post(
                 "officer",
                 f"planner/projects/{f.ids[code]}/items",
                 project_line_id=f.ids[f"line {row['code']}"],
@@ -1214,6 +1227,12 @@ def planning(f: Filler) -> None:
                 department_id=f.ids[f"{code} {f.items[row['code']]['dept']}"],
                 note="The lead time includes 21 days to compare and order",
             )
+            if row["code"] in TOLD:
+                f.post("officer", f"planner/items/{made['id']}/notify")
+    with owner_engine().begin() as conn:  # the team has read them
+        conn.execute(
+            text("UPDATE notifications SET read_at = now() WHERE source_module = 'planner'")
+        )
 
 
 def accounts(f: Filler) -> None:
@@ -1231,6 +1250,28 @@ def accounts(f: Filler) -> None:
             gst_rate_bp=1800,
             project_id=f.ids[b["project"]],
         )
+
+
+CANCELLED = "V030"  # the prototype's vendor whose GST registration was cancelled
+
+
+def registration_cancelled(f: Filler, org: uuid.UUID) -> None:
+    """A check of the vendor's GSTIN that found it cancelled, after every company had approved
+    the vendor; then the company's invoices are checked again. A demonstration has no real
+    provider to ask, so the answer is written in as one would have given it."""
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO vendor_tax_checks (id, org_id, gstin, pan, provider, simulated,"
+                " checksum_ok, state_code, pan_matches_gstin, gstin_status, registered_name,"
+                " outcome, problems, note, requested_by_org)"
+                " SELECT :id, org_id, gstin, pan, 'demonstration', false, true, left(gstin, 2),"
+                " true, 'cancelled', display_name, 'problem', ARRAY['GSTIN is cancelled'],"
+                " 'Invented for the demonstration', :by FROM vendor_profiles WHERE org_id = :v"
+            ),
+            {"id": uuid.uuid4(), "by": org, "v": f.ids[CANCELLED.lower()]},
+        )
+    f.post("accounts", "payables/gst/reconcile")
 
 
 def government_file(url: str) -> bytes:
@@ -1396,7 +1437,7 @@ NUMBERS = {
     "notifications": "title, body", "ledger_entries": "particulars",
     "payables_payments": "purpose", "audit_events": "data",
 }  # fmt: skip
-APPEND_ONLY = ("audit_events", "ledger_entries")
+APPEND_ONLY = ("audit_events", "ledger_entries", "approval_actions")
 SET_UP = 75  # days ago: when the company set the system up, which is every other event
 
 
@@ -1422,6 +1463,16 @@ def history() -> None:
                 " + (occurred_at - (SELECT min(occurred_at) FROM audit_events))"
             ),
             {"d": SET_UP},
+        )
+        # An approval has waited since the signature before it, or since it was asked for.
+        conn.execute(
+            text(
+                "UPDATE approval_actions a SET created_at = least(now(), coalesce("
+                "(SELECT s.acted_at FROM approval_steps s WHERE s.request_id = a.request_id"
+                " AND s.round = a.round AND s.step_no = a.step_no), CASE a.action"
+                " WHEN 'submitted' THEN r.created_at ELSE r.decided_at END, a.created_at))"
+                " FROM approval_requests r WHERE r.id = a.request_id"
+            )
         )
         dated: list[str] = []
         for kind, when in HAPPENED.items():
@@ -1529,6 +1580,7 @@ def main() -> int:
         history()
         assert first is not None
         warehouse.fill(first)
+        registration_cancelled(first, made[first.firm.name])
     shown_passwords()
     with owner_engine().begin() as conn:
         # The one asked about above comes last: with it, the filling is complete.
@@ -1537,6 +1589,16 @@ def main() -> int:
                 text("UPDATE organisations SET name = :n WHERE id = :i"),
                 {"n": name, "i": made[name]},
             )
+            # Messages already sent name the company as it was called until now.
+            for table, columns in {
+                "notifications": ("title", "body"),
+                "notification_deliveries": ("title", "message"),
+            }.items():
+                for c in columns:
+                    conn.execute(
+                        text(f"UPDATE {table} SET {c} = replace({c}, :was, :n)"),  # noqa: S608
+                        {"n": name, "was": being_filled(name)},
+                    )
     print("Filled:", ", ".join(made))
     return 0
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Sequence
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, text
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.principal import Principal
 from app.platform.identity.public import user_status
+from app.platform.notifications import ports
 
 KINDS = ("info", "action", "alert")
 MAX_LIMIT = 50
@@ -38,7 +40,7 @@ LIMITS = {
 
 FIELDS = (
     "id, source_module, event_type, kind, title, body, subject_type, subject_id,"
-    " link_path, created_at, read_at"
+    " link_path, dedupe_key, created_at, read_at"
 )
 
 
@@ -189,7 +191,8 @@ def inbox(
         .all()
     )
     more = len(rows) > size
-    items = [_view(r) for r in rows[:size]]
+    done = _finished(db, rows[:size])
+    items = [{**_view(r), "finished": r["id"] in done} for r in rows[:size]]
     last = rows[size - 1] if more else None
     return {
         "items": items,
@@ -199,6 +202,19 @@ def inbox(
             if last is not None
             else None
         ),
+    }
+
+
+def _finished(db: Session, rows: Sequence[Any]) -> set[uuid.UUID]:
+    """The alerts whose action has been taken since, by whoever took it."""
+    by_module: dict[str, dict[str, uuid.UUID]] = {}
+    for r in rows:
+        if r["kind"] != "info" and r["dedupe_key"]:
+            by_module.setdefault(r["source_module"], {})[r["dedupe_key"]] = r["id"]
+    return {
+        keys[key]
+        for module, keys in by_module.items()
+        for key in ports.finished(db, module, list(keys))
     }
 
 

@@ -39,6 +39,28 @@ suite('rules', async (t) => {
   const vendor = await t.as(seed.vendorA);
   t.check('a vendor sees only the vendor side', !/Requisitions|Vendors|Approvals/.test(await vendor.textContent('#side')), await vendor.textContent('#side'));
 
+  // -- the bell and the Notification Center
+  await t.go(page, '#/home');
+  await page.click('#bell');
+  await page.waitForSelector('.pop:not([hidden]) h4');
+  await sleep(600);
+  const shown = await page.innerText('.pop:not([hidden])');
+  t.check('the bell names the designation', /Notifications · Super Admin/.test(shown), shown);
+  const count = await page.evaluate(() => Number(document.querySelector('#bell .dot').textContent || 0));
+  const inBell = await page.locator('.pop:not([hidden]) .it:not(.foot)').count();
+  t.check('and lists what it counts', inBell === Math.min(count, 8), `${inBell} of ${count}`);
+  await page.click('.pop:not([hidden]) .foot');
+  await t.settle(page);
+  t.check('it opens the Notification Center, and closes', await page.locator('.pop:visible').count() === 0 && /Upcoming events/.test(await page.innerText('#main')) && !(await page.locator('#main iframe').count()));
+  for (const tab of ['log', 'rules', 'mine']) {
+    await t.go(page, `#/notifications?tab=${tab}`);
+    t.check(`its ${tab} tab opens`, !/pending_provider|Something went wrong/.test(await page.innerText('#main')), (await page.innerText('#main')).slice(0, 200));
+  }
+  await t.go(store, '#/notifications?tab=rules');
+  t.check('only the Super Admin can change the rules', await store.locator('#main form button[type=submit]').count() === 0 && await store.locator('#main form input:enabled').count() === 0);
+  await t.go(vendor, '#/notifications');
+  t.check('a vendor has its own messages only', !/Upcoming events|Sent log/.test(await vendor.innerText('#main')));
+
   // -- the project in the top bar
   const screens = await page.locator('#side .nav a').evaluateAll((a) => a.map((x) => x.getAttribute('href')));
   const without = [];

@@ -36,7 +36,7 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
         return []
     rows = db.execute(
         text(
-            "SELECT * FROM (SELECT o.number, o.description, o.uom, o.valid_till,"
+            "SELECT * FROM (SELECT o.id, o.number, o.description, o.uom, o.valid_till,"
             " o.quantity - o.closed_qty - coalesce((SELECT sum(c.quantity) FROM bulk_call_offs c"
             " WHERE c.bulk_order_id = o.id AND c.cancelled_at IS NULL), 0) AS balance"
             " FROM bulk_orders o WHERE o.status = 'active'"
@@ -56,6 +56,7 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
             priority="high" if (r.valid_till - ctx.today).days <= URGENT_DAYS else "medium",
             due_date=r.valid_till,
             reference=r.number,
+            link_path=f"/bulk-orders/{r.id}",
         )
         for r in rows
     ]

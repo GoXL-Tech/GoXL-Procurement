@@ -19,6 +19,7 @@ from app.modules.rfq import awards, quotes
 from app.modules.rfq.service import CAPABILITY, MODULE
 from app.modules.vendors.public import party_refs
 from app.platform.entitlements.public import is_available
+from app.platform.identity.public import tenant_users
 from app.platform.notifications.public import (
     Recipient,
     ReminderEvent,
@@ -50,6 +51,7 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
     quoted = quotes.quoted(db, [r.id for r in rows])
     refs = party_refs(db, ctx.org_id, {i.vendor_org_id for i in invited})
     company = get_name(db, ctx.org_id)
+    names = {u["user_id"]: str(u["full_name"]) for u in tenant_users(db) if u["full_name"]}
     out = []
     for r in rows:
         vendors = [i.vendor_org_id for i in invited if i.rfq_id == r.id]
@@ -60,13 +62,14 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
                 ReminderEvent(
                     kind="rfq_deadline",
                     key=f"rfq_deadline:{r.id}",
-                    title=f"RFQ {r.number}: the quotation deadline has passed",
+                    title=f"{r.number}: the quotation deadline has passed",
                     message=f"{r.description}: quotations were due by {by} and {answered} of"
                     f" {len(vendors)} vendors quoted. Compare them and award, or close the RFQ.",
-                    recipients=(Recipient("user", str(r.created_by)),),
+                    recipients=(Recipient("user", str(r.created_by), names.get(r.created_by)),),
                     priority="high",
                     due_date=r.quotation_deadline,
                     reference=r.number,
+                    link_path=f"/rfq/{r.id}",
                 )
             )
             continue
@@ -78,7 +81,7 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
                 ReminderEvent(
                     kind="rfq_deadline",
                     key=f"rfq_deadline:{r.id}:{vendor}",
-                    title=f"Reminder: quote on RFQ {r.number} by {by}",
+                    title=f"Reminder: quote on {r.number} by {by}",
                     message=f"{company} is waiting for your quotation for {r.description},"
                     f" {r.quantity.normalize():f} {r.uom}. The last date is {by}.",
                     recipients=(Recipient("vendor", str(vendor), ref.name),),
@@ -86,6 +89,8 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
                     due_date=r.quotation_deadline,
                     reference=r.number,
                     channels=("inapp", "email"),
+                    link_path=f"/rfq/{r.id}",
+                    vendor_link_path=f"/portal/rfqs/{r.id}",
                 )
             )
     return out

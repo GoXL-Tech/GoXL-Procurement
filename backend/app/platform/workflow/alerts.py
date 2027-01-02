@@ -26,11 +26,13 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.platform.access.public import SUPER_ADMIN, role_holders
+from app.platform.identity.public import tenant_users
 from app.platform.notifications.public import (
     Recipient,
     ReminderEvent,
     ScanContext,
     notify_many,
+    register_finished_reader,
     register_source,
 )
 
@@ -145,11 +147,41 @@ def decided(db: Session, req: Any, outcome: str, actor: uuid.UUID | None, note: 
     )
 
 
+def _finished(db: Session, keys: list[str]) -> set[str]:
+    """Of these alerts (`wf:<request>:<round>:<step or outcome>`), the ones that ask for
+    something already done: the step was decided, or the question was answered."""
+    asked = {k: k.split(":") for k in keys if k.startswith("wf:")}
+    rows = db.execute(
+        text(
+            "SELECT id, round, status, current_step FROM approval_requests"
+            " WHERE id = ANY(CAST(:ids AS uuid[]))"
+        ),
+        {"ids": list({part[1] for part in asked.values()})},
+    ).all()
+    now = {str(r.id): r for r in rows}
+    done = set()
+    for key, (_, request, round_, about, *_rest) in asked.items():
+        req = now.get(request)
+        if req is None or about in ("approved", "rejected", "withdrawn"):
+            continue
+        state = "clarification" if about == "clarification_requested" else "pending"
+        if (
+            req.status != state
+            or str(req.round) != round_
+            or (state == "pending" and str(req.current_step) != about)
+        ):
+            done.add(key)
+    return done
+
+
+register_finished_reader(MODULE, _finished)
+
+
 # -- reminders for approvals that have waited too long ------------------------------------
 
 
 def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
-    from app.platform.workflow.service import holders_for
+    from app.platform.workflow.service import holders_for, reference
 
     lead = max(0, int(ctx.lead_days.get("approval", 2)))
     rows = db.execute(
@@ -163,6 +195,7 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
             " ORDER BY r.created_at"
         )
     ).all()
+    names = {u["user_id"]: str(u["full_name"]) for u in tenant_users(db) if u["full_name"]}
     out: list[ReminderEvent] = []
     for row in rows:
         waited = (ctx.today - row.since.astimezone(IST).date()).days
@@ -173,16 +206,21 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
             people = _super_admins(db, [row.raised_by])
         if not people:
             continue
+        about = reference(row.title)
         out.append(
             ReminderEvent(
                 kind=EVENT,
                 key=f"approval:{row.id}:{row.round}:{row.step_no}:{ctx.today.isoformat()}",
-                title=f"Approval waiting {waited} day{'s' if waited != 1 else ''}",
+                title=f"Approval waiting {waited} day{'s' if waited != 1 else ''}"
+                + (f" - {about}" if about else ""),
                 message=f"{_what(row)}. Step {row.step_no}: {role_name(row.role)}.",
-                recipients=tuple(Recipient("user", str(u)) for u in people),
+                recipients=tuple(
+                    Recipient("user", str(u), names.get(u) or role_name(row.role)) for u in people
+                ),
                 priority="high" if waited >= max(1, 2 * lead) else "medium",
                 due_date=row.since.astimezone(IST).date() + dt.timedelta(days=lead),
                 reference=str(row.id),
+                link_path=_link(row),
                 channels=("inapp", "email"),
             )
         )

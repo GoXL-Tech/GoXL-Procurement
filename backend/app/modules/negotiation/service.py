@@ -46,6 +46,7 @@ from app.modules.rfq.public import listing as rfq_listing
 from app.modules.vendors.public import companies_of_vendor, party_refs
 from app.platform.audit.public import record
 from app.platform.entitlements.public import is_available
+from app.platform.notifications.public import register_finished_reader
 from app.platform.organisations.public import rule_preset
 
 MODULE = "negotiation"
@@ -56,6 +57,7 @@ TECHNICAL = "negotiation.approve_technical"
 COMMERCIAL = "negotiation.approve_commercial"
 RUN = "negotiation.run"
 SETTINGS = "negotiation.settings"
+SHORTLIST_ALERT = "negotiation_shortlist_proposed"  # how the alert's key begins
 
 DEADLINE_HOURS = (1, 24, 48, 72)  # the prototype's choices
 KINDS = ("sealed", "auction")
@@ -1232,3 +1234,19 @@ def _in_negotiation(db: Session, rfq_id: uuid.UUID) -> bool:
         ).first()
         is not None
     )
+
+
+def shortlists_decided(db: Session, keys: list[str]) -> set[str]:
+    """Of the "shortlist awaiting approval" alerts, those whose shortlist is not waiting."""
+    asked = {k.partition(":")[2]: k for k in keys if k.startswith(SHORTLIST_ALERT + ":")}
+    rows = db.execute(
+        text(
+            "SELECT id FROM negotiations WHERE id = ANY(CAST(:ids AS uuid[]))"
+            " AND status <> 'shortlist_pending'"
+        ),
+        {"ids": list(asked)},
+    )
+    return {asked[str(r.id)] for r in rows}
+
+
+register_finished_reader("notifications", shortlists_decided)

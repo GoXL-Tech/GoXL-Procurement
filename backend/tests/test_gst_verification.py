@@ -241,7 +241,7 @@ def test_unpaid_invoices_missing_from_gstr2b_remind_the_vendor_and_accounts(acx:
     # one still inside the vendor's GSTR-1 window.
     assert e.kind == "gst_risk" and e.title.startswith("GST filing issue - ")
     assert "2 of your invoices" in e.message and "INV-NEW" not in e.message
-    assert "Rs 36,000.00" in e.message  # ITC at risk: 2 x Rs 18,000
+    assert "₹36,000 can" in e.message  # ITC at risk: 2 x Rs 18,000
     assert {(r.kind, r.id) for r in e.recipients} == {
         ("vendor", str(v.org_id)),
         ("role", "accounts_finance"),
