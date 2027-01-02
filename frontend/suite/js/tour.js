@@ -24,9 +24,9 @@ const PAGE = {
   reconcile: [['reconcile', '#content .card', 'Norm against actual', 'Enter progress and actual use. Excess consumption is flagged.']],
   revisions: [['revisions', '#main .card', 'Changes to the BOQ', 'Upload a revised BOQ or add an extra item. Nothing is bought until it is approved.']],
   brand: [['brand', '[data-drop]', 'Make it yours', 'Drop your logo or brand book here. Colours and typeface are read for you.'], ['brand', '#bApply', 'Apply when happy', 'Check the preview first. You can restore the original theme at any time.']],
-  schedule: [['schedule', '#scProj', 'One project at a time', 'Pick the project. Its duration and start date drive every plan.'], ['schedule', '[data-sc=docs]', 'Documents first', 'Add BOQ, contract, drawings and specifications.'],
-    ['schedule', '[data-sc=sched]', 'Check the draft', 'Correct dates and links, then freeze the baseline.'], ['schedule', '[data-sc=man]', 'Plan material and people', 'Monthly quantities, manpower and work orders follow the schedule.']],
-  clientbill: [['clientbill', '#content .card', 'Bill your client', 'Enter work done at site and raise the running bill.'], ['clientbill', '#bDrop', 'Or upload your own bill', 'Your Excel bill is checked against the BOQ before you record it.']],
+  schedule: [['schedule', '#scProj', 'One project at a time', 'Pick the project. Its duration and start date drive every plan.'], ['schedule', '#main .tabs', 'Documents first', 'Add the contract, drawings and specifications.'],
+    ['schedule', '.gantt', 'Check the draft', 'Correct dates and links, then freeze the baseline.'], ['schedule', '#main .tabs', 'Plan material and people', 'Monthly quantities, manpower and work orders follow the schedule.']],
+  clientbill: [['clientbill', '#main .card', 'Bill your client', 'Enter work done at site and raise the running bill.'], ['clientbill', '#bDrop', 'Or upload your own bill', 'Your Excel bill is checked against the BOQ before you record it.']],
 };
 const now = () => location.hash.replace(/^#\/?/, '').split(/[/?]/)[0];
 const wait = (ms) => new Promise((done) => { setTimeout(done, ms); });

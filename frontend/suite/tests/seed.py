@@ -232,6 +232,16 @@ with TestClient(create_app()) as client:
         f"costing/projects/{made['project_id']}/extras",
         json={"description": "Extra plinth protection", "unit": "sqm", "quantity": "40"},
     )
+    # -- its schedule, some work done and the first bill to the client
+    at = f"projects/{made['project_id']}"
+    plan = call("POST", f"schedule/{at}/draft", json={"start_date": day(5), "months": 6})
+    call("PATCH", f"schedule/{at}/activities/{plan['activities'][1]['id']}", json={"percent": 30})
+    words = b"The contractor shall complete the foundation within 45 days of the start. " * 2
+    call("POST", f"schedule/{at}/documents", files={"file": ("Contract R0.txt", words)})
+    first = call("GET", f"client-billing/{at}")["lines"][0]
+    work = {"lines": [{"line_id": first["id"], "done": "40"}]}
+    call("PUT", f"client-billing/{at}/work", json=work)
+    call("POST", f"client-billing/{at}/bills", json={"bill_date": day(0)})
     drain()
 
     out = {

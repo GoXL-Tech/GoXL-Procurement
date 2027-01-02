@@ -51,7 +51,9 @@ def test_the_price_of_a_cancelled_order_is_not_what_the_material_cost(acx: Acx) 
 def test_the_price_that_replaces_it_is_the_only_one_left(acx: Acx) -> None:
     b = Bought(acx)
     assert b.o.cancel(b.po_id, reason="vendor withdrew").status_code == 200
-    again = b.q.award(b.q.rank(2), reason="the first vendor withdrew")
+    again = b.q.award(
+        b.q.rank(2), reason="the first vendor withdrew", exception_reason="no one else is left"
+    )
     b.q.decide(again.json()["approval_id"])
     drain()
     after = b.call("GET", f"materials/items/{b.r.item_id}/prices", ok=200)

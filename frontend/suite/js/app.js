@@ -16,6 +16,7 @@ import * as plan from './screens/plan.js';
 import * as source from './screens/source.js';
 import * as buy from './screens/buy.js';
 import * as cost from './screens/cost.js';
+import * as site from './screens/site.js';
 import * as stock from './screens/stock.js';
 import * as money from './screens/money.js';
 import * as insights from './screens/insights.js';
@@ -27,7 +28,7 @@ const root = document.getElementById('app');
 const open = (id) => menu().some(([, items]) => items.some(([known]) => known === id)) || (id === 'boq' && allowed(BOQ));
 /* Screens of the final design without a back end yet, each with the designations that see it. */
 const soon = (id, name, ...codes) => [id, name, preview, 'demo', null, ['super_admin', ...codes]];
-const [PM, PROJ, ENG, SITE, OFFICER, STORE, INCHARGE, BOSS, MONEY] = ['procurement_manager', 'project_manager', 'engineering_head', 'engineer_in_charge', 'procurement_officer', 'store_manager', 'store_in_charge', 'ceo', 'accounts_finance'];
+const [PM, PROJ, ENG, SITE, OFFICER, STORE, INCHARGE] = ['procurement_manager', 'project_manager', 'engineering_head', 'engineer_in_charge', 'procurement_officer', 'store_manager', 'store_in_charge'];
 /** Not in the menu: opened from Start here and from Project & CAPEX Setup. */
 const BOQ = ['boq', 'Add your BOQ', cost.boq, 'costing.control', ['costing.create']];
 
@@ -36,7 +37,7 @@ const BOQ = ['boq', 'Add your BOQ', cost.boq, 'costing.control', ['costing.creat
 const BUYER = [
   ['Overview', [
     ['home', 'Start here', home(open, () => tour.start('main', open)), 'analytics.dashboard'],
-    soon('schedule', 'Project Schedule', PM, PROJ, ENG, OFFICER, SITE, BOSS),
+    ['schedule', 'Project Schedule', site.schedule, 'schedule.planning', ['schedule.view']],
     ['ceo', 'CEO Summary', overview.ceo, 'analytics.dashboard', ['analytics.ceo_summary.view']],
     ['dashboard', 'Dashboard', dashboard, 'analytics.dashboard', ['analytics.dashboard.view']],
     ['departments', 'Department Views', overview.departments, null, ['projects.view', 'projects.view_all']],
@@ -54,7 +55,7 @@ const BUYER = [
     ['rules', 'Our Rules', cost.rules, 'costing.rules', ['costing.rules.view']],
     soon('reconcile', 'Material Reconciliation', PM, PROJ, ENG, SITE, OFFICER, STORE, INCHARGE),
     ['revisions', 'BOQ Revisions & Extras', cost.revisions, 'costing.revisions', ['costing.revisions.view']],
-    soon('clientbill', 'Work Done & Client Billing', PM, PROJ, SITE, BOSS, MONEY),
+    ['clientbill', 'Work Done & Client Billing', site.clientBill, 'client_billing.running_bills', ['client_billing.view']],
   ]],
   ['Source', [
     ['vendors', 'Vendor Management', source.vendors, 'vendors.management', ['vendors.view']],
@@ -116,7 +117,7 @@ const ICONS = { home: 'spark', schedule: 'trend', costing: 'wallet', rules: 'gea
   config: 'gear', access: 'shield', activity: 'clock', portal: 'grid', rfqs: 'send', bids: 'swap', myorders: 'receipt', work: 'file', myinvoices: 'wallet', mymoney: 'bar', companies: 'users', profile: 'users',
   papers: 'file', platform: 'users', wpi: 'trend' };
 /** The screens the project in the top bar narrows. */
-const BY_PROJECT = new Set(['home', 'dashboard', 'departments', 'tender', 'planner', 'setup', 'teams', 'requisitions', 'rfq', 'orders', 'services', 'payables', 'gst', 'inventory', 'reports', 'receiving']);
+const BY_PROJECT = new Set(['home', 'schedule', 'costing', 'revisions', 'clientbill', 'dashboard', 'departments', 'tender', 'planner', 'setup', 'teams', 'requisitions', 'rfq', 'orders', 'services', 'payables', 'gst', 'inventory', 'reports', 'receiving']);
 
 const everything = () => ({ vendor: VENDOR, platform: PLATFORM }[me.access.org_kind] ?? BUYER);
 const allowed = ([, , , licence, permissions, codes]) => (licence === 'demo' ? demo.logins.length > 0 : !licence || me.access.org_kind !== 'buyer' || has(licence))

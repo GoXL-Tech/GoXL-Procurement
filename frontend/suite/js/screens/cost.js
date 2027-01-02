@@ -58,7 +58,7 @@ export async function boq(route) {
 const SHOW = { all: ['Everything', () => true], check: ['To check', (l) => l.check], off: ['Not counted', (l) => !l.included], rate_only: ['Rate only', (l) => l.rate_only], ...Object.fromEntries(TYPES.map(([id, name]) => [id, [name, (l) => l.line_type === id]])) };
 const PER_PAGE = 100;
 /** Long lists in parts, so that a BOQ of thousands of lines opens at once. */
-function paged(route, rows) {
+export function paged(route, rows) {
   const at = Math.min(Number(route.params.get('from') ?? 0) || 0, Math.max(0, rows.length - 1));
   const shown = rows.slice(at, at + PER_PAGE);
   const move = (to, text) => link(text, route.link({ from: to || null }), '.btn');
