@@ -269,3 +269,84 @@ def test_one_queue_for_the_in_charge_and_the_count_boxes(site: Site) -> None:
     assert site.acx.client.post(url, json={}, headers=pm).status_code == 409
     listed = site.get("site-purchases", site.manager).json()
     assert [x["confirmed"] for x in listed if x["id"] == p["id"]] == [True]
+
+
+# -- a contractor who said yes on the telephone (2 Jan 2027) ----------------------------------
+
+
+def _audit(org_id: Any, action: str) -> list[Any]:
+    with owner_engine().connect() as conn:
+        return list(
+            conn.execute(
+                text(
+                    "SELECT actor_user_id, data FROM audit_events WHERE org_id = :o AND action = :a"
+                ),
+                {"o": org_id, "a": action},
+            ).all()
+        )
+
+
+def test_a_yes_on_the_phone_lets_the_work_be_received(acx: Acx) -> None:
+    b, v, team = setup(acx)
+    entitle(b, *get_registry().closure({"receiving.core"}))
+    order = released(acx, b, v, team)
+    at = f"{API}/service-orders/{order['id']}"
+    tab = acx.client.get(f"{RCV}/service-orders", headers=team["eic"]).json()["orders"]
+    assert order["id"] not in [x["order_id"] for x in tab]  # not accepted: nothing to receive
+    assert acx.client.post(f"{at}/complete", headers=team["officer"]).status_code == 409
+
+    # Who may not create orders may not record it either.
+    _, accounts = acx.member(b, "accounts_finance")
+    assert (
+        acx.client.post(f"{at}/accepted-for-vendor", json={}, headers=accounts).status_code == 403
+    )
+
+    r = acx.client.post(
+        f"{at}/accepted-for-vendor",
+        json={"note": "Confirmed on the phone by R. Singh"},
+        headers=team["officer"],
+    )
+    assert r.status_code == 200, r.text
+    o = r.json()
+    assert o["status"] == "acknowledged" and o["acknowledged_for_vendor"] is True
+    assert o["acknowledged_note"] == "Confirmed on the phone by R. Singh"
+    [row] = _audit(b.org_id, "service_orders.order_accepted_for_vendor")
+    assert "R. Singh" in row.data["note"]
+
+    # The work can now be received at site, and the order completed.
+    tab = acx.client.get(f"{RCV}/service-orders", headers=team["eic"]).json()["orders"]
+    assert order["id"] in [x["order_id"] for x in tab]
+    shut, paint = lines_of(order)
+    got = acx.client.post(
+        f"{RCV}/service-orders/{order['id']}/service-grns",
+        data={"lines": json.dumps({shut: "40", paint: "0"}), "measurement_ref": "JMS-1"},
+        files=[("files", PDF)],
+        headers=team["eic"],
+    )
+    assert got.status_code == 201, got.text
+
+    # The contractor sees it accepted, but not the company's own note; it cannot accept twice.
+    mine = acx.client.get(f"{API}/service-orders/me/orders/{order['id']}", headers=v.h).json()
+    assert mine["status"] in ("acknowledged", "in_progress") and "acknowledged_note" not in mine
+    again = acx.client.post(
+        f"{API}/service-orders/me/orders/{order['id']}/acknowledge", headers=v.h
+    )
+    assert again.status_code == 409 and "already recorded" in again.json()["detail"]
+    twice = acx.client.post(f"{at}/accepted-for-vendor", json={}, headers=team["officer"])
+    assert twice.status_code == 409 and "already accepted" in twice.json()["detail"]
+
+
+def test_only_a_released_order_can_be_recorded_as_accepted(acx: Acx) -> None:
+    b, v, team = setup(acx)
+    from tests.test_service_orders import order_body, post
+
+    draft = post(acx, team["officer"], "", **order_body(v, team["items"])).json()
+    r = post(acx, team["officer"], f"/{draft['id']}/accepted-for-vendor")
+    assert r.status_code == 409 and "only a released order" in r.json()["detail"]
+    order = released(acx, b, v, team)
+    ok = acx.client.post(f"{API}/service-orders/me/orders/{order['id']}/acknowledge", headers=v.h)
+    assert ok.status_code == 200  # the contractor accepted in the portal itself
+    r = post(acx, team["officer"], f"/{order['id']}/accepted-for-vendor")
+    assert r.status_code == 409 and "already accepted" in r.json()["detail"]
+    view = acx.client.get(f"{API}/service-orders/{order['id']}", headers=team["officer"]).json()
+    assert view["acknowledged_for_vendor"] is False  # the contractor's own yes
