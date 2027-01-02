@@ -1,4 +1,4 @@
-import { del, get, patch, post, put, upload } from '../api.js';
+import { del, download, get, patch, post, put, upload } from '../api.js';
 import { can, has } from '../me.js';
 import { pick, projects } from '../lookups.js';
 import { absent, act, badge, boxes, card, details, dialog, filled, filters, form, go, h, link, loaded, maybe, muted, page, table, tabs, toast } from '../ui.js';
@@ -185,10 +185,11 @@ async function invoice(id) {
     verify && i.status === 'mismatch' && act('Accept the difference', { fields: [{ name: 'note', label: 'Why is it acceptable?', type: 'area', required: true }], run: (v) => post(`invoices/${id}/override`, v) }),
     verify && ['submitted', 'mismatch', 'verified'].includes(i.status) && act('Return to the vendor', { danger: true, fields: [reason()], run: (v) => post(`invoices/${id}/return`, v) }),
     can('payables.pay') && i.status === 'approved' && act('Record the payment', { primary: true, fields: payFields(), run: (v) => post(`invoices/${id}/pay`, filled(v)), done: 'Payment recorded.' }),
-    verify && ['submitted', 'mismatch'].includes(i.status) && act('Attach the bill', { fields: [{ name: 'file', type: 'file', required: true }], run: (v) => upload(`invoices/${id}/file`, v) }),
+    i.bill_file && act('Open the bill', { run: async () => download((await get(`invoices/${id}/file`)).url), done: 'Opened.' }),
+    verify && ['submitted', 'mismatch'].includes(i.status) && act(i.bill_file ? 'Replace the bill' : 'Attach the bill', { fields: [{ name: 'file', type: 'file', required: true }], run: (v) => upload(`invoices/${id}/file`, v) }),
     i.payment_request_id && link('Payment approval', `#/approvals/${i.payment_request_id}`, '.btn')],
   i.match_issues?.length > 0 && h('div.notice', null, h('b', null, 'This invoice does not match:'), h('ul', null, i.match_issues.map((x) => h('li', null, x)))),
-  card('Invoice', await details(i, { skip: ['lines', 'match', 'match_issues', 'status'] })), card('Lines', await table(i.lines, [['line_ref', 'Line'], 'description', ['qty', 'Quantity'], ['rate_paise', 'Rate'], ['gst_bp', 'GST'], ['basic_paise', 'Value'], ['gst_paise', 'GST amount']])),
+  card('Invoice', await details(i, { skip: ['lines', 'match', 'match_issues', 'status', 'document_id'] })), card('Lines', await table(i.lines, [['line_ref', 'Line'], 'description', ['qty', 'Quantity'], ['rate_paise', 'Rate'], ['gst_bp', 'GST'], ['basic_paise', 'Value'], ['gst_paise', 'GST amount']])),
   m && card('Order, receipt and invoice side by side', [badge(m.pass ? 'matched' : 'mismatch'), await table(m.lines, [['line_ref', 'Line'], 'description', ['po_qty', 'Ordered'], ['grn_accepted_qty', 'Accepted'], ['invoiced_before_qty', 'Invoiced before'], ['qty', 'This invoice'], ['po_rate_paise', 'Order rate'], ['rate_paise', 'Invoice rate'],
     ['Quantity right', (l) => badge(l.checks.qty_within_grn && l.checks.qty_within_po ? 'ok' : 'mismatch')], ['Rate right', (l) => badge(l.checks.rate_within_tolerance ? 'ok' : 'mismatch')]]), await details(m.freight)]));
 }

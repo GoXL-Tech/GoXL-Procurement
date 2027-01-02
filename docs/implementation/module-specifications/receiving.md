@@ -101,3 +101,18 @@ confirmed by the department in-charge or by anyone with the confirm right.
 | `department_head` | Only the head of the receipt's department confirms it — the Project Manager and other heads get 403. The head needs no `receiving.confirm` right: they see the receipt, it is in their queue (`GET /receiving/confirmations`, `…?awaiting_confirmation=true`) and in their "awaiting confirmation" count. A department with no head falls back to anyone with `receiving.confirm`. |
 | `any_confirmer` | As before: anyone with `receiving.confirm` on the project. |
 | Earlier receipts | Keep no department; they are confirmed by anyone with the right. An order without a project (service orders) has no departments. |
+
+## Opening the files kept with a receipt (2 Jan 2027)
+
+Files kept with a receipt were stored but could not be opened again. Each now has a link
+(five minutes, this person only), given to whoever may see the receipt:
+
+- `GET /receiving/challans/{id}/file` is the challan's file.
+- `GET /receiving/service-grns/{id}/files/{document_id}` is the measurement sheet and other
+  files of a service GRN.
+- `GET /receiving/site-purchases/{id}/files/{document_id}` is the challan photo or bill of a
+  site purchase.
+
+A `document_id` that is not one of that receipt's own files gives 404. Receive Material
+shows an "Open …" button for each file: on the challans of an order, on Service receipts,
+and on Site purchases.

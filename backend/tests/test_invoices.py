@@ -288,3 +288,41 @@ def test_delivered_not_yet_invoiced_in_bills_and_payables(acx: Acx, bill: Billin
         headers=bill.accounts,
     ).json()
     assert other["accrued_liability_paise"] == 0
+
+
+# -- the bill file can be opened again (2 Jan 2027) -------------------------------------------
+
+PDF_BILL = ("bill.pdf", b"%PDF-1.4 the vendor's bill", "application/pdf")
+
+
+def _open(acx: Acx, path: str, h: dict[str, str]) -> Any:
+    """Ask for the link, then follow it as the same person."""
+    r = acx.client.get(path, headers=h)
+    if r.status_code != 200:
+        return r
+    return acx.client.get(r.json()["url"], headers=h)
+
+
+def test_the_bill_file_opens_for_who_may_see_the_invoice(acx: Acx, bill: Billing) -> None:
+    inv = bill.submit_as_vendor().json()
+    assert bill.get(inv["id"])["bill_file"] is None
+    assert acx.client.get(f"{INV}/{inv['id']}/file", headers=bill.accounts).status_code == 404
+    r = acx.client.post(f"{INV}/{inv['id']}/file", files={"file": PDF_BILL}, headers=bill.accounts)
+    assert r.status_code == 200, r.text
+    assert bill.get(inv["id"])["bill_file"] == "bill.pdf"
+
+    got = _open(acx, f"{INV}/{inv['id']}/file", bill.accounts)
+    assert got.status_code == 200 and got.content == PDF_BILL[1]
+    assert _open(acx, f"{INV}/{inv['id']}/file", bill.pm).content == PDF_BILL[1]  # on the project
+    # Not on the project: no link; and a link is for one person only.
+    assert acx.client.get(f"{INV}/{inv['id']}/file", headers=bill.r.manager).status_code == 404
+    link = acx.client.get(f"{INV}/{inv['id']}/file", headers=bill.accounts).json()["url"]
+    assert acx.client.get(link, headers=bill.pm).status_code == 404
+
+    # The vendor opens its own bill; another vendor does not find it.
+    mine = acx.client.get(f"{INV}/me", headers=bill.vendor.h).json()
+    assert mine[0]["document_id"]
+    own = _open(acx, f"{INV}/me/{inv['id']}/file", bill.vendor.h)
+    assert own.status_code == 200 and own.content == PDF_BILL[1]
+    other = bill.r.po.q.vendor_b
+    assert acx.client.get(f"{INV}/me/{inv['id']}/file", headers=other.h).status_code == 404
