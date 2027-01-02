@@ -1,7 +1,7 @@
 import { del, download, get, patch, post, put } from '../api.js';
 import { can, has, isRole } from '../me.js';
 import { pick, vendorOptions, vendors as allVendors } from '../lookups.js';
-import { absent, act, badge, boxes, card, details, dialog, filters, filled, go, h, link, maybe, muted, page, table, tabs } from '../ui.js';
+import { absent, act, badge, boxes, card, details, dialog, filters, filled, go, h, link, loaded, maybe, muted, page, table, tabs, toast } from '../ui.js';
 import { date, human, money, number, short, value } from '../format.js';
 import { aiCard, back, choose, opt, reason } from './common.js';
 import { PAL, chart } from '../charts.js';
@@ -93,17 +93,31 @@ const VIA = [['portal', 'Vendor portal'], ['email', 'E-mail'], ['both', 'Both']]
 export async function rfq(route) {
   if (route.id) return oneRfq(route.id);
   const maker = can('rfq.create');
+  const chosen = new Map();
+  const together = h('button.btn', { type: 'button', onclick: () => oneFor([...chosen.values()]) }, 'One RFQ for the chosen');
   return page('RFQ Management', 'From an approved requisition to quotations from vendors.', null, boxes(await get('rfq/counts')), tabs(route, [
     ['list', 'RFQs', async () => [filters(route, [['project_id', 'Project', pick.projects], ['status', 'Status', ['draft', 'pending_release', 'open', 'closed', 'cancelled']]]),
       card(null, await table(await get('rfq', { project_id: route.params.get('project_id'), status: route.params.get('status') }), ['number', 'description', ['project_id', 'Project'], ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], 'required_by', ['quotation_deadline', 'Quote by'], ['in_negotiation', 'In negotiation'], 'status'], { open: (r) => `#/rfq/${r.id}` }))]],
-    ['queue', 'Waiting for an RFQ', async () => card('Approved requisitions without an RFQ', await table(await get('rfq/queue'), ['number', 'description', ['project_id', 'Project'], ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], 'required_by', 'priority', ['estimated_value_paise', 'Estimate']], {
+    ['queue', 'Waiting for an RFQ', async () => card('Approved requisitions without an RFQ', await table(await get('rfq/queue'), [maker && ['Choose', (r) => h('input', { type: 'checkbox', 'aria-label': `Choose ${r.number}`, onchange: (e) => (e.target.checked ? chosen.set(r.id, r) : chosen.delete(r.id)) })], 'number', 'description', ['project_id', 'Project'], ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], 'required_by', 'priority', ['estimated_value_paise', 'Estimate']], {
       empty: 'Every approved requisition has its RFQ.',
       acts: (r) => maker && [act('Make an RFQ', { primary: true, title: `RFQ for ${r.description}`, fields: [
         { name: 'vendor_org_ids', label: 'Vendors to ask', type: 'many', required: true, options: async () => (await get(`rfq/suggested-vendors/${r.id}`)).map((v) => [v.vendor_org_id, `${v.name} · ${v.city ?? '—'} · ${v.why}`]) },
         { name: 'quotation_deadline', label: 'Quote by', type: 'date', required: true }, { name: 'send_via', type: 'select', required: true, value: 'portal', options: VIA }, { name: 'commercial_terms', type: 'area' }],
       run: (v) => post('rfq', { requisition_id: r.id, ...v }), after: (x) => go(`#/rfq/${x.id}`), submit: 'Save as draft' })],
-    }))],
+    }), maker && together)],
   ]));
+}
+/** Several approved requisitions sent to the same vendors, who quote them on one form. */
+function oneFor(rows) {
+  if (rows.length < 2) { toast('Choose two or more requisitions first.'); return; }
+  if (new Set(rows.map((r) => r.project_id)).size > 1) { toast('Choose requisitions of one project.', true); return; }
+  dialog({ title: `One RFQ for ${rows.length} items`, ask: `${rows.map((r) => r.description).join(', ')}. Each vendor quotes them on one form, and may leave out what it does not supply.`, submit: 'Save as draft',
+    fields: [{ name: 'vendor_org_ids', label: 'Vendors to ask', type: 'many', required: true, options: async () => {
+      const found = new Map();
+      for (const list of await Promise.all(rows.map((r) => get(`rfq/suggested-vendors/${r.id}`)))) for (const v of list) found.set(v.vendor_org_id, { ...v, times: (found.get(v.vendor_org_id)?.times ?? 0) + 1 });
+      return [...found.values()].sort((a, b) => b.times - a.times).map((v) => [v.vendor_org_id, `${v.name} · ${v.city ?? '—'} · suits ${v.times} of ${rows.length}`]);
+    } }, { name: 'quotation_deadline', label: 'Quote by', type: 'date', required: true }, { name: 'send_via', type: 'select', required: true, value: 'portal', options: VIA }, { name: 'commercial_terms', type: 'area' }],
+    run: (v) => post('rfq/package', { requisition_ids: rows.map((r) => r.id), ...v }), after: (made) => go(`#/rfq/${made[0].id}`) });
 }
 async function oneRfq(id) {
   const r = await get(`rfq/${id}`);
@@ -113,9 +127,10 @@ async function oneRfq(id) {
     maker && r.status === 'draft' && act('Send for release', { primary: true, run: () => post(`rfq/${id}/submit`), done: 'Sent to be released.' }),
     release && r.status === 'pending_release' && act('Release to vendors', { primary: true, fields: [{ name: 'quotation_deadline', label: 'Quote by', type: 'date', value: r.quotation_deadline }], run: (v) => post(`rfq/${id}/release`, filled(v)), done: 'Released. The vendors can quote now.' }),
     (maker || release) && r.status === 'open' && act('Remind vendors', { run: () => post(`rfq/${id}/remind`), done: 'Reminder shown in their portals.' }),
-    release && ['draft', 'pending_release', 'open'].includes(r.status) && act('Close', { danger: true, fields: [reason(false)], run: (v) => post(`rfq/${id}/close`, v) }),
+    release && ['draft', 'pending_release', 'open'].includes(r.status) && act('Close', { danger: true, fields: [reason(false), r.package.length > 1 && { name: 'whole_package', label: `All ${r.package.length} items sent together`, type: 'check' }], run: (v) => post(`rfq/${id}/close`, v) }),
     has('quotations.core') && can('quotations.view', 'quotations.view_all') && ['open', 'closed'].includes(r.status) && link('Compare quotations', `#/comparison/${id}`, '.btn')],
-  card('RFQ', await details(r, { skip: ['vendors', 'number', 'status'] })),
+  card('RFQ', await details(r, { skip: ['vendors', 'number', 'status', 'package', 'package_id'] })),
+  r.package.length > 1 && card('Sent out together', await table(r.package, ['number', 'description', ['Quantity', (p) => `${value('quantity', p.quantity)} ${p.uom}`], 'status'], { open: (p) => `#/rfq/${p.id}` }), null, 'the same vendors, one quotation form'),
   card('Vendors asked', await table(r.vendors, [['vendor_org_id', 'Vendor'], 'invited_at', ['reminded_at', 'Reminded']]),
     maker && r.status === 'draft' && act('Change vendors', { fields: [{ name: 'vendor_org_ids', label: 'Vendors', type: 'many', required: true, value: r.vendors.map((v) => v.vendor_org_id), options: pick.vendors }], run: (v) => put(`rfq/${id}/vendors`, v), submit: 'Save' })));
 }
@@ -125,7 +140,7 @@ async function oneRfq(id) {
 export async function comparison(route) {
   if (!route.id) {
     const rows = await get('quotations/rfqs');
-    return page('AI Quotation Comparison', 'Pick an RFQ to rank its quotations by landed rate.', null, card(null, await table(rows, ['number', 'description', ['project_id', 'Project'], ['quotation_deadline', 'Quote by'], ['quotes', 'Quotations', 'num'], 'status'], { open: (r) => `#/comparison/${r.id}`, empty: 'No RFQ has been released yet.' })));
+    return page('AI Quotation Comparison', 'Pick an RFQ to rank its quotations by landed rate.', null, card(null, await table(rows, ['number', 'description', ['project_id', 'Project'], ['quotation_deadline', 'Quote by'], ['quotes', 'Quotations', 'num'], ['Sent', (r) => (r.package_id ? `with ${rows.filter((o) => o.package_id === r.package_id).length - 1} more` : 'alone')], 'status'], { open: (r) => `#/comparison/${r.id}`, empty: 'No RFQ has been released yet.' })));
   }
   const c = await get(`quotations/rfqs/${route.id}/comparison`);
   c.quotes.sort((x, y) => (x.rank ?? 999) - (y.rank ?? 999));   // the lowest first; unranked last
@@ -144,15 +159,59 @@ export async function comparison(route) {
     ['Quotations', String(c.counts.quotes), { icon: 'file', tone: c.counts.quotes < c.minimum_quotations ? 'amb' : undefined, note: `at least ${c.minimum_quotations} needed` }],
     ['Lowest to highest', c.counts.spread_over_l1_bp === null ? '—' : value('spread_bp', c.counts.spread_over_l1_bp), { icon: 'scale', note: 'gap between them' }],
     ['Saving against tender', short(c.counts.saving_against_tender_paise), { icon: 'trend', tone: (c.counts.saving_against_tender_paise ?? 0) < 0 ? 'red' : 'em', note: 'if the lowest is taken' }]]),
+  c.rfq.package_id && packageCard(route.id, name),
   c.quotes.length > 0 && aiCard('AI advice', `quotations/rfqs/${route.id}/comparison/advice`, 'Claude can say in simple words what to weigh besides the price. It sees the vendors only as L1, L2, L3, and it never chooses.'),
   card('Comparative statement', await table(c.quotes, [['Rank', (q) => (q.rank ? h(`span.rank${q.rank === 1 ? '.first' : ''}`, null, `L${q.rank}`) : '—')], ['vendor_org_id', 'Vendor'], ['basic_rate_paise', 'Basic rate'], ['freight_paise', 'Freight'], ['other_charges_paise', 'Other charges'], ['landed_rate_paise', 'Landed rate'], ['gst_bp', 'GST'], ['total_paise', 'Total with GST'], ['delivery_days', 'Delivery (days)'], ['credit_days', 'Credit (days)'], ['advance_bp', 'Advance'], ['technical_compliance', 'Technical'], ['make_brand', 'Make'], ['negotiated', 'Negotiated'], ['above_reference', 'Above'], ['Our rules', (q) => [...q.exceptions.breaks.map((b) => h('small.warn', null, b)), ...q.exceptions.notes.map((n) => h('small', null, n))]], 'remarks'], {
     empty: 'No vendor has quoted yet.', acts: (q) => can('quotations.award') && !live && c.rfq.status === 'open' && !q.expired && [award(q)] }), null, 'ranked by landed rate'),
   c.quotes.length > 0 && h('div.grid2', null,
     card('Landed rate', chart({ money: true, format: money, labels: c.quotes.map((q) => `${q.rank ? `L${q.rank} ` : ''}${name.get(q.vendor_org_id) ?? ''}`), sets: [{ name: 'Landed rate', color: PAL.em, values: c.quotes.map((q) => q.landed_rate_paise) }], legend: false })),
     card('Rates to compare with', await details(c.references))),
-  c.award && card('Award', await details({ ...c.award, vendor_org_id: c.quotes.find((q) => q.id === c.award.quotation_id)?.vendor_org_id }), can('workflow.view_all', 'purchase_orders.view', 'purchase_orders.view_all') && c.award.approval_id && link('Open the approval', `#/approvals/${c.award.approval_id}`)),
+  c.award && card('Award', await details({ ...c.award, approval_request_id: undefined, vendor_org_id: c.quotes.find((q) => q.id === c.award.quotation_id)?.vendor_org_id }), can('workflow.view_all', 'purchase_orders.view', 'purchase_orders.view_all') && c.award.approval_id && link('Open the approval', `#/approvals/${c.award.approval_request_id}`)),
   absent(c.not_available));
 }
+
+/** Items sent out together: every vendor's rate for each, one choice per item, one award for all. */
+const packageCard = (id, name) => loaded(async () => {
+  const p = await get(`quotations/rfqs/${id}/package`);
+  if (p.items.length < 2) return null;
+  const may = can('quotations.award');
+  const live = (i) => i.award && !['rejected', 'cancelled', 'withdrawn'].includes(i.award.status);
+  const quote = (i, v) => i.quotes.find((q) => q.vendor_org_id === v && q.status === 'submitted');
+  const open = (i) => may && !live(i) && i.rfq.status === 'open';
+  const picks = new Map(p.items.filter(open).map((i) => [i.rfq.id, i.quotes.find((q) => q.rank === 1 && !q.expired)]).filter(([, q]) => q));
+  const total = h('strong');
+  const say = () => { total.textContent = `${picks.size} of ${p.items.length} items chosen, ${money([...picks.values()].reduce((s, q) => s + q.landed_value_paise, 0))} before GST`; };
+  const radios = new Map();
+  const choice = (i, v) => {
+    const q = quote(i, v);
+    if (!q) return '—';
+    const rate = [money(q.landed_rate_paise), q.rank === 1 && h('span.rank.first', null, 'L1')];
+    if (!open(i) || q.expired) return h('span.pick', null, rate, live(i) && i.award.quotation_id === q.id && badge(i.award.status));
+    const radio = h('input', { type: 'radio', name: `p${i.rfq.id}`, checked: picks.get(i.rfq.id) === q, 'aria-label': `${i.rfq.description} from ${name.get(v) ?? 'this vendor'}`, onchange: () => { picks.set(i.rfq.id, q); say(); } });
+    radios.set(`${i.rfq.id}${v}`, radio);
+    return h('label.pick', null, radio, rate);
+  };
+  const all = (v) => { for (const i of p.items) { const radio = radios.get(`${i.rfq.id}${v}`); if (radio) { radio.checked = true; picks.set(i.rfq.id, quote(i, v)); } } say(); };
+  const award = () => {
+    const chosen = p.items.filter((i) => picks.has(i.rfq.id)).map((i) => ({ i, q: picks.get(i.rfq.id) }));
+    if (!chosen.length) { toast('Choose a quotation first.'); return; }
+    const broken = chosen.filter(({ q }) => q.exceptions.breaks.length);
+    const higher = chosen.filter(({ q }) => q.rank !== 1);
+    const few = chosen.filter(({ i }) => i.counts.quotes < i.minimum_quotations);
+    dialog({ title: `Award ${chosen.length} items`, ask: 'They go for approval as one request. Once it is approved, each item gets its own order.', submit: 'Award', done: 'Sent for approval.', fields: [
+      broken.length > 0 && { name: 'exception_reason', label: 'Why buy it all the same?', type: 'area', required: true, help: broken.map(({ i, q }) => `${i.rfq.description}: ${q.exceptions.breaks.join('. ')}`).join('. ') },
+      { name: 'reason', label: higher.length ? `Why not the lowest for ${higher.map(({ i }) => i.rfq.description).join(', ')}?` : 'Reason', type: 'area', required: higher.some(({ i }) => i.non_l1_reason_required) },
+      few.length > 0 && { name: 'below_min_quotes_reason', label: `Why with fewer than ${few[0].i.minimum_quotations} quotations?`, type: 'area', required: true, help: few.map(({ i }) => i.rfq.description).join(', ') }],
+    run: (v) => post('quotations/package/award', { picks: Object.fromEntries(chosen.map(({ i, q }) => [i.rfq.id, q.id])), ...filled(v) }) });
+  };
+  say();
+  const some = p.items.some((i) => open(i) && i.quotes.length);
+  return card('Items sent out together', [
+    await table(p.items, [['Item', (i) => h('a', { href: `#/comparison/${i.rfq.id}` }, i.rfq.description)], ['Quantity', (i) => `${number(i.rfq.quantity)} ${i.rfq.uom}`],
+      ...p.vendors.map((v) => [name.get(v.vendor_org_id) ?? 'Vendor', (i) => choice(i, v.vendor_org_id)])], { empty: 'No item.' }),
+    await table(p.vendors, [['vendor_org_id', 'Vendor'], ['Items quoted', (v) => `${v.items} of ${p.items.length}`], ['lowest', 'Lowest on', 'num'], ['landed_value_paise', 'All it quoted']], { empty: 'No vendor has quoted yet.', acts: (v) => some && [h('button.btn', { type: 'button', onclick: () => all(v.vendor_org_id) }, 'Choose for all')] }),
+    some && h('div.formActs', null, total, h('button.btn.primary', { type: 'button', onclick: award }, 'Award the chosen items'))], null, `landed rates; ${money(p.lowest_value_paise)} if each item goes to its lowest`);
+});
 
 /* ---------- Market rates ---------- */
 

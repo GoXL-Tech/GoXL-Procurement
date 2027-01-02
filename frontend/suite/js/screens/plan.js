@@ -1,7 +1,7 @@
 import { del, get, patch, post, put, save, upload } from '../api.js';
 import { called, can, has } from '../me.js';
 import { lines as projectLines, pick } from '../lookups.js';
-import { absent, act, anyTable, badge, boxes, card, details, dialog, filters, go, h, link, maybe, muted, page, report, table, tabs } from '../ui.js';
+import { absent, act, anyTable, badge, boxes, card, details, dialog, filled, filters, go, h, link, maybe, muted, page, report, table, tabs } from '../ui.js';
 import { human, short, value } from '../format.js';
 import { MODELS, PRIORITY, back, departmentField, forProject, projectField, reason } from './common.js';
 import { departmentFields } from './overview.js';
@@ -191,12 +191,27 @@ export async function requisitions(route) {
     { name: 'stock_justification', label: 'Why buy, if stores already have it', type: 'area' }]),
     raise('service', 'Request a service', [{ name: 'description', required: true, wide: true }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }, { name: 'sac_code', label: 'SAC code' }, { name: 'scope', type: 'area' }]),
     raise('small_store', 'Small item', [{ name: 'description', required: true, wide: true }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }]),
+    severalItems(),
     act('Upload many', { ask: 'One sheet for one project. Every row is checked; if any is wrong, none is saved.', fields: [projectField(), { name: 'file', type: 'file', required: true, accept: '.csv,.xlsx' }], run: (v) => upload('requisitions/bulk', v), done: 'Saved as drafts.' }),
     h('button.btn', { type: 'button', onclick: () => get('requisitions/template').then((t) => save('goxl-requisitions.csv', `${t.columns.join(',')}\n`), report) }, 'Sheet template')],
   boxes([['Raised', String(sum('raised'))], ['Waiting for approval', String(sum('awaiting_approval'))], ['Approved', String(sum('approved'))], ['Rejected', String(sum('rejected'))], ['Approved value', short(sum('approved_value_paise'))]]),
   filters(route, [['project_id', 'Project', pick.projects], ['department_id', 'Department', () => pick.departments(f.project_id)], ['status', 'Status', STATUS], ['mine', 'Raised by', [['true', 'Me']]]]),
   card(null, await table(rows, ['number', 'description', ['project_id', 'Project'], ['department_id', 'Department'], ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], 'required_by', 'priority', ['estimated_value_paise', 'Estimate'], 'status', ['raised_by', 'Raised by']],
     { open: (r) => `#/requisitions/${r.id}`, empty: 'No requisition matches.' })));
+}
+/** Items needed for the same work on one form, approved together. The project comes first: what can be asked for depends on it. */
+function severalItems() {
+  const lines = {
+    material: async (project) => { const options = (await projectLines(project)).map((l) => [l.item_id, `${l.item_code} · ${l.description} (${l.uom})`]); return [{ name: 'item_id', label: 'Material', type: 'select', required: true, options }]; },
+    service: () => [{ name: 'description', required: true }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }],
+  };
+  lines.small_store = lines.service;
+  return act('Request several items', { ask: 'All of them go for approval together, as one request.', submit: 'Next', fields: [projectField({ wide: true }), { name: 'kind', label: 'What is needed', type: 'select', required: true, value: 'material', options: KINDS }],
+    run: async (v) => ({ ...v, fields: await lines[v.kind](v.project_id) }),
+    after: ({ project_id, kind, fields }) => dialog({ title: 'Request several items', wide: true, submit: 'Save as draft',
+      fields: [{ name: 'lines', label: 'Items', type: 'lines', required: true, value: [{}, {}], more: 'Add an item', fields: [...fields, { name: 'quantity', type: 'qty', required: true }, { name: 'remarks' }] },
+        { name: 'required_by', type: 'date', required: true }, { name: 'priority', type: 'select', required: true, value: 'normal', options: PRIORITY }, { name: 'department_id', label: 'Department', type: 'select', options: () => pick.departments(project_id) }, { name: 'location' }],
+      run: (v) => post('requisitions/package', { project_id, ...filled(v), lines: v.lines.map((l) => ({ kind, ...filled(l) })) }), after: (made) => go(`#/requisitions/${made[0].id}`) }) });
 }
 async function requisition(id) {
   const [r, papers] = await Promise.all([get(`requisitions/${id}`), get(`requisitions/${id}/documents`)]);
@@ -206,7 +221,8 @@ async function requisition(id) {
     raiser && r.status === 'draft' && act('Send for approval', { primary: true, run: () => post(`requisitions/${id}/submit`), done: 'Sent for approval.' }),
     raiser && live && act('Withdraw', { danger: true, fields: [reason(false)], run: (v) => post(`requisitions/${id}/withdraw`, v) }),
     r.status === 'approved' && has('rfq.core') && can('rfq.create') && link('Make an RFQ', '#/rfq?tab=queue', '.btn')],
-  card('Request', await details(r, { skip: ['approval', 'number', 'status'] })),
+  card('Request', await details(r, { skip: ['approval', 'number', 'status', 'package', 'package_id'] })),
+  r.package.length > 1 && card('Asked for together', await table(r.package, ['number', 'description', ['Quantity', (p) => `${value('quantity', p.quantity)} ${p.uom}`], ['estimated_value_paise', 'Estimate'], 'status'], { open: (p) => `#/requisitions/${p.id}` }), null, 'sent for approval as one'),
   card('Drawings and papers', await table(papers, [['filename', 'File'], 'purpose', ['uploaded_at', 'Added']], { empty: 'No file attached.' }),
     raiser && live && act('Attach a file', { fields: [{ name: 'purpose', type: 'select', required: true, options: ['drawing', 'specification', 'other'] }, { name: 'file', type: 'file', required: true }], run: (v) => upload(`requisitions/${id}/documents`, v) })),
   r.approval && card('Approval', await approvalTrail(r.approval), r.status !== 'draft' && link('Open the approval', `#/approvals/${r.approval.id}`)));

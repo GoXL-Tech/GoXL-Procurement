@@ -119,6 +119,10 @@ input[type=checkbox]{width:auto;min-height:0}[aria-invalid=true]{border-color:va
 .field small,fieldset small{display:block;color:var(--mut);margin-top:3px;font-size:11.5px}.field small.bad{color:var(--red)}.field small.bad:empty{display:none}
 .wide{grid-column:1/-1}.field.check{display:flex;gap:8px;align-items:center}.field.check>span{margin:0;order:1;font-size:12.5px;color:var(--tx)}
 fieldset{border:1px solid var(--line);border-radius:8px;margin:0;padding:10px 12px;min-width:0}legend{padding:0 4px;margin:0}
+.lineHead{grid-column:1/-1}
+.pick{display:flex;gap:8px;align-items:center;white-space:nowrap}
+.pick input{width:18px;height:18px;min-height:0;margin:0;flex:none}
+.scroll+.scroll{margin-top:14px}
 .line{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;align-items:end;padding:8px 0;border-bottom:1px dashed var(--line)}
 .formActs{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.formError{color:#8e2a2a;background:var(--red-l);border:1px solid #f2b9b9;padding:9px 12px;border-radius:9px;margin:12px 0 0}
 dialog{border:0;border-radius:14px;padding:0 20px 14px;width:min(720px,94vw);max-height:90vh;overflow:auto;color:inherit;box-shadow:0 24px 60px rgba(9,25,44,.35);animation:pop .15s}dialog::backdrop{background:rgba(9,25,44,.5)}

@@ -497,6 +497,7 @@ def comparison(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, An
             "uom": rfq["uom"],
             "quantity": str(rfq["quantity"]),
             "status": rfq["status"],
+            "package_id": rfq["package_id"],
         },
         "quotes": rows,
         "counts": counts,
