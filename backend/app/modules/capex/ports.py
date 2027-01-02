@@ -13,11 +13,13 @@ does not record commitments here, and the plan says so rather than drawing an em
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.core.errors import Conflict
 from app.core.principal import Principal
 
 CommittedReader = Callable[[Session, Principal], dict[str, Any] | None]
@@ -34,3 +36,36 @@ def committed(db: Session, actor: Principal) -> dict[str, Any] | None:
     if _committed is None:
         return None
     return _committed(db, actor)
+
+
+# reader(db, actor, project_id or None) -> {"asked_known", "received_known", "projects":
+# {project_id: {"asked_paise", "at_rfq_paise", "received_paise"}}, "items": [...]}; the items
+# only for one project. None when no module that buys is there to ask.
+BuyingReader = Callable[[Session, Principal, uuid.UUID | None], dict[str, Any] | None]
+# make(db, actor, project_id, business_model, names): a store or site of each name.
+SiteMaker = Callable[[Session, Principal, uuid.UUID, str, list[str]], None]
+
+_buying: BuyingReader | None = None
+_sites: SiteMaker | None = None
+
+
+def register_buying(reader: BuyingReader | None) -> None:
+    global _buying
+    _buying = reader
+
+
+def register_sites(maker: SiteMaker | None) -> None:
+    global _sites
+    _sites = maker
+
+
+def buying(db: Session, actor: Principal, project_id: uuid.UUID | None) -> dict[str, Any] | None:
+    return None if _buying is None else _buying(db, actor, project_id)
+
+
+def make_sites(
+    db: Session, actor: Principal, project_id: uuid.UUID, model: str, names: list[str]
+) -> None:
+    if _sites is None:
+        raise Conflict("this company does not have Inventory, so a site cannot be made here")
+    _sites(db, actor, project_id, model, names)

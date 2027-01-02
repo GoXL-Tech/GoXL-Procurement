@@ -12,22 +12,27 @@ Money follows one documented rule, in `app.core.money` (BRG-Q2).
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import uuid
+from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.errors import Conflict, NotAvailable
+from app.core import phasing
+from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.money import split
 from app.core.principal import Principal
 from app.modules.capex import money, ports
 from app.platform.audit.public import record
+from app.platform.organisations.public import release_rule
 from app.platform.projects.public import (
     FULL_SHARE_BP,
+    assign,
     set_departments,
     set_status,
 )
@@ -197,7 +202,57 @@ def get_draft(db: Session, draft_id: uuid.UUID) -> dict[str, Any]:
     view = _draft_view(_draft_row(db, draft_id))
     view["lines"] = lines(db, draft_id)
     view["totals"] = totals(db, draft_id)
+    view["ready_departments"] = _ready_departments(view)
+    view["calendar"], view["phasing"] = _calendar(db, view)
     return view
+
+
+def _ready_departments(draft: dict[str, Any]) -> list[dict[str, Any]]:
+    """A first split of the budget: by what each department has to buy in the BOQ, or the
+    usual split of this kind of business while there is no BOQ."""
+    value: dict[str, int] = defaultdict(int)
+    for line in draft["lines"]:
+        value[line["department"] or "Civil"] += line["value_paise"]
+    usual = phasing.BY_MODEL[draft["business_model"] or "other"]
+    parts = phasing.shares(value) or {k: v * 100 for k, v in usual.items()}
+    return [{"name": k, "capex_share_bp": v} for k, v in parts.items()]
+
+
+def _calendar(
+    db: Session, draft: dict[str, Any]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """When each line is usually needed in a project of this length, the day its RFQ must go
+    out, and the budget month by month. Empty until the start and the length are known."""
+    if not draft["start_date"] or not draft["duration_months"]:
+        return [], []
+    org_id = db.scalar(text("SELECT app_current_org()"))
+    buffer = release_rule(db, org_id).buffer_days or 0
+    start = dt.date.fromisoformat(draft["start_date"])
+    rows: list[dict[str, Any]] = []
+    by_month: dict[str, int] = defaultdict(int)
+    for line in draft["lines"]:
+        about = phasing.guess(
+            line["description"], line["category"], service=line["line_type"] == "service"
+        )
+        needed = phasing.needed_by(about.starts, start, draft["duration_months"])
+        value = money.after_saving_paise(line["value_paise"], draft["target_saving_bp"])
+        by_month[needed.strftime("%Y-%m")] += value
+        rows.append(
+            {
+                "line_id": line["id"],
+                "item_code": line["item_code"],
+                "description": line["description"],
+                "category": line["category"] or about.category,
+                "needed_on_site": needed.isoformat(),
+                "lead_time_days": about.lead_days,
+                "release_rfq_by": (
+                    needed - dt.timedelta(days=about.lead_days + buffer)
+                ).isoformat(),
+                "capex_value_paise": value,
+            }
+        )
+    rows.sort(key=lambda r: str(r["release_rfq_by"]))
+    return rows, [{"month": m, "capex_paise": by_month[m]} for m in sorted(by_month)]
 
 
 def open_drafts(db: Session) -> list[dict[str, Any]]:
@@ -261,8 +316,29 @@ def add_line(
     return _insert_line(db, actor, draft_id, line, position=int(count or 0))
 
 
+def change_line(
+    db: Session, actor: Principal, draft_id: uuid.UUID, line_id: uuid.UUID, line: dict[str, Any]
+) -> dict[str, Any]:
+    """A line as it was corrected, in the same place of the list."""
+    _open_draft(db, draft_id)
+    position = db.scalar(
+        text("SELECT position FROM capex_boq_lines WHERE id = :l AND draft_id = :d"),
+        {"l": line_id, "d": draft_id},
+    )
+    if position is None:
+        raise NotAvailable()
+    remove_line(db, draft_id, line_id)
+    return _insert_line(db, actor, draft_id, line, position=position, line_id=line_id)
+
+
 def _insert_line(
-    db: Session, actor: Principal, draft_id: uuid.UUID, line: dict[str, Any], *, position: int
+    db: Session,
+    actor: Principal,
+    draft_id: uuid.UUID,
+    line: dict[str, Any],
+    *,
+    position: int,
+    line_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     description = str(line.get("description") or "").strip()
     if not description:
@@ -270,7 +346,12 @@ def _insert_line(
     uom = str(line.get("uom") or "").strip()
     if not uom:
         raise Conflict("a line needs a unit of measure")
-    line_type = str(line.get("line_type") or "material")
+    # What nobody said is read from the description; the screen lets a person correct it.
+    said = line.get("line_type")
+    about = phasing.guess(
+        description, line.get("category"), service=None if said is None else said == "service"
+    )
+    line_type = str(said or ("service" if about.service else "material"))
     if line_type not in LINE_TYPES:
         raise Conflict(f"a line is {' or '.join(LINE_TYPES)}")
     waste_bp = int(line.get("waste_bp") or 0)
@@ -287,7 +368,7 @@ def _insert_line(
     rate = int(line.get("tender_rate_paise") or 0)
     if rate < 0:
         raise Conflict("a rate cannot be negative")
-    line_id = uuid.uuid4()
+    line_id = line_id or uuid.uuid4()
     db.execute(
         text(
             "INSERT INTO capex_boq_lines (id, org_id, draft_id, position, item_code,"
@@ -305,8 +386,8 @@ def _insert_line(
             "desc": description,
             "type": line_type,
             "uom": uom,
-            "cat": (line.get("category") or None),
-            "dept": (line.get("department") or None),
+            "cat": (line.get("category") or about.category),
+            "dept": (line.get("department") or about.department),
             "driver": driver,
             "factor": factor,
             "waste": waste_bp,
@@ -377,13 +458,23 @@ def totals(db: Session, draft_id: uuid.UUID) -> dict[str, Any]:
 # -- step 4: create everything at once ---------------------------------------------------------
 
 
-def create_everything(db: Session, actor: Principal, draft_id: uuid.UUID) -> dict[str, Any]:
-    """The project, its departments, its CAPEX plan and every allocation, together.
+def create_everything(
+    db: Session,
+    actor: Principal,
+    draft_id: uuid.UUID,
+    *,
+    team: list[dict[str, Any]] | None = None,
+    sites: list[str] | None = None,
+) -> dict[str, Any]:
+    """The project, its departments, its CAPEX plan and every allocation, together. And,
+    where given, the people who will work on it and its stores.
 
     Each piece is made through the owning module's public interface, so nothing here
     writes a table it does not own. If any step refuses, the whole transaction rolls back
     and the draft is still a draft.
     """
+    if team and "projects.team.manage" not in actor.permissions:
+        raise Forbidden()
     draft = _open_draft(db, draft_id)
     missing = [f for f in ("code", "name", "business_model") if getattr(draft, f) is None]
     if missing:
@@ -464,6 +555,10 @@ def create_everything(db: Session, actor: Principal, draft_id: uuid.UUID) -> dic
         )
 
     set_status(db, actor, project.id, "active")
+    for person in team or []:
+        assign(db, actor, project_id=project.id, **person)
+    if sites:
+        ports.make_sites(db, actor, project.id, draft.business_model, sites)
     db.execute(
         text("UPDATE capex_setup_drafts SET project_id = :p, updated_at = now() WHERE id = :d"),
         {"p": project.id, "d": draft_id},
@@ -706,6 +801,7 @@ __all__ = [
     "LINE_TYPES",
     "MODULE",
     "add_line",
+    "change_line",
     "create_everything",
     "formulate",
     "get_draft",

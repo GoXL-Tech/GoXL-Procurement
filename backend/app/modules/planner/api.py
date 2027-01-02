@@ -67,6 +67,31 @@ class PlanItemPatch(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class FromBoqIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: dt.date | None = None
+    months: int | None = Field(default=None, gt=0, le=600)
+
+
+@router.get("/all", dependencies=[Licensed])
+def all_projects(ctx: ViewerCtx) -> dict[str, Any]:
+    """Every live project's plan in one list, each material once."""
+    return service.everywhere(ctx.db, ctx.principal)
+
+
+@router.post("/projects/{project_id}/from-boq", dependencies=[Licensed])
+def plan_from_boq(project_id: uuid.UUID, body: FromBoqIn, ctx: ManagerCtx) -> dict[str, int]:
+    """Plan every approved item that is not planned yet, from the project's start and length."""
+    return service.from_boq(ctx.db, ctx.principal, project_id, **body.model_dump())
+
+
+@router.post("/projects/{project_id}/notify", dependencies=[Licensed])
+def notify_all_due(project_id: uuid.UUID, ctx: NotifierCtx) -> dict[str, Any]:
+    """Tell the team about everything that is due and was not told about yet."""
+    return service.nudge_due(ctx.db, ctx.principal, project_id)
+
+
 @router.get("/projects/{project_id}", dependencies=[Licensed])
 def project_plan(project_id: uuid.UUID, ctx: ViewerCtx) -> dict[str, Any]:
     """The plan table, the counts above it, and what this screen cannot show."""

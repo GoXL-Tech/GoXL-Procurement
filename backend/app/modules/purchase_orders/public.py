@@ -4,6 +4,7 @@
     listing(db, actor, ...)                the Purchase orders tab (All / Open / Closed)
     made_from(db, rfq_ids)                 the live order of each of these RFQs, no prices
     counts(db, actor)                      the screen's count boxes
+    bought(db, actor, project_id)          each line of the orders in force: value, rate, received
     committed(db, actor)                   X12: committed value per project and month
     get(db, actor, po_id)                  one order with its lines
     print_view(db, actor, po_id)           everything a PO document needs
@@ -40,6 +41,7 @@ from app.modules.purchase_orders.ports import (
 from app.modules.purchase_orders.service import (
     CAPABILITY,
     acknowledge,
+    bought,
     cancel,
     committed,
     counts,
@@ -56,6 +58,7 @@ from app.modules.purchase_orders.service import (
 __all__ = [
     "CAPABILITY",
     "acknowledge",
+    "bought",
     "cancel",
     "committed",
     "counts",

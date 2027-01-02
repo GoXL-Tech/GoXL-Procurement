@@ -1218,6 +1218,116 @@ def wire_capex(registry: ModuleRegistry) -> None:
         return None if figures is None else {r["project_id"]: r for r in figures["projects"]}
 
     register_committed(committed)
+    _wire_project_money(registry)
+    _wire_project_sites(registry)
+
+
+def _wire_project_money(registry: ModuleRegistry) -> None:
+    """What was asked for, ordered and received, per project and per material, for the
+    budget control of Projects & Budget. Each part only where the company has the module
+    and, for requisitions, the person may see them."""
+    from app.modules.capex.public import register_buying
+    from app.platform.entitlements.public import is_available
+
+    def module(name: str, db: Session, actor: Principal) -> Any:
+        if name not in registry.modules:
+            return None
+        found = import_module(f"app.modules.{name}.public")
+        return found if is_available(db, actor.org_id, found.CAPABILITY) else None
+
+    def open_requisitions(
+        db: Session, actor: Principal, project_id: uuid.UUID | None
+    ) -> list[dict[str, Any]] | None:
+        """Asked for and not ordered yet."""
+        requisitions = module("requisitions", db, actor)
+        if requisitions is None or not actor.permissions & {
+            "requisitions.view",
+            "requisitions.view_all",
+        }:
+            return None
+        rows = requisitions.with_stage(
+            db, actor, requisitions.listing(db, actor, project_id=project_id)
+        )
+        return [
+            r
+            for r in rows
+            if r["status"] in ("pending_approval", "clarification")
+            or (r["status"] == "approved" and (r["stage"] or {}).get("what") in (None, *SOURCING))
+        ]
+
+    def buying(
+        db: Session, actor: Principal, project_id: uuid.UUID | None
+    ) -> dict[str, Any] | None:
+        orders = module("purchase_orders", db, actor)
+        asked = open_requisitions(db, actor, project_id)
+        if orders is None and asked is None:
+            return None
+        bought = [] if orders is None else orders.bought(db, actor, project_id)
+        received_known = orders is not None and module("receiving", db, actor) is not None
+        projects: dict[str, dict[str, int]] = {}
+
+        def add(project: str, key: str, value: int | None) -> None:
+            entry = projects.setdefault(project, {})
+            entry[key] = entry.get(key, 0) + (value or 0)
+
+        for r in asked or []:
+            add(r["project_id"], "asked_paise", r["estimated_value_paise"])
+            if r["status"] == "approved" and (r["stage"] or {}).get("what") in SOURCING:
+                add(r["project_id"], "at_rfq_paise", r["estimated_value_paise"])
+        for line in bought:
+            add(line["project_id"], "received_paise", line["received_paise"])
+        materials = module("materials", db, actor)
+        items = []
+        if project_id is not None and materials is not None:
+            before = materials.openings(db)
+            for m in materials.project_items(db, actor, project_id):
+                mine = [x for x in bought if x["project_line_id"] == m["id"]]
+                earlier = before.get(m["id"], {"qty": Decimal(0), "value_paise": 0})
+                wanted = (r for r in asked or [] if r["item_id"] == m["item_id"])
+                items.append(
+                    {
+                        **m,
+                        "ordered_qty": str(sum((x["quantity"] for x in mine), earlier["qty"])),
+                        "committed_paise": earlier["value_paise"]
+                        + sum(x["value_paise"] for x in mine),
+                        "last_rate": mine[0]["rate_paise"] if mine else None,
+                        "asked_qty": str(sum((Decimal(r["quantity"]) for r in wanted), Decimal(0))),
+                    }
+                )
+        return {
+            "asked_known": asked is not None,
+            "received_known": received_known,
+            "projects": projects,
+            "items": items,
+        }
+
+    register_buying(buying)
+
+
+SOURCING = ("rfq", "award")  # the steps of a requisition before anything is ordered
+
+
+def _wire_project_sites(registry: ModuleRegistry) -> None:
+    """Project setup makes the stores of the new project, where the company has Inventory."""
+    if "inventory" not in registry.modules:
+        return
+    from app.core.errors import Conflict, Forbidden
+    from app.modules.capex.public import register_sites
+    from app.modules.inventory.public import CAPABILITY, create_store, kinds_for
+    from app.platform.entitlements.public import is_available
+
+    def sites(
+        db: Session, actor: Principal, project_id: uuid.UUID, model: str, names: list[str]
+    ) -> None:
+        if not is_available(db, actor.org_id, CAPABILITY):
+            raise Conflict("this company does not have Inventory, so a site cannot be made here")
+        if "inventory.stores.manage" not in actor.permissions:
+            raise Forbidden()
+        for name in names:
+            kind = kinds_for(model)[0]
+            create_store(db, actor, project_id=project_id, name=name, kind=kind)
+
+    register_sites(sites)
 
 
 def wire_requisitions(registry: ModuleRegistry) -> None:

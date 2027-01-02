@@ -952,6 +952,58 @@ def committed(
     }
 
 
+def bought(
+    db: Session, actor: Principal, project_id: uuid.UUID | None = None
+) -> list[dict[str, Any]]:
+    """Every line of the orders in force: its value ex-GST, its rate, and what of it has been
+    accepted at site (None when nobody records receipts). Newest order first. Freight and
+    other charges belong to an order, not to a line, and are not in these values."""
+    _buyer_or_refuse(actor)
+    where, params = _scope(db, actor)
+    params["statuses"] = list(COMMITTED_STATUSES)
+    if project_id is not None:
+        where += " AND project_id = :only"
+        params["only"] = project_id
+    orders = {
+        r.id: r
+        for r in db.execute(
+            text(
+                "SELECT id, project_id, issued_at FROM purchase_orders"  # noqa: S608
+                f" WHERE status = ANY(:statuses){where}"
+            ),
+            params,
+        )
+    }
+    if not orders:
+        return []
+    received = _receipts_for(db, actor, list(orders))
+    rows = db.execute(
+        text(
+            "SELECT po_id, line_ref, project_line_id, quantity, basic_rate_paise,"
+            " basic_value_paise FROM purchase_order_lines WHERE po_id = ANY(:ids)"
+        ),
+        {"ids": list(orders)},
+    ).all()
+    rows = sorted(rows, key=lambda r: orders[r.po_id].issued_at, reverse=True)
+    out = []
+    for r in rows:
+        came = None
+        if received is not None:
+            by_line = received.get(str(r.po_id), {}).get("by_line", {})
+            came = Decimal(str(by_line.get(r.line_ref, 0)))
+        out.append(
+            {
+                "project_id": str(orders[r.po_id].project_id),
+                "project_line_id": str(r.project_line_id) if r.project_line_id else None,
+                "quantity": r.quantity,
+                "rate_paise": r.basic_rate_paise,
+                "value_paise": r.basic_value_paise,
+                "received_paise": None if came is None else to_paise(came * r.basic_rate_paise),
+            }
+        )
+    return out
+
+
 def get(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any]:
     row = _po_or_refuse(db, actor, po_id)
     received = _receipts_for(db, actor, [po_id])

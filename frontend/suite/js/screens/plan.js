@@ -1,9 +1,10 @@
-import { del, get, patch, post, put, save, upload } from '../api.js';
+import { del, download, get, patch, post, put, save, upload } from '../api.js';
 import { called, can, has } from '../me.js';
-import { lines as projectLines, pick } from '../lookups.js';
-import { absent, act, anyTable, badge, boxes, card, details, dialog, filled, filters, go, h, link, maybe, muted, page, report, table, tabs, track } from '../ui.js';
+import { departments, lines as projectLines, pick } from '../lookups.js';
+import { PAL, chart } from '../charts.js';
+import { absent, act, anyTable, badge, boxes, card, details, dialog, filled, filters, go, h, link, maybe, muted, page, report, table, tabs, toast, track } from '../ui.js';
 import { date, human, number, short, value } from '../format.js';
-import { MODELS, PRIORITY, back, departmentField, forProject, projectField, reason } from './common.js';
+import { MODELS, PRIORITY, back, departmentField, forProject, overTime, projectField, reason } from './common.js';
 import { departmentFields } from './overview.js';
 import { approvalTrail } from './buy.js';
 
@@ -14,7 +15,8 @@ const CONDITION = ['completion_period', 'liquidated_damages', 'defect_liability'
 export const tender = (route) => page(called('tender', 'Tender & Project Plan'), 'The tender papers and the clauses that matter, each checked by a person.', null,
   forProject(route, async (project) => {
     const base = `capex/projects/${project.id}/tender`;
-    const [state, papers, found] = await Promise.all([get(base), get(`${base}/documents`), get(`${base}/conditions`)]);
+    const [state, papers, found, buying, money_] = await Promise.all([get(base), get(`${base}/documents`), get(`${base}/conditions`),
+      has('planner.schedule') && can('planner.view') ? maybe(`planner/projects/${project.id}`) : null, can('capex.view') ? maybe(`capex/projects/${project.id}/control`) : null]);
     const manage = can('capex.manage');
     const review = can('capex.tender.review');
     const ai = state.extraction;
@@ -24,7 +26,7 @@ export const tender = (route) => page(called('tender', 'Tender & Project Plan'),
         ['Waiting for a decision', String(state.conditions.pending)], ['Suggested by AI', String(state.conditions.from_ai)]]),
       card('Tender papers', await table(papers, [['filename', 'File'], 'purpose', ['uploaded_at', 'Received'], ['status', 'Status'], ['reviewed_at', 'Read'], ['reviewed_by', 'Read by']], {
         empty: 'No tender paper yet.',
-        acts: (d) => [review && d.status !== 'reviewed' && act('Mark as read', { run: () => post(`${base}/documents/${d.id}/reviewed`) })],
+        acts: (d) => [openPaper(project.id, d), review && d.status !== 'reviewed' && act('Mark as read', { run: () => post(`${base}/documents/${d.id}/reviewed`) })],
       }), manage && act('Add a paper', { fields: [{ name: 'purpose', type: 'select', required: true, options: ['tender', 'boq', 'other'], value: 'tender' }, { name: 'file', type: 'file', required: true }],
         run: (v) => upload(`${base}/documents`, v) })),
       card('Clauses', [
@@ -44,34 +46,56 @@ export const tender = (route) => page(called('tender', 'Tender & Project Plan'),
         act('Add a clause', { fields: [{ name: 'kind', label: 'Clause', type: 'select', required: true, options: CONDITION }, { name: 'risk', type: 'select', options: RISKS }, { name: 'quoted_text', label: 'Wording in the tender', type: 'area', required: true }, { name: 'note', type: 'area' }],
           run: (v) => post(`${base}/conditions`, { ...v, note: v.note ?? '' }), submit: 'Add' }),
       ]),
+      buying?.items.length > 0 && card('When each item is bought', overTime(buying.items.map((i) => ({ name: i.description, parts: [['buy', day(i.release_rfq_by, i.needed_on_site), i.needed_on_site, 'From RFQ to site']] })), [['buy', 'From releasing the RFQ to needed on site']]), link('Open the planner', `#/planner?project=${project.id}`), 'from the procurement plan'),
+      money_?.departments.length > 0 && card('Budget and BOQ by department', departmentChart(money_.departments), null, 'what each may spend, and what the BOQ gives it to buy'),
       absent(state.not_available),
     ];
   }));
+const day = (from, to) => (from < to ? from : to);
+const openPaper = (project, d) => act('Open', { run: async () => download((await get(`capex/projects/${project}/tender/documents/${d.document_id}/link`)).url), after: () => {} });
+const departmentChart = (rows) => chart({ money: true, labels: rows.map((d) => d.name ?? 'Not in any department'), sets: [
+  { name: 'Share of the budget', values: rows.map((d) => d.allocation_paise), color: PAL.grey }, { name: 'In the BOQ', values: rows.map((d) => d.boq_paise), color: PAL.navy2 }] });
 
 /* ---------- Procurement Planner ---------- */
 
 export const planner = (route) => page('AI Procurement Planner', 'When each item must be ordered to reach the site in time.', null, tabs(route, [
   ['plan', 'Plan', () => forProject(route, async (project) => {
-    const d = await get(`planner/projects/${project.id}`);
+    const [d, full] = await Promise.all([get(`planner/projects/${project.id}`), maybe(`projects/${project.id}`)]);
     const manage = can('planner.manage');
     return [
       boxes(d.counts),
       card('Items', await table(d.items, [['item_code', 'Code'], 'description', ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], ['needed_on_site', 'Needed on site'], ['lead_time_days', 'Lead time (days)'],
-        ['release_rfq_by', 'Release RFQ by'], ['days_to_release', 'Days left'], ['delay_days', 'Days late'], 'status'], {
-        empty: 'Nothing planned yet.',
+        ['release_rfq_by', 'Release RFQ by'], ['days_to_release', 'Days left'], ['delay_days', 'Days late'], ['ld_exposure_paise', 'Penalty at risk'], 'status', ['last_nudge', 'Reminded', (r) => (r.last_nudge ? date(r.last_nudge.sent_at) : '—')]], {
+        empty: 'Nothing planned yet. “Plan from the BOQ” makes a first plan from the approved items.',
         acts: (r) => [
+          !r.requisition_raised && has('requisitions.core') && can('requisitions.raise') && act('Ask for it', { title: `Requisition for ${r.description}`, submit: 'Save as draft', fields: [{ name: 'quantity', type: 'qty', required: true, value: plainQty(r) }, { name: 'required_by', type: 'date', required: true, value: r.needed_on_site },
+            { name: 'priority', type: 'select', required: true, value: r.status === 'overdue' ? 'urgent' : 'normal', options: PRIORITY }, { ...departmentField(), options: async () => (await departments(project.id)).map((x) => [x.id, x.name]), depends: undefined }],
+            run: (v) => post('requisitions', { kind: 'material', project_id: project.id, item_id: r.item_id, ...v }), after: (made) => go(`#/requisitions/${made.id}`) }),
           can('planner.notify') && !r.requisition_raised && act('Remind', { ask: 'Tell the people responsible about this item?', run: () => post(`planner/items/${r.id}/notify`), done: 'Reminder sent.' }),
-          manage && act('Edit', { fields: [{ name: 'quantity', type: 'qty', required: true, value: value('quantity', r.quantity).replaceAll(',', '') }, { name: 'needed_on_site', type: 'date', required: true, value: r.needed_on_site }, { name: 'lead_time_days', label: 'Lead time (days)', type: 'number', required: true, value: r.lead_time_days }, { name: 'note', type: 'area', value: r.note }],
+          manage && act('Edit', { fields: [{ name: 'quantity', type: 'qty', required: true, value: plainQty(r) }, { name: 'needed_on_site', type: 'date', required: true, value: r.needed_on_site }, { name: 'lead_time_days', label: 'Lead time (days)', type: 'number', required: true, value: r.lead_time_days }, { name: 'note', type: 'area', value: r.note }],
             run: (v) => patch(`planner/items/${r.id}`, v), submit: 'Save' }),
           manage && act('Remove', { ask: `Take ${r.description} out of the plan?`, danger: true, run: () => del(`planner/items/${r.id}`) }),
         ],
-      }), manage && act('Add an item', { primary: true, fields: [{ name: 'project_line_id', label: 'Item', type: 'select', required: true, wide: true, help: 'From the project’s approved items in Material Master.',
+      }), [can('planner.notify') && d.items.some((i) => ['overdue', 'due_soon'].includes(i.status) && !i.last_nudge) && act('Remind about all due items', { ask: 'The project’s team gets one message with every item that is due and was not mentioned before.', run: () => post(`planner/projects/${project.id}/notify`), done: 'Reminder sent.' }),
+      manage && act('Plan from the BOQ', { ask: 'Every approved item that is not planned yet is added. Its date comes from the project’s start and length and from when such items are usually needed. Check the dates afterwards.', submit: 'Make the plan',
+        fields: [{ name: 'start_date', label: 'Project starts', type: 'date', required: true, value: full?.start_date }, { name: 'months', label: 'Length (months)', type: 'number', required: true, value: full?.duration_months }],
+        run: (v) => post(`planner/projects/${project.id}/from-boq`, v), after: (r) => toast(r.added ? `${r.added} items planned.` : 'Nothing to add: every item with an approved quantity is planned.') }),
+      manage && act('Add an item', { primary: true, fields: [{ name: 'project_line_id', label: 'Item', type: 'select', required: true, wide: true, help: 'From the project’s approved items in Material Master.',
         options: async () => (await projectLines(project.id)).map((l) => [l.id, `${l.item_code} · ${l.description} (${l.uom})`]) },
       { name: 'quantity', type: 'qty', required: true }, { name: 'needed_on_site', type: 'date', required: true }, { name: 'lead_time_days', label: 'Lead time (days)', type: 'number', required: true }, { name: 'note', type: 'area' }],
-      run: (v) => post(`planner/projects/${project.id}/items`, v) })),
+      run: (v) => post(`planner/projects/${project.id}/items`, v) })]),
       absent(d.not_available),
     ];
   })],
+  ['all', 'All projects', async () => {
+    const d = await get('planner/all');
+    const sum = (k) => d.projects.reduce((s, p) => s + (p.counts[k] ?? 0), 0);
+    return [boxes([['Live projects', String(d.projects.length)], ['Items still to ask for', String(d.items.length)], ['Overdue', String(sum('overdue_to_procure'))], ['Due soon', String(sum('due_soon'))], ['Penalty at risk', short(sum('ld_exposure_paise'))]]),
+      card('What all projects still need', await table(d.items, [['item_code', 'Code'], 'description', ['Total quantity', (r) => `${number(r.quantity)} ${r.uom}`], ['Projects', (r) => r.projects.map((p) => `${p.code}: ${number(p.quantity)}`).join(', ')], ['release_rfq_by', 'First RFQ by'], ['delay_days', 'Days late'], 'status'],
+        { empty: 'Nothing is waiting to be asked for.' }), null, 'the same item for several projects is on one line'),
+      card('By project', await table(d.projects, [['code', 'Project'], 'name', ['Planned', (p) => String(p.counts.items_in_plan)], ['Overdue', (p) => String(p.counts.overdue_to_procure)], ['Due soon', (p) => String(p.counts.due_soon)], ['Asked for', (p) => String(p.counts.requisition_raised)], ['Penalty at risk', (p) => short(p.counts.ld_exposure_paise)]], { open: (p) => `#/planner?project=${p.id}` })),
+      absent(d.not_available)];
+  }],
   ['log', 'Reminders sent', () => forProject(route, async (project) => card('Reminders sent', await anyTable(await get(`planner/projects/${project.id}/log`))))],
 ]));
 
@@ -88,17 +112,31 @@ export async function budget(route) {
   if (route.id) {
     const [p, depts, team] = await Promise.all([get(`projects/${route.id}`), get(`projects/${route.id}/departments`), maybe(`project-teams/${route.id}`)]);
     const plan = plans && await maybe(`capex/projects/${p.id}/plan`);
+    const c = plans && await maybe(`capex/projects/${p.id}/control`);
+    const papers = has('capex.setup') && can('capex.tender.view') ? await maybe(`capex/projects/${p.id}/tender/documents`) : null;
     return page(`${p.code} · ${p.name}`, null, [back('Projects', '#/budget'),
       manage && act('Edit', { fields: projectFields(p), run: (v) => patch(`projects/${p.id}`, v), submit: 'Save' }),
       manage && act('Change status', { fields: [{ name: 'status', type: 'select', required: true, value: p.status, options: ['draft', 'active', 'on_hold', 'closed'] }], run: (v) => post(`projects/${p.id}/status`, v) })],
+    tabs(route, [
+      ['money', 'Budget', async () => [c && boxes(LINE.map(([k, name]) => [name, short(c.project[k])])),
+        !plan && muted('No approved CAPEX plan for this project, or you may not see it.'),
+        c && h('div.grid2', null, card('From tender to order', funnel([c.project])), c.departments.length > 0 && card('Budget and BOQ by department', departmentChart(c.departments))),
+        c?.items && card('Each material against its budget', await table(c.items, ITEM(), { empty: 'This project has no approved material yet.' }), null, 'values without GST or freight'),
+        plan && can('capex.manage') && card('Bought before this system', muted('Type in once what the project had already ordered, so that its budget is right from the first day.'), before(p.id))]],
+      ['boq', 'BOQ & margin', async () => card('Tender rate and budget rate', c?.items ? await table(c.items, [['item_code', 'Code'], 'description', ['Approved', (i) => (i.approved_qty === null ? '—' : `${number(i.approved_qty)} ${i.uom}`)], ['tender_rate_paise', 'Tender rate'], ['capex_rate_paise', 'Budget rate'], ['margin_bp', 'Margin'], ['tender_value_paise', 'Tender value'], ['capex_value_paise', 'Budget value'], ['last_rate_paise', 'Last rate paid']]) : muted('This needs Material Master and permission to see budgets.'),
+        has('costing.control') && can('costing.view') && link('Open Cost & Margin', `#/costing?project=${p.id}`))],
+      papers && ['papers', 'Documents', async () => card('Documents', await table(papers, [['filename', 'File'], 'purpose', ['uploaded_at', 'Received'], 'status'], { empty: 'No document yet.', acts: (d) => openPaper(p.id, d) }), link('Tender & Project Plan', `#/tender?project=${p.id}`))],
+      ['about', 'Project and people', async () => [
     card('Project', await details(p)),
-    plan ? card('CAPEX plan', await details(plan)) : muted('No approved CAPEX plan for this project, or you may not see it.'),
+    plan && card('CAPEX plan', await details(plan)),
     card('Departments', await table(depts, [['name', 'Department'], ['head_user_id', 'Head'], ['capex_share_bp', 'Budget share']]),
       manage && act('Edit departments', { fields: departmentFields(depts), run: (v) => put(`projects/${p.id}/departments`, v), submit: 'Save' })),
-    team && card('Team', await table(team.members, [['full_name', 'Name'], ['Roles', (m) => m.roles.map((r) => human(r.project_role)).join(', ')], 'status']), link('Manage the team', `#/teams?project=${p.id}`)));
+    team && card('Team', await table(team.members, [['full_name', 'Name'], ['Roles', (m) => m.roles.map((r) => human(r.project_role)).join(', ')], 'status']), link('Manage the team', `#/teams?project=${p.id}`))]],
+    ]));
   }
   const all = await get('projects', { status: route.params.get('status') });
   const of = new Map((plans ?? []).map((x) => [x.project_id, x]));
+  const line = plans ? await maybe('capex/control') : null;
   const total = (k) => (plans?.length ? plans.reduce((s, x) => s + (x[k] ?? 0), 0) : null);
   return page('Projects & Budget', 'Every project with its approved budget and what has been ordered.', manage && [
     act('New project', { primary: true, fields: [{ name: 'code', required: true, help: 'A short unique code.' }, ...projectFields(), { name: 'business_model', type: 'select', required: true, options: MODELS }],
@@ -107,8 +145,26 @@ export async function budget(route) {
   boxes([['Projects', String(all.length)], ['Tender value', short(total('tender_value_paise'))], ['CAPEX budget', short(total('capex_budget_paise'))], ['Ordered', short(total('committed_paise'))]]),
   filters(route, [['status', 'Status', ['draft', 'active', 'on_hold', 'closed']]]),
   card(null, await table(all.map((p) => ({ ...of.get(p.id), ...p })), ['code', 'name', ['business_model', 'Kind'], 'status', 'client', 'start_date', ['contract_value_paise', 'Contract'], ['capex_budget_paise', 'CAPEX budget'], ['committed_paise', 'Ordered']],
-    { open: (p) => `#/budget/${p.id}` })));
+    { open: (p) => `#/budget/${p.id}` })),
+  line?.length > 0 && [card('From tender to what is left', await table(line, [['code', 'Project'], ...LINE], { open: (p) => `#/budget/${p.project_id}` }), null, 'values without GST'),
+    card('All projects together', funnel(line))]);
 }
+/** A project's money, in the order it is used. */
+const LINE = [['tender_value_paise', 'Tender'], ['capex_budget_paise', 'Budget'], ['asked_paise', 'Asked for, not ordered'], ['at_rfq_paise', 'of which at RFQ'], ['committed_paise', 'Ordered'], ['received_paise', 'Received'], ['remaining_paise', 'Left'], ['after_asked_paise', 'Left after all requests']];
+const STEPS = LINE.filter(([k]) => !['remaining_paise', 'after_asked_paise', 'at_rfq_paise'].includes(k));
+function funnel(rows) {
+  const sum = (k) => (rows.some((r) => r[k] !== null) ? rows.reduce((s, r) => s + (r[k] ?? 0), 0) : null);
+  const known = STEPS.map(([k, name]) => [name, sum(k)]).filter(([, v]) => v !== null);
+  return known.some(([, v]) => v) ? chart({ kind: 'across', money: true, labels: known.map(([n]) => n), sets: [{ name: '', values: known.map(([, v]) => v), color: PAL.navy2 }] }) : h('p.empty', null, 'Nothing to draw yet.');
+}
+const WARNING = { over_budget: 'Over budget', over_quantity: 'More than approved ordered', rate_above_tender: 'Rate above tender', rate_above_budget: 'Rate above budget', asked_above_left: 'Asked for more than is left' };
+const ITEM = () => [['item_code', 'Code'], 'description', ['tender_value_paise', 'Tender value'], ['capex_value_paise', 'Budget'], ['committed_paise', 'Ordered'], ['Quantity ordered', (i) => `${number(i.ordered_qty)} ${i.uom}`], ['Left to order', (i) => (i.left_qty === null ? '—' : number(i.left_qty))], ['last_rate_paise', 'Last rate'], ['remaining_paise', 'Budget left'],
+  ['Check', (i) => (i.warning ? badge('overdue', WARNING[i.warning]) : badge('approved', i.capex_value_paise === null ? 'No limit set' : 'Within budget'))]];
+const before = (id) => act('Enter earlier purchases', { ask: 'This replaces what was entered before. Values without GST.', submit: 'Save', fields: [
+  { name: 'orders', label: 'Number of orders', type: 'number', required: true }, { name: 'received_paise', label: 'Of this, already received (₹)', type: 'money', required: true }, { name: 'saving_paise', label: 'Saved against the tender (₹)', type: 'money', value: 0 },
+  { name: 'by_month', label: 'Ordered, by month', type: 'lines', required: true, more: 'Add a month', fields: [{ name: 'month', label: 'Any day of the month', type: 'date', required: true }, { name: 'committed_paise', label: 'Ordered (₹)', type: 'money', required: true }] }],
+run: (v) => put(`capex/projects/${id}/opening`, { ...v, saving_paise: v.saving_paise ?? 0, by_month: v.by_month.map((m) => ({ ...m, month: m.month.slice(0, 7) })), committed_paise: v.by_month.reduce((s, m) => s + m.committed_paise, 0) }) });
+const plainQty = (r) => value('quantity', r.quantity).replaceAll(',', '');
 
 /* ---------- Material Master: the screen already connected, shown here ---------- */
 

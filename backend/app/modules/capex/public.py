@@ -9,6 +9,8 @@
     create_from_items(db, actor, ..) a project, its plan and its items in one go
     set_plan_value(db, actor, ..)    an approved BOQ change moves the plan
     register_committed(reader)       wiring: who says what has been committed per project
+    register_buying(reader)          wiring: who says what was asked for, ordered, received
+    register_sites(maker)            wiring: who makes the stores of a new project
 
 Projects & Budget and Department Views read these for the figures in rupees. A project
 created by hand through `projects` has no plan, which is why `plan_or_none` exists.
@@ -23,7 +25,7 @@ are left out, which is what a roll-up with its own commitment source wants.
 from __future__ import annotations
 
 from app.modules.capex.opening import openings
-from app.modules.capex.ports import register_committed
+from app.modules.capex.ports import register_buying, register_committed, register_sites
 from app.modules.capex.service import (
     CAPABILITY,
     create_from_items,
@@ -41,7 +43,9 @@ __all__ = [
     "plan",
     "plan_or_none",
     "plans",
+    "register_buying",
     "register_committed",
+    "register_sites",
     "set_plan_value",
     "tender_risk_counts",
 ]
