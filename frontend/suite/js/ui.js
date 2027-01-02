@@ -285,7 +285,7 @@ function field(f) {
   } else if (f.type === 'lines') {
     return lines(f);
   } else {
-    const kind = { date: 'date', file: 'file', check: 'checkbox', password: 'password', number: 'number', email: 'email' }[f.type] ?? 'text';
+    const kind = { date: 'date', datetime: 'datetime-local', file: 'file', check: 'checkbox', password: 'password', number: 'number', email: 'email' }[f.type] ?? 'text';
     input = f.type === 'area' ? h('textarea', { ...base, rows: f.rows ?? 3 }) : h('input', { ...base, type: kind, multiple: Boolean(f.multiple), accept: f.accept });
     if (['money', 'pct', 'qty'].includes(f.type)) input.inputMode = 'decimal';
     if (f.autocomplete) input.autocomplete = f.autocomplete;

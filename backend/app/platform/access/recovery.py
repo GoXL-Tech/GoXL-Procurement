@@ -300,6 +300,34 @@ def accept_case(settings: Settings, actor: Principal, *, case_id: uuid.UUID, cod
     return result
 
 
+def own_case(db: Session, actor: Principal) -> dict[str, Any] | None:
+    """The approved case that names the caller, so their page can offer the last step.
+
+    Only what the nominee was already told when it was approved. Not who opened or approved
+    it, nor how identity was verified; anybody else, and a case not yet approved, get None.
+    """
+    row = db.execute(
+        text(
+            "SELECT id, approved_at, earliest_completion_at,"
+            " now() >= earliest_completion_at AS ready, attempts,"
+            " CASE WHEN code_expires_at > now() THEN code_expires_at END AS code_valid_until"
+            " FROM super_admin_recovery_cases"
+            " WHERE org_id = :o AND nominee_user_id = :u AND status = 'approved'"
+        ),
+        {"o": actor.org_id, "u": actor.user_id},
+    ).first()
+    if row is None:
+        return None
+    return {
+        "id": row.id,
+        "approved_at": row.approved_at,
+        "earliest_completion_at": row.earliest_completion_at,
+        "ready": row.ready,
+        "locked": row.attempts >= MAX_ATTEMPTS,
+        "code_valid_until": row.code_valid_until,
+    }
+
+
 def list_cases(db: Session, org_id: uuid.UUID) -> list[dict[str, Any]]:
     rows = (
         db.execute(

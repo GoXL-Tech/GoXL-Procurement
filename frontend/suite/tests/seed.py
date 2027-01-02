@@ -14,6 +14,7 @@ from sqlalchemy import text  # noqa: E402
 from tests import test_full_procurement as journey  # noqa: E402
 from tests.access_harness import PW, Acx  # noqa: E402
 from tests.conftest import TokenAuthenticator, World  # noqa: E402
+from tests.test_super_admin_policy import officer  # noqa: E402
 
 os.environ.update(settings)  # conftest points at its own database; go back to ours
 from fastapi.testclient import TestClient  # noqa: E402
@@ -224,5 +225,19 @@ with TestClient(create_app()) as client:
         body = {"user_id": str(uid), "project_role": "project_manager"}
         if role == "store_manager":
             call("POST", f"projects/{ready.project_id}/team", json=body)
+    # A company member who will take over as Super Admin, and the two officers it needs.
+    # In a company of its own, so that it disturbs no other suite.
+    lost = acx.buyer()
+    uid, h = acx.member(lost, "store_manager")
+    out |= {"lostOrg": str(lost.org_id), "lostAdmin": emails[lost.admin["Authorization"]]}
+    out["nominee"] = emails[h["Authorization"]]
+    for who in ("officer1", "officer2"):
+        out[who] = emails[officer(acx)["Authorization"]]
+    with owner_engine().begin() as db:
+        for who, name in (("nominee", "Nisha Verma"), ("officer1", "Gita Nair")):
+            db.execute(
+                text("UPDATE users SET full_name = :n WHERE email = :e"), {"n": name, "e": out[who]}
+            )
+        rename("lost", "organisations", "name", "Sahyadri Constructions", "id", lost.org_id)
     with open(sys.argv[1], "w") as f:
         json.dump(out, f)

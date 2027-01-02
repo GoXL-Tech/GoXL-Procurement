@@ -29,6 +29,7 @@ export GOXL_ENVIRONMENT=development TEST_DB="$created"
 export GOXL_DATABASE_URL="postgresql+psycopg://goxl_app:goxl_app_dev@localhost:$PGPORT/$created"
 export GOXL_DATABASE_OWNER_URL="postgresql+psycopg://goxl_owner:goxl_owner_dev@localhost:$PGPORT/$created"
 export GOXL_STORAGE_LOCAL_DIR="$work/storage" SEED="$work/seed.json"
+export GOXL_SECRET_KEY="only-for-this-throwaway-browser-run-$created"
 
 cd "$backend"
 uv run --quiet alembic upgrade heads >/dev/null
@@ -36,7 +37,7 @@ uv run --quiet python -m app.cli sync-registry >/dev/null
 PYTHONPATH=. uv run --quiet python -W ignore "$here/seed.py" "$SEED"
 
 suites=("$@")
-[ $# -gt 0 ] || suites=(rules walk journey preview)
+[ $# -gt 0 ] || suites=(rules walk journey preview recovery)
 for suite in "${suites[@]}"; do
   node "$here/$suite.js" >"$work/$suite" 2>&1 & kids+=($!)
 done
