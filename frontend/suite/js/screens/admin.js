@@ -57,16 +57,25 @@ export const teams = (route) => page('Project Teams', 'Who works on each project
 /* ---------- Approval workflow ---------- */
 
 const LADDERS = [['requisition', 'Requisitions'], ['order', 'Orders'], ['payment', 'Payments']];
+const MOST_STEPS = 12;                        // the back end's own limit for one chain
 const upTo = (b) => (b.up_to_paise === null ? 'Any amount above' : `Up to ${money(b.up_to_paise)}`);
 export async function workflow(route) {
   const project_id = route.params.get('project');
   const [rules, conf, presets] = await Promise.all([get('approvals/rules', { project_id }), get('approvals/settings'), get('approvals/presets')]);
   const names = new Map((await allRoles()).map((r) => [r.code, r.name]));
   const bands = (list) => table(list, [['Amount', (b) => (list.length === 1 && b.up_to_paise === null ? 'Any amount' : upTo(b))], ['Approved by, in this order', (b) => b.steps.map((s) => names.get(s) ?? human(s)).join(' → ')]]);
-  const edit = (ladder, rule) => act('Change', { title: `Who approves ${human(ladder).toLowerCase()}s`, submit: 'Save', fields: [
-    { name: 'bands', label: 'Amounts, smallest first', type: 'lines', required: true, more: 'Add an amount', help: 'Leave the last amount empty: it covers everything above.', value: (rule?.bands ?? []).map((b) => ({ up_to_paise: b.up_to_paise, ...Object.fromEntries([0, 1, 2, 3].map((i) => [`s${i}`, b.steps[i]])) })),
-      fields: [{ name: 'up_to_paise', label: 'Up to (₹)', type: 'money' }, ...[0, 1, 2, 3].map((i) => ({ name: `s${i}`, label: `Step ${i + 1}`, type: 'select', required: i === 0, options: pick.roles }))] }],
-  run: (v) => put(`approvals/rules/${ladder}`, { project_id, bands: v.bands.map((b) => ({ up_to_paise: b.up_to_paise, steps: [b.s0, b.s1, b.s2, b.s3].filter(Boolean) })) }) });
+  const edit = (ladder, rule) => {
+    const now = rule?.bands ?? [];
+    // Every step of the longest chain has its own box, and one more to add to it: a step
+    // without a box would be dropped when the rule is saved.
+    const steps = Array.from({ length: Math.min(MOST_STEPS, Math.max(4, ...now.map((b) => b.steps.length + 1))) }, (_, i) => `s${i}`);
+    // A role already in the chain stays a choice even when the list of roles cannot be read.
+    const choices = async () => { const all = await pick.roles(); return [...all, ...[...new Set(now.flatMap((b) => b.steps))].filter((code) => !all.some(([known]) => known === code)).map((code) => [code, names.get(code) ?? human(code)])]; };
+    return act('Change', { title: `Who approves ${human(ladder).toLowerCase()}s`, submit: 'Save', fields: [
+      { name: 'bands', label: 'Amounts, smallest first', type: 'lines', required: true, more: 'Add an amount', help: 'Leave the last amount empty: it covers everything above.', value: now.map((b) => ({ up_to_paise: b.up_to_paise, ...Object.fromEntries(steps.map((s, i) => [s, b.steps[i]])) })),
+        fields: [{ name: 'up_to_paise', label: 'Up to (₹)', type: 'money' }, ...steps.map((s, i) => ({ name: s, label: `Step ${i + 1}`, type: 'select', required: i === 0, options: choices }))] }],
+    run: (v) => put(`approvals/rules/${ladder}`, { project_id, bands: v.bands.map((b) => ({ up_to_paise: b.up_to_paise, steps: steps.map((s) => b[s]).filter(Boolean) })) }) });
+  };
   return page('Approval Workflow Setup', 'Who approves what, by amount. A change counts for new requests only.', [
     act('Start from a ready set', { fields: [{ name: 'preset', label: 'Set', type: 'select', required: true, options: presets.map((p) => p.preset) }], ask: 'This replaces the company’s three rules.', run: (v) => post(`approvals/presets/${v.preset}`) }),
     act(conf.requisition_approval ? 'Stop approving requisitions' : 'Approve requisitions again', { ask: conf.requisition_approval ? 'New requisitions will be approved at once, without anyone’s approval.' : 'New requisitions will need approval.', run: () => put('approvals/settings', { requisition_approval: !conf.requisition_approval }) })],

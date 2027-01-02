@@ -206,6 +206,8 @@ with TestClient(create_app()) as client:
 
     out = {
         "pw": PW,
+        # A company of its own, so that changing its rules disturbs no other suite.
+        "rulesAdmin": emails[acx.buyer().admin["Authorization"]],
         "org": str(org),
         "project": ready.project_id,
         "item": ready.item_id,
