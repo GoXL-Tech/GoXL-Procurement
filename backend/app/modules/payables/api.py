@@ -61,6 +61,11 @@ class UtrIn(BaseModel):
     utr: Annotated[str, Field(min_length=1, max_length=40)]
 
 
+class PaidFromIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    paid_from: Annotated[str, Field(min_length=1, max_length=80)]
+
+
 class ReasonIn(BaseModel):
     model_config = {"extra": "forbid"}
     reason: Annotated[str, Field(min_length=1, max_length=500)]
@@ -182,6 +187,41 @@ def payments(
 def record_payment(body: PaymentIn, ctx: PayCtx) -> dict[str, Any]:
     """An on-account / advance payment; it goes to the payment approval ladder."""
     return _run(service.record_payment, ctx.db, ctx.principal, **body.model_dump())
+
+
+@router.get("/payables/payments.csv")
+def payments_csv(
+    ctx: ViewCtx,
+    status: str | None = None,
+    vendor_org_id: uuid.UUID | None = None,
+    without_utr: bool = False,
+    bank_match: Literal["matched", "unmatched"] | None = None,
+) -> Response:
+    """The payment register, with the same filters as the list."""
+    body = service.payments_csv(
+        ctx.db,
+        ctx.principal,
+        status=status,
+        vendor_org_id=vendor_org_id,
+        without_utr=without_utr,
+        bank_match=bank_match,
+    )
+    return Response(
+        body,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="payments.csv"'},
+    )
+
+
+@router.get("/payables/own-accounts")
+def own_accounts(ctx: ViewCtx) -> list[str]:
+    """The company's own bank accounts, as named so far."""
+    return service.own_accounts(ctx.db)
+
+
+@router.post("/payables/payments/{payment_id}/paid-from")
+def set_paid_from(payment_id: uuid.UUID, body: PaidFromIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(service.set_paid_from, ctx.db, ctx.principal, payment_id, body.paid_from)
 
 
 @router.get("/payables/payments/{payment_id}")

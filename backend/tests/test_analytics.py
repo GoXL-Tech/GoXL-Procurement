@@ -609,3 +609,21 @@ def test_the_start_page_shows_only_the_steps_a_person_may_open(company: Company)
 
     assert "payables" not in nothing and "orders" not in nothing
     assert "requisitions" in some
+
+
+def test_what_needs_the_ceo_is_read_off_the_figures() -> None:
+    from app.modules.analytics.service import _attention
+
+    row = {"project_id": "p1", "code": "EPC-1", "approved_capex_paise": 100, "late_orders": 2}
+    row |= {"committed_paise": 150, "ld_exposure_paise": None, "overdue_to_procure": 1}
+    row |= {"tender_conditions": None}
+    found = _attention([row], {"bills_overdue": 1, "bills_overdue_paise": 5_00})
+    assert [(x["severity"], x["page"]) for x in found] == [
+        ("high", "budget"),
+        ("high", "payables"),
+        ("medium", "planner"),
+        ("medium", "orders"),
+    ]
+    assert found[2]["text"] == "EPC-1: 1 item past the date to send the RFQ."
+    quiet = {**row, "committed_paise": 50, "late_orders": 0, "overdue_to_procure": 0}
+    assert _attention([quiet], {}) == []

@@ -495,7 +495,7 @@ def wire_analytics(registry: ModuleRegistry) -> None:
             db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
         ) -> list[dict[str, Any]]:
             return [
-                planner.plan(db, actor, p.id)["counts"]
+                {**planner.plan(db, actor, p.id)["counts"], "project_id": str(p.id)}
                 for p in project_listing(db, actor)
                 if project_id is None or p.id == project_id
             ]
@@ -1016,6 +1016,12 @@ def wire_assistant(registry: ModuleRegistry) -> None:
             capability=capex.CAPABILITY,
             permissions={"capex.view", "capex.manage"},
         )
+        register(
+            "project_money",
+            capex.control,
+            capability=capex.CAPABILITY,
+            permissions={"capex.view"},
+        )
 
     market = public_of("market_rates")
     if market is not None:
@@ -1044,6 +1050,7 @@ def wire_assistant(registry: ModuleRegistry) -> None:
         for name, read, permission in (
             ("bills", payables.pending_bills, "payables.view"),
             ("gst_vendors", payables.gst_vendors, "payables.gst.view"),
+            ("hsn_codes", payables.by_code, "payables.gst.view"),
         ):
             register(name, read, capability=payables.CAPABILITY, permissions={permission})
 
@@ -1061,6 +1068,13 @@ def wire_assistant(registry: ModuleRegistry) -> None:
         register(
             "stock",
             inventory.stock_items,
+            capability=inventory.CAPABILITY,
+            permissions={"inventory.view"},
+        )
+
+        register(
+            "assets",
+            inventory.assets,
             capability=inventory.CAPABILITY,
             permissions={"inventory.view"},
         )
@@ -1112,6 +1126,7 @@ def wire_assistant(registry: ModuleRegistry) -> None:
             ("forecast", reporting.purchase_forecast, "reporting.view"),
             ("vendor_scores", reporting.vendor_performance, "reporting.reports.view"),
             ("savings_achieved", achieved, "reporting.reports.view"),
+            ("purchases", reporting.purchases, "reporting.view"),
         ):
             register(name, read, capability=reporting.CAPABILITY, permissions={permission})
 

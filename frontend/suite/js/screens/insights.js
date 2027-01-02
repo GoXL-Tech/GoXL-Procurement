@@ -159,9 +159,11 @@ export async function notifications() {
 /* ---------- Procurement Assistant ---------- */
 
 async function answerOf(a, byAi) {
-  return h('div.found', null, byAi && h('p.muted', null, h('b', null, a.question.text)), a.rows?.length > 0 && await table(a.rows, a.columns.map((c) => [c.key, c.label])),
-    a.total_rows > (a.rows?.length ?? 0) && muted(`Showing ${a.rows.length} of ${a.total_rows}.`), !byAi && a.notes?.map((n) => muted(n)), !byAi && absent(a.not_available));
+  return h('div.found', null, byAi && h('p.muted', null, h('b', null, a.question.text)), !byAi && Object.keys(a.figures ?? {}).length > 0 && h('p', null, Object.entries(a.figures).filter(([, v]) => v !== null && typeof v !== 'object').map(([k, v], i) => [i > 0 && ' · ', `${label(k)}: `, h('b', null, /_paise$/.test(k) ? money(v) : String(v))])), a.rows?.length > 0 && await table(a.rows, a.columns.map((c) => [c.key, c.label])),
+    a.total_rows > (a.rows?.length ?? 0) && muted(`Showing ${a.rows.length} of ${a.total_rows}.`), SCREEN[a.question.id] && link('Open the screen', `#/${SCREEN[a.question.id]}`), !byAi && a.notes?.map((n) => muted(n)), !byAi && absent(a.not_available));
 }
+/** The screen that holds the records behind each answer. */
+const SCREEN = { pending_procurement: 'requisitions', urgent: 'requisitions', over_capex: 'comparison', lowest_landed: 'comparison', no_quotations: 'rfq', late_deliveries: 'orders', unacknowledged_orders: 'orders', savings: 'reports', market_rates: 'market', approvals: 'approvals', committed: 'budget', bulk_orders: 'bulk', bills: 'payables', invoices: 'orders', actual_spend: 'reports', gst: 'gst', stock: 'inventory', expected_deliveries: 'receiving', service_orders: 'services', negotiations: 'negotiation', to_procure: 'planner', forecast: 'history', vendor_performance: 'vendors', past_purchases: 'history', assets: 'inventory', due_this_week: 'payables', hsn_codes: 'gst', project_summary: 'budget' };
 async function reply(r, ask, tasks) {
   const byAi = r.label === 'ai';
   const found = [r.answer, ...(r.more_answers ?? [])].filter(Boolean);

@@ -272,7 +272,7 @@ PAYMENT_COLUMNS = (
     " approval_request_id, paid_on, mode, bank_name, ifsc, account_last4, utr,"
     " ledger_entry_id, created_by, created_at, released_by, released_at, updated_at,"
     " bank_match, bank_match_kind, bank_line_id, bank_matched_by, bank_matched_at,"
-    " bank_match_note, source_module, source_type, source_id"
+    " bank_match_note, source_module, source_type, source_id, paid_from"
 )
 
 
@@ -536,7 +536,111 @@ def payment_view(db: Session, payment_id: uuid.UUID) -> dict[str, Any]:
     out["status"] = _sync_approval(db, row)
     out["mode_name"] = MODES.get(row.mode) if row.mode else None
     out["missing_utr"] = row.status == "released" and not row.utr
+    bank = _bank_side(db, row) if row.status == "released" else None
+    out["paid_from"] = row.paid_from or (bank.bank_label if bank and row.bank_line_id else None)
+    # What the bank statement says left the account, when that is not what was recorded.
+    differs = bank is not None and bank.amount_paise != row.amount_paise
+    out["bank_amount_paise"] = bank.amount_paise if bank else None
+    out["amount_differs"] = differs
     return out
+
+
+def _bank_side(db: Session, row: Any) -> Any:
+    """The bank line this payment is matched with, or else the one carrying its UTR."""
+    return db.execute(
+        text(
+            "SELECT l.amount_paise, s.bank_label FROM bank_statement_lines l"
+            " JOIN bank_statements s ON s.id = l.statement_id"
+            " WHERE l.id = :line OR (CAST(:line AS uuid) IS NULL AND l.status = 'unmatched'"
+            " AND CAST(:utr AS text) IS NOT NULL AND upper(l.reference) = upper(:utr)) LIMIT 1"
+        ),
+        {"line": row.bank_line_id, "utr": row.utr},
+    ).first()
+
+
+def set_paid_from(
+    db: Session, actor: Principal, payment_id: uuid.UUID, paid_from: str
+) -> dict[str, Any]:
+    """Say which of the company's own accounts a payment left from."""
+    row = _payment(db, payment_id, lock=True)
+    if row.status != "released":
+        raise Conflict("only a payment that was made has a bank account it left from")
+    value = _clean(paid_from, 80)
+    if value is None:
+        raise InvalidPayment("name the bank account")
+    db.execute(
+        text("UPDATE payables_payments SET paid_from = :f, updated_at = now() WHERE id = :id"),
+        {"f": value, "id": payment_id},
+    )
+    _audit(db, actor, "payment_account_named", payment_id, paid_from=value, previous=row.paid_from)
+    return payment_view(db, payment_id)
+
+
+def own_accounts(db: Session) -> list[str]:
+    """The company's bank accounts as named so far, on payments and on statements."""
+    return list(
+        db.scalars(
+            text(
+                "SELECT DISTINCT name FROM (SELECT paid_from AS name FROM payables_payments"
+                " UNION SELECT bank_label FROM bank_statements) x WHERE name IS NOT NULL"
+                " ORDER BY name LIMIT 50"
+            )
+        )
+    )
+
+
+PAYMENT_HEADINGS = (
+    *("Paid on", "Vendor", "GSTIN", "For", "Kind", "Amount (Rs)", "Mode", "Paid from"),
+    *("To bank", "To account (last 4)", "UTR", "Status", "Bank match", "Amount in bank (Rs)"),
+)
+
+
+def payments_csv(db: Session, actor: Principal, **filters: Any) -> str:
+    """The payment register as a spreadsheet, as filtered on the screen."""
+    rows = list_payments(db, **filters)
+    refs = party_refs(db, actor.org_id, {r["vendor_org_id"] for r in rows})
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(
+        [
+            "Paid on",
+            "Vendor",
+            "GSTIN",
+            "For",
+            "Kind",
+            "Amount (Rs)",
+            "Mode",
+            "Paid from",
+            "To bank",
+            "To account (last 4)",
+            "UTR",
+            "Status",
+            "Bank match",
+            "Amount in bank (Rs)",
+        ]
+    )
+    for p in rows:
+        ref = refs.get(p["vendor_org_id"])
+        w.writerow(
+            [
+                p["paid_on"] or "",
+                _safe(ref.name if ref else None),
+                ref.gstin if ref else "",
+                _safe(p["purpose"]),
+                p["kind"],
+                rupees_plain(p["amount_paise"]),
+                p["mode_name"] or "",
+                _safe(p["paid_from"]),
+                _safe(p["bank_name"]),
+                p["account_last4"] or "",
+                _safe(p["utr"]),
+                p["status"],
+                p["bank_match"] or "",
+                "" if p["bank_amount_paise"] is None else rupees_plain(p["bank_amount_paise"]),
+            ]
+        )
+    _audit(db, actor, "payments_exported", actor.org_id, rows=len(rows))
+    return out.getvalue()
 
 
 def list_payments(
@@ -689,6 +793,17 @@ def parties(db: Session, actor: Principal) -> list[dict[str, Any]]:
     )
     held = retention_held(db)
     refs = party_refs(db, actor.org_id, [r.vendor_org_id for r in rows])
+    # Where the last payment went: the account the company had verified then.
+    banks = {
+        b.vendor_org_id: b
+        for b in db.execute(
+            text(
+                "SELECT DISTINCT ON (vendor_org_id) vendor_org_id, bank_name, account_last4"
+                " FROM payables_payments WHERE status = 'released' AND bank_name IS NOT NULL"
+                " ORDER BY vendor_org_id, paid_on DESC, released_at DESC"
+            )
+        )
+    }
     out = []
     for r in rows:
         ref = refs.get(r.vendor_org_id)
@@ -699,6 +814,14 @@ def parties(db: Session, actor: Principal) -> list[dict[str, Any]]:
                 "vendor_name": ref.name if ref else None,
                 "vendor_code": ref.vendor_code if ref else None,
                 "relationship_status": ref.status if ref else None,
+                "vendor_type": ref.vendor_type if ref else None,
+                "gstin": ref.gstin if ref else None,
+                "pan": ref.gstin[2:12] if ref and len(ref.gstin or "") == 15 else None,
+                "last_paid_to": (
+                    f"{banks[r.vendor_org_id].bank_name} ··{banks[r.vendor_org_id].account_last4}"
+                    if r.vendor_org_id in banks
+                    else None
+                ),
                 "credits_paise": int(r.credits),
                 "debits_paise": int(r.debits),
                 "billed_paise": int(r.billed),

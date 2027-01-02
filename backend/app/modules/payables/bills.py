@@ -663,6 +663,8 @@ def pending(
                 "days_overdue": (today - b.due_date).days,
                 "status": b.status,
                 "order_ref": b.order_ref,
+                # The key of today's reminder, where the company's lead days allow one.
+                "reminder_key": _key(b, today) if b.due_date <= today else None,
             }
         )
     return sorted(out, key=lambda x: -x["days_overdue"])
@@ -736,6 +738,11 @@ REMINDER_TO = (
 )
 
 
+def _key(b: PendingBill, on: date) -> str:
+    kind = "bill_overdue" if b.due_date < on else "bill_due"
+    return f"{kind}:{b.kind}:{b.ref}:{on.isoformat()}"
+
+
 def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
     lead = int(ctx.lead_days.get("bill", 5))
     bills: list[PendingBill] = _legacy_pending(db)
@@ -756,7 +763,7 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
         out.append(
             ReminderEvent(
                 kind=kind,
-                key=f"{kind}:{b.kind}:{b.ref}:{ctx.today.isoformat()}",
+                key=_key(b, ctx.today),
                 title=title,
                 message=f"{b.ref} - {b.description} - due {b.due_date.isoformat()}",
                 recipients=REMINDER_TO,

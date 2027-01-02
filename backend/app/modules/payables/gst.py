@@ -720,6 +720,13 @@ def summary(db: Session, actor: Principal) -> dict[str, Any]:
     }
 
 
+def by_code(db: Session, actor: Principal) -> list[dict[str, Any]]:
+    """Value, tax and safe credit per HSN / SAC, the largest first."""
+    found = summary(db, actor)["by_hsn"]
+    rows = [{"code": None if code == "-" else code, **v} for code, v in found.items()]
+    return sorted(rows, key=lambda r: -r["taxable_paise"])
+
+
 # -- reminders (Notification Center "GST filing / ITC risk", prototype `gst_risk`) ----------
 
 

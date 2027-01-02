@@ -9,6 +9,7 @@
     stock_overview(db, principal)       the Overview tab: stock and asset totals (same check)
     stock_items(db, principal, ...)     stock lines of the stores this person may see (the
                                         caller has checked `inventory.view`)
+    assets(db, principal, ...)          the asset register with book values (same check)
     receive(db, *, org_id, store_id, item_code, description, uom, qty, rate_paise,
             source_module, source_event_id, ...)
                                         stock in from a goods receipt or site purchase, once
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 from app.modules.inventory.access import store_limited, visible_store_ids
 from app.modules.inventory.api import CAPABILITY
+from app.modules.inventory.assets import list_assets as assets
 from app.modules.inventory.demand import DemandSource, register_demand_source
 from app.modules.inventory.overview import summary as stock_overview
 from app.modules.inventory.ports import Availability, StoreInfo, availability, stores_of
@@ -43,6 +45,7 @@ __all__ = [
     "DemandSource",
     "SiteGuard",
     "StoreInfo",
+    "assets",
     "availability",
     "create_store",
     "kinds_for",

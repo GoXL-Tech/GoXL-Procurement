@@ -7,6 +7,8 @@
     unregister_purchase_source(module)
     purchase_forecast(db, actor)             the 12-month forecast, as its screen shows it
     management_figures(db, actor)            the Analytics tab: savings, delivery, cycle time
+    purchases(db, actor)                     every purchase on record, line by line (the
+                                             caller has checked `reporting.view`)
     purchases_by_year(db, actor)             what was bought each year
     dashboard_charts(db, actor, ...)         the Dashboard's price, vendor and cycle charts
     vendor_performance(db, actor)            the vendor score report
@@ -30,6 +32,7 @@ from app.modules.reporting.history import (
 from app.modules.reporting.insights import (
     management_figures,
     purchase_forecast,
+    purchases,
     purchases_by_year,
     savings_by_project,
     vendor_performance,
@@ -42,6 +45,7 @@ __all__ = [
     "dashboard_charts",
     "management_figures",
     "purchase_forecast",
+    "purchases",
     "purchases_by_year",
     "register_purchase_source",
     "savings_by_project",

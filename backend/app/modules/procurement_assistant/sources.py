@@ -52,6 +52,10 @@ SOURCES = (
     "forecast",  # reporting: the 12-month purchase forecast
     "vendor_scores",  # reporting: the vendor score report
     "savings_achieved",  # reporting: saving against tender rates per project
+    "purchases",  # reporting: every purchase on record, imported or ordered here
+    "assets",  # inventory: the asset register with book values
+    "hsn_codes",  # payables: value, tax and safe credit per HSN / SAC
+    "project_money",  # capex: each project from tender to what is left
     "plan",  # planner: planned materials and when their RFQ must go out
 )
 

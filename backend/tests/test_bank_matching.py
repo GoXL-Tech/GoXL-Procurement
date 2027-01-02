@@ -187,3 +187,27 @@ def test_reading_dates_and_amounts() -> None:
     assert parse_amount("₹ 500") == 50000 and parse_amount("") == 0
     with pytest.raises(ValueError):
         parse_amount("five hundred")
+
+
+def test_the_account_paid_from_and_a_different_amount_in_the_bank(acx: Acx) -> None:
+    b, v, _, accounts = setup(acx)
+    pay = paid(acx, b, v, accounts, 25_000, utr="SBIN0009").json()
+    bare = paid(acx, b, v, accounts, 400).json()
+    upload(acx, accounts, csv_file(f"{D},NEFT,SBIN0009,24000,"))
+    p = get(acx, accounts, f"payments/{pay['id']}").json()
+    assert (p["bank_match"], p["amount_differs"]) == ("unmatched", True)
+    assert p["bank_amount_paise"] == 24_000_00
+    assert p["paid_from"] is None  # nobody has said the two are the same payment
+
+    named = post(acx, accounts, f"payments/{pay['id']}/paid-from", paid_from="HDFC current 4471")
+    assert named.json()["paid_from"] == "HDFC current 4471", named.text
+    own = get(acx, accounts, "own-accounts").json()
+    assert own == ["HDFC current 4471", "SBI current a/c"]
+
+    missing = get(acx, accounts, "payments", without_utr=True).json()
+    assert [x["id"] for x in missing] == [bare["id"]]
+    register = get(acx, accounts, "payments.csv").text.splitlines()
+    assert len(register) == 3 and "HDFC current 4471" in register[1] + register[2]
+    party = get(acx, accounts, "parties").json()[0]
+    assert party["pan"] == party["gstin"][2:12]
+    assert party["last_paid_to"].endswith(pay["account_last4"])

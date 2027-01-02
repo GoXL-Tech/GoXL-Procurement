@@ -987,13 +987,21 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
         headline["tender_conditions_high_risk"] = high_risk
         headline["tender_conditions_awaiting_decision"] = pending_conditions
 
+    rows = _project_rows(db, actor, projects, money, pos, spend, savings)
+    plans = {str(c["project_id"]): c for c in _call("plan", db, actor) or ()}
+    for row in rows:
+        plan = plans.get(row["project_id"])
+        row["overdue_to_procure"] = plan["overdue_to_procure"] if plan else None
+        row["ld_exposure_paise"] = plan["ld_exposure_paise"] if plan else None
     return {
         "method": METHOD,
         "generated_at": dt.datetime.now(dt.UTC).isoformat(),
         "headline": headline,
         "summary": _summary_lines(headline, requisitions),
+        "attention": _attention(rows, headline),
+        "approvals_waiting_on": (approvals or {}).get("waiting_on", {}),
         "figures": figures,
-        "projects": _project_rows(db, actor, projects, money, pos, spend, savings),
+        "projects": rows,
         "departments": _department_rows(db, actor, projects, requisitions),
         "not_available": sources.absences(
             *_without(
@@ -1015,6 +1023,49 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
             )
         ),
     }
+
+
+MAX_ATTENTION = 12
+
+
+def _attention(rows: list[dict[str, Any]], headline: dict[str, Any]) -> list[dict[str, Any]]:
+    """What a CEO should look at, the serious first: read off the figures, never rated by
+    opinion. "High" is money or time already lost or over a limit a person set; the rest may
+    still be put right in time."""
+    out: list[dict[str, Any]] = []
+
+    def say(high: bool, text: str, page: str, project: str | None = None) -> None:
+        severity = "high" if high else "medium"
+        out.append({"severity": severity, "text": text, "page": page, "project_id": project})
+
+    def many(n: int, one: str) -> str:
+        return f"{n} {one}{'' if n == 1 else 's'}"
+
+    for r in rows:
+        name, pid = f"{r['code']}: ", r["project_id"]
+        capex, committed = r["approved_capex_paise"], r["committed_paise"]
+        if capex and committed is not None and committed > capex:
+            over = _rupees(committed - capex)
+            say(True, f"{name}orders are {over} over the approved CAPEX.", "budget", pid)
+        if r["ld_exposure_paise"]:
+            risk = _rupees(int(r["ld_exposure_paise"]))
+            say(True, f"{name}late buying puts {risk} of penalty at risk.", "planner", pid)
+        elif r["overdue_to_procure"]:
+            late = many(r["overdue_to_procure"], "item")
+            say(False, f"{name}{late} past the date to send the RFQ.", "planner", pid)
+        if r["late_orders"]:
+            late = many(r["late_orders"], "order")
+            say(False, f"{name}{late} past the delivery date.", "orders", pid)
+        if (r["tender_conditions"] or {}).get("high"):
+            high = many(int(r["tender_conditions"]["high"]), "tender condition")
+            say(True, f"{name}{high} marked high risk.", "tender", pid)
+    if headline.get("bills_overdue"):
+        due = _rupees(int(headline["bills_overdue_paise"]))
+        say(True, f"{many(headline['bills_overdue'], 'bill')} overdue, {due}.", "payables")
+    if headline.get("stock_low_or_finished"):
+        low = many(headline["stock_low_or_finished"], "stock line")
+        say(False, f"{low} low or finished.", "inventory")
+    return sorted(out, key=lambda x: x["severity"] != "high")[:MAX_ATTENTION]
 
 
 def _summary_lines(
@@ -1080,7 +1131,7 @@ def _summary_lines(
         lines.append(
             {
                 "text": (
-                    f"{overdue} purchase order{'s' if overdue != 1 else ''} are past their"
+                    f"{overdue} purchase order{'s are' if overdue != 1 else ' is'} past the"
                     " delivery date."
                     if overdue
                     else "No purchase order is past its delivery date."

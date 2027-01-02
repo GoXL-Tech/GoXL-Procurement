@@ -217,6 +217,10 @@ def test_opening_balance_once_per_vendor_and_corrected_by_reversal(acx: Acx) -> 
             "vendor_name": parties[0]["vendor_name"],
             "vendor_code": None,
             "relationship_status": "approved",
+            "vendor_type": "stockist",
+            "gstin": parties[0]["gstin"],
+            "pan": parties[0]["gstin"][2:12],
+            "last_paid_to": parties[0]["last_paid_to"],
             "credits_paise": 9 * LAKH,
             "debits_paise": 6 * LAKH,
             # Live entries only: the reversed entry and its reversal are left out.

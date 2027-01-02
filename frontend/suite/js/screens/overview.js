@@ -1,7 +1,7 @@
 import { get, put } from '../api.js';
 import { can, has } from '../me.js';
 import { names as namesIn, pick } from '../lookups.js';
-import { absent, act, bars, boxes, card, details, h, link, maybe, muted, page, table } from '../ui.js';
+import { absent, act, badge, bars, boxes, card, details, h, link, maybe, muted, page, table } from '../ui.js';
 import { PAL, chart } from '../charts.js';
 import { icon } from '../icons.js';
 import { date, human, money, month, short } from '../format.js';
@@ -74,6 +74,7 @@ export const byProject = (rows) => table(rows, [
   ['Project', (r) => h('div', null, link(r.code, `#/budget/${r.project_id}`), h('small', null, r.name))], ['Model', (r) => human(r.business_model)],
   ['Time elapsed', (r) => meter(r.elapsed_bp)], ['CAPEX used', (r) => meter(r.capex_used_bp, r.elapsed_bp !== null && r.capex_used_bp > r.elapsed_bp + 1500, ` of ${short(r.approved_capex_paise)}`)],
   ['Ordered', (r) => short(r.committed_paise)], ['Invoiced', (r) => short(r.invoiced_paise)], ['Saved', (r) => short(r.achieved_saving_paise)], ['late_orders', 'Late orders'],
+  ['overdue_to_procure', 'Late to buy'], ['ld_exposure_paise', 'Penalty at risk'],
   ['High-risk clauses', (r) => String(r.tender_conditions?.high ?? '—')], 'status',
 ]);
 
@@ -95,6 +96,9 @@ export async function ceo() {
     h('section.aicard', null, h('h2', null, icon('spark'), `Executive summary · ${date(d.generated_at)}`), d.summary.length ? h('ul', null, d.summary.map((s) => h('li', null, s.text))) : muted('Nothing to report yet.'), h('small', null, 'Worked out from the records.')),
     aiCard('In simple words', 'analytics/ceo-summary/explain', 'Claude can read all the figures on this page and say what matters most.'),
     rows.map((r) => boxes(r.filter(Boolean))),
+    h('div.grid2', null,
+      card('Needs your attention', d.attention.length ? h('ul.attn', null, d.attention.map((x) => h('li', null, badge(x.severity === 'high' ? 'overdue' : 'pending', x.severity === 'high' ? 'High' : 'Medium'), ' ', link(x.text, `#/${x.page}${x.project_id ? (x.page === 'budget' ? `/${x.project_id}` : `?project=${x.project_id}`) : ''}`)))) : muted('Nothing needs attention.')),
+      Object.keys(d.approvals_waiting_on).length > 0 && card('Approvals waiting, by designation', bars(Object.entries(d.approvals_waiting_on).sort((a, b) => b[1] - a[1]).map(([role, n]) => ({ name: human(role), value: n, text: String(n) }))))),
     card('Projects at a glance', await byProject(d.projects), null, 'time, budget and orders'),
     h('div.grid2', null, drawn(['budget'], f, new Map()),
       dept.length > 0 && card('Departments', chart({ money: true, labels: dept.map((x) => `${x.name} · ${x.project_code}`), sets: [{ name: 'Budget', values: dept.map((x) => x.allocation_paise), color: PAL.grey }] }), null, 'share of the CAPEX budget'),
