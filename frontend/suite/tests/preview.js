@@ -5,14 +5,26 @@ const { suite, seed } = require('./lib');
 
 suite('preview', async (t) => {
   const page = await t.open();
-  const who = { group: 'Us', role: 'Super Admin', name: 'Somebody', identifier: seed.admin, password: seed.pw, sees: 'Everything' };
-  await page.route('**/api/v1/demo/logins', (r) => r.fulfill({ json: { logins: [who] } }));
+  const who = { kinds: ['epc', 'gen'], group: 'company', company: 'Us', role: 'Super Admin', name: 'Somebody', user_id: 'admin', identifier: seed.admin, password: seed.pw, sees: 'Everything' };
+  const other = { ...who, kinds: ['mfg'], name: 'Somebody Else', user_id: 'else' };
+  await page.route('**/api/v1/demo/logins', (r) => r.fulfill({ json: { logins: [who, other] } }));
   await page.route('https://**', (r) => r.abort());
   await page.reload();
   await page.waitForSelector('.logins');
-  t.check('the password is said once, not on every line', (await page.innerText('body')).split(seed.pw).length === 2);
+  const listed = () => page.innerText('.gate .in');
+  await page.selectOption('#demoType', 'mfg');
+  t.check('a demo type shows its own people', /Somebody Else/.test(await listed()) && /Capex Approval & Plan/.test(await listed()));
+  await page.selectOption('#demoType', 'gen');
+  t.check('and says what is switched off', !/Somebody Else/.test(await listed()) && /Switched off: market, negotiation/.test(await listed()));
+  await page.fill('#password', 'wrong');
+  await page.click('button[type=submit]');
+  await page.getByText('Wrong user ID or password').waitFor();
+  t.check('a wrong password is said plainly', true);
+  page.errs = [];                                 // the refusal just asked for
+  await page.getByRole('button', { name: 'Fill' }).click();
+  t.check('Fill types the login', await page.inputValue('#user_id') === 'admin' && await page.inputValue('#password') === seed.pw);
   const api = [];
-  await t.login(page, seed.admin);
+  await page.click('button[type=submit]');
   await page.waitForSelector('#tourOffer');
   await page.getByRole('button', { name: 'Not now' }).click();
   page.on('request', (r) => { if (r.url().includes('/api/') && r.frame() !== page.mainFrame()) api.push(r.url()); });

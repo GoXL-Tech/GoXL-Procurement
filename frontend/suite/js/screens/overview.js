@@ -45,6 +45,8 @@ export const KPI = {
 
 const lines = (points, names, sets) => chart({ money: true, labels: points.map(names), sets });
 /* The charts. Each is drawn only when the back end sent its figures. */
+/** Projects by their code, so a chart does not change its order from one day to the next. */
+const inOrder = (projects, names) => [...projects].sort((a, b) => (names.get(a.project_id) ?? '').localeCompare(names.get(b.project_id) ?? ''));
 const CHARTS = {
   budget: ({ by_project: p }) => p?.length && ['Budget and orders', 'by project', lines(p, (x) => x.code, [
     ...(p.some((x) => x.tender_value_paise) ? [{ name: 'Tender value', color: PAL.grey, values: p.map((x) => x.tender_value_paise) }] : []),
@@ -60,7 +62,7 @@ const CHARTS = {
   vendor: ({ vendor_performance: v }) => v && ['Vendor scores', v.on_time_pct === null ? 'number of vendors' : `${Math.round(v.on_time_pct)}% of deliveries on time`, chart({ labels: v.score_distribution.map((b) => b.band), sets: [{ values: v.score_distribution.map((b) => b.vendors), color: PAL.navy2 }] })],
   past: ({ past_purchases: y }) => y?.some((x) => x.value_paise) && ['Past purchases', 'by year', lines(y, (x) => String(x.year), [{ values: y.map((x) => x.value_paise), color: PAL.navy2 }])],
   ladder: ({ approvals: a }) => a && Object.keys(a.by_ladder).length > 0 && ['Approvals in the chain', 'by kind', chart({ labels: Object.keys(a.by_ladder).map(human), sets: [{ values: Object.values(a.by_ladder).map((x) => (typeof x === 'object' ? x.open ?? x.count : x)), color: PAL.amb }] })],
-  requisitions: ({ requisitions: q }, names) => q?.projects.length > 0 && ['Requisitions', 'by project', chart({ labels: q.projects.map((x) => names.get(x.project_id) ?? '—'), sets: [{ name: 'Approved', color: PAL.em, values: q.projects.map((x) => x.approved) }, { name: 'Waiting', color: PAL.amb, values: q.projects.map((x) => x.awaiting_approval) }, { name: 'Rejected', color: PAL.red, values: q.projects.map((x) => x.rejected) }] })],
+  requisitions: ({ requisitions: q }, names) => q?.projects.length > 0 && ['Requisitions', 'by project', chart({ labels: inOrder(q.projects, names).map((x) => names.get(x.project_id) ?? '—'), sets: [{ name: 'Approved', color: PAL.em, values: inOrder(q.projects, names).map((x) => x.approved) }, { name: 'Waiting', color: PAL.amb, values: inOrder(q.projects, names).map((x) => x.awaiting_approval) }, { name: 'Rejected', color: PAL.red, values: inOrder(q.projects, names).map((x) => x.rejected) }] })],
   savings: ({ savings: s }, names) => s && Object.keys(s.by_project).length > 0 && ['Savings by project', 'against tender rates', lines(Object.entries(s.by_project), ([k]) => names.get(k) ?? k, [{ values: Object.values(s.by_project), color: PAL.em }])],
   ageing: ({ payables: p }) => p && ['How late the bills are', 'to pay', lines(Object.keys(p.ageing_paise), (k) => human(k.replace(/^(\d+)_(\d+)_/, '$1–$2_')), [{ values: Object.values(p.ageing_paise), color: PAL.navy2 }])],
   assets: ({ stock: s }) => s?.assets_gross_paise > 0 && ['Assets', 'cost and value today', lines(['Cost', 'Depreciation so far', 'Value today'], (x) => x, [{ values: [s.assets_gross_paise, s.assets_accumulated_paise, s.assets_book_value_paise], color: PAL.navy2 }])],

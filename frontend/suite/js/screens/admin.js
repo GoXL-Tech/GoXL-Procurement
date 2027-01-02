@@ -1,5 +1,5 @@
 import { del, download, get, patch, post, put, upload } from '../api.js';
-import { can, me } from '../me.js';
+import { called, can, me } from '../me.js';
 import { pick, projects, roles as allRoles } from '../lookups.js';
 import { act, anyTable, badge, boxes, card, details, dialog, filled, filters, go, h, importer, link, muted, page, table, tabs } from '../ui.js';
 import { human, money, value } from '../format.js';
@@ -23,7 +23,7 @@ const draftFields = (d = {}) => [{ name: 'code', label: 'Project code', value: d
 export async function setup(route) {
   if (route.id) return draft(route.id);
   const manage = can('capex.manage');
-  return page('Project & CAPEX Setup', 'From the tender’s quantities to a project with its budget.', [demo.logins.length > 0 && link('Upload a BOQ (preview)', '#/boq', '.btn'), manage && act('Start a new setup', { primary: true, fields: draftFields(), run: (v) => post('capex/drafts', filled(v)), after: (d) => go(`#/setup/${d.id}`) })],
+  return page(called('setup', 'Project & CAPEX Setup'), 'From the tender’s quantities to a project with its budget.', [demo.logins.length > 0 && link('Upload a BOQ (preview)', '#/boq', '.btn'), manage && act('Start a new setup', { primary: true, fields: draftFields(), run: (v) => post('capex/drafts', filled(v)), after: (d) => go(`#/setup/${d.id}`) })],
     card('Setups', await table(await get('capex/drafts'), [['Code', (d) => d.code ?? 'No code yet'], 'name', 'client', ['contract_value_paise', 'Contract'], ['target_saving_bp', 'Saving'], ['Made', (d) => (d.project_id ? badge('completed', 'Project made') : badge('draft'))]], { open: (d) => `#/setup/${d.id}` })));
 }
 async function draft(id) {
