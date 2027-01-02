@@ -1,6 +1,7 @@
 /* The frame around every screen: who is signed in, the menu they get, and which screen the
  * address asks for. An address is #/screen/id?filter=value. */
 import { get, post, session } from './api.js';
+import { apply as applyBrand, logo, nameOf } from './brand.js';
 import { demo, gate } from './gate.js';
 import { icon } from './icons.js';
 import { called, can, has, isRole, me, models, readMe, view } from './me.js';
@@ -21,6 +22,7 @@ import * as stock from './screens/stock.js';
 import * as money from './screens/money.js';
 import * as insights from './screens/insights.js';
 import * as admin from './screens/admin.js';
+import { brand } from './screens/brand.js';
 import * as portal from './screens/portal.js';
 
 const root = document.getElementById('app');
@@ -82,7 +84,7 @@ const BUYER = [
     ['assistant', 'AI Procurement Assistant', insights.assistant, 'procurement_assistant.chat', ['procurement_assistant.use']],
   ]],
   ['Super Admin', [
-    soon('brand', 'Brand & Theme'),
+    ['brand', 'Brand & Theme', brand, null, null, ['super_admin']],
     ['company', 'Company Registration', admin.company, null, ['organisations.configure']],
     ['setup', 'Project & CAPEX Setup', admin.setup, 'capex.setup', ['capex.view', 'capex.manage']],
     ['teams', 'Project Teams', admin.teams, null, null, ['super_admin']],
@@ -237,7 +239,7 @@ function tourButton() {
 
 function frame(all) {
   const buyer = me.access.org_kind === 'buyer';
-  const side = buildMenu([h('div.logo', null, 'G'), h('div', null, h('b', null, 'GoXL'), h('small', null, 'Procurement Suite'))],
+  const side = buildMenu([logo(), h('div', null, h('b', null, nameOf()), h('small', null, 'Procurement Suite'))],
     menu().map(([group, items]) => [group, items.map(([id, name]) => h('a', { href: `#/${id}`, 'data-id': id }, icon(ICONS[id]), h('span', null, called(id, name)), isPreview(id) && h('em', { title: 'Preview – not connected yet' }, h('span.sr', null, 'preview'))))]),
     h('div.foot', null, demo.logins.length ? 'Demonstration · invented company and figures' : me.access.org_name ?? ''), buyer);
   const roles = me.access.roles.map((r) => r.name).join(', ');
@@ -289,7 +291,8 @@ let note = null;
 async function start() {
   await readMe();
   session.userId = me.access.user_id;
-  const all = me.access.org_kind === 'buyer' ? await projects().catch(() => []) : [];
+  const [all, look] = me.access.org_kind === 'buyer' ? await Promise.all([projects().catch(() => []), get('branding').catch(() => null)]) : [[], null];
+  applyBrand(look?.brand ?? null);
   models.clear();
   all.forEach((p) => models.set(p.id, p.business_model));
   view.project = all.find((p) => p.code === demo.project)?.id ?? null;
@@ -297,6 +300,7 @@ async function start() {
   draw();
 }
 function clear(why) {
+  applyBrand(null);
   me.access = null;
   me.capabilities = new Set();
   me.recovery = null;

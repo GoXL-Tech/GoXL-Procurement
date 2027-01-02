@@ -72,6 +72,7 @@ flowchart LR
 | Module | Hard dependencies | Optional integrations | Uses platform |
 |---|---|---|---|
 | projects (platform) | — | — | organisations, access, identity, audit |
+| branding (platform) | — | — | organisations, access, identity, audit |
 | documents (platform) | — | — | audit, entitlements (caller's capability), access |
 | ai_gateway (platform) | — | documents | audit, jobs |
 | capex | materials, services | ai_gateway (tender extraction), documents | projects, access, jobs |

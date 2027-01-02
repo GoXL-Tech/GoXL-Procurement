@@ -118,6 +118,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | RFQs to vendors | Ayush uses Aarya's vendors | RFQs go only to vendors the company has approved (`vendors.public.eligible_vendors`). |
 | Vendor Portal: RFQs and quotes | Aarya + Ayush | The vendor's RFQ inbox and quote form sit on Ayush's RFQ and quotation parts. |
 | Project Teams | Savitri + Ayush | Teams belong to projects, which Ayush builds. **Screen read side built 5 Dec 2026** (`project_teams`, read-only on `projects.public`, no table and no migration) — `module-specifications/project-teams.md`. **Sites and stores added 7 Dec 2026**: read only, through `inventory.public.stores_of` and a store directory port wired in the composition root, safe for a company without the Inventory licence. A store's manager and in-charge are not reported, because `stores_of` does not return them. |
+| Brand & Theme | Savitri | Founder’s task list: "can start now". **Built 2 Jan 2027** (`branding`) — `module-specifications/branding.md` |
 | Material & Service Masters | Savitri, used by all | Categories must match the 15 product and 12 service vendor categories. |
 | Notification Center | Savitri, used by all | Every screen sends its alerts here (in-app, email, SMS). |
 | Dashboards & reports | Ayush + Aarya | They read numbers from everyone's screens. |

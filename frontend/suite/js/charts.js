@@ -3,7 +3,7 @@
 import { short } from './format.js';
 
 export const PAL = { navy: '#0B2A4A', navy2: '#1b4a7a', em: '#0E9F6E', em2: '#6ed1ac', amb: '#d98a0b', red: '#d64545', blue: '#2563eb', vio: '#6d4bd6', grey: '#aab6c5' };
-const RING = [PAL.navy, PAL.em, PAL.amb, PAL.vio, PAL.blue, PAL.red, PAL.em2, PAL.grey, PAL.navy2];
+const ring9 = () => [PAL.navy, PAL.em, PAL.amb, PAL.vio, PAL.blue, PAL.red, PAL.em2, PAL.grey, PAL.navy2];   // read each time: a company may have its own
 const LINES = { color: '#eef1f5' };
 
 const plain = (v) => Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -18,6 +18,7 @@ export function chart({ kind = 'bar', labels, sets, money = false, tall = false,
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', labels.map((l, i) => `${l}: ${sets.map((s) => `${sets.length > 1 ? `${s.name} ` : ''}${s.values[i] === null || s.values[i] === undefined ? 'none' : say(s.values[i])}`).join(', ')}`).join('; '));
   box.append(canvas);
+  const RING = ring9();
   const ring = kind === 'ring';
   const flat = kind === 'across';
   const band = (s) => (s.band ? { borderColor: 'transparent', backgroundColor: s.band === 'high' ? 'rgba(14,159,110,.15)' : 'transparent', pointRadius: 0, fill: s.band === 'high' ? '+1' : false } : null);
@@ -38,7 +39,7 @@ export function chart({ kind = 'bar', labels, sets, money = false, tall = false,
   const draw = (tries = 0) => {
     if (!window.Chart) return;
     if (!canvas.isConnected) { if (tries < 100) requestAnimationFrame(() => draw(tries + 1)); return; }
-    window.Chart.defaults.font.family = "Inter,system-ui,sans-serif";
+    window.Chart.defaults.font.family = `${getComputedStyle(document.documentElement).getPropertyValue('--font') || 'Inter'},system-ui,sans-serif`;
     window.Chart.defaults.font.size = 11.5;
     window.Chart.defaults.color = '#5b6b7c';
     const made = new window.Chart(canvas.getContext('2d'), {

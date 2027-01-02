@@ -17,7 +17,7 @@ suite('rules', async (t) => {
   t.check('nothing is kept in the browser', await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length) === 0);
 
   t.check('Start here is the first page', /^#\/home/.test(await page.evaluate(() => location.hash)) && /From BOQ to payment/.test(await page.innerText('#main')));
-  t.check('a real company is shown no preview screens', !/Material Reconciliation|Brand & Theme/.test(await page.textContent('#side')));
+  t.check('a real company is shown no preview screens', !/Material Reconciliation/.test(await page.textContent('#side')));
   await page.mouse.move(700, 400);
   await page.mouse.move(5, 300);
   t.check('the menu comes when the mouse is at the left edge', await page.evaluate(() => document.getElementById('side').classList.contains('open')));

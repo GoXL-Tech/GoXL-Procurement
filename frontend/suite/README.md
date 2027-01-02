@@ -33,6 +33,7 @@ and `/reset-password` (the link in password messages) to `suite/index.html`.
 | File | What it holds |
 |---|---|
 | `js/app.js` | The menus (screen, licence, permission), addresses, sign-out |
+| `js/brand.js` | The company’s own name, logo, colours and typeface on every page |
 | `js/gate.js` | Sign in, forgotten password, setting one, registering a company or vendor |
 | `js/api.js` | Every call: the CSRF header, errors in words, the end of a session |
 | `js/lookups.js` | Names for ids, and the choices in drop-downs |
@@ -82,15 +83,15 @@ in a real browser, about a minute in all:
   before the back end, so it does not prove that every button's change is accepted.
 - **recovery**: a new Super Admin for a company that lost its own, from the first officer to
   the code, each on their own screen.
+- **brand**: a logo and a brand book read, the look saved, who sees it and who does not.
 - **rules**: the list above, permissions in the menu, a session that ends, a phone.
 
 `SHOTS=/some/folder` keeps screenshots.
 
 ## Screens without a back end yet
 
-The final design has screens the back end does not serve yet: Project Schedule, Add your BOQ,
-Cost & Margin Control, Our Rules, Material Reconciliation, BOQ Revisions & Extras, Work Done &
-Client Billing, Brand & Theme. On a demonstration only, `js/screens/preview.js` runs them from
+The final design has one screen the back end does not serve yet: Material Reconciliation.
+On a demonstration only, `js/screens/preview.js` runs them from
 the design file in a sandboxed frame (`preview.html`) with its own sample data, marked "not
 connected yet". Nothing typed there is saved. To connect one: give it a module in
 `js/screens/`, put it in the menu in `js/app.js` with its licence and permissions, and take it

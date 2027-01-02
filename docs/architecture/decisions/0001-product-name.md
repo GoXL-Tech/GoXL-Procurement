@@ -13,5 +13,10 @@
 - Product name and logo are configuration values in the shell, so the founder can later
   decide on white-labelling for customer-hosted installations without a code change.
 
+## Since then
+The founder’s task list gives the final design’s **Brand & Theme** screen to Savitri ("can start
+now"). Since 2 Jan 2027 a buying company may show its own name, logo, colours and typeface after
+sign-in (`module-specifications/branding.md`). The sign-in page and "Procurement Suite" stay.
+
 ## Open
-Whether customer-hosted or managed installations may be white-labelled (D02b).
+Whether a customer’s installation may drop the product’s name altogether (D02b).

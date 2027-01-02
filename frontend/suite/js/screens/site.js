@@ -11,7 +11,7 @@ const meter = (percent) => h('span.meter', null, h('i', { style: `width:${Math.m
 const openFile = async (path) => { const { url } = await get(path); download(url); };
 const fileButton = (path) => act('Open the file', { run: () => openFile(path), after: () => {} });
 /** A place to drop or choose one file. `read` gets the file; a refusal is shown under it. */
-function dropFile(id, title, note, accept, read) {
+export function dropFile(id, title, note, accept, read) {
   const input = h('input', { type: 'file', accept, hidden: true, 'aria-label': title });
   const say = h('p.formError', { role: 'alert', hidden: true });
   const head = h('b', null, title);

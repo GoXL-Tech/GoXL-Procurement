@@ -29,7 +29,7 @@ suite('preview', async (t) => {
   await page.getByRole('button', { name: 'Not now' }).click();
   page.on('request', (r) => { if (r.url().includes('/api/') && r.frame() !== page.mainFrame()) api.push(r.url()); });
   const frame = page.frameLocator('#preview iframe');
-  for (const [at, says] of [['reconcile', 'Material reconciliation'], ['brand', 'Brand and theme']]) {
+  for (const [at, says] of [['reconcile', 'Material reconciliation']]) {
     await page.evaluate((to) => { location.hash = `#/${to}`; }, at);
     const shown = await frame.getByRole('heading', { name: says }).first().waitFor({ timeout: 15000 }).then(() => true, () => false);
     t.check(`${at} opens and says it is not connected`, shown && /not connected yet/.test(await page.innerText('#main')));
