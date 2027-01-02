@@ -791,6 +791,7 @@ def award(f: Filler, rfq: str, code: str, po: dict[str, Any] | None, at: dict[st
         quotation_id=chosen["id"],
         **({} if chosen["rank"] == 1 else {"reason": "Best delivery and quality record"}),
         **(alone if len(quotes) < 2 else {}),
+        **({"exception_reason": "Agreed with the client"} if chosen["exceptions"] else {}),
     )
     alter("quotation_awards", given["id"], decided_at=at["awarded"])
     alter("approval_requests", given["approval_id"], created_at=at["awarded"])

@@ -252,6 +252,57 @@ def test_unpaid_invoices_missing_from_gstr2b_remind_the_vendor_and_accounts(acx:
     assert [x["kind"] for x in upcoming.json()] == ["gst_risk"]
 
 
+def test_the_gst_reminder_names_the_projects_to_accounts_but_not_to_the_vendor(acx: Acx) -> None:
+    from sqlalchemy import text
+
+    from app.core.db import owner_engine
+
+    b, v, _, accounts = setup(acx)
+    with owner_engine().begin() as db:
+        first, second = (
+            db.scalar(
+                text(
+                    "INSERT INTO projects (id, org_id, code, name, business_model, status)"
+                    " VALUES (gen_random_uuid(), :o, :c, :n, 'epc', 'active') RETURNING id"
+                ),
+                {"o": b.org_id, "c": code, "n": name},
+            )
+            for code, name in (("PRJ-07", "Dahej Utilities"), ("PRJ-08", "Vapi Effluent Plant"))
+        )
+
+    def missing(no: str, project: object) -> None:
+        r = bill(acx, accounts, v, no, invoice=-60, due=10, project_id=str(project))
+        assert r.status_code == 201, r.text
+
+    def reminder() -> dict[str, Any]:
+        r = acx.client.get(
+            "/api/v1/notifications/events", params={"kind": "gst_risk"}, headers=b.admin
+        )
+        [event] = r.json()
+        return dict(event)
+
+    missing("INV-1", first)
+    d = (TODAY.replace(day=1)).strftime("%d-%m-%Y")
+    upload(acx, accounts, [f"{v.gstin},OTHER,{d},100000,18000,,"])
+    assert reminder()["project"] == "PRJ-07 · Dahej Utilities"
+
+    sent = acx.client.post(
+        "/api/v1/notifications/events/send", json={"kinds": ["gst_risk"]}, headers=b.admin
+    )
+    assert sent.status_code == 200, sent.text
+
+    def inbox(h: dict[str, str]) -> str:
+        items = acx.client.get("/api/v1/notifications", headers=h).json()["items"]
+        return str(next(i["body"] for i in items if "GSTR-2B" in i["body"]))
+
+    assert inbox(accounts).endswith("Project: PRJ-07 · Dahej Utilities")
+    assert "PRJ-07" not in inbox(v.h) and "Dahej" not in inbox(v.h)
+
+    missing("INV-2", second)  # one reminder covers the vendor's invoices of both projects
+    acx.client.post(f"{API}/reconcile", headers=accounts)
+    assert sorted(reminder()["project"].split(", ")) == ["PRJ-07", "PRJ-08"]
+
+
 def test_vendor_files_proof_and_finance_verifies_it(acx: Acx) -> None:
     """Part 2 (prototype): the Vendor GST compliance tab, "Ask vendor to file / pay GST"
     (the Notification Center's send of the GST reminder), the vendor's ARN upload on its GST

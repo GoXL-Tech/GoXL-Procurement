@@ -173,7 +173,7 @@ def test_one_purchase_from_need_to_payment(acx: Acx) -> None:
     assert verified["status"] == "verified", verified["match_issues"]
     assert answer("bills")["figures"]["unpaid_paise"] == total
     # Above Rs 5 lakh the default ladder asks for the Super Admin and then the CEO.
-    ceo_id, ceo_user = acx.member(n.b, "ceo")
+    _, ceo_user = acx.member(n.b, "ceo")
     payment = f"approvals/{verified['payment_request_id']}/approve"
     call("POST", payment, admin, json={})
     drain()
@@ -210,12 +210,7 @@ def test_one_purchase_from_need_to_payment(acx: Acx) -> None:
     assert figures["savings_vs_tender_paise"] == saving
     assert figures["live_committed_paise"] == landed * CEMENT_QTY
     assert answer("committed")["figures"]["committed_paise"] == landed * CEMENT_QTY
-    # The CEO is on no project yet, so spend is named as missing and not shown as nothing.
-    ceo = call("GET", "analytics/ceo-summary", ceo_user)
-    assert "invoiced_paise" not in ceo["headline"]
-    assert "actual_spend" in {a["id"] for a in ceo["not_available"]}
-    grant = {"grant": ["projects.view_all"]}
-    call("PUT", f"access/users/{ceo_id}/overrides", admin, ok=204, json=grant)
+    # A CEO sees every project from the first day (role-screen-access.md).
     head = call("GET", "analytics/ceo-summary", ceo_user)["headline"]
     assert (head["invoiced_paise"], head["paid_paise"]) == (total, total)
     assert head["stock_value_paise"] == held["value_paise"]
@@ -234,6 +229,8 @@ def test_one_purchase_from_need_to_payment(acx: Acx) -> None:
     assert boards["procurement"]["panels"]["savings"]["achieved_paise"] == saving
     assert boards["engineering"]["panels"]["stock"]["stock_value_paise"] == held["value_paise"]
     assert boards["procurement"]["panels"]["requisitions_awaiting_rfq"] == 0, "it has its RFQ"
+    rfqs = boards["procurement"]["panels"]["rfqs"]
+    assert (rfqs["awarded"], rfqs["ready_to_compare"]) == (1, 0), rfqs
     assert boards["finance"]["panels"]["payables"]["total_pending_paise"] == 0
     left = {a["id"] for board in boards.values() for a in board["not_available"]}
     assert left == {"price_distribution"}, "two quotes only: L1, L2 and L3 need three"

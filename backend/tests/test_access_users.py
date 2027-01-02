@@ -138,11 +138,10 @@ def test_roles_and_scopes_given_at_creation_take_effect(acx: Acx) -> None:
         f"/api/v1/access/users/{created['user_id']}/permissions", headers=buyer.admin
     ).json()
     assert explained["roles"] == ["project_manager"]
-    # No `projects.*` permission comes with the role: project access is deny-by-default
-    # until the founder confirms the matrix (permission-gap register, D-16). Other modules
-    # have since seeded their own designation defaults, so this names what it checks
-    # instead of demanding that the whole list be empty.
-    assert [p for p in explained["effective"] if p.startswith("projects.")] == []
+    # A Project Manager opens the projects they are on, and never every project
+    # (role-screen-access.md, "Who sees every project").
+    own = [p for p in explained["effective"] if p.startswith("projects.")]
+    assert own == ["projects.view"]
 
 
 def test_a_failed_invitation_leaves_no_user_behind(acx: Acx) -> None:

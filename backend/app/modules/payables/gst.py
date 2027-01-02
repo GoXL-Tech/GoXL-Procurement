@@ -44,7 +44,7 @@ from app.core.principal import Principal
 from app.core.sheets import InvalidSheet, read_table
 from app.modules.payables.bank import parse_amount, parse_date
 from app.modules.payables.gstr2b_json import InvalidGstr2b, looks_like_json, read_gstr2b_json
-from app.modules.payables.service import CAPABILITY, MODULE, InvalidPayment, _audit
+from app.modules.payables.service import CAPABILITY, MODULE, InvalidPayment, _audit, project_label
 from app.modules.vendors.public import CAPABILITY as VENDORS_CAPABILITY
 from app.modules.vendors.public import gstin_status, party_refs
 from app.platform.documents.public import InvalidDocument, store
@@ -776,7 +776,9 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
                 ),
                 priority="high" if risk > RISK_HIGH_PAISE else "medium",
                 due_date=ctx.today,
-                project=str(rows[0]["project_id"]) if rows[0]["project_id"] else None,
+                # Kept out of the message: the vendor reads that, and is not told the
+                # company's project.
+                project=project_label(db, [r["project_id"] for r in rows]),
                 reference=rows[0]["invoice_no"],
                 channels=("email", "inapp"),
             )

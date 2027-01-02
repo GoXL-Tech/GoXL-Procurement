@@ -14,7 +14,7 @@ from __future__ import annotations
 import csv
 import io
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from typing import Any
 
@@ -27,6 +27,7 @@ from app.core.events import publish
 from app.core.principal import Principal
 from app.modules.vendors.public import party_refs, payment_account
 from app.platform.audit.public import record
+from app.platform.projects.public import get as get_project
 from app.platform.workflow import public as workflow
 
 MODULE = "payables"
@@ -53,8 +54,23 @@ ENTRY_LABELS = {
 }
 
 
+PROJECT_LABEL_MAX = 64  # what the Notification Center keeps of a reminder's project
+
+
 class InvalidPayment(ValueError):
     pass
+
+
+def project_label(db: Session, project_ids: Iterable[uuid.UUID | None]) -> str | None:
+    """The projects a reminder is about, as a person knows them: "code · name" for one, the
+    codes for several. None when there is no project, never its id."""
+    found = [p for i in dict.fromkeys(project_ids) if i and (p := get_project(db, i))]
+    if not found:
+        return None
+    label = f"{found[0].code} · {found[0].name}"
+    if len(found) > 1:
+        label = ", ".join(p.code for p in found)
+    return label if len(label) <= PROJECT_LABEL_MAX else label[: PROJECT_LABEL_MAX - 1] + "…"
 
 
 def _clean(value: str | None, limit: int) -> str | None:
