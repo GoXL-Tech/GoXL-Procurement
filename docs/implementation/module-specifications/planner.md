@@ -100,3 +100,12 @@ one. That is a reading, not an instruction — see the question below.
 | P-2 | Where does the needed-on-site date come from (**BRG-C2**) — the BOQ, the project schedule, or a person each time? | Typed in. |
 | P-3 | Should a plan row allow staged deliveries of the same material? | One row per material per project; two rows would double every count on the screen. |
 | P-4 | Should the planner itself raise the requisition, rather than asking engineering to? | It tells engineering; raising it stays a person's act, as every other requisition is. |
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **Plan from the BOQ** (`POST /projects/{id}/from-boq`): adds approved items not yet planned,
+  with the same assumed dates as Project Setup. What is already planned is left alone.
+- **All projects** (`GET /all`): the same material for several projects on one line.
+- **Remind about all due items** (`POST /projects/{id}/notify`): one message, and an item already
+  mentioned is not mentioned again.
+- P-4 still holds: "Ask for it" opens a requisition **draft**; a person raises it.

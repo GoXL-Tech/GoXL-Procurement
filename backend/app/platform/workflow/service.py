@@ -655,6 +655,22 @@ def view(db: Session, request_id: uuid.UUID, principal: Principal | None = None)
     return out
 
 
+def signatures(db: Session, request_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Who approved each step of the last round, for a document that carries the approval."""
+    req = _request(db, request_id)
+    return [
+        {
+            "step_no": s.step_no,
+            "role": s.role,
+            "approved_by": str(s.acted_by),
+            "on_behalf_of": str(s.on_behalf_of) if s.on_behalf_of else None,
+            "approved_at": s.acted_at.isoformat(),
+        }
+        for s in _steps(db, request_id, req.round)
+        if s.status == "approved"
+    ]
+
+
 def get(db: Session, principal: Principal, request_id: uuid.UUID) -> dict[str, Any]:
     req = _request(db, request_id)
     if not _visible(db, principal, req):

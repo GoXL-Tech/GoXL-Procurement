@@ -112,3 +112,16 @@ Debit and credit notes.
 | L1 | TDS sections, and TDS / retention on anything other than contractors' RA bills (e.g. TDS on purchase of goods, Section 194Q); retention release rules beyond "after completion" (screen-specifications gap) | As the prototype: TDS and retention % set per service order, deducted on RA bills, retention released after the order is completed and every bill paid. Material invoices have none. |
 | L2 | Can the Super Admin / CEO release payments, or only Accounts? (client question) | Accounts and the Super Admin |
 | G1 | Which GSP (GST data provider) — asked of the founder 10 Dec 2026 (ClearTax, Masters India, IRIS, Cygnet …, usually paid), and its API credentials. | GSTR-2B by upload until the connection is built |
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **Vendors** can be searched by name, code, GSTIN or PAN, with type and the account last paid
+  to. A vendor's page shows its unpaid bills above the ledger. PAN is read out of the GSTIN.
+- **Payments**: missing UTR filter, the register as a file (`GET /payables/payments.csv`), and the
+  company's own account it left from (`POST /payables/payments/{id}/paid-from`, `pay_0009`). Once
+  a payment is matched, the statement's account name is used where nobody typed one.
+- **A different amount in the bank** is flagged where the bank line, matched or carrying the same
+  UTR, does not equal the payment.
+- **Reminders on demand** from an overdue bill or a GST problem, through the Notification Center;
+  the same one goes once a day. E-mail and SMS still wait for a provider.
+- **GST**: search, credit at risk only, and the whole invoice.

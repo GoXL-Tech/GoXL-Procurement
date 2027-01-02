@@ -4,7 +4,7 @@ import { vendorOptions } from '../lookups.js';
 import { absent, act, anyTable, badge, boxes, card, changed, details, filled, filters, h, link, muted, page, table, tabs } from '../ui.js';
 import { human, money, number, today, value } from '../format.js';
 import { back, opt, reason } from './common.js';
-import { billBody, billFields, billInvoice, invoiceFields } from './buy.js';
+import { TERMS, billBody, billFields, billInvoice, invoiceFields } from './buy.js';
 import { VENDOR } from '../gate.js';
 
 const qtyOf = (r) => `${number(r.quantity)} ${r.uom ?? ''}`;
@@ -21,11 +21,24 @@ export async function dashboard() {
 
 const quoteFields = () => [{ name: 'basic_rate_paise', label: 'Rate per unit, before GST (₹)', type: 'money', required: true }, { name: 'gst_bp', label: 'GST %', type: 'pct', required: true, value: 1800 }, { name: 'freight_paise', label: 'Freight in all (₹)', type: 'money' }, { name: 'other_charges_paise', label: 'Other charges in all (₹)', type: 'money' }, { name: 'delivery_days', label: 'Delivery (days)', type: 'number', required: true }, { name: 'validity_days', label: 'Quote valid for (days)', type: 'number', required: true, value: 30 },
   { name: 'credit_days', label: 'Credit you give (days)', type: 'number' }, { name: 'advance_bp', label: 'Advance you need %', type: 'pct' }, { name: 'technical_compliance', label: 'Do you meet the specification?', type: 'select', required: true, value: 'compliant', options: [['compliant', 'Fully'], ['deviation', 'With a deviation'], ['non_compliant', 'No']] }, { name: 'make_brand', label: 'Make' }, { name: 'remarks', type: 'area' }];
+const EACH = new Set(['basic_rate_paise', 'gst_bp', 'make_brand']);
+/** Items asked for together: a rate for each, and one set of terms. */
+const quoteTogether = (items, before) => act(before ? 'Quote all again' : `Quote all ${items.length} items`, { primary: true, title: 'One quotation for these items', ask: 'Leave the rate empty for what you do not supply. A quotation cannot be changed after it is sent.', submit: 'Send the quotation',
+  fields: [{ name: 'lines', label: 'Your rates', type: 'lines', fixed: true, keep: ['rfq_id'], head: (i) => i.title, value: items.map((i) => ({ rfq_id: i.id, title: `${i.description}: ${qtyOf(i)}` })), fields: quoteFields().filter((f) => EACH.has(f.name)).map((f) => ({ ...f, required: f.name === 'gst_bp' })) },
+    ...quoteFields().filter((f) => !EACH.has(f.name)).map((f) => (f.type === 'money' ? { ...f, help: 'For all the items together.' } : f))],
+  run: ({ lines, ...v }) => {
+    const priced = lines.filter((l) => l.basic_rate_paise !== null);
+    if (!priced.length) throw Object.assign(new Error('Enter at least one rate.'), { status: 0 });
+    return post('quotations/package/quote', { lines: priced.map(filled), ...filled(v) });
+  }, done: 'Quotation sent.' });
 export async function rfqs(route) {
   if (route.id) {
     const r = await get(`portal/rfqs/${route.id}`);
-    return page(r.number, r.company_name, [back('RFQs', '#/rfqs'), badge(r.status), r.can_quote && act(r.my_quotation ? 'Quote again' : 'Send a quotation', { primary: true, title: `Quotation for ${r.description}`, ask: `${qtyOf(r)} by ${value('d', r.required_by)}. A quotation cannot be changed after it is sent.`, fields: quoteFields(), run: (v) => post(`quotations/rfqs/${r.id}/quote`, filled(v)), done: 'Quotation sent.' })],
-      card('What they need', await details(r, { skip: ['my_quotation', 'number', 'status', 'can_quote', 'accepting_quotes'] })), r.my_quotation ? card('Your quotation', await details(r.my_quotation)) : !r.can_quote && muted('This RFQ takes no more quotations.'));
+    const items = r.package_id ? (await get('portal/rfqs')).filter((o) => o.package_id === r.package_id) : [];
+    const ask = items.filter((o) => o.can_quote);
+    const questions = (await get('quotations/questions/mine')).filter((q) => q.rfq_id === r.id);
+    return page(r.number, r.company_name, [back('RFQs', '#/rfqs'), badge(r.status), ask.length > 1 && quoteTogether(ask, ask.some((o) => o.my_quotation)), r.can_quote && act(ask.length > 1 ? 'Quote only this item' : r.my_quotation ? 'Quote again' : 'Send a quotation', { primary: ask.length < 2, title: `Quotation for ${r.description}`, ask: `${qtyOf(r)} by ${value('d', r.required_by)}. A quotation cannot be changed after it is sent.`, fields: quoteFields(), run: (v) => post(`quotations/rfqs/${r.id}/quote`, filled(v)), done: 'Quotation sent.' })],
+      card('What they need', await details(r, { skip: ['my_quotation', 'number', 'status', 'can_quote', 'accepting_quotes', 'package_id'] })), questions.length > 0 && card('The company asks', await table(questions, ['question', ['asked_at', 'When'], ['Your answer', (q) => q.answer ?? '—']], { acts: (q) => !q.answer && [act('Answer', { primary: true, ask: q.question, submit: 'Send', fields: [{ name: 'answer', type: 'area', required: true }], run: (v) => post(`quotations/questions/${q.id}/answer`, v), done: 'Answer sent.' })] })), items.length > 1 && card('Asked for together', await table(items, ['number', 'description', ['Quantity', qtyOf], ['Your quote', (o) => (o.my_quotation ? money(o.my_quotation.landed_rate_paise) : 'Not sent')]], { open: (o) => `#/rfqs/${o.id}` })), r.my_quotation ? card('Your quotation', await details(r.my_quotation)) : !r.can_quote && muted('This RFQ takes no more quotations.'));
   }
   return page('RFQs & Quotations', 'Send your best rate before the deadline.', null, tabs(route, [
     ['rfqs', 'RFQs', async () => [filters(route, [['status', 'Status', ['open', 'closed']]]), card(null, await table(await get('portal/rfqs', { status: route.params.get('status') }), ['number', ['company_name', 'Company'], 'description', ['Quantity', qtyOf], 'required_by', ['quotation_deadline', 'Quote by'], ['days_left', 'Days left'], ['Your quote', (r) => (r.my_quotation ? money(r.my_quotation.landed_rate_paise) : 'Not sent')], 'status'], { open: (r) => `#/rfqs/${r.id}`, empty: 'No RFQ yet.' }))]],
@@ -65,8 +78,8 @@ async function order(id) {
   const p = await get(`portal/purchase-orders/${id}`);
   const bill = p.can_invoice ? await get(`invoices/me/orders/${id}`) : null;
   return page(p.number, p.company_name, [back('Orders', '#/myorders'), badge(p.status), p.can_acknowledge && act('Accept the order', { primary: true, run: () => post(`purchase-orders/vendor/${id}/acknowledge`), done: 'Accepted.' }),
-    p.can_dispatch && act('Record dispatch', { primary: true, fields: [{ name: 'dispatched_on', type: 'date', required: true, value: today() }, { name: 'reference', label: 'LR or vehicle number', required: true }], run: (v) => post(`purchase-orders/vendor/${id}/dispatch`, v), done: 'The company can see it is on the way.' }), bill && act('Send an invoice', { primary: true, fields: invoiceFields(bill), run: (v) => post(`invoices/me/orders/${id}`, filled(v)), done: 'Invoice sent.' })],
-  card('Order', await details(p, { skip: ['lines', 'status', 'number', 'can_invoice', 'can_acknowledge', 'can_dispatch'] })), card('Lines', await table(p.lines, [['line_ref', 'Line'], 'description', ['Quantity', qtyOf], ['basic_rate_paise', 'Rate'], ['basic_value_paise', 'Value'], ['received_quantity', 'Received'], ['invoiced_quantity', 'Invoiced'], ['to_invoice_quantity', 'To invoice']])));
+    p.can_dispatch && act('Record dispatch', { primary: true, fields: [{ name: 'dispatched_on', type: 'date', required: true, value: today() }, { name: 'reference', label: 'LR or docket number', required: true }, { name: 'vehicle', label: 'Vehicle number' }], run: (v) => post(`purchase-orders/vendor/${id}/dispatch`, filled(v)), done: 'The company can see it is on the way.' }), bill && act('Send an invoice', { primary: true, fields: invoiceFields(bill), run: (v) => post(`invoices/me/orders/${id}`, filled(v)), done: 'Invoice sent.' })],
+  card('Order', await details(p, { skip: ['lines', 'status', 'number', 'can_invoice', 'can_acknowledge', 'can_dispatch', 'terms'] })), TERMS.some(([k]) => p.terms?.[k]) && card('Terms of this order', h('ol', null, TERMS.filter(([k]) => p.terms[k]).map(([k, name]) => h('li', null, h('b', null, `${name}. `), p.terms[k])))), card('Lines', await table(p.lines, [['line_ref', 'Line'], 'description', ['Quantity', qtyOf], ['basic_rate_paise', 'Rate'], ['basic_value_paise', 'Value'], ['received_quantity', 'Received'], ['invoiced_quantity', 'Invoiced'], ['to_invoice_quantity', 'To invoice']])));
 }
 
 export async function work(route) {

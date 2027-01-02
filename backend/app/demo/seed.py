@@ -1516,6 +1516,7 @@ def main() -> int:
 
     from fastapi.testclient import TestClient
 
+    from app.demo import warehouse
     from app.main import create_app
 
     made: dict[str, uuid.UUID] = {}
@@ -1526,6 +1527,8 @@ def main() -> int:
             made[firm.name] = fill(f)
             first = first or f
         history()
+        assert first is not None
+        warehouse.fill(first)
     shown_passwords()
     with owner_engine().begin() as conn:
         # The one asked about above comes last: with it, the filling is complete.

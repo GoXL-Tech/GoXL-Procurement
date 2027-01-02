@@ -106,8 +106,6 @@ prepare this) · `refused` (an instruction it cannot carry out). All are ordinar
 | What | Why |
 |---|---|
 | Free-form questions, a recommended next step | Need an approved AI provider (D24) |
-| Purchases of past years, line by line | Only the forecast made from them is connected |
-| Fixed assets, reusable material | Not connected |
 
 ## Endpoints (`/api/v1/assistant`)
 
@@ -141,3 +139,10 @@ results** - so the rule above, that an answer is never kept, needs deciding agai
 | A-2 | How long is the history kept? | Until the person deletes it. |
 | A-4 | May it do things for its owner? | **Answered (founder, 29 Dec 2026): small tasks, after the owner says yes.** Which three is a reading; others can be added. |
 | A-3 | May an AI-written answer be stored, and who may read it? | Nothing is stored. |
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- Five more questions: past purchases (by year, quarter, project or vendor), assets, what is due
+  this week, tax by HSN code, and each project's summary. Each keeps its owner's licence and right.
+- Years and quarters are **calendar** ones, as on Past Data & Forecast.
+- An answer shows its figures and links to the screen that holds the records.

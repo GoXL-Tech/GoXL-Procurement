@@ -20,7 +20,7 @@ from app.core.modules import DocumentPurposeSpec
 from app.core.principal import OrgKind
 from app.main import create_app
 from app.platform.documents import public as documents
-from app.platform.documents.storage import LocalStorage, StorageError
+from app.platform.documents.storage import LocalStorage, S3Storage, StorageError
 from tests.conftest import Org, World
 
 PDF = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
@@ -248,3 +248,34 @@ def test_production_refuses_local_storage() -> None:
     }
     with pytest.raises(ConfigurationError, match="STORAGE_BACKEND"):
         create_app(settings=Settings(**base))
+
+
+def test_the_file_bucket_behaves_as_the_local_store_does() -> None:
+    exceptions = pytest.importorskip("botocore.exceptions")
+
+    class Bucket:
+        def __init__(self) -> None:
+            self.files: dict[str, bytes] = {}
+
+        def put_object(self, *, Bucket: str, Key: str, Body: bytes, IfNoneMatch: str) -> None:
+            assert (Bucket, IfNoneMatch) == ("files", "*")
+            if Key in self.files:
+                raise exceptions.ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+            self.files[Key] = Body
+
+        def get_object(self, *, Bucket: str, Key: str) -> dict[str, io.BytesIO]:
+            if Key not in self.files:
+                raise exceptions.ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+            return {"Body": io.BytesIO(self.files[Key])}
+
+    store = S3Storage(Bucket(), "files")
+    key = f"{uuid.uuid4()}/tender_file/{uuid.uuid4()}"
+    store.put(key, b"first")
+    assert store.get(key) == b"first"
+    with pytest.raises(StorageError, match="already exists"):
+        store.put(key, b"second")
+    assert store.get(key) == b"first"
+    with pytest.raises(FileNotFoundError):
+        store.get(f"{uuid.uuid4()}/tender_file/{uuid.uuid4()}")
+    with pytest.raises(StorageError, match="invalid"):
+        store.put("../outside", b"x")

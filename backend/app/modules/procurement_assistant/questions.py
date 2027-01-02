@@ -951,6 +951,207 @@ def vendor_performance(ask: Ask) -> Answer:
     return out
 
 
+# -- what was bought before, assets, codes and each project ------------------------------------
+
+_QUARTER = re.compile(r"\bq([1-4])\b|\b(first|second|third|fourth) quarter\b", re.IGNORECASE)
+_NTH = {"first": 1, "second": 2, "third": 3, "fourth": 4}
+
+
+def _period(ask: Ask) -> tuple[dt.date | None, dt.date | None, str]:
+    """The dates a question names: a year, last year, this year, a quarter, last quarter.
+    Calendar years and quarters, as on the Past Data screen."""
+    words, today = ask.text.lower(), ask.today
+    year = None
+    named = re.search(r"\b(19|20)\d\d\b", words)
+    if named:
+        year = int(named.group())
+    elif re.search(r"\b(last|previous) year\b", words):
+        year = today.year - 1
+    elif "this year" in words:
+        year = today.year
+    asked = _QUARTER.search(words)
+    quarter = (int(asked.group(1)) if asked.group(1) else _NTH[asked.group(2)]) if asked else None
+    if re.search(r"\b(last|previous) quarter\b", words):
+        before = today.replace(month=3 * ((today.month - 1) // 3) + 1, day=1) - dt.timedelta(days=1)
+        year, quarter = before.year, (before.month - 1) // 3 + 1
+    if quarter:
+        year = year or today.year
+        first = dt.date(year, 3 * quarter - 2, 1)
+        after = dt.date(year + quarter // 4, 3 * quarter % 12 + 1, 1)
+        return first, after - dt.timedelta(days=1), f"in quarter {quarter} of {year}"
+    if year:
+        return dt.date(year, 1, 1), dt.date(year, 12, 31), f"in {year}"
+    return None, None, "in all the years on record"
+
+
+def past_purchases(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("category", "Category", "text"),
+            ("vendor", "Largest vendor", "text"),
+            ("purchases", "Purchases", "integer"),
+            ("amount_paise", "Amount", "paise"),
+        ],
+    )
+    first, last, when = _period(ask)
+    found = ask.reads.get("purchases") or []
+    if ask.projects is not None:
+        names = {p["code"] for p in ask.reads.get("projects") or [] if str(p["id"]) in ask.projects}
+        found = [r for r in found if r["project"] in names]
+    # Every vendor known, so that one with nothing in the period answers "0", not for all.
+    known = {r["vendor"] for r in found if r["vendor"]}
+    known |= set((ask.reads.get("vendor_names") or {}).values())
+    vendors = _vendors_named(ask, known)
+    found = [r for r in found if first is None or (last and first <= r["date"] <= last)]
+    if vendors:
+        found = [r for r in found if r["vendor"] in vendors]
+        when += f" from {', '.join(sorted(vendors))}"
+    elif re.search(r"\bfrom\b(?! which)", ask.text.lower()):
+        out.notes.append("No vendor in the question was recognised, so this covers them all.")
+    groups: dict[str, dict[str, Any]] = {}
+    for r in found:
+        g = groups.setdefault(r["category"], {"purchases": 0, "amount_paise": 0, "by": {}})
+        g["purchases"] += 1
+        g["amount_paise"] += r["amount_paise"]
+        who = r["vendor"] or "Not recorded"
+        g["by"][who] = g["by"].get(who, 0) + r["amount_paise"]
+    for category, g in groups.items():
+        by = g.pop("by")
+        out.rows.append({"category": category, "vendor": max(by, key=lambda v: by[v]), **g})
+    out.rows.sort(key=lambda r: -r["amount_paise"])
+    total = sum(r["amount_paise"] for r in out.rows)
+    out.figures = {"purchases": len(found), "amount_paise": total}
+    out.notes.append("The purchases you imported and the orders placed here, by calendar year.")
+    out.summary = f"{_count(len(found), 'purchase')} {when}."
+    return out
+
+
+def _vendors_named(ask: Ask, names: set[str]) -> set[str]:
+    """Vendors the question names by the first word of their name, or the whole of it."""
+    words = set(re.findall(r"[a-z0-9]+", ask.text.lower()))
+    firsts = {n: re.findall(r"[a-z0-9]+", n.lower()) for n in names}
+    return {n for n, w in firsts.items() if w and len(w[0]) > 2 and w[0] in words - _COMMON}
+
+
+def assets(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("asset_no", "Asset", "text"),
+            ("description", "What it is", "text"),
+            ("project", "Project", "text"),
+            ("status", "Status", "text"),
+            ("cost_paise", "Cost", "paise"),
+            ("this_fy_paise", "Depreciation this year", "paise"),
+            ("book_value_paise", "Worth now", "paise"),
+        ],
+    )
+    for a in ask.rows("assets") or []:
+        if a["status"] != "disposed":
+            out.rows.append({**_cols(a, out), "project_id": a["project_id"]})
+    out.rows.sort(key=lambda r: -(r["book_value_paise"] or 0))
+    out.figures = {
+        "assets": len(out.rows),
+        "cost_paise": sum(r["cost_paise"] or 0 for r in out.rows),
+        "depreciation_this_year_paise": sum(r["this_fy_paise"] or 0 for r in out.rows),
+        "book_value_paise": sum(r["book_value_paise"] or 0 for r in out.rows),
+    }
+    out.notes.append("Assets that were sold or scrapped are left out.")
+    out.summary = f"{_count(len(out.rows), 'asset')} in use, idle or under repair."
+    return out
+
+
+def due_this_week(ask: Ask) -> Answer:
+    """Unpaid bills falling due in the next seven days, and deliveries expected by then."""
+    out = bills(ask)
+    out.rows = [r for r in out.rows if -7 <= r["days_overdue"] <= 0]
+    out.rows.sort(key=lambda r: -r["days_overdue"])
+    out.figures = {
+        "bills": len(out.rows),
+        "amount_paise": sum(r["amount_paise"] for r in out.rows),
+    }
+    if ask.reads.open("orders"):
+        last = (ask.today + dt.timedelta(days=7)).isoformat()
+        coming = [
+            o
+            for o in ask.rows("orders") or []
+            if o["status"] in ("issued", "acknowledged")
+            and ask.today.isoformat() <= str(o["delivery_due"] or "")[:10] <= last
+        ]
+        out.figures["orders_to_arrive"] = len(coming)
+    out.notes.append("Bills already past their date are in the answer about overdue bills.")
+    out.summary = f"{_count(len(out.rows), 'bill')} to pay in the next seven days."
+    return out
+
+
+def hsn_codes(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("code", "HSN / SAC", "text"),
+            ("invoices", "Invoices", "integer"),
+            ("taxable_paise", "Value", "paise"),
+            ("tax_paise", "Tax", "paise"),
+            ("itc_eligible_paise", "Credit safe", "paise"),
+        ],
+    )
+    found = ask.reads.get("hsn_codes") or []
+    named = {w for w in re.findall(r"\b\d{4,8}\b", ask.text)}
+    chosen = [r for r in found if r["code"] in named] if named else found
+    out.rows = [_cols(r, out) for r in chosen]
+    without = sum(r["invoices"] for r in found if r["code"] is None)
+    if without:
+        out.notes.append(f"{_count(without, 'invoice')} without a code.")
+    _company_wide(ask, out, "Tax figures")
+    out.figures = {
+        "codes": sum(1 for r in out.rows if r["code"]),
+        "taxable_paise": sum(r["taxable_paise"] for r in out.rows),
+        "tax_paise": sum(r["tax_paise"] for r in out.rows),
+    }
+    out.summary = f"{_count(out.figures['codes'], 'HSN / SAC code')} on the vendors' invoices."
+    return out
+
+
+def project_summary(ask: Ask) -> Answer:
+    out = Answer(
+        "",
+        columns=[
+            ("project", "Project", "text"),
+            ("tender_value_paise", "Tender", "paise"),
+            ("capex_budget_paise", "Budget", "paise"),
+            ("asked_paise", "Asked for, not ordered", "paise"),
+            ("committed_paise", "Ordered", "paise"),
+            ("received_paise", "Received", "paise"),
+            ("remaining_paise", "Left", "paise"),
+            ("late_orders", "Late orders", "integer"),
+        ],
+    )
+    orders = ask.rows("orders")
+    if orders is None:
+        out.without("orders")
+    late: dict[str, int] = {}
+    for o in orders or []:
+        due = str(o["delivery_due"] or "")[:10]
+        if o["status"] in ("issued", "acknowledged") and due and due < ask.today.isoformat():
+            late[str(o["project_id"])] = late.get(str(o["project_id"]), 0) + 1
+    for p in ask.rows("project_money") or []:
+        row = {**_cols(p, out), "project_id": p["project_id"]}
+        row["late_orders"] = None if orders is None else late.get(str(p["project_id"]), 0)
+        out.rows.append(row)
+    left = [r["remaining_paise"] for r in out.rows if r["remaining_paise"] is not None]
+    over = sum(1 for v in left if v < 0)
+    out.figures = {
+        "projects": len(out.rows),
+        "over_budget": over,
+        "left_paise": sum(left) if left else None,
+        "late_orders": None if orders is None else sum(late.values()),
+    }
+    out.notes.append("Values are without GST. Empty means the project has no approved budget.")
+    out.summary = f"{_count(len(out.rows), 'project')}; {over} over the approved budget."
+    return out
+
+
 def _q(
     id_: str, text: str, needs: tuple[str, ...], pattern: str, answer: Callable[[Ask], Answer]
 ) -> Question:
@@ -1121,23 +1322,50 @@ QUESTIONS: tuple[Question, ...] = (
         r"\b(best|top|worst)\b.*\bvendors?\b|\bvendors?\b.*\b(perform\w*|scores?)\b",
         vendor_performance,
     ),
+    _q(
+        "past_purchases",
+        "What did we buy last year, and from which vendors?",
+        ("purchases",),
+        r"\b(purchased|bought|buy|last year|previous years?|last quarter|previous quarter)\b",
+        past_purchases,
+    ),
+    _q(
+        "assets",
+        "What assets do we own, and what are they worth now?",
+        ("assets",),
+        r"\b(assets?|depreciation|machinery|book value)\b",
+        assets,
+    ),
+    _q(
+        "due_this_week",
+        "What has to be paid this week?",
+        ("bills",),
+        r"\bthis week\b|\bnext (7|seven) days\b|\bdue (soon|in 7 days)\b",
+        due_this_week,
+    ),
+    _q(
+        "hsn_codes",
+        "How much tax is under each HSN code?",
+        ("hsn_codes",),
+        r"\b(hsn|sac)\b",
+        hsn_codes,
+    ),
+    _q(
+        "project_summary",
+        "How is each project doing?",
+        ("project_money",),
+        r"\bhow (is|are)\b.*\bprojects?\b|\bprojects? (summary|status|overview)\b"
+        r"|\bsummary of\b",
+        project_summary,
+    ),
 )
 BY_ID = {q.id: q for q in QUESTIONS}
 
 
 # -- what is asked and cannot be answered yet, and why ----------------------------------------
 
-ABSENT: dict[str, tuple[re.Pattern[str], str]] = {
-    "past_purchases": (
-        re.compile(r"\b(purchased|bought|last year|previous years?)\b", re.IGNORECASE),
-        "What was bought in past years is not connected to the assistant yet. It can give the"
-        " forecast made from it, and what has been spent on purchase invoices.",
-    ),
-    "assets": (
-        re.compile(r"\b(assets?|depreciation|reusable)\b", re.IGNORECASE),
-        "Fixed assets and reusable material are not connected to the assistant yet.",
-    ),
-}
+# Empty today: everything the reference screen suggests now has an answer.
+ABSENT: dict[str, tuple[re.Pattern[str], str]] = {}
 
 # An instruction is never answered as if it were a question, even when it also mentions
 # something the assistant could have looked up. A few can be prepared for the person to

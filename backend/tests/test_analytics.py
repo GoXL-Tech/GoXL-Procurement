@@ -639,3 +639,19 @@ def test_the_start_page_shows_only_the_steps_a_person_may_open(company: Company)
 
     assert "payables" not in nothing and "orders" not in nothing
     assert "requisitions" in some
+
+
+def test_what_else_needs_the_ceo_is_read_off_the_figures() -> None:
+    from app.modules.analytics.service import _also_attention
+
+    row = {"project_id": "p1", "code": "EPC-1", "approved_capex_paise": 100}
+    row |= {"committed_paise": 150, "ld_exposure_paise": None, "tender_conditions": None}
+    figures = {"bills_overdue": 1, "bills_overdue_paise": 5_00, "stock_low_or_finished": 2}
+    found = _also_attention([row], figures)
+    assert [(x["severity"], x["page"]) for x in found] == [
+        ("high", "budget"),
+        ("high", "payables"),
+        ("medium", "inventory"),
+    ]
+    assert found[2]["text"] == "2 stock lines low or finished."
+    assert _also_attention([{**row, "committed_paise": 50}], {}) == []

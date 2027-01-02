@@ -1,7 +1,7 @@
 import { get, put } from '../api.js';
 import { can, has } from '../me.js';
 import { names as namesIn, pick } from '../lookups.js';
-import { absent, act, bars, boxes, card, details, h, link, maybe, muted, page, table } from '../ui.js';
+import { absent, act, badge, bars, boxes, card, details, h, link, maybe, muted, page, table } from '../ui.js';
 import { PAL, chart } from '../charts.js';
 import { icon } from '../icons.js';
 import { date, human, money, month, short } from '../format.js';
@@ -74,6 +74,7 @@ export const byProject = (rows) => table(rows, [
   ['Project', (r) => h('div', null, link(r.code, `#/budget/${r.project_id}`), h('small', null, r.name))], ['Model', (r) => human(r.business_model)],
   ['Time elapsed', (r) => meter(r.elapsed_bp)], ['CAPEX used', (r) => meter(r.capex_used_bp, r.elapsed_bp !== null && r.capex_used_bp > r.elapsed_bp + 1500, ` of ${short(r.approved_capex_paise)}`)],
   ['Ordered', (r) => short(r.committed_paise)], ['Invoiced', (r) => short(r.invoiced_paise)], ['Saved', (r) => short(r.achieved_saving_paise)], ['late_orders', 'Late orders'],
+  ['overdue_to_procure', 'Late to buy'], ['ld_exposure_paise', 'Penalty at risk'],
   ['High-risk clauses', (r) => String(r.tender_conditions?.high ?? '—')], 'status',
 ]);
 
@@ -155,6 +156,7 @@ export async function ceo(route) {
     card('Department scorecard', scores),
     h('h2.more', null, 'More from your records'),
     aiCard('In simple words', `analytics/ceo-summary/explain${project_id ? `?project_id=${project_id}` : ''}`, 'Claude can read all the figures on this page and say what matters most.'),
+    d.also_attention.length > 0 && card('Also worth a look', h('ul.attn', null, d.also_attention.map((x) => h('li', null, h(`span.badge.${x.severity === 'high' ? 'bad' : 'wait'}`, null, human(x.severity)), ' ', link(x.text, `#/${x.page}${x.project_id ? (x.page === 'budget' ? `/${x.project_id}` : `?project=${x.project_id}`) : ''}`))))),
     boxes(more), d.summary.length > 0 && card('In detail', say(d.summary), null, 'worked out from the records'),
     h('div.grid2', null, drawn(['trend', 'vendor', 'ageing', 'assets'], f, new Map())),
     card('Projects: ordered, invoiced and saved', money_), shares && card('Departments by project', shares),

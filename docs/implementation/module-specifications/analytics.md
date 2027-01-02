@@ -198,3 +198,12 @@ register(name, reader)           wiring, called only by app.main.wire_analytics
 |---|---|---|
 | A-1 | Should the Dashboard be one screen whose panels follow a person's permissions, instead of four named views? | Four named views, as the prototype has them, on the founder's instruction of 9 Dec 2026. The permission check is still per panel's source, so a person sees only what their modules and project scope allow. |
 | A-2 | Should the CEO Summary's narrative be written by a model once a provider is approved (**D24**)? | Deterministic sentences, labelled as such. Nothing here would change but the label, and the figures would still be read off the records. |
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **Needs CEO attention** lists the records themselves (`desk.attention`): items past their RFQ
+  date, late orders, bids above the CAPEX rate, invoices that do not match. **Also worth a look**
+  (`also_attention`) adds what has no single record: orders over the approved CAPEX, penalty at
+  risk, conditions a person rated high, overdue bills, low stock.
+- **Project health** is red with three items late to buy or any late order, watch with one or two
+  items late, otherwise on track. It is the design's rule, not one the founder has set.

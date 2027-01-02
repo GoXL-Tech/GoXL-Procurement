@@ -22,7 +22,7 @@ def licence(b: Buyer, *caps: str) -> None:
             conn.execute(
                 text(
                     "INSERT INTO organisation_entitlements (org_id, capability_id, source)"
-                    " VALUES (:o, :c, 'test')"
+                    " VALUES (:o, :c, 'test') ON CONFLICT DO NOTHING"
                 ),
                 {"o": b.org_id, "c": cap},
             )

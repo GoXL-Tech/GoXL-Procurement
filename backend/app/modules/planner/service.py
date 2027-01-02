@@ -38,6 +38,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core import phasing
 from app.core.errors import Conflict, NotAvailable
 from app.core.money import to_paise
 from app.core.principal import Principal
@@ -47,6 +48,7 @@ from app.platform.notifications.public import notify_many
 from app.platform.organisations.public import release_rule
 from app.platform.projects.public import department, members, require_visible
 from app.platform.projects.public import get as project_info
+from app.platform.projects.public import listing as projects
 
 MODULE = "planner"
 CAPABILITY = "planner.schedule"
@@ -89,10 +91,9 @@ ABSENT: dict[str, str] = {
         " which it was."
     ),
     "central_consolidation": (
-        "The reference's second tab, which groups the same material needed by several"
-        " projects into one buying decision. It needs a rule for when two projects'"
-        " needs may be bought together - whose budget, whose delivery date - and nobody"
-        " has written one."
+        "Buying one material for several projects in a single order. The list of all"
+        " projects shows where the same material is needed twice; whose budget pays and"
+        " whose date counts is a rule the company has not decided yet."
     ),
 }
 
@@ -448,6 +449,92 @@ def change(
     return _view(_row(db, item_id))
 
 
+def from_boq(
+    db: Session,
+    actor: Principal,
+    project_id: uuid.UUID,
+    *,
+    start_date: dt.date | None = None,
+    months: int | None = None,
+) -> dict[str, int]:
+    """A first plan from the project's approved items: each is needed when its kind usually
+    is in a project of this length, and takes its usual time to arrive. What is already on
+    the plan is left as it is; every date is a person's to correct."""
+    project = require_visible(db, actor, project_id)
+    start, length = start_date or project.start_date, months or project.duration_months
+    if start is None or length is None:
+        raise Conflict("give the project's start date and its length in months first")
+    lines = ports.project_lines(db, actor, project_id)
+    if lines is None:
+        raise Conflict("this company does not have Material Master, so there are no items to plan")
+    have = {
+        str(r)
+        for r in db.scalars(
+            text("SELECT project_line_id FROM procurement_plan_items WHERE project_id = :p"),
+            {"p": project_id},
+        )
+    }
+    added = 0
+    for line in lines:
+        quantity = Decimal(line["approved_qty"] or 0)
+        if str(line["id"]) in have or quantity <= 0:
+            continue
+        about = phasing.guess(line["description"], service=False)
+        add(
+            db,
+            actor,
+            project_id=project_id,
+            project_line_id=uuid.UUID(str(line["id"])),
+            quantity=quantity,
+            needed_on_site=phasing.needed_by(about.starts, start, length),
+            lead_time_days=about.lead_days,
+        )
+        added += 1
+    return {"added": added, "kept": len(have), "without_quantity": len(lines) - added - len(have)}
+
+
+def everywhere(db: Session, actor: Principal) -> dict[str, Any]:
+    """Every live project's plan in one list: each material once, with the projects that
+    still have to buy it, the most urgent first."""
+    by_item: dict[str, dict[str, Any]] = {}
+    totals: list[dict[str, Any]] = []
+    for project in projects(db, actor, status="active"):
+        one = plan(db, actor, project.id)
+        totals.append({**one["project"], "counts": one["counts"]})
+        for row in one["items"]:
+            if row["status"] == "requisition_raised":
+                continue
+            entry = by_item.setdefault(
+                row["item_id"],
+                {
+                    **{k: row[k] for k in ("item_id", "item_code", "description", "uom")},
+                    "quantity": Decimal(0),
+                    "release_rfq_by": row["release_rfq_by"],
+                    "status": row["status"],
+                    "delay_days": 0,
+                    "projects": [],
+                },
+            )
+            entry["quantity"] += Decimal(row["quantity"])
+            entry["delay_days"] = max(entry["delay_days"], row["delay_days"])
+            if row["release_rfq_by"] < entry["release_rfq_by"]:
+                entry |= {"release_rfq_by": row["release_rfq_by"], "status": row["status"]}
+            entry["projects"].append(
+                {
+                    "project_id": row["project_id"],
+                    "code": project.code,
+                    "quantity": row["quantity"],
+                    "needed_on_site": row["needed_on_site"],
+                }
+            )
+    items = sorted(by_item.values(), key=lambda e: (e["release_rfq_by"], e["item_code"]))
+    return {
+        "projects": totals,
+        "items": [{**e, "quantity": str(e["quantity"])} for e in items],
+        "not_available": absences("central_consolidation"),
+    }
+
+
 def set_dates(
     db: Session, actor: Principal, project_id: uuid.UUID, rows: list[dict[str, Any]]
 ) -> int:
@@ -551,21 +638,7 @@ def nudge(db: Session, actor: Principal, item_id: uuid.UUID) -> dict[str, Any]:
         subject_type="plan_item",
         subject_id=str(item_id),
     )
-    nudge_id = uuid.uuid4()
-    db.execute(
-        text(
-            "INSERT INTO procurement_plan_nudges (id, org_id, plan_item_id, message,"
-            " recipients, sent_by) VALUES (:id, :org, :item, :msg, :n, :by)"
-        ),
-        {
-            "id": nudge_id,
-            "org": actor.org_id,
-            "item": item_id,
-            "msg": message,
-            "n": len(recipients),
-            "by": actor.user_id,
-        },
-    )
+    _keep_nudge(db, actor, item_id, message, len(recipients))
     record(
         db,
         org_id=actor.org_id,
@@ -581,6 +654,72 @@ def nudge(db: Session, actor: Principal, item_id: uuid.UUID) -> dict[str, Any]:
         "method": METHOD,
         "recipients": len(recipients),
     }
+
+
+def _keep_nudge(
+    db: Session, actor: Principal, item_id: uuid.UUID, message: str, recipients: int
+) -> None:
+    db.execute(
+        text(
+            "INSERT INTO procurement_plan_nudges (id, org_id, plan_item_id, message,"
+            " recipients, sent_by) VALUES (:id, :org, :item, :msg, :n, :by)"
+        ),
+        {
+            "id": uuid.uuid4(),
+            "org": actor.org_id,
+            "item": item_id,
+            "msg": message,
+            "n": recipients,
+            "by": actor.user_id,
+        },
+    )
+
+
+def nudge_due(db: Session, actor: Principal, project_id: uuid.UUID) -> dict[str, Any]:
+    """Tell the team of everything that is overdue or due soon, has no requisition and was
+    not told about yet: one notification for all of it, and a line each in the log."""
+    due = [
+        i
+        for i in plan(db, actor, project_id)["items"]
+        if i["status"] in ("overdue", "due_soon") and i["last_nudge"] is None
+    ]
+    recipients = members(db, project_id)
+    if not recipients:
+        raise Conflict(
+            "nobody is on this project's team, so there is no one to tell; add the"
+            " engineers to the project first"
+        )
+    if not due:
+        return {"items": 0, "recipients": 0}
+    today = dt.date.today()
+    for item in due:
+        row = _row(db, uuid.UUID(item["id"]))
+        message = _message(row, dt.date.fromisoformat(item["release_rfq_by"]), today)
+        _keep_nudge(db, actor, row.id, message, len(recipients))
+    named = ", ".join(i["description"] for i in due[:5])
+    more = f" and {len(due) - 5} more" if len(due) > 5 else ""
+    notify_many(
+        db,
+        org_id=actor.org_id,
+        recipient_user_ids=recipients,
+        source_module=MODULE,
+        event_type="planner.due_to_procure",
+        title=f"Time to procure {len(due)} {'item' if len(due) == 1 else 'items'}",
+        body=f"Please raise requisitions for {named}{more}.",
+        kind="action",
+        subject_type="project",
+        subject_id=str(project_id),
+    )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="planner.nudge_sent",
+        actor_user_id=actor.user_id,
+        subject_type="project",
+        subject_id=str(project_id),
+        data={"items": len(due), "recipients": len(recipients)},
+    )
+    return {"items": len(due), "recipients": len(recipients)}
 
 
 def log(db: Session, actor: Principal, project_id: uuid.UUID) -> list[dict[str, Any]]:

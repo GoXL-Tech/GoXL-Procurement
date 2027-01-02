@@ -1023,6 +1023,13 @@ def ceo_summary(
         headline["tender_conditions_high_risk"] = high_risk
         headline["tender_conditions_awaiting_decision"] = pending_conditions
 
+    exposure = {c["project_id"]: c["ld_exposure_paise"] for c in planned or ()}
+    rows = [
+        row
+        | _health(row, None if planned is None else late_items[row["project_id"]])
+        | {"ld_exposure_paise": exposure.get(row["project_id"])}
+        for row in _project_rows(db, actor, projects, money, pos, spend, savings)
+    ]
     return {
         "method": METHOD,
         "generated_at": dt.datetime.now(dt.UTC).isoformat(),
@@ -1033,10 +1040,8 @@ def ceo_summary(
         "attention": desk.attention(
             overdue, bills, names={d["department_id"]: d["name"] for d in departments}
         ),
-        "projects": [
-            row | _health(row, None if planned is None else late_items[row["project_id"]])
-            for row in _project_rows(db, actor, projects, money, pos, spend, savings)
-        ],
+        "also_attention": _also_attention(rows, headline),
+        "projects": rows,
         "departments": departments,
         "not_available": sources.absences(
             *_without(
@@ -1058,6 +1063,40 @@ def ceo_summary(
             )
         ),
     }
+
+
+MAX_ATTENTION = 12
+
+
+def _also_attention(rows: list[dict[str, Any]], headline: dict[str, Any]) -> list[dict[str, Any]]:
+    """What `Desk.attention` does not list record by record, the serious first: read off the
+    figures, never rated by opinion. "High" is money or time already lost or over a
+    limit a person set; the rest may still be put right in time."""
+    out: list[dict[str, Any]] = []
+
+    def say(high: bool, text: str, page: str, project: str | None = None) -> None:
+        severity = "high" if high else "medium"
+        out.append({"severity": severity, "text": text, "page": page, "project_id": project})
+
+    for r in rows:
+        name, pid = f"{r['code']}: ", r["project_id"]
+        capex, committed = r["approved_capex_paise"], r["committed_paise"]
+        if capex and committed is not None and committed > capex:
+            over = _rupees(committed - capex)
+            say(True, f"{name}orders are {over} over the approved CAPEX.", "budget", pid)
+        if r["ld_exposure_paise"]:
+            risk = _rupees(int(r["ld_exposure_paise"]))
+            say(True, f"{name}late buying puts {risk} of penalty at risk.", "planner", pid)
+        if (r["tender_conditions"] or {}).get("high"):
+            high = _many(int(r["tender_conditions"]["high"]), "tender condition")
+            say(True, f"{name}{high} marked high risk.", "tender", pid)
+    if headline.get("bills_overdue"):
+        due = _rupees(int(headline["bills_overdue_paise"]))
+        say(True, f"{_many(headline['bills_overdue'], 'bill')} overdue, {due}.", "payables")
+    if headline.get("stock_low_or_finished"):
+        low = _many(headline["stock_low_or_finished"], "stock line")
+        say(False, f"{low} low or finished.", "inventory")
+    return sorted(out, key=lambda x: x["severity"] != "high")[:MAX_ATTENTION]
 
 
 def _health(row: dict[str, Any], overdue: int | None) -> dict[str, Any]:
@@ -1191,7 +1230,7 @@ def _summary_lines(
         lines.append(
             {
                 "text": (
-                    f"{overdue} purchase order{'s' if overdue != 1 else ''} are past their"
+                    f"{overdue} purchase order{'s are' if overdue != 1 else ' is'} past the"
                     " delivery date."
                     if overdue
                     else "No purchase order is past its delivery date."

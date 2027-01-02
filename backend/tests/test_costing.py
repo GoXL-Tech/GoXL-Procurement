@@ -163,6 +163,12 @@ def test_every_sheet_is_read_and_rows_keep_their_numbers() -> None:
     ]
 
 
+def test_plaster_on_a_brick_wall_is_plaster() -> None:
+    wall = reader.estimate("Brick wall, 115 mm thick, with plaster", "sqm")
+    plaster = reader.estimate("12 mm cement plaster on brick work", "sqm")
+    assert plaster == reader.estimate("Ceiling plaster", "sqm") != wall
+
+
 def test_boq_to_project_to_masters(site: Site) -> None:
     draft = site.upload(ROWS)
     assert draft["totals"]["value_paise"] == 18_50_000_00
