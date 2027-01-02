@@ -48,6 +48,7 @@ from app.modules.receiving import routing
 from app.modules.vendors.public import party_refs
 from app.platform.audit.public import record
 from app.platform.documents.public import InvalidDocument, store
+from app.platform.documents.public import get as get_document
 from app.platform.projects.public import get as get_project
 from app.platform.projects.public import visible
 
@@ -655,6 +656,29 @@ def grns(db: Session, actor: Principal, *, awaiting_confirmation: bool = False) 
     scope = _Scope(db, actor)
     rows = db.execute(text(_GRN_SQL + " ORDER BY g.recorded_at DESC, g.id")).all()
     return [_grn_view(r) for r in rows if scope.project(r.project_id) and scope.store(r.store_id)]
+
+
+def at_store(
+    db: Session, actor: Principal, store_id: uuid.UUID, *, limit: int = 8
+) -> dict[str, Any]:
+    """The goods receipts of one store: how many, and the latest with their challan's copy."""
+    mine = [g for g in grns(db, actor) if g["store_id"] == str(store_id)]
+    copies: dict[str, uuid.UUID] = {
+        str(r.id): r.document_id
+        for r in db.execute(
+            text(
+                "SELECT id, document_id FROM receiving_challans"
+                " WHERE id = ANY(:ids) AND document_id IS NOT NULL"
+            ),
+            {"ids": [uuid.UUID(g["challan_id"]) for g in mine]},
+        )
+    }
+    rows = []
+    for g in mine[:limit]:
+        paper = copies.get(g["challan_id"])
+        found = get_document(db, paper, owner_module=MODULE) if paper else None
+        rows.append({**g, "challan_file": found.safe_filename if found else None})
+    return {"count": len(mine), "copies": len(copies), "rows": rows}
 
 
 def confirm(

@@ -93,6 +93,7 @@ class Common(BaseModel):
     required_by: dt.date
     department_id: uuid.UUID | None = None
     location: str | None = Field(default=None, max_length=160)
+    store_id: uuid.UUID | None = None
     priority: Priority = "normal"
 
 
@@ -146,6 +147,12 @@ def list_requisitions(
 def small_items(ctx: ViewerCtx) -> list[dict[str, Any]]:
     """Small items asked for before, to choose from."""
     return service.small_items(ctx.db, ctx.principal)
+
+
+@router.get("/stores", dependencies=[Depends(requires(service.CAPABILITY))])
+def stores(project_id: uuid.UUID, ctx: ViewerCtx) -> list[dict[str, Any]]:
+    """The stores of a project a request may be for. Empty when nobody keeps them here."""
+    return service.stores(ctx.db, ctx.principal, project_id)
 
 
 @router.get("/before-asking", dependencies=[Depends(requires(service.CAPABILITY))])

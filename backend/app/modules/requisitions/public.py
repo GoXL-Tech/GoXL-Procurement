@@ -12,6 +12,7 @@ RFQ management is the next consumer: a requisition may go to RFQ once it is appr
                                    `requisitions.raise`); submitting it stays their own act
     with_stage(db, actor, rows)    rows of `listing` with the last step each has reached
     register_progress(reader)      wiring: who says what became of it (RFQ, award, order)
+    register_stores(reader)        wiring: the stores of a project a request may be for
     register_stock(reader)         wiring: who tells this module what is already in stock
 """
 
@@ -34,7 +35,7 @@ from app.modules.requisitions.service import (
     summary,
     with_stage,
 )
-from app.modules.requisitions.stock import OnHand, register_stock
+from app.modules.requisitions.stock import OnHand, register_stock, register_stores
 
 __all__ = [
     "CAPABILITY",
@@ -47,6 +48,7 @@ __all__ = [
     "listing",
     "register_progress",
     "register_stock",
+    "register_stores",
     "summary",
     "with_stage",
 ]

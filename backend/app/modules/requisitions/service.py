@@ -40,7 +40,7 @@ from app.core.events import publish
 from app.core.principal import Principal
 from app.modules.materials.public import approved_left, get_item, project_items, quantities
 from app.modules.requisitions.progress import progress
-from app.modules.requisitions.stock import OnHand, on_hand
+from app.modules.requisitions.stock import OnHand, on_hand, stores_for
 from app.platform.access.public import limited_to
 from app.platform.audit.public import record
 from app.platform.organisations.public import stock_guard
@@ -68,7 +68,7 @@ _COLUMNS = (
     " uom, quantity, required_by, location, priority, estimated_rate_paise,"
     " estimated_value_paise, specification, remarks, status, approval_request_id,"
     " decided_at, raised_by, created_at, updated_at, sac_code, scope, stock_on_hand,"
-    " stock_justification, package_id"
+    " stock_justification, package_id, store_id"
 )
 
 
@@ -98,6 +98,7 @@ def _view(row: Any) -> dict[str, Any]:
         "quantity": str(row.quantity),
         "required_by": row.required_by.isoformat(),
         "location": row.location,
+        "store_id": str(row.store_id) if row.store_id else None,
         "priority": row.priority,
         "estimated_rate_paise": row.estimated_rate_paise,
         "estimated_value_paise": row.estimated_value_paise,
@@ -308,6 +309,11 @@ def with_stage(db: Session, actor: Principal, rows: list[dict[str, Any]]) -> lis
     return [{**r, "stage": next(reversed(steps.get(r["id"], [])), None)} for r in rows]
 
 
+def stores(db: Session, actor: Principal, project_id: uuid.UUID) -> list[dict[str, Any]]:
+    require_visible(db, actor, project_id)
+    return [{"id": str(i), "name": n} for i, n in stores_for(db, actor, project_id).items()]
+
+
 def small_items(db: Session, actor: Principal) -> list[dict[str, Any]]:
     """Small items asked for before, each once with its last unit and rate, so that the next
     form can be filled by choosing one."""
@@ -479,6 +485,7 @@ def create(
     description: str | None = None,
     uom: str | None = None,
     location: str | None = None,
+    store_id: uuid.UUID | None = None,
     priority: str = "normal",
     estimated_rate_paise: int | None = None,
     specification: str | None = None,
@@ -499,6 +506,12 @@ def create(
     only = limited_to(db, actor, "department")
     if only is not None and department_id not in only:
         raise Conflict("choose one of your own departments")
+
+    if store_id is not None:
+        name = stores_for(db, actor, project_id).get(store_id)
+        if name is None:
+            raise Conflict("choose an open store of this project")
+        location = location or name
 
     project_line_id: uuid.UUID | None = None
     item_code: str | None = None
@@ -558,10 +571,10 @@ def create(
             "INSERT INTO requisitions (id, org_id, number, project_id, department_id, kind,"
             " item_id, project_line_id, description, uom, quantity, required_by, location,"
             " priority, estimated_rate_paise, estimated_value_paise, specification, remarks,"
-            " sac_code, scope, raised_by, stock_on_hand, stock_justification)"
+            " sac_code, scope, raised_by, stock_on_hand, stock_justification, store_id)"
             " VALUES (:id, :org, :no, :p, :dept, :kind, :item, :line, :desc, :uom,"
             " :qty, :req_by, :loc, :prio, :rate, :value, :spec, :rem, :sac, :scope, :by,"
-            " :on_hand, :why)"
+            " :on_hand, :why, :store)"
         ),
         {
             "id": requisition_id,
@@ -577,6 +590,7 @@ def create(
             "qty": quantity,
             "req_by": required_by,
             "loc": location,
+            "store": store_id,
             "prio": priority,
             "rate": rate,
             "value": value,

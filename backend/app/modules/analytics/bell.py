@@ -27,7 +27,8 @@ from sqlalchemy.orm import Session
 from app.core.errors import NotAvailable
 from app.core.principal import Principal
 from app.modules.analytics import service
-from app.platform.access.public import SUPER_ADMIN, limited_to, user_roles
+from app.modules.analytics.places import own_departments
+from app.platform.access.public import SUPER_ADMIN, user_roles
 from app.platform.notifications.public import inbox
 
 TELL, APPROVALS, REQUESTS, QUOTES = "to_procure", "approvals", "requisitions", "quotes"
@@ -97,16 +98,8 @@ class _Bell:
                 raise NotAvailable()
         self.asked = service._Asked(db, actor, projects, project_id, None)
         self.desk = self.asked.desk
-        only = limited_to(db, actor, "department")
-        if only is None and roles <= {"department_head"}:
-            only = {
-                d.id
-                for p in projects
-                for d in service._call("departments", db, uuid.UUID(str(p["id"]))) or ()
-                if d.head_user_id == actor.user_id
-            }
         # None: of every department.
-        self.departments = None if only is None else {str(i) for i in only}
+        self.departments = own_departments(db, actor, [str(p["id"]) for p in projects], roles)
 
     def parts(self) -> list[tuple[str, Callable[[], list[dict[str, Any]]]]]:
         """In the order of the final design."""

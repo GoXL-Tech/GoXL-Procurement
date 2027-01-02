@@ -188,9 +188,25 @@ suite('rules', async (t) => {
   t.check('its invoice is compared with ours', /mismatch/i.test(await accounts.innerText('#main table')), await accounts.innerText('#main'));
   await t.shot(accounts, 'gstr2b-result.png');
 
+  // -- Department Views: the table, a department under it, its edit, and the request it starts
+  const dept = await t.as(seed.admin);
+  await t.go(dept, '#/departments');
+  await dept.waitForSelector('#department h2');
+  const second = dept.locator('#main table').first().locator('button.link').last();
+  const chosen = (await second.innerText()).trim();
+  await second.click();
+  await dept.waitForFunction((name) => document.querySelector('#department h2')?.textContent.startsWith(name), chosen);
+  t.check('choosing a department shows its work under the table', /Requisitions raised/.test(await dept.innerText('#department')) && /by type & store/.test(await dept.innerText('#department')));
+  await dept.click('#department button:has-text("Edit")');
+  await dept.fill('dialog [name=name]', `${chosen} works`);
+  await dept.click('dialog button:has-text("Save")');
+  await dept.waitForFunction((name) => document.querySelector('#department h2')?.textContent.startsWith(name), `${chosen} works`);
+  t.check('a department is renamed without losing its place', /dept=/.test(dept.url()) && (await dept.innerText('#department h2')) === `${chosen} works department`);
+  await t.shot(dept, 'departments.png');
+
   // -- a phone
   const phone = await t.as(seed.officer, { viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true });
-  for (const at of ['#/home', '#/dashboard', '#/requisitions', '#/vendors', '#/rfq', '#/orders', '#/approvals', '#/services']) {
+  for (const at of ['#/home', '#/dashboard', '#/departments', '#/requisitions', '#/vendors', '#/rfq', '#/orders', '#/approvals', '#/services']) {
     await t.go(phone, at);
     t.check(`${at} fits a phone`, await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), await phone.evaluate(() => document.documentElement.scrollWidth));
   }

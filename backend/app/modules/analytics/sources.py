@@ -67,6 +67,11 @@ READERS = (
     "award_statuses",  # quotations: awards waiting for approval or approved
     "order_list",  # purchase_orders: the ones this person may open
     "order_lines",  # purchase_orders: what each order asks for
+    # Department Views and its store page (`places.py`).
+    "store_list",  # inventory: the stores this person may see, with who runs each
+    "stock_lines",  # inventory: what those stores hold
+    "store_receipts",  # receiving: one store's goods receipts
+    "store_requests",  # requisitions: as requisition_list, also for whoever keeps a store
     "items",  # materials: code, HSN and category of each material
 )
 

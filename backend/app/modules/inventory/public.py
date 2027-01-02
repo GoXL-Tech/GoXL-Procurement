@@ -6,6 +6,7 @@
     availability(db, item_code, project_id)
                                         on hand in the project and spare elsewhere (the
                                         requisition stock guard, BR-202 / BR-203)
+    list_stores(db, principal, ...)     the stores this person may see, with who runs each
     stock_overview(db, principal)       the Overview tab: stock and asset totals (same check)
     stock_items(db, principal, ...)     stock lines of the stores this person may see (the
                                         caller has checked `inventory.view`)
@@ -37,7 +38,13 @@ from app.modules.inventory.overview import summary as stock_overview
 from app.modules.inventory.ports import Availability, StoreInfo, availability, stores_of
 from app.modules.inventory.stock import list_items as stock_items
 from app.modules.inventory.stock import receive
-from app.modules.inventory.stores import SiteGuard, create_store, kinds_for, register_site_guard
+from app.modules.inventory.stores import (
+    SiteGuard,
+    create_store,
+    kinds_for,
+    list_stores,
+    register_site_guard,
+)
 
 __all__ = [
     "CAPABILITY",
@@ -49,6 +56,7 @@ __all__ = [
     "availability",
     "create_store",
     "kinds_for",
+    "list_stores",
     "receive",
     "register_demand_source",
     "register_site_guard",

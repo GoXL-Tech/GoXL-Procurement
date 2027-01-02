@@ -1,11 +1,10 @@
-import { get, put } from '../api.js';
+import { get } from '../api.js';
 import { can, has } from '../me.js';
-import { names as namesIn, pick } from '../lookups.js';
-import { absent, act, badge, bars, boxes, card, details, h, link, maybe, muted, page, table } from '../ui.js';
+import { absent, badge, boxes, card, h, link, muted, page, table } from '../ui.js';
 import { PAL, chart } from '../charts.js';
 import { icon } from '../icons.js';
 import { date, human, money, month, short } from '../format.js';
-import { aiCard, forProject } from './common.js';
+import { aiCard } from './common.js';
 
 const pct = (bp) => (bp === null || bp === undefined ? null : bp / 100);
 export const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
@@ -162,34 +161,3 @@ export async function ceo(route) {
     card('Projects: ordered, invoiced and saved', money_), shares && card('Departments by project', shares),
     absent(d.not_available));
 }
-
-export const departmentFields = (rows) => [{ name: 'departments', type: 'lines', required: true, more: 'Add a department',
-  help: 'The shares of the CAPEX budget must add up to 100%.', value: rows,
-  fields: [{ name: 'name', required: true }, { name: 'capex_share_bp', label: 'Share %', type: 'pct', required: true },
-    { name: 'head_user_id', label: 'Head', type: 'select', options: pick.people }] }];
-
-export const departments = (route) => page('Department Views', 'What each department asked for, against its share of the budget.', null,
-  forProject(route, async (project) => {
-    const [rows, asked, plan] = await Promise.all([
-      get(`projects/${project.id}/departments`),
-      has('requisitions.core') && can('requisitions.view', 'requisitions.view_all') ? maybe('requisitions/summary', { project_id: project.id }) : null,
-      has('capex.setup') && can('capex.view') ? maybe(`capex/projects/${project.id}/plan`) : null,
-    ]);
-    const of = (id) => asked?.departments.find((d) => (d.department_id ?? null) === id);
-    const share = new Map((plan?.allocations ?? []).map((a) => [a.department_id, a.amount_paise]));
-    const lines = [...rows, ...(of(null) ? [{ id: null, name: 'No department given' }] : [])].map((d) => {
-      const r = of(d.id);
-      return { department: d.name, head_user_id: d.head_user_id, capex_share_bp: d.capex_share_bp, budget_paise: share.get(d.id),
-        raised: r?.raised ?? (asked ? 0 : null), awaiting_approval: r?.awaiting_approval ?? (asked ? 0 : null), approved: r?.approved ?? (asked ? 0 : null),
-        approved_value_paise: r?.approved_value_paise ?? (asked ? 0 : null) };
-    });
-    const names = await namesIn(rows);
-    return [
-      card('Departments', await table(lines, ['department', ['head_user_id', 'Head'], ['capex_share_bp', 'Budget share'], ['budget_paise', 'Budget'],
-        ['raised', 'Requisitions'], 'awaiting_approval', 'approved', 'approved_value_paise'], { names, empty: 'This project has no departments yet.' }),
-      can('projects.manage') && act('Edit departments', { title: `Departments of ${project.code}`, fields: departmentFields(rows), run: (v) => put(`projects/${project.id}/departments`, v), submit: 'Save' })),
-      lines.some((l) => l.approved_value_paise) && card('Approved requisitions by department', bars(lines.map((l) => ({ name: l.department, value: l.approved_value_paise ?? 0, text: money(l.approved_value_paise) })))),
-      plan && card('CAPEX plan', await details(plan, { only: ['tender_value_paise', 'target_saving_bp', 'capex_budget_paise', 'planned_saving_paise'] })),
-      !plan && muted('No approved CAPEX plan is recorded for this project, or you may not see it, so budgets show “—”.'),
-    ];
-  }));

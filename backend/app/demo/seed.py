@@ -693,6 +693,8 @@ def requisition(f: Filler, r: dict[str, Any], decided: float) -> str:
         kind, extra["sac_code"] = "service", item["hsn"]
     if f"{code} {r['dept']}" in f.ids:
         extra["department_id"] = f.ids[f"{code} {r['dept']}"]
+    if r["location"] in f.keepers:
+        extra["store_id"] = f.ids[r["location"]]
     who = f.key_of[r["by"]]
     with numbered("requisitions_next_number", r["no"]):
         made = f.post(

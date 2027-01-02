@@ -139,7 +139,7 @@ const right = (c) => c[2] === 'num' || RIGHT.test(c[0]);
 const RIGHT = /(_paise|_bp|_pct|qty|quantity|count|days|rank|score)$/;
 
 /** Columns are 'field', ['field', 'Heading'] or ['Heading', (row, names) => content].
- * A third entry 'num' puts it on the right. options: open(row) -> address, acts(row) -> buttons, empty, names. */
+ * A third entry 'num' puts it on the right. options: open(row) -> address, acts(row) -> buttons, on(row): the chosen one, empty, names. */
 export async function table(rows, columns, options = {}) {
   if (!rows.length) return h('p.empty', null, options.empty ?? 'Nothing here yet.');
   const cols = columns.filter(Boolean).map((c) => (Array.isArray(c) ? c : [c]));
@@ -149,7 +149,7 @@ export async function table(rows, columns, options = {}) {
   return h('div.scroll', null, h('table', null,
     h('thead', null, h('tr', null, cols.map((c) => h(`th${right(c) ? '.num' : ''}`, { scope: 'col' }, heading(c))),
       wide && h('th', { scope: 'col' }, h('span.sr', null, 'Actions')))),
-    h('tbody', null, rows.map((row, i) => h('tr', null,
+    h('tbody', null, rows.map((row, i) => h(`tr${options.on?.(row) ? '.on' : ''}`, null,
       cols.map((c, n) => {
         const inside = cell(c, row, names);
         const to = n === 0 && options.open?.(row);

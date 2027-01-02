@@ -28,6 +28,7 @@ from app.core.errors import Conflict
 from app.core.principal import Principal
 from app.modules.materials.public import project_items
 from app.modules.requisitions import service
+from app.modules.requisitions.stock import stores_for
 from app.platform.projects.public import departments, require_visible
 
 COLUMNS = (
@@ -38,6 +39,7 @@ COLUMNS = (
     "quantity",
     "required_by",
     "department",
+    "store",
     "location",
     "priority",
     "estimated_rate_paise",
@@ -63,6 +65,7 @@ def template() -> dict[str, Any]:
             "estimated_rate_paise": "whole paise; for a material it defaults to the"
             " project's CAPEX rate",
             "department": "the department name as it appears on the project",
+            "store": "the store it is for, as it appears on the project; optional",
         },
     }
 
@@ -82,7 +85,11 @@ def _date(value: str) -> dt.date:
 
 
 def _row_to_arguments(
-    row: dict[str, str], *, items: dict[str, uuid.UUID], departments: dict[str, uuid.UUID]
+    row: dict[str, str],
+    *,
+    items: dict[str, uuid.UUID],
+    departments: dict[str, uuid.UUID],
+    stores: dict[str, uuid.UUID],
 ) -> dict[str, Any]:
     missing = [c for c in REQUIRED if not row.get(c)]
     if missing:
@@ -124,6 +131,12 @@ def _row_to_arguments(
         if name not in departments:
             raise ValueError(f"this project has no department called {name!r}")
         arguments["department_id"] = departments[name]
+
+    store = (row.get("store") or "").strip()
+    if store:
+        if store not in stores:
+            raise ValueError(f"this project has no store called {store!r}")
+        arguments["store_id"] = stores[store]
     return arguments
 
 
@@ -149,12 +162,13 @@ def upload(
         for line in project_items(db, actor, project_id)
     }
     by_name = {d.name: d.id for d in departments(db, project_id)}
+    stores = {name: store for store, name in stores_for(db, actor, project_id).items()}
 
     prepared: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     for number, row in enumerate(table, start=2):  # row 1 is the header
         try:
-            prepared.append(_row_to_arguments(row, items=items, departments=by_name))
+            prepared.append(_row_to_arguments(row, items=items, departments=by_name, stores=stores))
         except ValueError as exc:
             errors.append({"row": number, "problem": str(exc)})
     if errors:

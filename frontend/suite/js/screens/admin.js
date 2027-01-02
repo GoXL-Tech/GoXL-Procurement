@@ -5,7 +5,7 @@ import { act, anyTable, badge, boxes, card, details, dialog, filled, filters, go
 import { human, money, month, value } from '../format.js';
 import { PAL, chart } from '../charts.js';
 import { MODELS, back, forProject, overTime, reason } from './common.js';
-import { departmentFields } from './overview.js';
+import { departmentFields } from './departments.js';
 import { COMPANY, demo } from '../gate.js';
 
 /* ---------- Company ---------- */
