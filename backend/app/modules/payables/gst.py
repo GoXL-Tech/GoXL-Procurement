@@ -43,6 +43,7 @@ from app.core.errors import Conflict, NotAvailable
 from app.core.principal import Principal
 from app.core.sheets import InvalidSheet, read_table
 from app.modules.payables.bank import parse_amount, parse_date
+from app.modules.payables.gstr2b_json import InvalidGstr2b, looks_like_json, read_gstr2b_json
 from app.modules.payables.service import CAPABILITY, MODULE, InvalidPayment, _audit, project_label
 from app.modules.vendors.public import CAPABILITY as VENDORS_CAPABILITY
 from app.modules.vendors.public import gstin_status, party_refs
@@ -169,25 +170,37 @@ def _pick(row: dict[str, str], names: tuple[str, ...]) -> str:
 def upload_gstr2b(
     db: Session, actor: Principal, *, filename: str, data: bytes, period: str | None
 ) -> dict[str, Any]:
-    """Upload GSTR-2B downloaded from the GST portal (Excel or CSV). Columns read: GSTIN of
+    """Upload GSTR-2B downloaded from the GST portal (JSON, Excel or CSV). Read: GSTIN of
     supplier, invoice number, invoice date, taxable value, integrated / central / state tax.
     Reconciliation runs at once."""
-    try:
-        table = read_table(data, filename)
-    except InvalidSheet as exc:
-        raise InvalidPayment(str(exc)) from exc
-    header = set(table[0])
-    if not any(c in header for c in GSTIN_COLS) or not any(c in header for c in INVOICE_COLS):
-        raise InvalidPayment("GSTR-2B needs the supplier GSTIN and invoice number columns")
     if period is not None and not (len(period) == 7 and period[4] == "-"):
         raise InvalidPayment("the period is a month, like 2026-11")
+    problems: list[str] = []
+    is_json = looks_like_json(data)
+    if is_json:
+        try:
+            named_rows, file_period, problems = read_gstr2b_json(data)
+        except InvalidGstr2b as exc:
+            raise InvalidPayment(str(exc)) from exc
+        if period and file_period and period != file_period:
+            raise InvalidPayment(f"this file is for {file_period}, not {period}")
+        period = period or file_period
+    else:
+        try:
+            table = read_table(data, filename)
+        except InvalidSheet as exc:
+            raise InvalidPayment(str(exc)) from exc
+        header = set(table[0])
+        if not any(c in header for c in GSTIN_COLS) or not any(c in header for c in INVOICE_COLS):
+            raise InvalidPayment("GSTR-2B needs the supplier GSTIN and invoice number columns")
+        named_rows = [(f"line {n}", row) for n, row in enumerate(table, start=2)]
     digest = hashlib.sha256(data).digest()
     if db.scalar(
         text("SELECT EXISTS (SELECT 1 FROM gstr2b_uploads WHERE sha256 = :h)"), {"h": digest}
     ):
         raise Conflict("this GSTR-2B file has already been uploaded")
-    lines, problems = [], []
-    for n, row in enumerate(table, start=2):
+    lines = []
+    for n, (name, row) in enumerate(named_rows, start=2):
         try:
             gstin = _pick(row, GSTIN_COLS).upper()
             invoice = _pick(row, INVOICE_COLS)
@@ -206,7 +219,9 @@ def upload_gstr2b(
                 }
             )
         except ValueError as exc:
-            problems.append(f"line {n}: {exc}")
+            problems.append(f"{name}: {exc}")
+    if is_json and not lines:
+        raise InvalidPayment(f"no invoice in the file could be read ({problems[0]})")
     try:
         doc = store(
             db,
