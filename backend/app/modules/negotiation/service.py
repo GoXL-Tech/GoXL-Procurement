@@ -62,10 +62,6 @@ KINDS = ("sealed", "auction")
 SUGGEST_WITHIN_BP = 800  # prototype: compliant and less than 8 % above L1
 LIVE_AWARD = ("pending_approval", "approved")
 MIN_SHORTLIST = 2  # BR-310, and a round invites at least two (prototype)
-# A bid this far below the vendor's current rate is asked about once more before it is
-# taken: a bid can never be taken back, so a slip of the keyboard (Rs 0.01 for Rs 399)
-# would stand for good. Founder question 9; a default, not a cap.
-CONFIRM_DROP_BP = 2000
 
 
 def _now() -> dt.datetime:
@@ -148,12 +144,12 @@ def _round_open(r: Any, now: dt.datetime) -> bool:
     return bool(r.closed_at is None and r.deadline_at > now)
 
 
-def _settle_expired(db: Session, negotiation_ids: list[uuid.UUID]) -> None:
+def _settle_expired(db: Session, negotiation_ids: list[uuid.UUID]) -> int:
     """A round past its deadline is over; it is stamped closed at its deadline so the next
     round can start (BR-312 counts only rounds still taking bids). Each one is written to
     the audit trail as `negotiation.round_expired`, with the deadline it closed at."""
     if not negotiation_ids:
-        return
+        return 0
     closed = db.execute(
         text(
             "UPDATE negotiation_rounds SET closed_at = deadline_at"
@@ -172,29 +168,45 @@ def _settle_expired(db: Session, negotiation_ids: list[uuid.UUID]) -> None:
             subject_id=str(r.negotiation_id),
             data={"round": r.round_no, "closed_at": r.deadline_at.isoformat()},
         )
+    return len(closed)
 
 
-def _names(db: Session, actor: Principal, ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+def _parties(db: Session, actor: Principal, ids: list[uuid.UUID]) -> dict[uuid.UUID, Any]:
+    """This company's record of each vendor: its name and whether it is approved now."""
     try:
-        return {k: v.name for k, v in party_refs(db, actor.org_id, ids).items()}
+        return dict(party_refs(db, actor.org_id, ids))
     except NotAvailable:
         return {}
 
 
-def _sees_target(actor: Principal) -> bool:
-    """The internal target is for the people who propose or run negotiations (default for
-    founder question 8); never for a vendor (BR-311)."""
+def _names(db: Session, actor: Principal, ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    return {k: v.name for k, v in _parties(db, actor, ids).items()}
+
+
+def _sees_target(actor: Principal, rules: dict[str, Any]) -> bool:
+    """The internal target is for the people the company chose (founder question 8:
+    those who propose or run negotiations by default, only those who run them, or all who
+    may see the screen); never for a vendor (BR-311)."""
+    who = rules["target_visible_to"]
+    if who == "all_viewers":
+        return VIEW in actor.permissions
+    if who == "run_only":
+        return RUN in actor.permissions
     return PROPOSE in actor.permissions or RUN in actor.permissions
 
 
-def _ranks(current: dict[uuid.UUID, tuple[int, int]], bids: list[Any]) -> dict[uuid.UUID, int]:
-    """Rank on the landed rate; at the same rate, the vendor that reached it first ranks
-    higher (its latest bid's time; a first offer counts as before any bid). Vendors still
-    on the same first offer share the rank. The vendor's own rank is worked out the same
-    way in the database (`negotiation_requests_for_vendor`)."""
+def _ranks(
+    current: dict[uuid.UUID, tuple[int, int]], bids: list[Any], tie_rule: str = "first_reached"
+) -> dict[uuid.UUID, int]:
+    """Rank on the landed rate (BR-305). At the same rate, with the `first_reached` rule,
+    the vendor that reached it first ranks higher (its latest bid's time; a first offer
+    counts as before any bid), so vendors still on the same first offer share the rank;
+    with `shared`, the same rate is the same rank. The vendor's own rank is worked out the
+    same way in the database (`negotiation_requests_for_vendor`)."""
     reached: dict[uuid.UUID, dt.datetime] = {}
-    for b in bids:  # oldest first, so the latest bid's time is kept
-        reached[b.vendor_org_id] = b.submitted_at
+    if tie_rule == "first_reached":
+        for b in bids:  # oldest first, so the latest bid's time is kept
+            reached[b.vendor_org_id] = b.submitted_at
     never = dt.datetime.min.replace(tzinfo=dt.UTC)
     key = {vid: (rates[1], reached.get(vid, never)) for vid, rates in current.items()}
     order = sorted(key, key=lambda vid: key[vid])
@@ -208,17 +220,19 @@ def _ranks(current: dict[uuid.UUID, tuple[int, int]], bids: list[Any]) -> dict[u
 def _view(
     db: Session, actor: Principal, row: Any, loaded: tuple[Any, ...] | None = None
 ) -> dict[str, Any]:
-    """The screen's view of one negotiation. `loaded` is (vendors, rounds, bids, names)
-    when the caller already read them for many negotiations at once (the list)."""
+    """The screen's view of one negotiation. `loaded` is (vendors, rounds, bids, parties,
+    rules) when the caller already read them for many negotiations at once (the list)."""
     if loaded is None:
         _settle_expired(db, [row.id])
         vendors, rounds, bids = _vendors(db, row.id), _rounds(db, row.id), _bids(db, row.id)
-        names = _names(db, actor, [v.vendor_org_id for v in vendors])
+        parties = _parties(db, actor, [v.vendor_org_id for v in vendors])
+        rules = settings(db)
     else:
-        vendors, rounds, bids, names = loaded
+        vendors, rounds, bids, parties, rules = loaded
+    names = {k: p.name for k, p in parties.items()}
     current = _current(vendors, bids)
     now = _now()
-    rank = _ranks(current, bids)
+    rank = _ranks(current, bids, rules["tie_rule"])
 
     def latest_in(round_id: uuid.UUID, vid: uuid.UUID) -> dict[str, Any] | None:
         mine = [b for b in bids if b.round_id == round_id and b.vendor_org_id == vid]
@@ -234,6 +248,9 @@ def _view(
             {
                 "vendor_org_id": str(v.vendor_org_id),
                 "vendor_name": names.get(v.vendor_org_id, ""),
+                # this company's relationship now: only an approved vendor is invited,
+                # bids, or is finalised (as the award, founder PO-3)
+                "vendor_status": getattr(parties.get(v.vendor_org_id), "status", None),
                 "quotation_id": str(v.quotation_id),
                 "first_basic_rate_paise": v.first_basic_rate_paise,
                 "first_landed_rate_paise": v.first_landed_rate_paise,
@@ -254,7 +271,7 @@ def _view(
         )
     shortlist.sort(key=lambda s: (s["rank"], s["vendor_name"]))
 
-    target = _sees_target(actor)
+    target = _sees_target(actor, rules)
     out_rounds = [
         {
             "id": str(r.id),
@@ -349,12 +366,13 @@ def listing(db: Session, actor: Principal, *, status: str | None = None) -> dict
     vendors = _load(db, "vendors", ids)
     rounds = _load(db, "rounds", ids)
     bids = _load(db, "bids", ids)
-    names = _names(db, actor, list({v.vendor_org_id for vs in vendors.values() for v in vs}))
+    parties = _parties(db, actor, list({v.vendor_org_id for vs in vendors.values() for v in vs}))
+    rules = settings(db)
     items = []
     saving_total = 0
     counts = {"shortlist_pending": 0, "open": 0, "finalised": 0, "cancelled": 0}
     for r in rows:
-        view = _view(db, actor, r, (vendors[r.id], rounds[r.id], bids[r.id], names))
+        view = _view(db, actor, r, (vendors[r.id], rounds[r.id], bids[r.id], parties, rules))
         counts[r.status] += 1
         if view["final"]:
             saving_total += view["final"]["saving_paise"]
@@ -469,7 +487,11 @@ def propose(
     missing = [v for v in chosen if v not in by_vendor]
     if missing:
         raise Conflict("every shortlisted vendor must have a quote on this RFQ")
-    simple = rule_preset(db, actor.org_id) == "simple"
+    # Founder question 6: whether the Simple preset skips the two approvals is the
+    # company's rule (it does by default, as the prototype's "Simple flow").
+    simple = rule_preset(db, actor.org_id) == "simple" and bool(
+        settings(db)["simple_skips_approvals"]
+    )
     neg_id = uuid.uuid4()
     rfq = cmp["rfq"]
     db.execute(
@@ -627,6 +649,11 @@ def start_round(
         raise Conflict("invite at least two vendors")
     if not set(invited) <= shortlist:
         raise Conflict("only shortlisted vendors can be invited")
+    parties = _parties(db, actor, invited)
+    held = [v for v in invited if getattr(parties.get(v), "status", None) != "approved"]
+    if held:
+        names = ", ".join(getattr(parties.get(v), "name", str(v)) for v in held)
+        raise Conflict(f"only vendors your company approves now can be invited; not {names}")
     number = (
         int(
             db.scalar(
@@ -639,6 +666,9 @@ def start_round(
         )
         + 1
     )
+    most = int(settings(db)["max_rounds"])  # founder question 5; 0 is no limit
+    if most and number > most:
+        raise Conflict(f"your company allows at most {most} rounds in a negotiation")
     round_id = uuid.uuid4()
     deadline = _now() + dt.timedelta(hours=deadline_hours)
     db.execute(
@@ -740,6 +770,14 @@ def finalise(
     mine = next((v for v in vendors if v.vendor_org_id == vendor_org_id), None)
     if mine is None:
         raise Conflict("the vendor must be on the shortlist")
+    ref = _parties(db, actor, [vendor_org_id]).get(vendor_org_id)
+    if ref is None or ref.status != "approved":
+        # Founder, PO-3: the award refuses a vendor the company does not approve, so a
+        # result with one could never be used; say so now rather than at the award.
+        raise Conflict(
+            "this vendor is not approved by your company at the moment, so the negotiation"
+            " cannot be finalised with it; choose another vendor"
+        )
     _close_any(db, actor, negotiation_id)
     current = _current(vendors, _bids(db, negotiation_id))
     latest_basic, latest_landed = current[vendor_org_id]
@@ -829,42 +867,60 @@ def cancel(db: Session, actor: Principal, negotiation_id: uuid.UUID, reason: str
 
 # -- company settings ------------------------------------------------------------------------
 
+# The founder questions each buying company answers for itself (negotiation.md). These
+# are the defaults a company starts with; the Super Admin changes them in "Auction rules".
+DEFAULT_RULES: dict[str, Any] = {
+    "min_drop_bp": 0,  # Q1: any lower bid
+    "extend_minutes": 0,  # Q2: no last-minute extension
+    "extend_window_minutes": 0,
+    "vendor_sees": "rank",  # Q3: in an auction, its own rank only
+    "max_rounds": 0,  # Q5: no limit (one open at a time, BR-312)
+    "simple_skips_approvals": True,  # Q6: as the prototype's "Simple flow"
+    "target_visible_to": "propose_or_run",  # Q8
+    "confirm_drop_bp": 2000,  # Q9: a drop of more than 20 % is asked about again
+    "tie_rule": "first_reached",  # Q10
+}
+VENDOR_SEES = ("rank", "rank_and_lowest", "nothing")
+TARGET_VISIBLE_TO = ("propose_or_run", "run_only", "all_viewers")
+TIE_RULES = ("first_reached", "shared")
+
 
 def settings(db: Session) -> dict[str, Any]:
+    """The company's auction rules (its own context): its row, else the defaults."""
     row = db.execute(text("SELECT * FROM negotiation_settings")).first()
-    return {
-        # founder questions 1 and 2: defaults as the prototype (any lower bid, no extension)
-        "min_drop_bp": row.min_drop_bp if row else 0,
-        "extend_minutes": row.extend_minutes if row else 0,
-        "extend_window_minutes": row.extend_window_minutes if row else 0,
-        "updated_at": row.updated_at.isoformat() if row else None,
-    }
+    if row is None:
+        return dict(DEFAULT_RULES) | {"updated_at": None}
+    return {k: getattr(row, k) for k in DEFAULT_RULES} | {"updated_at": row.updated_at.isoformat()}
 
 
-def set_settings(
-    db: Session,
-    actor: Principal,
-    *,
-    min_drop_bp: int,
-    extend_minutes: int,
-    extend_window_minutes: int,
-) -> dict[str, Any]:
-    if (extend_minutes == 0) != (extend_window_minutes == 0):
+def set_settings(db: Session, actor: Principal, **rules: Any) -> dict[str, Any]:
+    """Save the company's auction rules. A rule not given keeps its present value."""
+    merged = {k: v for k, v in settings(db).items() if k in DEFAULT_RULES}
+    merged |= {k: v for k, v in rules.items() if k in DEFAULT_RULES and v is not None}
+    if (merged["extend_minutes"] == 0) != (merged["extend_window_minutes"] == 0):
         raise Conflict("set both the extension and the last-minutes window, or neither")
+    if merged["vendor_sees"] not in VENDOR_SEES:
+        raise Conflict("what a vendor sees is rank, rank_and_lowest or nothing")
+    if merged["target_visible_to"] not in TARGET_VISIBLE_TO:
+        raise Conflict("the target is seen by propose_or_run, run_only or all_viewers")
+    if merged["tie_rule"] not in TIE_RULES:
+        raise Conflict("the tie rule is first_reached or shared")
     db.execute(
         text(
-            "INSERT INTO negotiation_settings (org_id, min_drop_bp, extend_minutes,"
-            " extend_window_minutes, updated_by) VALUES (:o, :m, :e, :w, :u)"
-            " ON CONFLICT (org_id) DO UPDATE SET min_drop_bp = :m, extend_minutes = :e,"
-            " extend_window_minutes = :w, updated_by = :u, updated_at = now()"
+            "INSERT INTO negotiation_settings (org_id, updated_by, min_drop_bp, extend_minutes,"
+            " extend_window_minutes, vendor_sees, max_rounds, simple_skips_approvals,"
+            " target_visible_to, confirm_drop_bp, tie_rule)"
+            " VALUES (:org_id, :updated_by, :min_drop_bp, :extend_minutes,"
+            " :extend_window_minutes, :vendor_sees, :max_rounds, :simple_skips_approvals,"
+            " :target_visible_to, :confirm_drop_bp, :tie_rule)"
+            " ON CONFLICT (org_id) DO UPDATE SET updated_by = :updated_by, updated_at = now(),"
+            " min_drop_bp = :min_drop_bp, extend_minutes = :extend_minutes,"
+            " extend_window_minutes = :extend_window_minutes, vendor_sees = :vendor_sees,"
+            " max_rounds = :max_rounds, simple_skips_approvals = :simple_skips_approvals,"
+            " target_visible_to = :target_visible_to, confirm_drop_bp = :confirm_drop_bp,"
+            " tie_rule = :tie_rule"
         ),
-        {
-            "o": actor.org_id,
-            "m": min_drop_bp,
-            "e": extend_minutes,
-            "w": extend_window_minutes,
-            "u": actor.user_id,
-        },
+        merged | {"org_id": actor.org_id, "updated_by": actor.user_id},
     )
     record(
         db,
@@ -873,11 +929,7 @@ def set_settings(
         actor_user_id=actor.user_id,
         subject_type="negotiation_settings",
         subject_id=str(actor.org_id),
-        data={
-            "min_drop_bp": min_drop_bp,
-            "extend_minutes": extend_minutes,
-            "extend_window_minutes": extend_window_minutes,
-        },
+        data=merged,
     )
     return settings(db)
 
@@ -886,29 +938,44 @@ def set_settings(
 
 
 @contextmanager
-def _as_company(db: Session, actor: Principal, company: uuid.UUID) -> Iterator[None]:
-    """For a moment, the buying company's own context, then the vendor's again. A vendor's
-    context cannot see a company's licence nor write to its audit log; these two things,
-    and nothing else, are done there (the same path the Notification Center takes the
-    other way)."""
+def _as_company(db: Session, company: uuid.UUID) -> Iterator[None]:
+    """For a moment, the buying company's own context, then the one we were in again. A
+    vendor's context cannot see a company's licence, its rules or how it rates the vendor,
+    nor write to its audit log; those things, and nothing else, are done there (the same
+    path the Notification Center takes the other way)."""
+    was = db.execute(
+        text(
+            "SELECT current_setting('app.org_id', true) AS o,"
+            " current_setting('app.org_kind', true) AS k,"
+            " current_setting('app.user_id', true) AS u"
+        )
+    ).one()
     set_tenant_context(db, org_id=company, org_kind=OrgKind.BUYER, user_id=None)
     try:
         yield
     finally:
-        set_tenant_context(db, org_id=actor.org_id, org_kind=OrgKind.VENDOR, user_id=actor.user_id)
+        set_tenant_context(
+            db,
+            org_id=uuid.UUID(was.o) if was.o else None,
+            org_kind=OrgKind(was.k) if was.k else None,
+            user_id=uuid.UUID(was.u) if was.u else None,
+        )
 
 
-def _companies_running(
-    db: Session, actor: Principal, company_ids: set[uuid.UUID]
-) -> set[uuid.UUID]:
-    """Which of these buying companies may run negotiations right now (licensed, active,
-    not switched off)."""
-    allowed = set()
-    for company in company_ids:
-        with _as_company(db, actor, company):
-            if is_available(db, company, CAPABILITY):
-                allowed.add(company)
-    return allowed
+def _terms(db: Session, company: uuid.UUID, vendor: uuid.UUID) -> dict[str, Any]:
+    """How the buying company stands towards this vendor's bids, read in its context:
+    whether it runs negotiations at all (licence), whether the vendor is approved by it
+    now, and its rules."""
+    with _as_company(db, company):
+        running = is_available(db, company, CAPABILITY)
+        approved = False
+        if running:
+            try:
+                ref = party_refs(db, company, [vendor]).get(vendor)
+            except NotAvailable:
+                ref = None
+            approved = ref is not None and ref.status == "approved"
+        return {"running": running, "approved": approved, "rules": settings(db)}
 
 
 def _buyer_trail(
@@ -917,7 +984,7 @@ def _buyer_trail(
     """The buying company's audit log: the bid, and the extension it caused, if any. Read
     back from this module's own tables, in the company's context, so what is logged is
     exactly what was stored."""
-    with _as_company(db, actor, company):
+    with _as_company(db, company):
         bid = db.execute(text("SELECT * FROM negotiation_bids WHERE id = :i"), {"i": bid_id}).one()
         record(
             db,
@@ -959,27 +1026,37 @@ def _buyer_trail(
 
 def requests_for_vendor(db: Session, actor: Principal) -> dict[str, Any]:
     """Vendor context: the prototype's "Negotiation requests" (rounds awaiting its bid) and
-    every round it was invited to, with "My position" in an auction (its own rank only).
-    A round of a company that no longer runs negotiations is shown closed."""
+    every round it was invited to, with "My position" in an auction (its own rank only)."""
     if actor.org_kind.value != "vendor":
         raise Forbidden()
     out = vendor_requests(db)
-    running = _companies_running(db, actor, {uuid.UUID(r["company_org_id"]) for r in out})
-    for r in out:
-        if uuid.UUID(r["company_org_id"]) not in running:
-            r["open"] = False
     return {
         "awaiting_my_bid": sum(1 for r in out if r["open"]),
         "requests": out,
     }
 
 
+CLOSED_REASONS = {
+    "company_closed": "this round is closed",
+    "not_approved": (
+        "this company has not approved you as a vendor at the moment, so you cannot bid"
+    ),
+}
+
+
 def vendor_requests(db: Session) -> list[dict[str, Any]]:
-    """Vendor tenant context only (the database function refuses any other)."""
+    """Vendor tenant context only (the database function refuses any other). A round is
+    shown closed - with `closed_reason` - when the buying company no longer runs
+    negotiations (`company_closed`) or no longer approves this vendor (`not_approved`),
+    so every screen and count that reads this (the portal's dashboard too) agrees."""
     companies = companies_of_vendor(db)
     rows = db.execute(text("SELECT * FROM negotiation_requests_for_vendor()")).mappings().all()
+    me = db.scalar(text("SELECT app_current_org()"))
+    terms = {c: _terms(db, c, me) for c in {r["company_org_id"] for r in rows}}
     out = []
     for r in rows:
+        t = terms[r["company_org_id"]]
+        reason = "company_closed" if not t["running"] else None if t["approved"] else "not_approved"
         out.append(
             {
                 "round_id": str(r["round_id"]),
@@ -992,14 +1069,19 @@ def vendor_requests(db: Session) -> list[dict[str, Any]]:
                 "round_no": r["round_no"],
                 "kind": r["kind"],
                 "deadline_at": r["deadline_at"].isoformat(),
-                "open": r["open"],
+                "open": bool(r["open"]) and reason is None,
+                "closed_reason": reason if r["open"] else None,
                 "first_basic_rate_paise": r["first_basic_rate_paise"],
                 "my_current_basic_rate_paise": r["current_basic_rate_paise"],
                 "my_current_landed_rate_paise": r["current_landed_rate_paise"],
-                # "L2 of 3" in an auction; a sealed round shows no position
+                # "L2 of 3" in an auction, unless the company shows vendors nothing;
+                # a sealed round shows no position
                 "my_rank": r["my_rank"],
+                # only where the company shows vendors the lowest rate (never whose)
+                "lowest_landed_rate_paise": r["lowest_landed_rate_paise"],
                 "invited": r["invited_count"],
                 "my_bids_in_round": r["bids_in_round"],
+                "confirm_drop_bp": t["rules"]["confirm_drop_bp"],
             }
         )
     return out
@@ -1033,22 +1115,22 @@ def submit_bid(
         return next((r for r in vendor_requests(db) if r["round_id"] == str(round_id)), None)
 
     def answer(already: bool) -> dict[str, Any]:
-        rows: list[dict[str, Any]] = requests_for_vendor(db, actor)["requests"]
-        row = next(r for r in rows if r["round_id"] == str(round_id))
+        row = mine()
+        assert row is not None
         return {**row, "already_received": already}
 
     mine_now = mine()
     if mine_now is None:
         raise NotAvailable()
     company = uuid.UUID(mine_now["company_org_id"])
-    if company not in _companies_running(db, actor, {company}):
-        # The buying company switched Negotiation off (or lost it): no more bids.
-        raise Conflict("this round is closed")
+    if mine_now["closed_reason"]:
+        raise Conflict(CLOSED_REASONS[mine_now["closed_reason"]])
     if _already_taken(mine_now, basic_rate_paise):
         return answer(True)
     current = int(mine_now["my_current_basic_rate_paise"])
     drop = _bp(current - basic_rate_paise, current) or 0
-    if drop > CONFIRM_DROP_BP and not confirm_big_drop:
+    ask_over = int(mine_now["confirm_drop_bp"])
+    if ask_over and drop > ask_over and not confirm_big_drop:
         raise Conflict(
             f"{_rupees(basic_rate_paise)} is {drop / 100:.1f}% below your current rate of"
             f" {_rupees(current)}. A bid cannot be taken back: if this is right, confirm the"

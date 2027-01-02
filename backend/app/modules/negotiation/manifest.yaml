@@ -32,5 +32,6 @@ api_prefix: /negotiations
 events_published:
   - negotiation.shortlist_proposed
   - negotiation.round_started
+  - negotiation.round_closing_soon
   - negotiation.finalised
 docs: docs/implementation/module-specifications/negotiation.md
