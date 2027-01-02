@@ -10,11 +10,11 @@ QA of 2 Jan 2027 (the smaller problems):
   began (`now()`), so a bid that waited for a moment behind another one could be taken
   just after the deadline. The check, the stamp and the extension now use the real clock
   (`clock_timestamp()`).
-- **The audit trail.** Every bid is written to the buying company's audit log
-  (`negotiation.bid_submitted`: round, rates, the vendor), and a last-minute extension too
-  (`negotiation.round_extended`: the old and the new deadline). Before, an extension simply
-  overwrote the deadline and the old one was lost. The vendor cannot write to the buyer's
-  log itself, so this function (SECURITY DEFINER) does it, with only what it checked.
+- **Extensions are kept.** Before, a last-minute extension simply overwrote the deadline
+  and the old one was lost. Each one is now a row of `negotiation_round_extensions`
+  (append-only): the bid that caused it, the old and the new deadline. The service then
+  writes every bid and extension to the buying company's audit log through `audit`'s
+  public `record`, in that company's context (this module touches only its own tables).
 
 Revision ID: neg_0003
 Revises: neg_0002
@@ -22,6 +22,8 @@ Create Date: 2027-01-02
 """
 
 from alembic import op
+
+from app.core.sql import TENANT, enable_rls, grant_app
 
 revision = "neg_0003"
 down_revision = "neg_0002"
@@ -125,25 +127,11 @@ OLD_RANK_AHEAD = "o.landed_rate_paise < cur.landed_rate_paise"
 
 
 def _bid_submit(now: str, extend_to: str, trail: bool) -> str:
-    audit_bid = (
-        """
-          INSERT INTO audit_events (org_id, actor_user_id, actor_org_id, action,
-                                    subject_type, subject_id, data, occurred_at)
-          VALUES (n.org_id, who, me, 'negotiation.bid_submitted', 'negotiation', n.id::text,
-                  jsonb_build_object('round', r.round_no, 'round_id', r.id, 'bid_id', p_id,
-                                     'basic_rate_paise', p_rate, 'landed_rate_paise', landed),
-                  at);"""
-        if trail
-        else ""
-    )
     audit_extend = (
         """
-            INSERT INTO audit_events (org_id, actor_user_id, actor_org_id, action,
-                                      subject_type, subject_id, data, occurred_at)
-            VALUES (n.org_id, who, me, 'negotiation.round_extended', 'negotiation', n.id::text,
-                    jsonb_build_object('round', r.round_no, 'round_id', r.id, 'bid_id', p_id,
-                                       'from', r.deadline_at, 'to', new_deadline),
-                    at);"""
+              INSERT INTO negotiation_round_extensions (bid_id, org_id, round_id,
+                negotiation_id, from_deadline, to_deadline, extended_at)
+              VALUES (p_id, n.org_id, r.id, n.id, r.deadline_at, new_deadline, at);"""
         if trail
         else ""
     )
@@ -154,7 +142,6 @@ def _bid_submit(now: str, extend_to: str, trail: bool) -> str:
         LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
         DECLARE
           me uuid := app_current_org();
-          who uuid := nullif(current_setting('app.user_id', true), '')::uuid;
           r negotiation_rounds%ROWTYPE;
           n negotiations%ROWTYPE;
           v negotiation_vendors%ROWTYPE;
@@ -199,7 +186,7 @@ def _bid_submit(now: str, extend_to: str, trail: bool) -> str:
           INSERT INTO negotiation_bids (id, org_id, round_id, negotiation_id, vendor_org_id,
                                         basic_rate_paise, landed_rate_paise, remarks,
                                         submitted_at)
-          VALUES (p_id, n.org_id, r.id, n.id, me, p_rate, landed, p_remarks, at);{audit_bid}
+          VALUES (p_id, n.org_id, r.id, n.id, me, p_rate, landed, p_remarks, at);
           IF s.org_id IS NOT NULL AND s.extend_minutes > 0
              AND r.deadline_at - at < make_interval(mins => s.extend_window_minutes) THEN
             new_deadline := {extend_to};
@@ -212,7 +199,34 @@ def _bid_submit(now: str, extend_to: str, trail: bool) -> str:
 """
 
 
+EXTENSIONS = """
+        CREATE TABLE negotiation_round_extensions (
+          bid_id uuid PRIMARY KEY REFERENCES negotiation_bids (id),
+          org_id uuid NOT NULL REFERENCES organisations (id),
+          round_id uuid NOT NULL REFERENCES negotiation_rounds (id),
+          negotiation_id uuid NOT NULL REFERENCES negotiations (id),
+          from_deadline timestamptz NOT NULL,
+          to_deadline timestamptz NOT NULL CHECK (to_deadline > from_deadline),
+          extended_at timestamptz NOT NULL
+        );
+        CREATE INDEX ix_negotiation_round_extensions_round
+          ON negotiation_round_extensions (round_id);
+        CREATE TRIGGER negotiation_round_extensions_append_only
+          BEFORE UPDATE OR DELETE ON negotiation_round_extensions
+          FOR EACH ROW EXECUTE FUNCTION app_forbid_change();
+"""
+
+
 def upgrade() -> None:
+    op.execute(EXTENSIONS)
+    op.execute(
+        enable_rls(
+            "negotiation_round_extensions",
+            {"negotiation_round_extensions_tenant": ("ALL", TENANT)},
+        )
+    )
+    # Written only by negotiation_bid_submit (SECURITY DEFINER); the company reads it.
+    op.execute(grant_app("negotiation_round_extensions", ["SELECT"]))
     op.execute(
         "DROP FUNCTION negotiation_current_rates(uuid);"
         + CURRENT_RATES
@@ -227,7 +241,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute(
-        "DROP FUNCTION negotiation_current_rates(uuid);"
+        "DROP TABLE negotiation_round_extensions;"
+        " DROP FUNCTION negotiation_current_rates(uuid);"
         + OLD_CURRENT_RATES
         + _requests(OLD_RANK_AHEAD)
         + _bid_submit(

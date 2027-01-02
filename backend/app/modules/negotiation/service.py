@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any
 
@@ -868,22 +870,76 @@ def set_settings(
 # -- the vendor's side -----------------------------------------------------------------------
 
 
+@contextmanager
+def _as_company(db: Session, actor: Principal, company: uuid.UUID) -> Iterator[None]:
+    """For a moment, the buying company's own context, then the vendor's again. A vendor's
+    context cannot see a company's licence nor write to its audit log; these two things,
+    and nothing else, are done there (the same path the Notification Center takes the
+    other way)."""
+    set_tenant_context(db, org_id=company, org_kind=OrgKind.BUYER, user_id=None)
+    try:
+        yield
+    finally:
+        set_tenant_context(db, org_id=actor.org_id, org_kind=OrgKind.VENDOR, user_id=actor.user_id)
+
+
 def _companies_running(
     db: Session, actor: Principal, company_ids: set[uuid.UUID]
 ) -> set[uuid.UUID]:
     """Which of these buying companies may run negotiations right now (licensed, active,
-    not switched off). A company's licence is not visible from a vendor's own context, so
-    it is read in that company's context and the vendor's context is put straight back:
-    nothing but the licence is read there."""
+    not switched off)."""
     allowed = set()
-    try:
-        for company in company_ids:
-            set_tenant_context(db, org_id=company, org_kind=OrgKind.BUYER, user_id=None)
+    for company in company_ids:
+        with _as_company(db, actor, company):
             if is_available(db, company, CAPABILITY):
                 allowed.add(company)
-    finally:
-        set_tenant_context(db, org_id=actor.org_id, org_kind=OrgKind.VENDOR, user_id=actor.user_id)
     return allowed
+
+
+def _buyer_trail(
+    db: Session, actor: Principal, company: uuid.UUID, bid_id: uuid.UUID, round_no: int
+) -> None:
+    """The buying company's audit log: the bid, and the extension it caused, if any. Read
+    back from this module's own tables, in the company's context, so what is logged is
+    exactly what was stored."""
+    with _as_company(db, actor, company):
+        bid = db.execute(text("SELECT * FROM negotiation_bids WHERE id = :i"), {"i": bid_id}).one()
+        record(
+            db,
+            org_id=company,
+            action="negotiation.bid_submitted",
+            actor_user_id=actor.user_id,
+            actor_org_id=actor.org_id,
+            subject_type="negotiation",
+            subject_id=str(bid.negotiation_id),
+            data={
+                "round": round_no,
+                "round_id": str(bid.round_id),
+                "bid_id": str(bid_id),
+                "basic_rate_paise": bid.basic_rate_paise,
+                "landed_rate_paise": bid.landed_rate_paise,
+            },
+        )
+        ext = db.execute(
+            text("SELECT * FROM negotiation_round_extensions WHERE bid_id = :i"), {"i": bid_id}
+        ).first()
+        if ext is not None:
+            record(
+                db,
+                org_id=company,
+                action="negotiation.round_extended",
+                actor_user_id=actor.user_id,
+                actor_org_id=actor.org_id,
+                subject_type="negotiation",
+                subject_id=str(bid.negotiation_id),
+                data={
+                    "round": round_no,
+                    "round_id": str(bid.round_id),
+                    "bid_id": str(bid_id),
+                    "from": ext.from_deadline.isoformat(),
+                    "to": ext.to_deadline.isoformat(),
+                },
+            )
 
 
 def requests_for_vendor(db: Session, actor: Principal) -> dict[str, Any]:
@@ -995,7 +1051,8 @@ def submit_bid(
         if _already_taken(mine(), basic_rate_paise):
             return answer(True)
         raise Conflict(str(problem))
-    # The vendor's own trail; the buying company's is written by the database function.
+    _buyer_trail(db, actor, company, bid_id, int(mine_now["round_no"]))
+    # ... and the vendor's own trail.
     record(
         db,
         org_id=actor.org_id,
