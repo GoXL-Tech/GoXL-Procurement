@@ -17,7 +17,14 @@ import csv
 import io
 import re
 import zipfile
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+from urllib.parse import quote
 from xml.etree import ElementTree
+from xml.sax.saxutils import escape
+
+from fastapi.responses import Response
 
 MAX_ROWS = 2000
 MAX_COLUMNS = 40
@@ -233,3 +240,121 @@ def read_table(data: bytes, filename: str) -> list[dict[str, str]]:
     if data[:2] == b"PK":
         return _rows_to_table(_read_xlsx(data))
     return _rows_to_table(_read_csv(data))
+
+
+# -- writing ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Formula:
+    """A cell Excel works out when the file is opened. Only ever written by our own code:
+    words from a person go in as text, which Excel does not run."""
+
+    text: str
+
+
+_BAD_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+_MAIN = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+_RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+
+
+def _letters(at: int) -> str:
+    name = ""
+    at += 1
+    while at:
+        at, left = divmod(at - 1, 26)
+        name = chr(65 + left) + name
+    return name
+
+
+def _written(value: object, reference: str, bold: bool) -> str:
+    style = ' s="1"' if bold else ""
+    if value is None or value == "":
+        return ""
+    if isinstance(value, Formula):
+        return f'<c r="{reference}"{style}><f>{escape(value.text)}</f></c>'
+    if isinstance(value, int | float | Decimal) and not isinstance(value, bool):
+        return f'<c r="{reference}"{style}><v>{value}</v></c>'
+    words = escape(_BAD_XML.sub("", str(value))[:32_767])
+    return (
+        f'<c r="{reference}"{style} t="inlineStr"><is><t xml:space="preserve">{words}</t></is></c>'
+    )
+
+
+def write_workbook(sheets: list[tuple[str, list[list[Any]]]]) -> bytes:
+    """An Excel file: each sheet's rows, the first one in bold. Numbers stay numbers, and
+    text is text even when it starts like a formula."""
+    parts: dict[str, str] = {}
+    names, links, kinds = [], [], []
+    for n, (name, rows) in enumerate(sheets, start=1):
+        widths = [
+            max([9, *(min(70, len(str(r[i])) + 2) for r in rows[:200] if i < len(r))])
+            for i in range(max((len(r) for r in rows), default=0))
+        ]
+        columns = "".join(
+            f'<col min="{i}" max="{i}" width="{w}" customWidth="1"/>'
+            for i, w in enumerate(widths, start=1)
+        )
+        body = "".join(
+            f'<row r="{y}">'
+            + "".join(_written(v, f"{_letters(x)}{y}", y == 1) for x, v in enumerate(row))
+            + "</row>"
+            for y, row in enumerate(rows, start=1)
+        )
+        cols = f"<cols>{columns}</cols>" if columns else ""
+        parts[f"xl/worksheets/sheet{n}.xml"] = (
+            f"{_HEAD}<worksheet {_MAIN}>{cols}<sheetData>{body}</sheetData></worksheet>"
+        )
+        title = escape(re.sub(r"[\[\]:*?/\\]", " ", name)[:31], {'"': "&quot;"})
+        names.append(f'<sheet name="{title}" sheetId="{n}" r:id="rId{n}"/>')
+        links.append(
+            f'<Relationship Id="rId{n}" Type="{_RELS}/worksheet" Target="worksheets/sheet{n}.xml"/>'
+        )
+        kinds.append(
+            f'<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="application/'
+            'vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        )
+    package = "http://schemas.openxmlformats.org/package/2006"
+    book = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    parts["xl/styles.xml"] = (
+        f'{_HEAD}<styleSheet {_MAIN}><fonts count="2"><font/><font><b/></font></fonts>'
+        '<fills count="2"><fill><patternFill patternType="none"/></fill><fill>'
+        '<patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders>'
+        '<cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf/>'
+        '<xf fontId="1" applyFont="1"/></cellXfs></styleSheet>'
+    )
+    parts["xl/workbook.xml"] = (
+        f'{_HEAD}<workbook {_MAIN} xmlns:r="{_RELS}"><sheets>{"".join(names)}</sheets></workbook>'
+    )
+    parts["xl/_rels/workbook.xml.rels"] = (
+        f'{_HEAD}<Relationships xmlns="{package}/relationships">{"".join(links)}'
+        f'<Relationship Id="rId{len(sheets) + 1}" Type="{_RELS}/styles" Target="styles.xml"/>'
+        "</Relationships>"
+    )
+    parts["_rels/.rels"] = (
+        f'{_HEAD}<Relationships xmlns="{package}/relationships"><Relationship Id="rId1"'
+        f' Type="{_RELS}/officeDocument" Target="xl/workbook.xml"/></Relationships>'
+    )
+    parts["[Content_Types].xml"] = (
+        f'{_HEAD}<Types xmlns="{package}/content-types"><Default Extension="rels"'
+        f' ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        f'<Override PartName="/xl/workbook.xml" ContentType="{book}.sheet.main+xml"/>'
+        f'<Override PartName="/xl/styles.xml" ContentType="{book}.styles+xml"/>'
+        f"{''.join(kinds)}</Types>"
+    )
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in ("[Content_Types].xml", *(p for p in parts if p != "[Content_Types].xml")):
+            archive.writestr(path, parts[path])
+    return out.getvalue()
+
+
+def xlsx_reply(filename: str, data: bytes) -> Response:
+    """An Excel file as a download."""
+    return Response(
+        data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
