@@ -368,3 +368,118 @@ def test_the_analytics_funnel_counts_the_negotiation_stage(n: Negotiating) -> No
     assert (funnel()["negotiation"], funnel()["quotes_received"]) == (1, 0)
     assert n.post(f"/{nid}/finalise", {"vendor_org_id": str(n.a.org_id)}, n.pm).status_code == 200
     assert funnel()["negotiation"] == 0
+
+
+# -- QA fixes (2 Jan 2027): fairness and actions taken at the same moment ---------------------
+
+
+def _together(*calls: Any) -> list[Any]:
+    """Run the calls at the same moment, each on its own thread."""
+    import threading
+
+    gate = threading.Barrier(len(calls))
+    out: list[Any] = [None] * len(calls)
+
+    def run(i: int) -> None:
+        gate.wait()
+        try:
+            out[i] = calls[i]()
+        except Exception as exc:  # a server error surfaces here in the test client
+            out[i] = exc
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(calls))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return [getattr(r, "status_code", repr(r)) for r in out]
+
+
+def _deadline(round_id: str) -> Any:
+    with owner_engine().connect() as conn:
+        return conn.execute(
+            text("SELECT deadline_at FROM negotiation_rounds WHERE id = :i"), {"i": round_id}
+        ).scalar_one()
+
+
+def test_a_last_minute_extension_never_ends_the_auction_earlier(n: Negotiating) -> None:
+    """A 2-minute extension for bids in the last 10 minutes: a bid with 9 minutes left must
+    not cut the auction to 2 minutes. One with 1 minute left still extends it."""
+    settings = {"min_drop_bp": 0, "extend_minutes": 2, "extend_window_minutes": 10}
+    assert n.acx.client.put(f"{NEG}/settings", json=settings, headers=n.admin).status_code == 200
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    _move_deadline(rid, 9 * 60)
+    before = _deadline(rid)
+    assert n.bid(n.a, 39900, rid).status_code == 200
+    assert _deadline(rid) == before  # nine minutes were left; still nine
+    _move_deadline(rid, 60)
+    before = _deadline(rid)
+    assert n.bid(n.a, 39800, rid).status_code == 200
+    assert _deadline(rid) > before  # one minute was left; now about two
+
+
+def test_no_award_while_the_rfq_is_being_negotiated(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    refused = n.q.award(n.q.rank(1))
+    assert refused.status_code == 409 and "negotiat" in refused.json()["detail"]
+    assert n.post(f"/{nid}/finalise", {"vendor_org_id": str(n.a.org_id)}, n.pm).status_code == 200
+    assert n.q.award(n.q.rank(1)).status_code in (200, 201)  # after the result, as BR-313
+
+
+def test_an_award_and_a_proposal_at_the_same_moment_never_both_go_through(
+    n: Negotiating,
+) -> None:
+    body = {"rfq_id": n.q.rfq_id, "vendor_org_ids": n.vendors}
+    first = n.q.rank(1)
+    codes = _together(lambda: n.q.award(first), lambda: n.post("", body, n.po))
+    assert sorted(c if c != 200 else 201 for c in codes) == [201, 409], codes
+
+
+def test_one_person_cannot_give_both_approvals_even_at_the_same_moment(n: Negotiating) -> None:
+    nid = n.propose()
+    codes = _together(
+        lambda: n.post(f"/{nid}/approve-technical", h=n.admin),  # holds both permissions
+        lambda: n.post(f"/{nid}/approve-commercial", h=n.admin),
+    )
+    assert sorted(codes) == [200, 409], codes
+    view = n.get(f"/{nid}").json()
+    assert view["status"] == "shortlist_pending"
+    assert [view["approvals"]["technical_by"], view["approvals"]["commercial_by"]].count(None) == 1
+
+
+def test_two_engineers_approving_at_once_are_not_both_recorded(n: Negotiating) -> None:
+    nid = n.propose()
+    other = n.member("engineering_head")
+    codes = _together(
+        lambda: n.post(f"/{nid}/approve-technical", h=n.eh),
+        lambda: n.post(f"/{nid}/approve-technical", h=other),
+    )
+    assert sorted(codes) == [200, 409], codes
+    with owner_engine().connect() as conn:
+        given = conn.execute(
+            text(
+                "SELECT count(*) FROM audit_events WHERE subject_id = :i"
+                " AND action = 'negotiation.technical_approved'"
+            ),
+            {"i": nid},
+        ).scalar_one()
+    assert given == 1
+
+
+def test_a_vendor_cannot_bid_once_the_company_switches_negotiation_off(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    n.acx.world.switch_off(Org(n.b.org_id, OrgKind.BUYER), "negotiation.core")
+    r = n.bid(n.a, 39000, rid)
+    assert r.status_code == 409 and r.json()["detail"] == "this round is closed"
+    mine = n.acx.client.get(f"{NEG}/me/requests", headers=n.a.h).json()
+    assert mine["awaiting_my_bid"] == 0 and mine["requests"][0]["open"] is False
+    with owner_engine().connect() as conn:
+        bids = conn.execute(
+            text("SELECT count(*) FROM negotiation_bids WHERE round_id = :r"), {"r": rid}
+        ).scalar_one()
+    assert bids == 0

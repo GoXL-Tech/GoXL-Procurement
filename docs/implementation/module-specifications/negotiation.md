@@ -56,6 +56,21 @@ vendor themselves.
 
 Bids are append-only (a trigger refuses changes).
 
+## Fairness fixes (QA, 2 Jan 2027)
+
+- **The last-minute extension only ever moves the deadline later** (`neg_0002`). Before, a
+  bid inside the window set the deadline to "now + extension", which could end the auction
+  early when the extension was shorter than the time left.
+- **No award while a negotiation is running.** Quotations refuses the award while the RFQ
+  has a negotiation waiting for approval or open; it is made once the negotiation is
+  finalised (at the negotiated rate, BR-313) or cancelled. The award and a negotiation
+  proposal take the same lock on the RFQ (`rfq.public.hold_award_or_negotiation`), so two
+  clicks at the same moment cannot both go through.
+- **The two shortlist approvals hold at the same moment too.** Each approval is saved only
+  if, at that instant, it is still empty and the other one is not the same person's.
+- **No bids once the buying company switches Negotiation off** (or loses the licence): the
+  bid is refused with "this round is closed", and the vendor's list shows the round closed.
+
 ## Tables (`neg_0001`, forced RLS on `org_id`)
 
 `negotiations` (one live per RFQ), `negotiation_vendors` (the shortlist with each first
