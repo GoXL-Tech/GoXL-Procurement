@@ -67,6 +67,7 @@ def fill(f: Filler) -> None:
     _changes(f, made)
     _schedule(f, made)
     _bills(f, made)
+    _use(f, made)
     deliver()
     print("Project", CODE, "from its BOQ")
 
@@ -131,3 +132,18 @@ def _bills(f: Filler, made: str) -> None:
             f.post("accounts", step, status="certified", certified_paise=agreed)
         if status == "paid":
             f.post("accounts", step, status="paid")
+
+
+def _use(f: Filler, made: str) -> None:
+    """What the site used so far: mostly by the norm, one material well above it."""
+    at = f"reconciliation/projects/{made}"
+    rows = []
+    for m in f.call("site", "GET", at)["materials"]:
+        name = m["name"].lower()
+        done = 90 if "wire" in name or "tmt" in name else 50 if "concrete" in name else 0
+        if done:
+            share = 112 if "wire" in name else 101
+            used = float(m["needed"]) * done * share / 10_000
+            rows.append({"key": m["key"], "done_percent": str(done), "used": f"{used:.3f}"})
+    if rows:
+        f.put("site", at, materials=rows)

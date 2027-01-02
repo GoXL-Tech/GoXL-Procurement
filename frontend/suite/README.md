@@ -82,6 +82,8 @@ in a real browser, about a minute in all:
   before the back end, so it does not prove that every button's change is accepted.
 - **recovery**: a new Super Admin for a company that lost its own, from the first officer to
   the code, each on their own screen.
+- **reconcile**: work done and material used against the norm, as the Super Admin and as a store
+  keeper, who sees no money.
 - **rules**: the list above, permissions in the menu, a session that ends, a phone.
 
 `SHOTS=/some/folder` keeps screenshots.
@@ -89,7 +91,7 @@ in a real browser, about a minute in all:
 ## Screens without a back end yet
 
 The final design has screens the back end does not serve yet: Project Schedule, Add your BOQ,
-Cost & Margin Control, Our Rules, Material Reconciliation, BOQ Revisions & Extras, Work Done &
+Cost & Margin Control, Our Rules, BOQ Revisions & Extras, Work Done &
 Client Billing, Brand & Theme. On a demonstration only, `js/screens/preview.js` runs them from
 the design file in a sandboxed frame (`preview.html`) with its own sample data, marked "not
 connected yet". Nothing typed there is saved. To connect one: give it a module in

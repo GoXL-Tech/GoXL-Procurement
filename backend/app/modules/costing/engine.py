@@ -353,6 +353,26 @@ def to_buy(
     return list(items.values())
 
 
+def client_supplies(line: dict[str, Any], figures: dict[str, Any]) -> list[dict[str, Any]]:
+    """The main materials of a line that the client gives free: nobody buys them, but the work
+    uses them. `figures` is the line's own `cost`."""
+    if not line["free_issue"]:
+        return []
+    out = []
+    for h in figures["hits"]:
+        if h["kind"] == "main":
+            name = _INCLUDED.sub("", h["item"])
+            out.append(
+                {
+                    "key": f"free|{name}|{h['item_unit']}"[:300],
+                    "description": name,
+                    "unit": h["item_unit"],
+                    "quantity": line["quantity"] * h["per"],
+                }
+            )
+    return out
+
+
 _CATEGORIES = [
     ("Tools & Consumables", "binding|electrode"),
     ("Reinforcement Steel", "tmt|reinforc"),

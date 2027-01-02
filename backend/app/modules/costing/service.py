@@ -941,6 +941,7 @@ def boq_for(db: Session, actor: Principal, project_id: uuid.UUID) -> dict[str, A
                     for n in needs
                     if n["kind"] in (engine.MATERIAL, engine.CONSUMABLE)
                 ],
+                "client_supplies": engine.client_supplies(line, k),
             }
         )
     return {

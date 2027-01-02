@@ -246,12 +246,17 @@ with TestClient(create_app()) as client:
     work = {"lines": [{"line_id": first["id"], "done": "40"}]}
     call("PUT", f"client-billing/{at}/work", json=work)
     call("POST", f"client-billing/{at}/bills", json={"bill_date": day(0)})
+    # -- a store keeper of that site, who reconciles its material
+    keeper, store = acx.member(n.b, "store_in_charge")
+    team = {"user_id": str(keeper), "project_role": "store_in_charge"}
+    call("POST", f"{at}/team", json=team)
     drain()
 
     out = {
         "pw": PW,
         "rulesAdmin": emails[rules_company.admin["Authorization"]],
         "boqProject": made["project_id"],
+        "siteStore": emails[store["Authorization"]],
         "org": str(org),
         "project": ready.project_id,
         "item": ready.item_id,

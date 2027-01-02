@@ -999,6 +999,7 @@ def bought(
                 "project_id": str(orders[r.po_id].project_id),
                 "project_line_id": str(r.project_line_id) if r.project_line_id else None,
                 "quantity": r.quantity,
+                "received": came,
                 "rate_paise": r.basic_rate_paise,
                 "value_paise": r.basic_value_paise,
                 "received_paise": None if came is None else to_paise(came * r.basic_rate_paise),
