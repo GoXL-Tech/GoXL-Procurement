@@ -1,8 +1,8 @@
 import { download, get, post, put, upload } from '../api.js';
 import { can } from '../me.js';
 import { pick } from '../lookups.js';
-import { act, bars, boxes, card, details, dialog, filled, filters, h, importer, link, muted, page, table, tabs } from '../ui.js';
-import { human, label, money, short, today, value } from '../format.js';
+import { act, bars, boxes, card, changed, details, dialog, filled, filters, h, importer, link, muted, page, table, tabs } from '../ui.js';
+import { human, label, money, number, short, today, value } from '../format.js';
 import { back, payFields, projectField, reason, vendorField } from './common.js';
 
 const big = (d) => boxes(Object.entries(d).filter(([, v]) => v === null || typeof v !== 'object').map(([k, v]) => [label(k), /_paise$/.test(k) ? short(v) : value(k, v)]));
@@ -75,7 +75,7 @@ export async function gst(route) {
   const { by_vendor: vendors, by_hsn: codes, ...boxesOf } = s;
   const of = ({ source_module, subject_type, subject_id }) => ({ source_module, subject_type, subject_id });
   return page('GST Verification', 'Which vendors’ invoices are in GSTR-2B, and what credit is at risk.', [
-    pay && act('Upload GSTR-2B', { primary: true, fields: [{ name: 'file', type: 'file', required: true, accept: '.csv,.xlsx,.json' }, { name: 'period', label: 'Month (YYYY-MM)' }], run: (v) => upload('payables/gst/gstr2b', v) }), pay && act('Check all again', { run: () => post('payables/gst/reconcile'), done: 'Checked again.' }),
+    pay && act('Upload GSTR-2B', { primary: true, fields: [{ name: 'file', type: 'file', required: true, accept: '.csv,.xlsx,.json' }, { name: 'period', label: 'Month (YYYY-MM)' }], run: (v) => upload('payables/gst/gstr2b', v), after: gstr2bRead }), pay && act('Check all again', { run: () => post('payables/gst/reconcile'), done: 'Checked again.' }),
     can('payables.manage') && act('Settings', { fields: [{ name: 'filing_frequency', type: 'select', required: true, value: conf.filing_frequency, options: conf.frequencies.map((f) => [f.code, f.label]) }, { name: 'gsp_provider', label: 'GST service', type: 'select', value: conf.gsp_provider, options: conf.providers.map((f) => [f.code, f.label]) }], run: (v) => put('payables/gst/settings', v), submit: 'Save' })],
   big(boxesOf), !conf.gsp_connected && muted('No GST service is connected, so returns are checked only against the GSTR-2B file you upload.'), tabs(route, [
     ['invoices', 'Invoices', async () => [filters(route, [['status', 'Status', G_STATUS], ['vendor_org_id', 'Vendor', pick.vendors], ['project_id', 'Project', pick.projects]]), card(null, await table(await get('payables/gst/invoices', Object.fromEntries(['status', 'vendor_org_id', 'project_id'].map((k) => [k, route.params.get(k)]))), [['invoice_no', 'Invoice'], ['vendor_name', 'Vendor'], 'invoice_date', ['taxable_paise', 'Value'], ['tax_paise', 'Tax'], ['tax_type', 'Kind'], ['status_label', 'Result'], ['itc_eligible_paise', 'Credit safe'], ['itc_at_risk_paise', 'Credit at risk'], 'paid', ['on_hold', 'On hold']], {
@@ -84,6 +84,11 @@ export async function gst(route) {
     ['codes', 'By HSN / SAC', async () => card(null, await table(Object.entries(codes).map(([code, v]) => ({ code: code === '-' ? null : code, ...v })), [['code', 'Code'], 'invoices', ['taxable_paise', 'Value'], ['tax_paise', 'Tax'], ['itc_eligible_paise', 'Credit safe']]))],
     ['files', 'GSTR-2B files', async () => { const f = await get('payables/gst/gstr2b'); return card(null, await table(f, Object.keys(f[0] ?? {}).filter((k) => !/(^|_)id$/.test(k) && typeof f[0][k] !== 'object'), { empty: 'No file uploaded yet.' })); }],
   ]), vendors.length === 0 && muted('No invoice to check yet.'));
+}
+/** What came out of the file; anything left out is named, so nobody takes it as checked. */
+function gstr2bRead(r) {
+  changed(`${number(r.lines)} invoices read from the file. ${number(r.matched)} of ${number(r.checked)} bills match.`);
+  if (r.problems.length) dialog({ title: 'Some of the file was not read', body: h('ul', null, r.problems.slice(0, 200).map((p) => h('li', null, p))) });
 }
 function loadedMonths(months, pay) {
   const box = h('div');

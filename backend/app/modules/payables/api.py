@@ -434,7 +434,7 @@ async def upload_gstr2b(
     file: Annotated[UploadFile, File()],
     period: Annotated[str | None, Form(max_length=7)] = None,
 ) -> dict[str, Any]:
-    """Upload GSTR-2B (Excel / CSV from the GST portal); reconciliation runs at once."""
+    """Upload GSTR-2B (JSON, Excel or CSV from the GST portal); reconciliation runs at once."""
     data = await file.read(MAX_STATEMENT_BYTES + 1)
     if len(data) > MAX_STATEMENT_BYTES:
         raise HTTPException(413, "the file is larger than 5 MB")
