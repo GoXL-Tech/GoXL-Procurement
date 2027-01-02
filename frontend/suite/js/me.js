@@ -9,8 +9,9 @@ export const can = (...permissions) => permissions.some((p) => me.access.permiss
 export const has = (capability) => me.capabilities.has(capability);
 export const isRole = (code) => me.access.roles.some((r) => r.code === code);
 
-/** What kind of business each project is, by its id. */
+/** What kind of business each project is, and its code, by its id. */
 export const models = new Map();
+export const codes = new Map();
 /* The names two screens go by in a kind of business. The final design's own. */
 const NAMES = {
   manufacturing_capex: { tender: 'Capex Approval & Plan', setup: 'Capex Package Setup' },

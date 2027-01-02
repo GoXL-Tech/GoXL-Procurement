@@ -415,12 +415,12 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     from app.platform.entitlements.public import available_capabilities
 
     def gated(name: str, module: Any, read: Callable[..., Any], *permissions: str) -> None:
-        def reader(db: Session, actor: Principal, **narrowed: Any) -> Any:
+        def reader(db: Session, actor: Principal, *of: Any, **narrowed: Any) -> Any:
             if not actor.permissions.intersection(permissions):
                 raise NotAvailable()
             if module.CAPABILITY not in available_capabilities(db, actor.org_id):
                 raise NotAvailable()
-            return read(db, actor, **narrowed)
+            return read(db, actor, *of, **narrowed)
 
         register(name, reader)
 
@@ -432,6 +432,8 @@ def wire_analytics(registry: ModuleRegistry) -> None:
         gated("rfq_list", rfq, rfq.listing, "rfq.view", "rfq.view_all")
         register("rfq_vendors", rfq.vendors_of)
     if quotations is not None:
+        see_all = ("quotations.view", "quotations.view_all")
+        gated("comparison", quotations, quotations.comparison, *see_all)
         register("quoted_vendors", quotations.quoted_vendors)
         register("award_statuses", quotations.award_statuses)
     if orders is not None:
@@ -491,11 +493,13 @@ def wire_analytics(registry: ModuleRegistry) -> None:
         def plan(
             db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
         ) -> list[dict[str, Any]]:
-            return [
-                planner.plan(db, actor, p.id)["counts"]
-                for p in project_listing(db, actor)
-                if project_id is None or p.id == project_id
-            ]
+            out = []
+            for p in project_listing(db, actor):
+                if project_id is None or p.id == project_id:
+                    found = planner.plan(db, actor, p.id)
+                    late = [i for i in found["items"] if i["status"] == "overdue"]
+                    out.append({**found["counts"], "project_id": str(p.id), "overdue": late})
+            return out
 
         gated("plan", planner, plan, "planner.view")
 

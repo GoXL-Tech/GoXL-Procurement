@@ -162,6 +162,11 @@ def test_a_bulk_order_below_the_limit_is_active_at_once_with_its_sites(acx: Acx)
     names = {a["site_name"] for a in o["allocations"]}
     assert names == {"Dahej Utilities", "Vapi Plant"}  # no sites listed: the project itself
 
+    elsewhere = {"project_id": str(uuid.uuid4())}
+    for project, count in (({"project_id": d.p1}, 1), (elsewhere, 0)):
+        found = acx.client.get(f"{BULK}/summary", params=project, headers=d.manager).json()
+        assert found["active"] == count
+        assert len(acx.client.get(BULK, params=project, headers=d.manager).json()) == count
     s = acx.client.get(f"{BULK}/summary", headers=d.manager).json()
     assert s == {
         "active": 1,

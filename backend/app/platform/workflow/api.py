@@ -93,8 +93,8 @@ def cancel_hand_over(delegation_id: uuid.UUID, ctx: SetupCtx) -> dict[str, Any]:
 
 
 @router.get("/approvals/summary")
-def summary(ctx: BuyerCtx) -> dict[str, int]:
-    return service.summary(ctx.db, ctx.principal)
+def summary(ctx: BuyerCtx, project_id: uuid.UUID | None = None) -> dict[str, int]:
+    return service.summary(ctx.db, ctx.principal, project_id)
 
 
 @router.get("/approvals")

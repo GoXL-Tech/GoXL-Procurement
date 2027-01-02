@@ -363,7 +363,9 @@ def imports(db: Session) -> list[dict[str, Any]]:
     return [{**dict(r), "removed": r["removed_at"] is not None} for r in rows]
 
 
-def imported_lines(db: Session, *, limit: int = 15) -> list[dict[str, Any]]:
+def imported_lines(
+    db: Session, *, limit: int = 15, project: str | None = None
+) -> list[dict[str, Any]]:
     """The latest imported lines (the prototype's "Imported lines" table)."""
     rows = db.execute(
         text(
@@ -372,9 +374,10 @@ def imported_lines(db: Session, *, limit: int = 15) -> list[dict[str, Any]]:
             " FROM reporting_purchase_history h"
             " WHERE NOT EXISTS (SELECT 1 FROM reporting_import_removals r"
             " WHERE r.batch_id = h.batch_id)"
+            " AND (CAST(:code AS text) IS NULL OR h.project_code = :code)"
             " ORDER BY h.purchase_date DESC, h.line_no DESC LIMIT :n"
         ),
-        {"n": max(1, min(limit, 200))},
+        {"n": max(1, min(limit, 200)), "code": project},
     ).mappings()
     return [{**dict(r), "qty": str(r["qty"])} for r in rows]
 

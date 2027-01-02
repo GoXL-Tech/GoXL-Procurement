@@ -194,7 +194,7 @@ const ask = (route, view) => get('analytics/dashboard', { view, project_id: rout
 /** One line, as in the prototype. The project is chosen in the top bar, which a phone hides. */
 function narrow(route, d, all) {
   const pick = (name, text, choices, usual, spec = 'select') => {
-    const select = h(spec, { 'aria-label': text, onchange: (e) => { if (name === 'project_id') view.project = null; location.hash = route.link({ [name]: e.target.value }).slice(1); } }, choices.map(([id, words]) => h('option', { value: id }, words)));
+    const select = h(spec, { 'aria-label': text, onchange: (e) => { if (name === 'project_id') view.project = e.target.value || null; location.hash = route.link({ [name]: e.target.value }).slice(1); } }, choices.map(([id, words]) => h('option', { value: id }, words)));
     select.value = route.params.get(name) ?? usual;
     return select;
   };

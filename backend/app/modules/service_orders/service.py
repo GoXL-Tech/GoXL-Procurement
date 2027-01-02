@@ -1030,8 +1030,8 @@ def committed(
     }
 
 
-def summary(db: Session) -> dict[str, int]:
-    orders = list_orders(db)
+def summary(db: Session, project_id: uuid.UUID | None = None) -> dict[str, int]:
+    orders = list_orders(db, project_id=project_id)
     open_ = [o for o in orders if o["status"] in ("released", "acknowledged", "in_progress")]
     return {
         "open_orders": len(open_),

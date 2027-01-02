@@ -103,8 +103,8 @@ def _clean(model: BaseModel) -> dict[str, Any]:
 
 
 @router.get("/service-orders/summary")
-def summary(ctx: ViewCtx) -> dict[str, int]:
-    return service.summary(ctx.db)
+def summary(ctx: ViewCtx, project_id: uuid.UUID | None = None) -> dict[str, int]:
+    return service.summary(ctx.db, project_id)
 
 
 @router.get("/service-orders")

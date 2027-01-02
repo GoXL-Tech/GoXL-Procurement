@@ -322,6 +322,12 @@ def test_the_counts_feed_the_four_boxes(ready: Ready) -> None:
     assert counts["awaiting_rfq"] == 0
     assert counts["open"] == 1
     assert counts["pending_release"] == 0
+    elsewhere = ready.acx.client.get(
+        f"{API}/rfq/counts",
+        params={"project_id": "00000000-0000-0000-0000-000000000001"},
+        headers=ready.h,
+    ).json()
+    assert elsewhere["open"] == 0, "another project has no RFQ"
 
 
 def test_suggested_vendors_say_why_they_matched(ready: Ready) -> None:

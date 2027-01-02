@@ -279,6 +279,36 @@ def test_the_ceo_summary_is_not_the_dashboard_permission(company: Company) -> No
     assert company.dashboard(headers=manager).status_code == 200
 
 
+def test_the_ceo_summary_narrows_to_one_project(company: Company) -> None:
+    other = company.build(code=f"EPC-{uuid.uuid4().hex[:6].upper()}")
+    first = company.plan["project_id"]
+
+    both = company.ceo()
+    only = company.world.client.get(
+        f"{API}/ceo-summary", params={"project_id": first}, headers=company.headers
+    ).json()
+
+    assert {p["project_id"] for p in both["projects"]} == {first, other["project_id"]}
+    assert [p["project_id"] for p in only["projects"]] == [first]
+    assert {d["project_id"] for d in only["departments"]} == {first}
+    assert only["headline"]["projects"] == 1
+    assert (
+        only["headline"]["approved_capex_paise"] * 2 == both["headline"]["approved_capex_paise"]
+    ), "two projects with the same plan"
+    assert both["executive"][0]["text"].startswith("2 projects with approved CAPEX of ")
+    assert only["executive"][0]["text"].startswith("1 project with approved CAPEX of ")
+
+
+def test_a_project_of_another_company_is_not_in_the_ceo_summary(
+    company: Company, world: World
+) -> None:
+    for unknown in (Company(world).plan["project_id"], str(uuid.uuid4())):
+        found = world.client.get(
+            f"{API}/ceo-summary", params={"project_id": unknown}, headers=company.headers
+        )
+        assert found.status_code == 404
+
+
 def test_a_company_that_has_not_licensed_the_dashboard_is_not_told_it_exists(
     world: World,
 ) -> None:

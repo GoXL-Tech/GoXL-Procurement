@@ -334,10 +334,16 @@ def get(db: Session, actor: Principal, negotiation_id: uuid.UUID) -> dict[str, A
     return _view(db, actor, _visible(db, actor, negotiation_id))
 
 
-def listing(db: Session, actor: Principal, *, status: str | None = None) -> dict[str, Any]:
+def listing(
+    db: Session,
+    actor: Principal,
+    *,
+    status: str | None = None,
+    project_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
     """Every negotiation on an RFQ this person may see, newest first, and the screen's
     counts (open, waiting for shortlist approval, finalised, negotiated saving)."""
-    visible = {r["id"] for r in rfq_listing(db, actor)}
+    visible = {r["id"] for r in rfq_listing(db, actor, project_id=project_id)}
     rows = [
         r
         for r in db.execute(text("SELECT * FROM negotiations ORDER BY proposed_at DESC")).all()

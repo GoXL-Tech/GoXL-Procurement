@@ -88,6 +88,10 @@ def test_a_preview_saves_nothing_and_confirm_imports_the_readable_lines(acx: Acx
     lines = acx.client.get(f"{API}/history/lines", headers=b.admin).json()
     tmt = next(x for x in lines if x["description"] == "TMT bars 12mm")
     assert (tmt["category"], tmt["category_guessed"]) == ("Reinforcement Steel", True)
+    elsewhere = acx.client.get(
+        f"{API}/history/lines", params={"project": "NO-SUCH"}, headers=b.admin
+    )
+    assert elsewhere.json() == [], "another project has no line"
     assert (tmt["qty"], tmt["rate_paise"], tmt["amount_paise"]) == ("10.000", 60_000_00, 600_000_00)
     assert "reporting.history_imported" in [a for a, _ in acx.audit(b.org_id)]
     assert send(acx, b.admin, csv=FILE, confirm=True).status_code == 409  # the same file twice

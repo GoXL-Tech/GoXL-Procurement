@@ -206,3 +206,4 @@ main:has(>.notice.preview){padding-bottom:0}
 .rank{display:inline-grid;place-items:center;min-width:30px;height:24px;padding:0 7px;border-radius:7px;background:#e3ebf5;color:var(--navy);font-weight:700;font-size:12px}.rank.first{background:var(--em-d);color:#fff}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.as-hero .chips{justify-content:center}.chips .btn{white-space:normal;text-align:left;min-height:32px;padding:6px 12px;border-radius:18px}
 .msg small{display:block;color:var(--mut);margin-top:8px}.found{margin-top:10px}.as-do{display:grid;gap:6px;margin:0 4px 12px}.as-do .btn{white-space:normal;text-align:left;padding:7px 10px}.as-past{display:flex;align-items:center}.as-past .as-q{flex:1}.as-past .icon-btn{width:28px;height:28px;border:0;background:none;flex:none}
+.more{margin:26px 0 12px;font-size:16px}

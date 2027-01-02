@@ -3,6 +3,7 @@ import { get, post } from '../api.js';
 import { icon } from '../icons.js';
 import { filters, h, loaded, muted } from '../ui.js';
 import { pick, projects } from '../lookups.js';
+import { codes } from '../me.js';
 import { today } from '../format.js';
 
 export const PRIORITY = ['critical', 'urgent', 'normal'];
@@ -19,6 +20,12 @@ export const payFields = () => [
   { name: 'mode', label: 'Mode', type: 'select', options: MODES, required: true },
   { name: 'utr', label: 'UTR / reference' },
 ];
+
+/** The rows of the project chosen in the top bar, or all of them. */
+export const within = (rows, route) => {
+  const id = route.params.get('project_id');
+  return id ? rows.filter((r) => (r.project_id ? r.project_id === id : r.project_code === codes.get(id))) : rows;
+};
 
 /** A page about one project: a chooser at the top, the first project when none is chosen. */
 export function forProject(route, draw) {
