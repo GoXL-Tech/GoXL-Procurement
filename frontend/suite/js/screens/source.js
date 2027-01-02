@@ -1,9 +1,10 @@
 import { del, download, get, patch, post, put } from '../api.js';
 import { can, has, isRole } from '../me.js';
 import { pick, vendorOptions, vendors as allVendors } from '../lookups.js';
-import { absent, act, badge, bars, boxes, card, details, dialog, filters, filled, go, h, link, maybe, muted, page, table, tabs } from '../ui.js';
-import { date, human, label, money, number, value } from '../format.js';
-import { back, opt, reason } from './common.js';
+import { absent, act, badge, boxes, card, details, dialog, filters, filled, go, h, link, maybe, muted, page, table, tabs } from '../ui.js';
+import { date, human, money, number, short, value } from '../format.js';
+import { aiCard, back, choose, opt, reason } from './common.js';
+import { PAL, chart } from '../charts.js';
 import { VENDOR } from '../gate.js';
 
 /* ---------- Vendors ---------- */
@@ -15,7 +16,7 @@ const codeName = async () => { const o = await vendorOptions(); return new Map([
 export async function vendors(route) {
   if (route.id) return vendor(route.id);
   const manage = can('vendors.manage');
-  return page('Vendors', 'Your vendors, their checks and their approval.', manage && [
+  return page('Vendor Management', 'Your vendors, their checks and their approval.', manage && [
     act('Add a vendor', { primary: true, fields: [...VENDOR, { name: 'vendor_code' }, categories()],
       run: ({ vendor_code, categories: c, ...v }) => post('vendors/relationships/add-vendor', filled({ vendor: filled(v), vendor_code, categories: c })), after: (r) => { dialog({ title: 'Vendor added', body: muted('They get a link to claim their account and finish their profile.') }); if (r?.id) go(`#/vendors/${r.id}`); } }),
     act('Invite by GSTIN', { fields: [{ name: 'gstin', required: true }, { name: 'vendor_code' }, { name: 'payment_terms' }, categories()], run: (v) => post('vendors/relationships', filled(v)), done: 'Invited.' })],
@@ -124,7 +125,7 @@ async function oneRfq(id) {
 export async function comparison(route) {
   if (!route.id) {
     const rows = (await get('rfq')).filter((r) => ['open', 'closed'].includes(r.status));
-    return page('Quotation Comparison', 'Pick an RFQ to rank its quotations by landed rate.', null, card(null, await table(rows, ['number', 'description', ['project_id', 'Project'], ['quotation_deadline', 'Quote by'], 'status'], { open: (r) => `#/comparison/${r.id}`, empty: 'No RFQ has been released yet.' })));
+    return page('AI Quotation Comparison', 'Pick an RFQ to rank its quotations by landed rate.', null, card(null, await table(rows, ['number', 'description', ['project_id', 'Project'], ['quotation_deadline', 'Quote by'], 'status'], { open: (r) => `#/comparison/${r.id}`, empty: 'No RFQ has been released yet.' })));
   }
   const c = await get(`quotations/rfqs/${route.id}/comparison`);
   c.quotes.sort((x, y) => (x.rank ?? 999) - (y.rank ?? 999));   // the lowest first; unranked last
@@ -137,30 +138,74 @@ export async function comparison(route) {
     run: (v) => post(`quotations/rfqs/${route.id}/award`, { quotation_id: q.id, ...filled(v) }), done: 'Sent for approval.' });
   return page(`Comparison · ${c.rfq.number}`, `${c.rfq.description} · ${number(c.rfq.quantity)} ${c.rfq.uom}`, [back('RFQs', '#/comparison'), badge(c.rfq.status),
     has('negotiation.core') && can('negotiation.view') && link('Negotiate', `#/negotiation/start/${route.id}`, '.btn')],
-  boxes(c.counts),
-  card('Quotations', [await table(c.quotes, [['rank', 'Rank'], ['vendor_org_id', 'Vendor'], ['basic_rate_paise', 'Basic rate'], ['freight_paise', 'Freight'], ['other_charges_paise', 'Other charges'], ['landed_rate_paise', 'Landed rate'], ['gst_bp', 'GST'], ['total_paise', 'Total with GST'], ['delivery_days', 'Delivery (days)'], ['credit_days', 'Credit (days)'], ['advance_bp', 'Advance'], ['technical_compliance', 'Technical'], ['make_brand', 'Make'], ['negotiated', 'Negotiated'], ['above_reference', 'Above'], 'remarks'], {
-    empty: 'No vendor has quoted yet.', acts: (q) => can('quotations.award') && !live && c.rfq.status === 'open' && !q.expired && [award(q)] }),
-  c.quotes.length > 0 && h('div.sub', null, h('h3', null, 'Landed rate'), bars(c.quotes.map((q) => ({ name: `${q.rank ? `L${q.rank} ` : ''}${name.get(q.vendor_org_id) ?? ''}`, value: q.landed_rate_paise, text: money(q.landed_rate_paise) }))))]),
-  card('Rates to compare with', await details(c.references)),
+  boxes([
+    ['Lowest landed rate', money(c.counts.lowest_landed_rate_paise), { icon: 'shield', tone: 'em', note: c.quotes[0] ? name.get(c.quotes[0].vendor_org_id) : 'no quotation yet' }],
+    ['Quotations', String(c.counts.quotes), { icon: 'file', tone: c.counts.quotes < c.minimum_quotations ? 'amb' : undefined, note: `at least ${c.minimum_quotations} needed` }],
+    ['Lowest to highest', c.counts.spread_over_l1_bp === null ? '—' : value('spread_bp', c.counts.spread_over_l1_bp), { icon: 'scale', note: 'gap between them' }],
+    ['Saving against tender', short(c.counts.saving_against_tender_paise), { icon: 'trend', tone: (c.counts.saving_against_tender_paise ?? 0) < 0 ? 'red' : 'em', note: 'if the lowest is taken' }]]),
+  c.quotes.length > 0 && aiCard('AI advice', `quotations/rfqs/${route.id}/comparison/advice`, 'Claude can say in simple words what to weigh besides the price. It sees the vendors only as L1, L2, L3, and it never chooses.'),
+  card('Comparative statement', await table(c.quotes, [['Rank', (q) => (q.rank ? h(`span.rank${q.rank === 1 ? '.first' : ''}`, null, `L${q.rank}`) : '—')], ['vendor_org_id', 'Vendor'], ['basic_rate_paise', 'Basic rate'], ['freight_paise', 'Freight'], ['other_charges_paise', 'Other charges'], ['landed_rate_paise', 'Landed rate'], ['gst_bp', 'GST'], ['total_paise', 'Total with GST'], ['delivery_days', 'Delivery (days)'], ['credit_days', 'Credit (days)'], ['advance_bp', 'Advance'], ['technical_compliance', 'Technical'], ['make_brand', 'Make'], ['negotiated', 'Negotiated'], ['above_reference', 'Above'], 'remarks'], {
+    empty: 'No vendor has quoted yet.', acts: (q) => can('quotations.award') && !live && c.rfq.status === 'open' && !q.expired && [award(q)] }), null, 'ranked by landed rate'),
+  c.quotes.length > 0 && h('div.grid2', null,
+    card('Landed rate', chart({ money: true, format: money, labels: c.quotes.map((q) => `${q.rank ? `L${q.rank} ` : ''}${name.get(q.vendor_org_id) ?? ''}`), sets: [{ name: 'Landed rate', color: PAL.em, values: c.quotes.map((q) => q.landed_rate_paise) }], legend: false })),
+    card('Rates to compare with', await details(c.references))),
   c.award && card('Award', await details({ ...c.award, vendor_org_id: c.quotes.find((q) => q.id === c.award.quotation_id)?.vendor_org_id }), can('workflow.view_all', 'purchase_orders.view', 'purchase_orders.view_all') && c.award.approval_id && link('Open the approval', `#/approvals/${c.award.approval_id}`)),
   absent(c.not_available));
 }
 
 /* ---------- Market rates ---------- */
 
-export async function market(route) {
-  if (route.id) {
-    const m = await get(`market-rates/materials/${encodeURIComponent(route.id)}`, { year: route.params.get('year') });
-    return page(m.material.name, m.source.name, back('Market rates', '#/market'), filters(route, [['year', 'Year', m.years.map((y) => [String(y), String(y)])]]), boxes(Object.entries(m.summary).map(([k, v]) => [label(k), value(k, v)])),
-      card('Index by month', bars(m.points.map((p) => ({ name: p.label + (p.provisional ? ' (provisional)' : ''), value: p.value, text: String(p.value) })))),
-      m.forecast?.points.length > 0 && card('Next months', [muted(m.forecast.method), bars(m.forecast.points.map((p) => ({ name: p.label, value: p.value, text: String(p.value) })))]));
+const change = (v) => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${v}%`);
+/** One index line's past and expected figures, by month or by year; in rupees once a rate is picked. */
+async function forecastOf(route, code, rate) {
+  const by = route.params.get('by') === 'year' ? 'year' : 'month';
+  const history = Number(route.params.get('history') ?? 24);
+  const months = Number(route.params.get('months') ?? 12);
+  const f = await get(`market-rates/materials/${encodeURIComponent(code)}/forecast`, { by, history: by === 'month' ? history : null, months: by === 'month' ? months : null, rate_paise: rate });
+  const of = (row, key) => (rate ? row[`${key}_paise`] : row[key]);
+  const show = (v) => (v === null || v === undefined ? '—' : rate ? money(v) : number(v));
+  const format = rate ? money : undefined;
+  const controls = h('form.filters', { onsubmit: (e) => e.preventDefault() }, choose(route, 'by', 'Compare', [['month', 'Month by month'], ['year', 'Year by year (5 years)']], by),
+    by === 'month' && [choose(route, 'history', 'Look back', [[12, '1 year'], [24, '2 years'], [36, '3 years'], [60, '5 years']], history), choose(route, 'months', 'Look ahead', [[3, '3 months'], [6, '6 months'], [12, '12 months']], months)]);
+  const ai = aiCard('What this means', `market-rates/materials/${encodeURIComponent(code)}/forecast/explain?by=${by}`, 'Claude can explain this forecast in simple words. The figures themselves come from the formula, never from AI.');
+  if (by === 'month') {
+    const last = f.expected.at(-1);
+    const all = [...f.points, ...f.expected];
+    const gap = Array(f.points.length - 1).fill(null);
+    const ahead = (key) => [...gap, of(f.points.at(-1), 'value'), ...f.expected.map((r) => of(r, key))];
+    return [controls, boxes([['Latest', show(rate ?? f.latest.value), { icon: 'receipt', note: f.latest.label }], [`Expected in ${last.label}`, show(of(last, 'value')), { icon: 'trend', tone: 'em', note: `${change(last.change_from_latest_pct)} from now` }],
+      ['Usual range', `${show(of(last, 'low'))} – ${show(of(last, 'high'))}`, { icon: 'shield', note: `for ${last.label}` }], ['Usual miss', last.typical_miss_pct === null ? '—' : `± ${last.typical_miss_pct}%`, { icon: 'clock', tone: 'amb', note: 'in past checks, this far ahead' }]]),
+    card(f.material.name, chart({ kind: 'line', tall: true, format, legend: true, labels: all.map((r) => r.label), sets: [
+      { name: 'Government figure', color: PAL.navy2, fill: false, values: [...f.points.map((r) => of(r, 'value')), ...f.expected.map(() => null)] }, { name: 'Expected', color: PAL.em, dash: true, fill: false, values: ahead('value') },
+      { name: 'High', band: 'high', values: ahead('high') }, { name: 'Low', band: 'low', values: ahead('low') }] }), null, rate ? 'your rate, moved with the index' : f.source.measure), ai,
+    card('Month by month', [await table(f.expected, [['Month', (r) => r.label], ['Expected', (r) => show(of(r, 'value'))], ['Low', (r) => show(of(r, 'low'))], ['High', (r) => show(of(r, 'high'))], ['From now', (r) => change(r.change_from_latest_pct)], ['Against the same month last year', (r) => change(r.change_12_months_pct)]]), muted(`How it is worked out: ${f.method}. It is a formula, not AI.`)])];
   }
+  const e = f.expected;
+  const k = f.comparison;
+  return [controls, boxes([[`Expected in ${e.year}`, show(of(e, 'value')), { icon: 'trend', tone: 'em', note: `${change(e.change_from_last_year_pct)} on the year before` }], ['Usual range', `${show(of(e, 'low'))} – ${show(of(e, 'high'))}`, { icon: 'shield', note: `for ${e.year}` }],
+    ['Average yearly change', change(k.average_yearly_change_pct), { icon: 'bar', note: `${k.years_up} years up, ${k.years_down} down` }], ['Usual miss', e.typical_miss_pct === null ? '—' : `± ${e.typical_miss_pct}%`, { icon: 'clock', tone: 'amb', note: 'in past checks' }]]),
+  card(f.material.name, chart({ tall: true, format, labels: [...f.years.map((y) => `${y.year}${y.complete ? '' : ` (${y.months} months)`}`), `${e.year} expected`], sets: [
+    { name: 'Average of the year', color: PAL.navy2, stack: 'a', values: [...f.years.map((y) => of(y, 'average')), null] }, { name: 'Expected', color: PAL.em, stack: 'a', values: [...f.years.map(() => null), of(e, 'value')] }] }), null, rate ? 'your rate, moved with the index' : f.source.measure), ai,
+  h('div.grid2', null,
+    card('Year by year', await table(f.years, [['Year', (y) => `${y.year}${y.complete ? '' : ` (${y.months} months)`}`], ['Average', (y) => show(of(y, 'average'))], ['Low', (y) => show(of(y, 'low'))], ['High', (y) => show(of(y, 'high'))], ['Change', (y) => change(y.change_pct)]])),
+    card('How right was it before?', [await table(f.past_forecasts, [['Year', (y) => String(y.year)], ['Expected', (y) => number(y.expected)], ['Really was', (y) => number(y.actual)], ['Miss', (y) => change(y.miss_pct)]], { empty: 'Not enough years to check.' }), muted(`How it is worked out: ${f.method}. It is a formula, not AI.`)]))];
+}
+export async function market(route) {
   const manage = can('market_rates.manage');
-  return page('Market Rates', 'The government’s wholesale index, beside what you pay.', null, tabs(route, [
-    ['index', 'Index', async () => {
-      const m = await get('market-rates', { group: route.params.get('group') });
-      return [filters(route, [['group', 'Group', m.groups.map((g) => [g, g])]]), card(m.source.name, [muted(`${m.source.publisher}. ${m.source.note}`), m.source.latest_month ? muted(`Latest month: ${date(m.source.latest_month)}.`) : h('p.notice', null, 'GoXL has not loaded an index file yet, so there is nothing to show.'),
-        await table(m.materials, Object.keys(m.materials[0] ?? { name: 1 }).filter((k) => typeof m.materials[0]?.[k] !== 'object'), { open: (r) => `#/market/${encodeURIComponent(r.code)}`, empty: 'No figures.' })])];
+  return page('Market Rate Intelligence', 'The government’s monthly wholesale prices, and what to expect next.', null, tabs(route, [
+    ['index', 'Prices & forecast', async () => {
+      const [m, ours] = await Promise.all([get('market-rates'), get('market-rates/benchmarks').catch(() => ({ rows: [] }))]);
+      if (!m.materials.length) return h('p.notice', null, 'The government’s price file has not been loaded yet, so there is nothing to show.');
+      const code = route.id ?? route.params.get('code') ?? m.materials[0].code;
+      const mine = ours.rows.filter((r) => r.external_benchmark?.commodity_code === code);
+      const picked = mine.find((r) => r.item_id === route.params.get('in'));
+      const groups = m.groups.filter((g) => m.materials.some((x) => x.group === g));
+      const pickOne = h('select', { onchange: (e) => { location.hash = `#/market?code=${encodeURIComponent(e.target.value)}&by=${route.params.get('by') ?? 'month'}`; } }, groups.map((g) => h('optgroup', { label: g }, m.materials.filter((x) => x.group === g).map((x) => h('option', { value: x.code, selected: x.code === code }, x.name)))));
+      return [h('form.filters', { onsubmit: (e) => e.preventDefault() }, h('label', null, 'Material', pickOne),
+        choose(route, 'in', 'Show as', [['', 'Government index'], ...mine.map((r) => [r.item_id, `₹ for ${r.item_code} (${money(r.benchmark_rate_paise)})`])], picked?.item_id)),
+      await forecastOf(route, code, picked?.benchmark_rate_paise ?? null),
+      card('All materials', [await table(m.materials, ['name', 'group', ['Index', (r) => number(r.value)], ['In 1 month', (r) => change(r.change_month_pct)], ['In 12 months', (r) => change(r.change_12_months_pct)], ['Lowest in 12 months', (r) => number(r.low_12_months)], ['Highest in 12 months', (r) => number(r.high_12_months)]], { open: (r) => `#/market?code=${encodeURIComponent(r.code)}` }),
+        muted(`${m.source.name}. ${m.source.publisher}. Latest month: ${date(m.source.latest_month)}. ${m.source.note}`)])];
     }],
     ['compare', 'Our rates', async () => {
       const b = await get('market-rates/benchmarks');
@@ -179,7 +224,7 @@ export async function negotiation(route) {
   if (route.id) return oneNegotiation(route.id);
   const [d, s] = await Promise.all([get('negotiations', { status: route.params.get('status') }), get('negotiations/settings')]);
   const ready = can('negotiation.propose') && can('rfq.view', 'rfq.view_all') ? (await get('rfq', { status: 'open' })).filter((r) => !r.in_negotiation) : [];
-  return page('Negotiation', 'Rounds of better prices from the shortlisted vendors.', [
+  return page('Negotiation & Auction', 'Rounds of better prices from the shortlisted vendors.', [
     ready.length > 0 && act('Start one', { primary: true, fields: [{ name: 'rfq', label: 'RFQ', type: 'select', required: true, options: ready.map((r) => [r.id, `${r.number} · ${r.description}`]) }], run: async (v) => v.rfq, after: (id) => go(`#/negotiation/start/${id}`), submit: 'Continue' }),
     can('negotiation.settings') && act('Auction rules', { fields: [{ name: 'min_drop_bp', label: 'Smallest drop (%)', type: 'pct', required: true, value: s.min_drop_bp }, { name: 'extend_minutes', label: 'Extend by (minutes)', type: 'number', required: true, value: s.extend_minutes }, { name: 'extend_window_minutes', label: 'When a bid comes this late (minutes)', type: 'number', required: true, value: s.extend_window_minutes }], run: (v) => put('negotiations/settings', v), submit: 'Save' })],
   boxes(d.counts), filters(route, [['status', 'Status', ['shortlist_pending', 'open', 'finalised', 'cancelled']]]),

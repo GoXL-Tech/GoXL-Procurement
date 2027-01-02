@@ -4,6 +4,8 @@ CAPABILITY
 register_sites(reader)      the composition root gives the project's sites and stores
                             (Inventory & Assets); without it a project is one site
 register_invoices(reader)   invoiced / paid per call-off PO (purchase invoices)
+register_requisitions(reader)  the requisitions still waiting to be bought (RFQ Management)
+called_off(db, ids)         requisitions a live call-off answers, with its purchase order
 utilisation(db, actor)      the bulk order utilisation report's rows (Analytics & Reports)
 site_in_use(db, store_id)   BR-007: why a site may not be switched off, or None
 prepare(db, actor, fields)  check the contract of a bulk RFQ (RFQ Management)
@@ -22,7 +24,9 @@ from __future__ import annotations
 from app.modules.bulk_orders.awards import create_from_award, prepare
 from app.modules.bulk_orders.service import (
     CAPABILITY,
+    called_off,
     register_invoices,
+    register_requisitions,
     register_sites,
     site_in_use,
     utilisation,
@@ -30,9 +34,11 @@ from app.modules.bulk_orders.service import (
 
 __all__ = [
     "CAPABILITY",
+    "called_off",
     "create_from_award",
     "prepare",
     "register_invoices",
+    "register_requisitions",
     "register_sites",
     "site_in_use",
     "utilisation",

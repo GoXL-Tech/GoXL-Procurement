@@ -37,8 +37,14 @@ from app.core.money import to_paise
 from app.core.principal import OrgKind, Principal
 from app.modules.quotations import figures, negotiation
 from app.modules.rfq.public import get as get_rfq
-from app.modules.rfq.public import invitations_for_vendor, rfqs_of_requisition
+from app.modules.rfq.public import (
+    hold_award_or_negotiation,
+    in_negotiation,
+    invitations_for_vendor,
+    rfqs_of_requisition,
+)
 from app.modules.vendors.public import approved_companies, party_refs
+from app.platform.ai_gateway import public as ai
 from app.platform.audit.public import record
 from app.platform.organisations.public import sourcing_rules
 from app.platform.projects.public import projects_of, sees_every_project
@@ -301,6 +307,25 @@ def _expired(quote: dict[str, Any], today: dt.date) -> bool:
     return submitted.date() + dt.timedelta(days=int(quote["validity_days"])) < today
 
 
+def advice(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
+    """What to weigh in the statement, in words by AI. Vendors go out by rank, not by name,
+    and nothing is chosen: the ranking and the award stay with the rules and the person."""
+    found = comparison(db, actor, rfq_id)
+    if not found["quotes"]:
+        raise Conflict("no vendor has quoted yet, so there is nothing to compare")
+    quotes = sorted(found["quotes"], key=lambda q: q["rank"] or 999)
+    keep = {**found, "quotes": [{k: v for k, v in q.items() if k != "remarks"} for q in quotes]}
+    keep.pop("award", None)
+    return ai.explain(
+        db,
+        capability="comparison.advise.v1",
+        org_id=actor.org_id,
+        user_id=actor.user_id,
+        data=keep,
+        rfq_id=str(rfq_id),
+    )
+
+
 def comparison(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
     """The comparative statement: every quote, its rank, its flags, and the counts.
 
@@ -443,6 +468,12 @@ def award(
     if AWARD not in actor.permissions:
         raise Forbidden()
 
+    hold_award_or_negotiation(db, rfq_id)  # a proposal clicked at the same moment waits
+    if in_negotiation(db, rfq_id):
+        # BR-313: the award is made at the negotiated rate, so not while vendors still bid.
+        raise Conflict(
+            "this RFQ is being negotiated; finalise or cancel the negotiation before the award"
+        )
     existing = _award_row(db, rfq_id)
     if existing and existing["status"] in ("pending_approval", "approved"):
         raise Conflict(f"this RFQ already has an award that is {existing['status']}")
@@ -633,6 +664,21 @@ def standing_awards(db: Session, rfq_ids: list[uuid.UUID]) -> set[uuid.UUID]:
         {"ids": [str(i) for i in rfq_ids]},
     )
     return {uuid.UUID(str(i)) for i in rows}
+
+
+def award_statuses(db: Session, rfq_ids: list[uuid.UUID]) -> dict[str, str]:
+    """RFQ id -> `pending_approval` or `approved`, for those with an award that stands."""
+    if not rfq_ids:
+        return {}
+    rows = db.execute(
+        text(
+            "SELECT rfq_id, status FROM quotation_awards"
+            " WHERE rfq_id = ANY(CAST(:ids AS uuid[]))"
+            " AND status IN ('pending_approval', 'approved')"
+        ),
+        {"ids": [str(i) for i in rfq_ids]},
+    ).all()
+    return {str(r.rfq_id): str(r.status) for r in rows}
 
 
 def withdraw_award(

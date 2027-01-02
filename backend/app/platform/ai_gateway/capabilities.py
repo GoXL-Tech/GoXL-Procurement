@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 MAX_ITEMS = 200
 MAX_TEXT = 4000
+MAX_FIGURES = 61_000
 
 
 class _Model(BaseModel):
@@ -137,11 +138,58 @@ class VendorMatches(_Model):
 
 class AdviseInputs(_Model):
     rfq_id: str
+    # The statement as readable text, vendors by rank and not by name.
+    figures: str = Field(default="", max_length=MAX_FIGURES)
 
 
 class ComparisonAdvice(_Model):
     narrative: str = Field(default="", max_length=MAX_TEXT)
     considerations: tuple[str, ...] = Field(default=(), max_length=20)
+
+
+# -- figures put into words -------------------------------------------------------------
+
+
+class FiguresInputs(_Model):
+    figures: str = Field(max_length=MAX_FIGURES)
+
+
+class Explanation(_Model):
+    """Words about figures that stand beside it. It has no field for a figure."""
+
+    narrative: str = Field(default="", max_length=MAX_TEXT)
+    considerations: tuple[str, ...] = Field(default=(), max_length=10)
+
+
+# -- the assistant ----------------------------------------------------------------------
+
+
+class ListedQuestion(_Model):
+    id: str
+    text: str
+
+
+class ChooseInputs(_Model):
+    """The reports this person may open, by name. No figure is in here."""
+
+    question: str = Field(max_length=1000)
+    reports: tuple[ListedQuestion, ...] = Field(max_length=MAX_ITEMS)
+    projects: tuple[str, ...] = Field(default=(), max_length=MAX_ITEMS)
+
+
+class Chosen(_Model):
+    question_ids: tuple[str, ...] = Field(default=(), max_length=10)
+    projects: tuple[str, ...] = Field(default=(), max_length=MAX_ITEMS)
+    reply: str = Field(default="", max_length=1000)
+
+
+class AnswerInputs(_Model):
+    question: str = Field(max_length=1000)
+    figures: str = Field(max_length=MAX_FIGURES)
+
+
+class SpokenAnswer(_Model):
+    answer: str = Field(min_length=1, max_length=MAX_TEXT)
 
 
 # -- the registry -----------------------------------------------------------------------
@@ -204,6 +252,42 @@ REGISTRY: dict[str, Capability] = {
             output=ComparisonAdvice,
             description="Describe what is worth weighing in a comparative statement."
             " Chooses nothing.",
+        ),
+        *(
+            Capability(id_, requires, "v1", FiguresInputs, Explanation, what)
+            for id_, requires, what in (
+                (
+                    "purchase.explain_forecast.v1",
+                    "reporting.insights",
+                    "Say in words what the forecast of the company's own purchases means.",
+                ),
+                (
+                    "market.explain_forecast.v1",
+                    "market_rates.intelligence",
+                    "Say in words what a material's index forecast means.",
+                ),
+                (
+                    "company.summarise.v1",
+                    "analytics.dashboard",
+                    "Say in words what the CEO Summary's figures mean.",
+                ),
+            )
+        ),
+        Capability(
+            "assistant.choose.v1",
+            requires="procurement_assistant.chat",
+            prompt_version="v1",
+            inputs=ChooseInputs,
+            output=Chosen,
+            description="Choose which of the assistant's own reports answer a typed question.",
+        ),
+        Capability(
+            "assistant.answer.v1",
+            requires="procurement_assistant.chat",
+            prompt_version="v1",
+            inputs=AnswerInputs,
+            output=SpokenAnswer,
+            description="Answer a typed question from the figures of those reports.",
         ),
     )
 }

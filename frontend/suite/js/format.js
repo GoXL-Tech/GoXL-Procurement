@@ -33,13 +33,14 @@ export function money(paise) {
   const two = p % 100 ? { minimumFractionDigits: 2 } : {};
   return `${p < 0 ? '−' : ''}₹${Math.abs(p / 100).toLocaleString('en-IN', { maximumFractionDigits: 2, ...two })}`;
 }
+const two = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 /** Large amounts as people say them, for the boxes at the top. */
 export function short(paise) {
   if (paise === null || paise === undefined) return NOTHING;
   const rupees = Math.abs(Number(paise)) / 100;
   const sign = Number(paise) < 0 ? '−' : '';
-  if (rupees >= 1e7) return `${sign}₹${inr.format(rupees / 1e7)} Cr`;
-  if (rupees >= 1e5) return `${sign}₹${inr.format(rupees / 1e5)} L`;
+  if (rupees >= 1e7) return `${sign}₹${two.format(rupees / 1e7)} Cr`;
+  if (rupees >= 1e5) return `${sign}₹${two.format(rupees / 1e5)} L`;
   return money(paise);
 }
 export function number(text) {

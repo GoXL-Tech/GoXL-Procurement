@@ -51,10 +51,17 @@ class Company:
         self.wizard = Wizard(world)
         self.org = self.wizard.org
         world.entitle(self.org, *CAPS)
-        self.headers = world.user(self.org, *PERMS)
+        self.headers = self.person("super_admin")
         self.plan: dict[str, Any] = {}
         if build:
             self.plan = self.build()
+
+    def person(self, *roles: str, also: tuple[str, ...] = ()) -> dict[str, str]:
+        """Somebody of this company signed in, with real designations."""
+        headers = self.world.user(self.org, *PERMS, *also)
+        user_id = self.world.principal(headers).user_id
+        _enrol(self.org, user_id, *roles)
+        return headers
 
     def build(self, **over: Any) -> dict[str, Any]:
         """Run the wizard end to end: project, BOQ, departments, CAPEX plan."""
@@ -113,9 +120,7 @@ def without() -> Iterator[Any]:
         sources.register(name, reader)
 
 
-def _person(org: Org, *roles: str) -> Principal:
-    """A real user row with real designations, because `default_view` reads them."""
-    user_id = uuid.uuid4()
+def _enrol(org: Org, user_id: uuid.UUID, *roles: str) -> None:
     with owner_engine().begin() as conn:
         conn.execute(
             text(
@@ -129,6 +134,12 @@ def _person(org: Org, *roles: str) -> Principal:
                 text("INSERT INTO user_roles (org_id, user_id, role_code) VALUES (:o, :u, :r)"),
                 {"o": org.id, "u": user_id, "r": role},
             )
+
+
+def _person(org: Org, *roles: str) -> Principal:
+    """A real user row with real designations, because `default_view` reads them."""
+    user_id = uuid.uuid4()
+    _enrol(org, user_id, *roles)
     return Principal(
         user_id=user_id, org_id=org.id, org_kind=org.kind, permissions=frozenset(PERMS)
     )
@@ -175,9 +186,54 @@ def test_two_designations_do_not_quietly_move_somebody(company: Company) -> None
     assert _view_of(company.org, "engineer_in_charge", "procurement_manager") == "procurement"
 
 
-def test_a_person_may_ask_for_another_view_by_name(company: Company) -> None:
-    """The map chooses a default; it does not fence anybody in."""
-    assert company.view("finance")["view"] == "finance"
+def test_each_person_sees_their_own_dashboard_and_nobody_elses(company: Company) -> None:
+    """Founder, 31 Dec 2026: each role sees its own dashboard, a Super Admin all four."""
+    accounts = company.person("accounts_finance")
+
+    own = company.dashboard(headers=accounts).json()
+    assert (own["view"], own["views"]) == ("finance", ["finance"])
+    for name in ("management", "procurement", "engineering"):
+        assert company.dashboard(headers=accounts, view=name).status_code == 403
+    assert company.view()["views"] == list(service.VIEWS)
+
+
+def test_two_designations_open_two_dashboards_and_no_more(company: Company) -> None:
+    both = company.person("engineer_in_charge", "procurement_manager")
+
+    assert company.dashboard(headers=both).json()["views"] == ["procurement", "engineering"]
+    assert company.dashboard(headers=both, view="finance").status_code == 403
+
+
+def test_the_dashboard_can_be_narrowed_to_one_project(company: Company) -> None:
+    other = company.build(code=f"EPC-{uuid.uuid4().hex[:6].upper()}")
+
+    whole = company.view()
+    one = company.dashboard(project_id=other["project_id"]).json()
+
+    assert (whole["projects_in_scope"], one["projects_in_scope"]) == (2, 1)
+    assert [r["project_id"] for r in one["panels"]["by_project"]] == [other["project_id"]]
+    assert one["panels"]["budget"]["approved_capex_paise"] == other["capex_budget_paise"]
+    assert company.dashboard(project_id=str(uuid.uuid4())).status_code == 404
+
+
+def test_a_category_says_what_it_does_not_narrow(company: Company) -> None:
+    assert company.view()["not_by_category"] == []
+    assert "budget" in company.dashboard(category="Cement").json()["not_by_category"]
+
+
+def test_the_lists_need_the_permission_of_their_own_screen(company: Company) -> None:
+    """The counts were always here; the lists name records, so they ask for more."""
+    lists = {
+        "requisitions.view_all": {"open_requisitions", "needed_soon", "requisition_stages"},
+        "rfq.view_all": {"rfq_board", "to_compare"},
+        "purchase_orders.view_all": {"orders_total", "to_receive", "late_orders"},
+    }
+    every = {name for names in lists.values() for name in names}
+    assert not every & set(company.view()["panels"])
+    for permission, names in lists.items():
+        reader = company.person("super_admin", also=(permission,))
+        found = company.dashboard(headers=reader, view="management").json()["panels"]
+        assert every & set(found) == names, permission
 
 
 # -- who may open them -------------------------------------------------------------------
@@ -426,6 +482,7 @@ def test_the_approvals_box_counts_and_does_not_name_an_approver(company: Company
 
     assert "scope" in box and "open_value_paise" in box
     assert not any("approver" in key or "holder" in key for key in box)
+    assert box["waiting_on"] == {}, "designations and counts only"
 
 
 def test_without_the_approval_engine_the_figure_is_named_again(
@@ -454,13 +511,13 @@ def test_the_dashboard_permission_alone_opens_no_other_modules_figures(company: 
     world, every = company.world, {p for _, panels, _ in closed.values() for p in panels}
     capabilities = get_registry().closure({c for _, _, c in closed.values()})
     for permission, (view, _, _) in closed.items():
-        reader = world.user(company.org, *PERMS, permission)
+        reader = company.person("super_admin", also=(permission,))
         before = company.dashboard(headers=reader, view=view).json()
         assert not every & set(before["panels"]), "not licensed"
     world.entitle(company.org, *capabilities)
     for permission, (view, panels, _) in closed.items():
         assert not every & set(company.view(view)["panels"]), "licensed, not permitted"
-        reader = world.user(company.org, *PERMS, permission)
+        reader = company.person("super_admin", also=(permission,))
         body = company.dashboard(headers=reader, view=view).json()
         assert every & set(body["panels"]) == panels, permission
 
@@ -514,3 +571,19 @@ def test_the_headline_counts_the_tender_conditions_a_person_rated(company: Compa
 
     assert "tender_conditions_high_risk" not in headline
     assert headline["projects"] == 1
+
+
+# -- the start page ------------------------------------------------------------------------
+
+
+def test_the_start_page_shows_only_the_steps_a_person_may_open(company: Company) -> None:
+    def steps(headers: Any) -> set[str]:
+        answer = company.world.client.get("/api/v1/analytics/start", headers=headers)
+        assert answer.status_code == 200, answer.text
+        return set(answer.json()["steps"])
+
+    nothing = steps(company.person("store_manager"))
+    some = steps(company.person("store_manager", also=("requisitions.view",)))
+
+    assert "payables" not in nothing and "orders" not in nothing
+    assert "requisitions" in some

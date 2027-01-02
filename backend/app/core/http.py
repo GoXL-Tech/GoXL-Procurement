@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
-from app.core.db import tenant_session
+from app.core.db import remember_reads, tenant_session
 from app.core.errors import Forbidden, NotAvailable, Unauthenticated
 from app.core.principal import Authenticator, Principal
 
@@ -29,11 +29,14 @@ class RequestContext:
 
 
 def get_context(
+    request: Request,
     principal: Annotated[Principal, Depends(get_principal)],
 ) -> Iterator[RequestContext]:
     with tenant_session(
         org_id=principal.org_id, org_kind=principal.org_kind, user_id=principal.user_id
     ) as db:
+        if request.method in ("GET", "HEAD"):
+            remember_reads(db)
         yield RequestContext(principal=principal, db=db)
 
 

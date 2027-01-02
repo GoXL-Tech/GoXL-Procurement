@@ -39,7 +39,9 @@ def test_summary_counts_and_values_open_approvals_and_what_waits_for_me(acx: Acx
     assert company["open_value_paise"] == 13 * LAKH * 100
     assert (company["pending"], company["clarification"]) == (2, 1)
     assert company["clarification_value_paise"] == 2 * LAKH * 100
-    assert company["by_ladder"]["order"] == {"open": 2, "open_value_paise": 10 * LAKH * 100}
+    orders = company["by_ladder"]["order"]
+    assert (orders["open"], orders["open_value_paise"]) == (2, 10 * LAKH * 100)
+    assert (orders["waiting_for_me"], orders["waiting_on"]) == (0, {"procurement_manager": 1})
     assert company["by_ladder"]["payment"]["open"] == 1
     assert company["oldest_open_at"] is not None
 

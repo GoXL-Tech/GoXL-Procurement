@@ -85,6 +85,12 @@ service orders, stock, negotiations, savings, vendor performance, the plan and p
 each behind its own screen's permission. Still absent: cycle time against a target, the
 L1/L2/L3 distribution, committed per department and a project health mark.
 
+**31 Dec 2026: D24 is decided (Anthropic) and wired.** With a key in the server's settings the
+assistant answers typed questions, the tender's clauses are suggested, and the price forecast,
+the purchase forecast, the CEO summary and a quotation comparison are explained in words. The
+figures stay the back end's own. Still by hand: reading quotation and invoice files, and
+ranking vendors for an RFQ. See `demo-hosting.md` for the settings.
+
 The rest of this section was written on 9 Dec and is kept as the record of that day.
 
 What is holding the 20 half-built screens, in order of how many it blocks:

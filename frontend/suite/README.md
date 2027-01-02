@@ -54,11 +54,12 @@ and `/reset-password` (the link in password messages) to `suite/index.html`.
 
 ## Not there yet
 
-- **Anything with AI**: reading a tender, free-text questions to the assistant. The
-  assistant answers its listed questions from the records.
+- **AI** works once the server has a key (`docs/implementation/demo-hosting.md`). Without one
+  the assistant answers its listed questions and the AI cards say that AI is not switched on.
+  Reading quotation and invoice files and matching vendors are not connected to AI yet.
 - **Messages** (e-mail, SMS, WhatsApp) and the **government's GSTIN / GST services** need
   providers; the back end simulates or omits them, and the screens say so.
-- The dashboards draw simple bars, not the prototype's Chart.js charts; exports are CSV.
+- Exports are CSV.
 - Printing uses the browser's print, not a designed PDF.
 - Fields the prototype shows and the back end has no source for: see
   `docs/implementation/frontend-backend-fit.md`.
@@ -82,3 +83,16 @@ in a real browser, about a minute in all:
 - **rules**: the list above, permissions in the menu, a session that ends, a phone.
 
 `SHOTS=/some/folder` keeps screenshots.
+
+## Screens without a back end yet
+
+The final design has screens the back end does not serve yet: Project Schedule, Add your BOQ,
+Cost & Margin Control, Our Rules, Material Reconciliation, BOQ Revisions & Extras, Work Done &
+Client Billing, Brand & Theme. On a demonstration only, `js/screens/preview.js` runs them from
+the design file in a sandboxed frame (`preview.html`) with its own sample data, marked "not
+connected yet". Nothing typed there is saved. To connect one: give it a module in
+`js/screens/`, put it in the menu in `js/app.js` with its licence and permissions, and take it
+out of `PAGES` in `preview.js`.
+
+The browser keeps three things about the look only (`js/keep.js`): menu pinned, groups open,
+tour seen.

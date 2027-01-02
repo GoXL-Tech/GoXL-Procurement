@@ -3,6 +3,7 @@
     CAPABILITY                            the licence this module needs
     listing(db, actor, ...)               the invoices this person may see, newest first
                                           (it checks their permission itself)
+    match(db, invoice_id)                 BR-501 as it stands now: PO, GRN and invoice
     summary(db, actor)                    "Invoices to action" (with mismatches) for the
                                           PO screen's count box
     invoiced_by_order(db, po_ids=None)    invoiced quantity per purchase order line,
@@ -29,6 +30,7 @@ from app.modules.invoices.service import (
     invoiced_by_order,
     invoiced_spend,
     listing,
+    match,
     summary,
 )
 
@@ -39,5 +41,6 @@ __all__ = [
     "invoiced_by_order",
     "invoiced_spend",
     "listing",
+    "match",
     "summary",
 ]

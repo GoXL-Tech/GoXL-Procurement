@@ -209,7 +209,7 @@ def test_one_purchase_from_need_to_payment(acx: Acx) -> None:
     figures = call("GET", "reporting/analytics", admin)["kpis"]
     assert figures["savings_vs_tender_paise"] == saving
     assert figures["live_committed_paise"] == landed * CEMENT_QTY
-    assert answer("committed")["figures"]["committed_paise"] == po["total_paise"]
+    assert answer("committed")["figures"]["committed_paise"] == landed * CEMENT_QTY
     # The CEO is on no project yet, so spend is named as missing and not shown as nothing.
     ceo = call("GET", "analytics/ceo-summary", ceo_user)
     assert "invoiced_paise" not in ceo["headline"]
@@ -238,8 +238,15 @@ def test_one_purchase_from_need_to_payment(acx: Acx) -> None:
     assert (rfqs["awarded"], rfqs["ready_to_compare"]) == (1, 0), rfqs
     assert boards["finance"]["panels"]["payables"]["total_pending_paise"] == 0
     left = {a["id"] for board in boards.values() for a in board["not_available"]}
-    assert left == {"cycle_time", "price_distribution"}
-    assert str(po["total_paise"]) in json.dumps(ceo), "the CEO sees the order placed"
+    assert left == {"price_distribution"}, "two quotes only: L1, L2 and L3 need three"
+    desk = boards["management"]["panels"]
+    assert (desk["rfq_board"]["total"], desk["orders_total"]) == (1, 1)
+    assert desk["rfq_board"]["rows"][0]["stage"] == "order_released"
+    assert {s["stage"]: s["count"] for s in desk["requisition_stages"]}["delivered"] == 1
+    assert desk["to_receive"]["count"] == desk["late_orders"]["count"] == 0
+    assert desk["by_project"][0]["received_paise"] > 0
+    assert boards["finance"]["panels"]["invoice_queue"]["count"] == 0, "it is paid"
+    assert str(landed * CEMENT_QTY) in json.dumps(ceo), "the CEO sees the order placed"
 
     # -- and it is all on the record, and none of it another company's
     trail = {action for action, _ in acx.audit(org)}

@@ -32,15 +32,18 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.db import remembered, set_tenant_context
 from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.money import to_paise
-from app.core.principal import Principal
+from app.core.principal import OrgKind, Principal
 from app.modules.quotations.public import comparison
 from app.modules.rfq.public import get as get_rfq
+from app.modules.rfq.public import hold_award_or_negotiation
 from app.modules.rfq.public import listing as rfq_listing
 from app.modules.vendors.public import companies_of_vendor, party_refs
 from app.platform.audit.public import record
+from app.platform.entitlements.public import is_available
 from app.platform.organisations.public import rule_preset
 
 MODULE = "negotiation"
@@ -406,6 +409,8 @@ def _audit(db: Session, actor: Principal, action: str, row_id: uuid.UUID, **data
 def propose(
     db: Session, actor: Principal, rfq_id: uuid.UUID, vendor_org_ids: list[uuid.UUID]
 ) -> dict[str, Any]:
+    get_rfq(db, actor, rfq_id)  # 404 outside the person's projects, before any lock
+    hold_award_or_negotiation(db, rfq_id)  # an award clicked at the same moment waits
     found = suggestion(db, actor, rfq_id)
     if not found["can_start"]:
         raise Conflict(found["blocked_reason"])
@@ -479,16 +484,23 @@ def propose(
     return get(db, actor, neg_id)
 
 
+# Each approval is saved only if, at that very moment, the negotiation is still waiting,
+# this approval is still empty and the other one was not given by the same person. The
+# database re-reads the row after any approval saved at the same moment, so two clicks at
+# once can neither let one person give both (W5) nor let a second approver overwrite the
+# first.
 _APPROVE_SQL = {
     "technical": (
         "UPDATE negotiations SET technical_ok_by = :u, technical_ok_at = now(),"
         " status = CASE WHEN commercial_ok_by IS NOT NULL THEN 'open' ELSE status END"
-        " WHERE id = :i"
+        " WHERE id = :i AND status = 'shortlist_pending' AND technical_ok_by IS NULL"
+        " AND commercial_ok_by IS DISTINCT FROM :u"
     ),
     "commercial": (
         "UPDATE negotiations SET commercial_ok_by = :u, commercial_ok_at = now(),"
         " status = CASE WHEN technical_ok_by IS NOT NULL THEN 'open' ELSE status END"
-        " WHERE id = :i"
+        " WHERE id = :i AND status = 'shortlist_pending' AND commercial_ok_by IS NULL"
+        " AND technical_ok_by IS DISTINCT FROM :u"
     ),
 }
 
@@ -508,7 +520,13 @@ def approve(db: Session, actor: Principal, negotiation_id: uuid.UUID, which: str
         raise Conflict("this approval has already been given")
     if getattr(row, other) == actor.user_id:
         raise Conflict("the same person cannot give both approvals of a shortlist")
-    db.execute(text(_APPROVE_SQL[which]), {"u": actor.user_id, "i": negotiation_id})
+    saved = db.execute(text(_APPROVE_SQL[which]), {"u": actor.user_id, "i": negotiation_id})
+    if saved.rowcount != 1:  # type: ignore[attr-defined]
+        # Someone approved at the same moment: say why, from what is there now.
+        now_row = _row(db, negotiation_id)
+        if getattr(now_row, other) == actor.user_id:
+            raise Conflict("the same person cannot give both approvals of a shortlist")
+        raise Conflict("this approval has already been given")
     _audit(db, actor, f"{which}_approved", negotiation_id)
     return get(db, actor, negotiation_id)
 
@@ -796,12 +814,35 @@ def set_settings(
 # -- the vendor's side -----------------------------------------------------------------------
 
 
+def _companies_running(
+    db: Session, actor: Principal, company_ids: set[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Which of these buying companies may run negotiations right now (licensed, active,
+    not switched off). A company's licence is not visible from a vendor's own context, so
+    it is read in that company's context and the vendor's context is put straight back:
+    nothing but the licence is read there."""
+    allowed = set()
+    try:
+        for company in company_ids:
+            set_tenant_context(db, org_id=company, org_kind=OrgKind.BUYER, user_id=None)
+            if is_available(db, company, CAPABILITY):
+                allowed.add(company)
+    finally:
+        set_tenant_context(db, org_id=actor.org_id, org_kind=OrgKind.VENDOR, user_id=actor.user_id)
+    return allowed
+
+
 def requests_for_vendor(db: Session, actor: Principal) -> dict[str, Any]:
     """Vendor context: the prototype's "Negotiation requests" (rounds awaiting its bid) and
-    every round it was invited to, with "My position" in an auction (its own rank only)."""
+    every round it was invited to, with "My position" in an auction (its own rank only).
+    A round of a company that no longer runs negotiations is shown closed."""
     if actor.org_kind.value != "vendor":
         raise Forbidden()
     out = vendor_requests(db)
+    running = _companies_running(db, actor, {uuid.UUID(r["company_org_id"]) for r in out})
+    for r in out:
+        if uuid.UUID(r["company_org_id"]) not in running:
+            r["open"] = False
     return {
         "awaiting_my_bid": sum(1 for r in out if r["open"]),
         "requests": out,
@@ -849,6 +890,13 @@ def submit_bid(
 ) -> dict[str, Any]:
     if actor.org_kind.value != "vendor":
         raise Forbidden()
+    mine_now = next((r for r in vendor_requests(db) if r["round_id"] == str(round_id)), None)
+    if mine_now is None:
+        raise NotAvailable()
+    company = uuid.UUID(mine_now["company_org_id"])
+    if company not in _companies_running(db, actor, {company}):
+        # The buying company switched Negotiation off (or lost it): no more bids.
+        raise Conflict("this round is closed")
     problem = db.scalar(
         text("SELECT negotiation_bid_submit(:i, :r, :p, :m)"),
         {"i": uuid.uuid4(), "r": round_id, "p": basic_rate_paise, "m": (remarks or None)},
@@ -894,9 +942,23 @@ def negotiated_rates(db: Session, rfq_id: uuid.UUID) -> dict[str, Any] | None:
     }
 
 
+def dates(db: Session) -> dict[str, tuple[dt.datetime, dt.datetime | None]]:
+    """RFQ id -> when its negotiation was proposed and when it was finalised, own company.
+    A cancelled one is left out: it settled nothing."""
+    rows = db.execute(
+        text("SELECT rfq_id, proposed_at, finalised_at FROM negotiations WHERE status <> :s"),
+        {"s": "cancelled"},
+    ).all()
+    return {str(r.rfq_id): (r.proposed_at, r.finalised_at) for r in rows}
+
+
 def in_negotiation(db: Session, rfq_id: uuid.UUID) -> bool:
     """Buyer context: whether the RFQ has a negotiation not yet finalised or cancelled (the
     RFQ's "Negotiation" stage)."""
+    return remembered(db, ("in negotiation", rfq_id), lambda: _in_negotiation(db, rfq_id))
+
+
+def _in_negotiation(db: Session, rfq_id: uuid.UUID) -> bool:
     return (
         db.execute(
             text(

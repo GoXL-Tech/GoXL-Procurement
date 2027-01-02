@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.errors import Conflict, Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.capex import boq, service, tender
+from app.modules.capex import boq, opening, service, tender
 from app.platform.ai_gateway.public import InvalidRequest
 from app.platform.documents.public import InvalidDocument, list_for_subject, store
 from app.platform.entitlements.public import requires
@@ -406,3 +406,28 @@ def extract_tender_conditions(project_id: uuid.UUID, ctx: TenderReviewerCtx) -> 
         return tender.extract(ctx.db, ctx.principal, project_id)
     except InvalidRequest as exc:
         raise Conflict(str(exc)) from exc
+
+
+# -- before this system ------------------------------------------------------------------
+
+
+class OpeningMonth(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    month: Annotated[str, Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+    committed_paise: Annotated[int, Field(ge=0, le=10**15)]
+
+
+class OpeningIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    orders: Annotated[int, Field(ge=0, le=10**6)]
+    committed_paise: Annotated[int, Field(ge=0, le=10**15)]
+    received_paise: Annotated[int, Field(ge=0, le=10**15)]
+    saving_paise: Annotated[int, Field(ge=-(10**15), le=10**15)]
+    by_month: Annotated[list[OpeningMonth], Field(max_length=120)]
+
+
+@router.put("/projects/{project_id}/opening", dependencies=[Licensed])
+def set_opening(project_id: uuid.UUID, body: OpeningIn, ctx: ManagerCtx) -> dict[str, Any]:
+    """The project's totals from before this system was used, ex-GST."""
+    require_visible(ctx.db, ctx.principal, project_id)
+    return opening.set_opening(ctx.db, ctx.principal, project_id, body.model_dump())

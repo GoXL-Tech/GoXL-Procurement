@@ -563,19 +563,19 @@ def _committed(po: Ordered) -> dict[str, Any]:
 def test_the_committed_value_is_what_the_orders_carry(po: Ordered) -> None:
     committed = _committed(po)
 
-    assert committed["total_committed_paise"] == 188_800_000, "the order's value, GST included"
+    assert committed["total_committed_paise"] == 160_000_000, "before GST, as budgets are"
     assert committed["projects"] == [
         {
             "project_id": str(po.ready.project_id),
             "orders": 1,
-            "committed_paise": 188_800_000,
+            "committed_paise": 160_000_000,
         }
     ]
     assert committed["by_month"] == [
         {
             "month": dt.date.today().strftime("%Y-%m"),
             "orders": 1,
-            "committed_paise": 188_800_000,
+            "committed_paise": 160_000_000,
         }
     ]
 
@@ -583,7 +583,7 @@ def test_the_committed_value_is_what_the_orders_carry(po: Ordered) -> None:
 def test_an_acknowledged_order_is_still_committed(po: Ordered) -> None:
     assert po.acknowledge(po.only()["id"]).status_code == 200
 
-    assert _committed(po)["total_committed_paise"] == 188_800_000
+    assert _committed(po)["total_committed_paise"] == 160_000_000
 
 
 def test_a_finished_order_is_committed_money_even_though_it_is_not_live(po: Ordered) -> None:
@@ -600,7 +600,7 @@ def test_a_finished_order_is_committed_money_even_though_it_is_not_live(po: Orde
 
     assert po.counts()["live"] == 0, "a closed order is not live"
     assert po.counts()["live_value_paise"] == 0
-    assert _committed(po)["total_committed_paise"] == 188_800_000
+    assert _committed(po)["total_committed_paise"] == 160_000_000
 
 
 def test_a_withdrawn_order_commits_nothing(po: Ordered) -> None:
@@ -618,7 +618,7 @@ def test_another_companys_orders_are_not_in_this_companys_committed_figure(
 ) -> None:
     other = Ordered(acx)
 
-    assert _committed(other)["total_committed_paise"] == 188_800_000
+    assert _committed(other)["total_committed_paise"] == 160_000_000
     assert {row["project_id"] for row in _committed(po)["projects"]} == {str(po.ready.project_id)}
 
 

@@ -7,6 +7,7 @@ the screen. The caller has checked `reporting.view` (the forecast) or
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -30,9 +31,11 @@ def purchases_by_year(db: Session, actor: Principal) -> list[dict[str, Any]]:
     ]
 
 
-def management_figures(db: Session, actor: Principal) -> dict[str, Any]:
+def management_figures(
+    db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
+) -> dict[str, Any]:
     """The Analytics tab: savings, delivery and cycle time on the projects in view."""
-    return reports.analytics(db, actor)
+    return reports.analytics(db, actor, project_id)
 
 
 def vendor_performance(db: Session, actor: Principal) -> dict[str, Any]:

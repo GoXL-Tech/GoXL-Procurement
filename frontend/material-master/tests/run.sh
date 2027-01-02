@@ -2,7 +2,7 @@
 # Browser checks for Material Master against the real back end and a throwaway database.
 #
 #   frontend/material-master/tests/run.sh              every phase
-#   frontend/material-master/tests/run.sh phase3       only that one
+#   frontend/material-master/tests/run.sh phase4       only that one
 #
 # Needs the local PostgreSQL (`make db` in backend/), Node with the `playwright` package and
 # its Chromium. Each run makes its own database on localhost, fills it with invented
@@ -40,7 +40,7 @@ uv run --quiet python -m app.cli sync-registry >/dev/null
 PYTHONPATH=. uv run --quiet python -W ignore "$SCREEN/tests/seed.py" "$SEED"
 
 suites=("$@")
-[ $# -gt 0 ] || suites=(phase1 phase2 phase3)
+[ $# -gt 0 ] || suites=(phase1 phase2 phase3 phase4 phase5)
 for suite in "${suites[@]}"; do
   node "$SCREEN/tests/$suite.js" >"$work/$suite" 2>&1 & kids+=($!)
 done

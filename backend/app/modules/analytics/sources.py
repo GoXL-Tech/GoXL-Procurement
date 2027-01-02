@@ -34,9 +34,10 @@ READERS = (
     "awaiting_rfq",  # requisitions: approved, not yet sent to RFQ
     "rfqs",  # rfq: the RFQs this person may see, with their status
     "quote_counts",  # quotations: live quotes per RFQ
-    "rfq_awards",  # quotations: which RFQs have an award that stands
     "po_counts",  # purchase_orders: live, awaiting acknowledgement, overdue
     "po_committed",  # purchase_orders: committed value per project and month
+    "openings",  # capex: what each project had bought before this system was used
+    "called_off",  # bulk_orders: requisitions answered by a call-off, with its order
     "po_listing",  # purchase_orders: orders, for per-project and due-date counts
     "departments",  # platform: a project's departments and their CAPEX shares
     "vendors",  # vendors: this company's vendors and their relationship status
@@ -46,13 +47,25 @@ READERS = (
     # Each of these also needs the owning screen's own permission (`wire_analytics`): most
     # are company-wide there, and the dashboard permission alone must not open them.
     "invoices",  # invoices: purchase invoices with their status
+    "invoice_match",  # invoices: one invoice against its order and receipts, as of now
     "payables",  # payables: unpaid, overdue and accrued bills
     "service_orders",  # service_orders: work orders, billed and waiting
     "stock",  # inventory: stock and asset totals
     "negotiations",  # negotiation: rounds and what they saved
     "performance",  # reporting: savings, vendor delivery and cycle time
+    "savings",  # reporting: the saving alone, also for whoever awards quotations
     "past_purchases",  # reporting: what was bought each year
     "plan",  # planner: planned materials and when their RFQ must go out
+    "charts",  # reporting: L1/L2/L3 prices, best vendors, days per buying stage
+    # The records behind the Dashboard's lists and boards (`desk.py`).
+    "requisition_list",  # requisitions: the ones this person may open
+    "rfq_list",  # rfq: the ones this person may open
+    "rfq_vendors",  # rfq: who was invited
+    "quoted_vendors",  # quotations: who has answered
+    "award_statuses",  # quotations: awards waiting for approval or approved
+    "order_list",  # purchase_orders: the ones this person may open
+    "order_lines",  # purchase_orders: what each order asks for
+    "items",  # materials: code, HSN and category of each material
 )
 
 _registered: dict[str, Callable[..., Any]] = {}
@@ -104,9 +117,8 @@ ABSENT: dict[str, str] = {
         " could follow, from the AI Procurement Planner. It needs materials in the plan." + ASK
     ),
     "cycle_time": (
-        "Average days per procurement stage against a target. No target is recorded for"
-        " any stage; the reference prototype carries its targets as fixed numbers in its"
-        " own code, and copying them would be inventing this company's service levels."
+        "Average days per buying stage, from Reports & Analytics. It needs records that have"
+        " passed a stage." + ASK
     ),
     "vendor_performance": (
         "Vendor scores and on-time percentage, from Reports & Analytics. They need orders"
@@ -133,8 +145,8 @@ ABSENT: dict[str, str] = {
     "negotiations": ("Negotiation rounds and what they saved, from Negotiation & Auction." + ASK),
     "stock_on_hand": ("Stock and asset totals, from Inventory & Assets." + ASK),
     "price_distribution": (
-        "L1 / L2 / L3 landed rates as a share of the tender rate. `quotations`"
-        " publishes a comparison per RFQ; a distribution across RFQs is not published."
+        "L1 / L2 / L3 landed rates as a share of the tender rate, from Reports & Analytics."
+        " It needs an RFQ with two quotes and a tender rate on its material." + ASK
     ),
     "purchase_history": ("What was bought in each year, from Past Data & Forecast." + ASK),
     "project_health": (

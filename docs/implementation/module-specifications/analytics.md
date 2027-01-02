@@ -150,9 +150,20 @@ then named as missing, not shown as nothing.
 ```
 GET /dashboard[?view=management|procurement|engineering|finance]   analytics.dashboard.view
 GET /ceo-summary                                                   analytics.ceo_summary.view
+GET /start[?project_id=]                                           anybody in the company
 ```
 
-Both need the `analytics.dashboard` licence; an unlicensed company gets **404**, not 403,
+`/start` is the first page after signing in (final design, 2 Jan 2027): what is open at each
+step from a requisition to a paid bill, and what waits for this person. Each step needs the
+permission of its own screen and is left out without it. For a Super Admin every open
+approval waits, because they may decide in anybody's place.
+
+The achieved saving on the procurement dashboard is also shown to whoever holds
+`quotations.award`, without the vendors' scores (asked for by the founder for the
+Procurement Officer, 2 Jan 2027). The category filter lists the whole catalogue.
+
+
+All need the `analytics.dashboard` licence; an unlicensed company gets **404**, not 403,
 so it cannot probe what it has not bought. There is no write route and no body anywhere in
 this module. A vendor company gets 403: it has no roll-up of its customer's numbers.
 

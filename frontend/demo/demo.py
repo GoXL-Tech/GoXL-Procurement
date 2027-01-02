@@ -42,6 +42,7 @@ from tests.vendor_helpers import act, buyer, check, invite, register  # noqa: E4
 
 API = "/api/v1"
 PORT = 5180
+PAST = HERE.parents[1] / "backend" / "app" / "demo" / "past-purchases.csv"
 PROTOTYPE = HERE.parent / "prototype" / "meridian-procurement-suite.html"
 BOOT = "/* ==== boot ==== */"
 CHART_JS = "https://registry.npmjs.org/chart.js/-/chart.js-4.4.1.tgz"
@@ -123,7 +124,7 @@ def fill(app: Any, cl: TestClient) -> dict[str, str]:
         bands = [{"up_to_paise": None, "steps": ["project_manager"]}]
         send("PUT", f"approvals/rules/{kind}", json={"bands": bands})
 
-    past = (HERE / "past-purchases.csv").read_bytes()
+    past = PAST.read_bytes()
     send("POST", "reporting/history/import", files={"file": ("past-purchases.csv", past, "text/csv")},
          data={"confirm": "true"})  # fmt: skip
     platform = acx.world.org(OrgKind.PLATFORM).id
@@ -256,6 +257,30 @@ def answers(cl: TestClient, h: dict[str, str]) -> dict[str, Any]:
     return out
 
 
+# Faults of the supplied prototype's other pages, mended in this copy only: three texts print
+# "undefined"; "Login as" offers people whose only project is not in the sample data; one
+# sample requisition has every approval but still waits for one, which stops the whole
+# Material Requisitions page.
+MENDED = (
+    ("'System invoice · '+x.po)", "'System invoice'+(x.po?' · '+x.po:''))"),
+    (
+        """{h:'Other rights',f:r=>'<span class="sm">'+r[2]+'</span>'}""",
+        """{h:'Other rights',f:r=>'<span class="sm">'+(r[2]||'–')+'</span>'}""",
+    ),
+    ("svc_cert:'Certify", "svc_approve:'Approve service / work orders',svc_cert:'Certify"),
+    (
+        "ac = ac0.filter(a => DB.inDemo(a, dm)",
+        "ac = ac0.filter(a => (!a.projects || DB.data.projects.some(p =>"
+        " a.projects.indexOf(p.code) >= 0)) && DB.inDemo(a, dm)",
+    ),
+    ("this.data = seed(); this.save(); }", "this.data = seed(); mendSample(); this.save(); }"),
+)
+APPROVED = (
+    "window.mendSample=()=>DB.data.reqs.forEach(r=>{if(r.status==='Awaiting Approval'"
+    "&&r.rq&&!r.rq.done&&!Flow.cur(r)){r.rq.done=true;r.status='Submitted'}});mendSample();"
+)
+
+
 def chart_js() -> str:
     import io
     import tarfile
@@ -275,9 +300,14 @@ def page(given: str) -> str:
     head = f"<script>{chart_js().replace('</script', '<\\/script')}</script><script>{given}</script>"
     html = html[:start] + head + html[end:]
     assert html.count(BOOT) == 1
+    for old, new in MENDED:
+        assert html.count(old) == 1, old
+        html = html.replace(old, new)
     # Its own saved data, apart from the prototype's; opens signed in, on Market Rates.
     opening = (
-        "(function(){DB.load();DB.data.ui.user='admin';DB.data.ui.role='super_admin';DB.save();"
+        "(function(){DB.load();DB.data.ui.user='admin';DB.data.ui.role='super_admin';"
+        + APPROVED
+        + "DB.save();"
         "if(!location.hash)location.hash='market'})();"
     )
     screens = (HERE / "screens.js").read_text(encoding="utf-8")

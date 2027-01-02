@@ -5,6 +5,7 @@
     plan_or_none(db, project_id)     the same, or None where no plan was made
     plans(db, actor=None)            every project's plan, for a list or a roll-up
     tender_risk_counts(db)           per project: tender conditions by the risk a person set
+    openings(db)                     per project: totals bought before this system was used
     register_committed(reader)       wiring: who says what has been committed per project
 
 Projects & Budget and Department Views read these for the figures in rupees. A project
@@ -19,12 +20,14 @@ are left out, which is what a roll-up with its own commitment source wants.
 
 from __future__ import annotations
 
+from app.modules.capex.opening import openings
 from app.modules.capex.ports import register_committed
 from app.modules.capex.service import CAPABILITY, plan, plan_or_none, plans
 from app.modules.capex.tender import risk_counts as tender_risk_counts
 
 __all__ = [
     "CAPABILITY",
+    "openings",
     "plan",
     "plan_or_none",
     "plans",

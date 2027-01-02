@@ -6,6 +6,7 @@
     quoted_vendors(db, rfq_ids)      which vendors have a live quote on which RFQ
     award_of(db, actor, rfq_id)      the award on an RFQ, or None
     approved_award(db, approval_id)  what purchase orders needs to raise the PO
+    award_statuses(db, rfq_ids)      RFQ id -> pending_approval or approved
     standing_awards(db, rfq_ids)     which of these RFQs have a pending or approved award
     withdraw_award(db, ...)          its order was cancelled or could not be issued
     quotes_for_vendor(db)            vendor context: this vendor's own quotes
@@ -30,6 +31,7 @@ from app.modules.quotations.service import (
     ReferenceRates,
     approved_award,
     award_of,
+    award_statuses,
     comparison,
     quote_counts,
     quoted_vendors,
@@ -47,6 +49,7 @@ __all__ = [
     "ReferenceRates",
     "approved_award",
     "award_of",
+    "award_statuses",
     "comparison",
     "quote_counts",
     "quoted_vendors",

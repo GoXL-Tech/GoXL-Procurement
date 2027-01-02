@@ -164,8 +164,7 @@ def _view(
         "closed_at": row.closed_at.isoformat() if row.closed_at else None,
         "closed_by": str(row.closed_by) if row.closed_by else None,
         "close_reason": row.close_reason,
-        # Once every line has been accepted nothing is late, even though the order stays live
-        # until it is closed.
+        # An order that has arrived in full is not late, even before anyone closes it.
         "overdue": row.status in OPEN_STATUSES
         and row.delivery_due < dt.date.today()
         and (received or {}).get("status") != "full",
@@ -751,7 +750,7 @@ def listing(
 
 def counts(db: Session, actor: Principal) -> dict[str, Any]:
     """The screen's count boxes: live orders and their value, how many are waiting for the
-    vendor to acknowledge, and how many are past their delivery date with goods still to come.
+    vendor to acknowledge, and how many are past their delivery date.
 
     "Invoices to action" is Aarya's half of the screen and is not counted here.
     """
@@ -762,25 +761,27 @@ def counts(db: Session, actor: Principal) -> dict[str, Any]:
         "SELECT count(*) FILTER (WHERE status = ANY(:statuses)) AS live,"  # noqa: S608
         " coalesce(sum(total_paise) FILTER (WHERE status = ANY(:statuses)), 0) AS value,"
         " count(*) FILTER (WHERE status = 'issued') AS awaiting_acknowledgement,"
-        " coalesce(array_agg(id) FILTER (WHERE status = ANY(:statuses)"
-        "   AND delivery_due < current_date), '{}') AS past_due"
+        " array_agg(id) FILTER (WHERE status = ANY(:statuses)"
+        "   AND delivery_due < current_date) AS past_due"
         f" FROM purchase_orders WHERE true{where}"
     )
     row = db.execute(text(sql), params).one()
-    received = _receipts_for(db, actor, list(row.past_due)) or {}
-    arrived = sum(1 for r in received.values() if r["status"] == "full")
+    past_due = list(row.past_due or [])
+    arrived = (receipt_status(db, actor, past_due) or {}) if past_due else {}
     return {
         "live": int(row.live),
         "live_value_paise": int(row.value),
         "awaiting_acknowledgement": int(row.awaiting_acknowledgement),
-        "overdue": len(row.past_due) - arrived,
+        "overdue": sum(1 for i in past_due if arrived.get(str(i)) != "full"),
     }
 
 
 COMMITTED_STATUSES = ("issued", "acknowledged", "closed")
 
 
-def committed(db: Session, actor: Principal) -> dict[str, Any]:
+def committed(
+    db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
+) -> dict[str, Any]:
     """What this company has **committed** through purchase orders, per project and per month.
 
     Committed means an order exists: `issued`, `acknowledged` or `closed`. A **cancelled**
@@ -788,6 +789,9 @@ def committed(db: Session, actor: Principal) -> dict[str, Any]:
     the same figure as `counts()["live_value_paise"]`, which is only what is still open -
     a delivered and closed order is money committed, and a budget that forgot it would
     read as unspent.
+
+    The value is the goods with freight and other charges, **ex-GST**: a CAPEX budget is
+    made from tender rates, which carry no GST either.
 
     It is **not** money spent. What was actually received and invoiced is goods receipts
     and invoices, neither of which exists; a caller that needs "actual" must say so is
@@ -799,10 +803,13 @@ def committed(db: Session, actor: Principal) -> dict[str, Any]:
     _buyer_or_refuse(actor)
     where, params = _scope(db, actor)
     params["statuses"] = list(COMMITTED_STATUSES)
+    if project_id is not None:
+        where += " AND project_id = :only"
+        params["only"] = project_id
     rows = db.execute(
         text(
             "SELECT project_id, count(*) AS orders,"  # noqa: S608
-            " coalesce(sum(total_paise), 0) AS committed"
+            " coalesce(sum(landed_value_paise), 0) AS committed"
             f" FROM purchase_orders WHERE status = ANY(:statuses){where}"
             " GROUP BY project_id"
         ),
@@ -811,7 +818,7 @@ def committed(db: Session, actor: Principal) -> dict[str, Any]:
     months = db.execute(
         text(
             "SELECT to_char(date_trunc('month', issued_at), 'YYYY-MM') AS month,"  # noqa: S608
-            " count(*) AS orders, coalesce(sum(total_paise), 0) AS committed"
+            " count(*) AS orders, coalesce(sum(landed_value_paise), 0) AS committed"
             f" FROM purchase_orders WHERE status = ANY(:statuses){where}"
             " GROUP BY 1 ORDER BY 1"
         ),

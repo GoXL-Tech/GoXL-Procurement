@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
-from app.modules.service_orders import standards
+from app.modules.service_orders import equipment, standards
 from app.modules.services.public import get_item, project_line_id, record_awarded_quantity
 from app.modules.vendors.public import party_refs
 from app.platform.audit.public import record
@@ -871,8 +871,13 @@ def _totals(db: Session, order_id: uuid.UUID) -> dict[str, int]:
     row = db.execute(
         text(
             "SELECT coalesce(sum(taxable_paise), 0) AS billed,"
+            " coalesce(sum(taxable_paise + gst_paise), 0) AS billed_gst,"
             " coalesce(sum(retention_paise), 0) AS retention,"
             " count(*) FILTER (WHERE status IN ('submitted', 'certified')) AS waiting,"
+            " count(*) FILTER (WHERE status = 'submitted') AS to_certify,"
+            " coalesce(sum(net_paise) FILTER (WHERE status = 'submitted'), 0) AS uncertified,"
+            " coalesce(sum(net_paise) FILTER (WHERE status NOT IN ('submitted', 'paid')), 0)"
+            " AS accrued,"
             " count(*) FILTER (WHERE status IN ('approved', 'invoiced', 'in_finance',"
             " 'cleared')) AS with_finance,"
             " coalesce(sum(net_paise) FILTER (WHERE status = 'paid'), 0) AS paid"
@@ -882,8 +887,13 @@ def _totals(db: Session, order_id: uuid.UUID) -> dict[str, int]:
     ).one()
     return {
         "billed_paise": int(row.billed),
+        "billed_total_paise": int(row.billed_gst),  # with GST
         "retention_held_paise": int(row.retention),
         "bills_waiting": int(row.waiting),
+        "bills_to_certify": int(row.to_certify),
+        "to_certify_paise": int(row.uncertified),
+        # Accepted for payment (certified or later) and not paid yet.
+        "accrued_paise": int(row.accrued),
         "bills_in_finance": int(row.with_finance),
         "paid_paise": int(row.paid),
     }
@@ -899,6 +909,7 @@ def order_view(db: Session, order_id: uuid.UUID) -> dict[str, Any]:
     out["billed_pct"] = (
         round(out["billed_paise"] * 100 / order.value_paise, 1) if order.value_paise else 0
     )
+    out["equipment"] = equipment.of_order(db, order_id)
     out["bills"] = [
         bill_view(db, b)
         for b in db.scalars(
@@ -926,6 +937,7 @@ def list_orders(
         {"v": vendor_org_id, "p": project_id},
     ).scalars()
     out = []
+    deployed = equipment.counts(db)
     for oid in rows:
         order = _order(db, oid)
         st = _sync(db, order)
@@ -941,6 +953,8 @@ def list_orders(
                 "site": order.site,
                 "status": st,
                 "value_paise": order.value_paise,
+                "total_paise": order.value_paise + _pct(order.value_paise, order.gst_bp),
+                "equipment": deployed.get(oid, 0),
                 **_totals(db, oid),
                 "created_at": order.created_at,
             }
@@ -951,7 +965,13 @@ def list_orders(
 COMMITTED = ("released", "acknowledged", "in_progress", "completed", "closed")
 
 
-def committed(db: Session, actor: Principal, *, everything: bool = False) -> dict[str, Any]:
+def committed(
+    db: Session,
+    actor: Principal,
+    *,
+    everything: bool = False,
+    project_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
     """What the company has committed through service orders, per project and per month, in
     the shape of `purchase_orders.public.committed` so the two can be added.
 
@@ -966,6 +986,9 @@ def committed(db: Session, actor: Principal, *, everything: bool = False) -> dic
     ):
         scope = " AND project_id = ANY(:p)"
         params["p"] = list(projects_of(db, actor.user_id))
+    if project_id is not None:
+        scope += " AND project_id = :only"
+        params["only"] = project_id
     rows = db.execute(
         text(
             "SELECT project_id, value_paise, gst_bp,"  # noqa: S608 - a fixed filter

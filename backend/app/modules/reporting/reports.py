@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
+from app.core.db import remembered
 from app.core.errors import NotAvailable
 from app.core.principal import Principal
 from app.modules.purchase_orders.public import listing as po_listing
@@ -34,7 +35,13 @@ from app.modules.reporting.live import every_line
 from app.modules.requisitions.public import listing as requisition_listing
 from app.modules.rfq.public import listing as rfq_listing
 from app.modules.vendors.public import SCORE_BANDS as BANDS
-from app.modules.vendors.public import party_refs, score_band, score_card
+from app.modules.vendors.public import (
+    opening_records,
+    party_refs,
+    score_band,
+    score_card,
+    with_opening,
+)
 from app.platform.projects.public import listing as project_listing
 from app.platform.projects.public import sees_every_project
 
@@ -191,8 +198,10 @@ class Book:
                     )
             today = _today()
             out = {}
-            for vid in set(orders) | set(ratios):
+            before = opening_records(self.db)
+            for vid in set(orders) | set(ratios) | set(before):
                 c = score_card(orders.get(vid, []), self.deliveries, ratios.get(vid), today)
+                c = with_opening(c, before.get(vid))
                 if c["orders"] or ratios.get(vid):
                     out[vid] = c
             return out
@@ -277,6 +286,13 @@ class Book:
                 return None
 
         return self._once(f"cmp:{rfq_id}", make)  # type: ignore[no-any-return]
+
+
+def book(db: Session, actor: Principal, project_id: uuid.UUID | None) -> Book:
+    """The one book of this request: the figures and the charts read the same records once."""
+    return remembered(
+        db, ("reports.book", actor.user_id, project_id), lambda: Book(db, actor, project_id)
+    )
 
 
 # -- the reports (prototype REP, in its order) ------------------------------------------
@@ -790,7 +806,7 @@ def _stage(b: Book, req: dict[str, Any], rfq_of: dict[str, dict[str, Any]]) -> s
 
 
 def analytics(db: Session, actor: Principal, project_id: uuid.UUID | None = None) -> dict[str, Any]:
-    b = Book(db, actor, project_id)
+    b = book(db, actor, project_id)
     live = sum(po["landed_value_paise"] for po in b.live_orders)
     legacy = sum(v for code, v in b.legacy_by_project.items() if b.in_view(code))
     total = live + legacy

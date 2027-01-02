@@ -78,6 +78,17 @@ def register_invoices(reader: InvoiceReader | None) -> None:
     _invoices = reader
 
 
+# A call-off may answer a requisition that still waits for Procurement. The list of those is
+# RFQ Management's ("Requisition queue"), which this module does not depend on either.
+RequisitionReader = Callable[[Session, Principal], list[dict[str, Any]]]
+_waiting: RequisitionReader | None = None
+
+
+def register_requisitions(reader: RequisitionReader | None) -> None:
+    global _waiting
+    _waiting = reader
+
+
 class InvalidBulkOrder(ValueError):
     pass
 
@@ -208,7 +219,7 @@ def _call_offs(db: Session, order_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
             "SELECT c.id, c.number, c.bulk_order_id, c.allocation_id, c.project_id,"
             " c.quantity, c.required_by, c.department_id, c.remarks, c.value_paise,"
             " c.gst_paise, c.released_by, c.released_at, c.po_id, c.po_number,"
-            " c.cancelled_at, a.site_name"
+            " c.cancelled_at, c.requisition_id, a.site_name"
             " FROM bulk_call_offs c JOIN bulk_allocations a ON a.id = c.allocation_id"
             " WHERE c.bulk_order_id = ANY(CAST(:ids AS uuid[]))"
             " ORDER BY c.released_at DESC, c.number DESC"
@@ -255,6 +266,7 @@ def _call_off_view(c: dict[str, Any], codes: dict[str, str]) -> dict[str, Any]:
         "quantity": _s(Decimal(c["quantity"])),
         "required_by": c["required_by"].isoformat(),
         "department_id": str(c["department_id"]) if c["department_id"] else None,
+        "requisition_id": str(c["requisition_id"]) if c["requisition_id"] else None,
         "remarks": c["remarks"],
         "value_paise": c["value_paise"],
         "gst_paise": c["gst_paise"],
@@ -962,6 +974,10 @@ def call_off(
                 f"only {_s(left)} {row.uom} of this project's approved quantity is still free"
             )
 
+    requisition_id = fields.get("requisition_id")
+    if requisition_id is not None:
+        _check_requisition(db, actor, requisition_id, row, alloc["project_id"])
+
     value = _money(qty, row.rate_paise + row.freight_per_unit_paise)
     gst = _gst(value, row.gst_bp)
     db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"bco:{actor.org_id}"})
@@ -978,7 +994,8 @@ def call_off(
         text(
             "INSERT INTO bulk_call_offs (id, org_id, number, bulk_order_id, allocation_id,"
             " project_id, quantity, required_by, department_id, remarks, value_paise, gst_paise,"
-            " released_by) VALUES (:id, :o, :no, :b, :a, :p, :q, :rb, :d, :rm, :v, :g, :u)"
+            " requisition_id, released_by)"
+            " VALUES (:id, :o, :no, :b, :a, :p, :q, :rb, :d, :rm, :v, :g, :req, :u)"
         ),
         {
             "id": call_id,
@@ -993,6 +1010,7 @@ def call_off(
             "rm": fields.get("remarks"),
             "v": value,
             "g": gst,
+            "req": requisition_id,
             "u": actor.user_id,
         },
     )
@@ -1046,6 +1064,32 @@ def call_off(
     view = detail(db, actor, row.id)
     view["call_off"] = next(c for c in view["call_offs"] if c["id"] == str(call_id))
     return view
+
+
+def _check_requisition(
+    db: Session, actor: Principal, requisition_id: uuid.UUID, row: Any, project_id: Any
+) -> None:
+    waiting = _waiting(db, actor) if _waiting is not None else []
+    found = next((r for r in waiting if r["id"] == str(requisition_id)), None)
+    if found is None:
+        raise InvalidBulkOrder("that requisition is not waiting to be bought")
+    if found["project_id"] != str(project_id) or found["item_id"] != str(row.item_id):
+        raise InvalidBulkOrder("that requisition asks for something else, or for another project")
+
+
+def called_off(db: Session, requisition_ids: list[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID | None]:
+    """Which of these requisitions a live call-off answers, and its purchase order (None
+    until the order is issued)."""
+    if not requisition_ids:
+        return {}
+    rows = db.execute(
+        text(
+            "SELECT requisition_id, po_id FROM bulk_call_offs WHERE cancelled_at IS NULL"
+            " AND requisition_id = ANY(CAST(:ids AS uuid[]))"
+        ),
+        {"ids": [str(i) for i in requisition_ids]},
+    )
+    return {r.requisition_id: r.po_id for r in rows}
 
 
 def link_purchase_order(

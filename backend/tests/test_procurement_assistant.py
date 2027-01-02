@@ -244,7 +244,7 @@ def test_the_order_questions(acx: Acx, ordered: Ordered) -> None:
     assert (late["rows"][0]["days_late"], bool(late["rows"][0]["vendor"])) == (5, True)
 
     money = ask(acx, h, question_id="committed")["reply"]["answer"]
-    assert money["figures"]["committed_paise"] == po["total_paise"]
+    assert money["figures"]["committed_paise"] == 160_000_000, "before GST"
 
 
 def test_the_saving_is_the_planned_one_and_only_on_their_projects(acx: Acx, ready: Ready) -> None:

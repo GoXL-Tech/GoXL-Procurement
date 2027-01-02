@@ -25,6 +25,7 @@ READERS = (
     "deliveries",  # receiving: received / accepted per order and receipt date
     "bulk_utilisation",  # bulk_orders: one row per bulk order site -> list | None
     "service_committed",  # service_orders: value of released orders ex-GST per project id
+    "negotiation_dates",  # negotiation: when each RFQ's negotiation began and ended
     "in_negotiation",  # negotiation: whether an RFQ is in its Negotiation stage -> bool | None
 )
 
@@ -76,6 +77,11 @@ def service_committed(db: Session, actor: Principal) -> dict[str, int] | None:
 def in_negotiation(db: Session, actor: Principal, rfq_id: Any) -> bool | None:
     fn = _registered.get("in_negotiation")
     return None if fn is None else fn(db, actor, rfq_id)
+
+
+def negotiation_dates(db: Session, actor: Principal) -> dict[str, tuple[Any, Any]]:
+    fn = _registered.get("negotiation_dates")
+    return {} if fn is None else fn(db, actor) or {}
 
 
 def negotiation_wired(db: Session, actor: Principal) -> bool:

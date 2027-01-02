@@ -1,20 +1,58 @@
 /* Everything a person can do before signing in. */
-import { post } from './api.js';
-import { card, form, h } from './ui.js';
+import { get, post, session } from './api.js';
+import { act, card, form, h, table } from './ui.js';
 
 const link = (text, href) => h('a', { href }, text);
-const frame = (title, note, ...body) => h('div.gate', null, h('div.brand', null, 'GoXL Procurement'),
-  card(title, [note && h('p.muted', null, note), ...body]));
+const POINTS = ['Departments see only their own requisitions, items and deliveries', 'Project Managers see only their own projects', 'Vendors see only their own RFQs, orders and invoices', 'Every approval, order and payment is recorded'];
+const around = (...body) => h('div.gate', null,
+  h('div.side', null, h('div.brand', null, h('div.logo', null, 'G'), h('div', null, h('b', null, 'GoXL'), h('small', null, 'Procurement Suite'))),
+    h('h1', null, 'One procurement system. Every department sees what it needs.'), h('ul', null, POINTS.map((p) => h('li', null, p)))),
+  h('div.in', null, body));
+const frame = (title, note, ...body) => around(h('h1', { style: 'margin-bottom:14px' }, title), card(null, [note && h('p.muted', null, note), ...body]));
+
+/** The logins of the invented company. The back end gives none unless it runs a demonstration. */
+export const demo = {
+  logins: [],
+  /** The page's first question. A free server sleeps when nobody visits, so while there is no
+   * proper answer yet, say so and ask again for up to four minutes. */
+  async read(waiting) {
+    const slow = setTimeout(waiting, 2500);
+    for (const until = Date.now() + 240_000; ;) {
+      const said = await get('demo/logins').catch((err) => err);
+      if (Array.isArray(said?.logins)) { demo.logins = said.logins; break; }
+      const asleep = !(said instanceof Error) || [0, 502, 503, 504].includes(said.status);
+      if (!asleep || Date.now() > until) break;
+      await new Promise((done) => { setTimeout(done, 3000); });
+    }
+    clearTimeout(slow);
+    // An open page keeps a demonstration awake, and with it what was added.
+    if (demo.logins.length) setInterval(() => get(session.userId ? 'auth/session' : 'demo/logins').catch(() => {}), 300_000);
+  },
+};
 
 function signIn(root, note, signedIn) {
-  root.replaceChildren(frame('Sign in', note, form({
+  const enter = async (v) => { await post('auth/login', v); await signedIn(); };   // the token in the reply is ignored
+  const box = form({
     submit: 'Sign in',
     fields: [
-      { name: 'identifier', label: 'E-mail or mobile number', required: true, autocomplete: 'username', wide: true },
-      { name: 'password', type: 'password', required: true, autocomplete: 'current-password', wide: true },
+      { name: 'identifier', label: 'E-mail or mobile number', required: true, autocomplete: 'username' },
+      { name: 'password', type: 'password', required: true, autocomplete: 'current-password' },
     ],
-    run: async (v) => { await post('auth/login', v); await signedIn(); },   // the token in the reply is ignored
-  }), h('p', { style: 'margin-top:14px' }, link('Forgot the password?', '#/forgot'), ' · ', link('Register a company', '#/register'), ' · ', link('Register as a vendor', '#/register-vendor'))));
+    run: enter,
+  });
+  const view = frame('Sign in', note, box, h('p', { style: 'margin-top:14px' }, link('Forgot the password?', '#/forgot'), ' · ', link('Register a company', '#/register'), ' · ', link('Register as a vendor', '#/register-vendor')));
+  root.replaceChildren(view);
+  if (!demo.logins.length) return;
+  const fill = (p) => { box.querySelector('[name=identifier]').value = p.identifier; box.querySelector('[name=password]').value = p.password; scrollTo(0, 0); };
+  const groups = [...new Set(demo.logins.map((p) => p.group))];
+  const one = new Set(demo.logins.map((p) => p.password)).size === 1;       // said once, not on every line
+  Promise.all(groups.map(async (g) => {
+    const rows = await table(demo.logins.filter((p) => p.group === g), [['Designation', (p) => p.role], ['Name', (p) => p.name], ['E-mail', (p) => p.identifier], ...(one ? [] : [['Password', (p) => p.password]]), ['Sees', (p) => p.sees]],
+      { acts: (p) => [h('button.btn', { type: 'button', onclick: () => fill(p) }, 'Fill'), act('Enter', { primary: true, run: () => enter(p), after: () => {} })] });
+    const block = card(null, rows);
+    block.classList.add('logins');
+    return [h('h3', null, g), block];
+  })).then((blocks) => { if (view.isConnected) view.querySelector('.in').append(one ? h('div.notice.info.same', null, 'Everyone below has the same password: ', h('code', null, demo.logins[0].password), '. Only the e-mail changes.') : '', ...blocks.flat()); });
 }
 
 function forgot(root) {

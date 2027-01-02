@@ -191,7 +191,55 @@ with TestClient(create_app()) as client:
     unpriced = company()  # has the catalogue but not the price history licence
     post(unpriced, "/items", item_code="PLAIN-1", description="No price licence", uom="Nos")
 
+    # phase 4: bulk uploads. Nothing else may write to these companies.
+    bulk = company()
+    fill(bulk, 6)
+    client.cookies.clear()
+    listed = client.get("/api/v1/materials/items?limit=200", headers=bulk["headers"]).json()
+    bulk_ids = {i["item_code"]: i["id"] for i in listed["items"]}
+    plant = project(bulk, "UPL-001", "Plant One")
+    closed = project(bulk, "UPL-002", "Plant Two")
+    request(
+        bulk,
+        "PUT",
+        f"/materials/projects/{plant}/items/{bulk_ids['STL-003']}",
+        {"tender_rate_paise": 7200050, "capex_rate_paise": 7050000, "approved_qty": "420.125"},
+    )
+    outsider = company()
+    post(outsider, "/categories", code="OUT", name="Only next door")
+
+    # phase 5: the final checks, again with companies of their own
+    final = company()
+    fill(final, 60)
+    client.cookies.clear()
+    listed = client.get("/api/v1/materials/items?limit=200", headers=final["headers"]).json()
+    final_ids = {i["item_code"]: i["id"] for i in listed["items"]}
+    site = project(final, "FIN-001", "Final One")
+    away = project(final, "FIN-002", "Final Two")
+    every = {
+        "tender_rate_paise": 7200050,
+        "capex_rate_paise": 7050000,
+        "benchmark_rate_paise": 6900000,
+        "approved_qty": "420.125",
+    }
+    for code in ("STL-003", "CEM-001", "CBL-002"):
+        request(final, "PUT", f"/materials/projects/{site}/items/{final_ids[code]}", every)
+
     out = {
+        "final": final,
+        "finalIds": final_ids,
+        "site": site,
+        "away": away,
+        "finalViewer": person(final, *see, team=[site]),
+        "finalEngineer": person(final, *see, "materials.manage", team=[site]),
+        "bulk": bulk,
+        "bulkIds": bulk_ids,
+        "plant": plant,
+        "closed": closed,
+        "outsider": outsider,
+        "bulkViewer": person(bulk, *see, team=[plant]),
+        "bulkEngineer": person(bulk, *see, "materials.manage", team=[plant]),
+        "bulkOverseer": person(bulk, "materials.view", "materials.manage", "projects.view_all"),
         "rates": rates,
         "ids": ids,
         "dahej": dahej,

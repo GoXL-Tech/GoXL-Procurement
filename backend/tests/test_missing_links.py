@@ -222,9 +222,9 @@ def test_a_released_service_order_counts_as_committed(acx: Acx) -> None:
     )
     with tenant_session(org_id=org.id, org_kind=org.kind, user_id=actor.user_id) as db:
         own = services.committed(db, actor)
-        assert own["total_committed_paise"] == ex_gst * 118 // 100
+        assert own["total_committed_paise"] == ex_gst * 118 // 100, "its own page, with GST"
         read = ports.committed(db, actor)
-        assert read is not None and read[project]["committed_paise"] == ex_gst * 118 // 100
+        assert read is not None and read[project]["committed_paise"] == ex_gst
     # and the project report, which speaks ex-GST
     report = c.call("GET", "reporting/reports/project_wise", ok=200)
     (row,) = [r for r in report["rows"] if r["committed_paise"]]

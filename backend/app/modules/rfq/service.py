@@ -227,7 +227,8 @@ def rfqs_of_requisition(db: Session, requisition_id: uuid.UUID) -> list[uuid.UUI
 
 
 def _bought(db: Session, requisition_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-    """Which of these requisitions have an award that still stands on any of their RFQs."""
+    """Which of these requisitions have an award that still stands on any of their RFQs, or
+    were called off from a bulk order."""
     if not requisition_ids:
         return set()
     of = {
@@ -240,7 +241,7 @@ def _bought(db: Session, requisition_ids: list[uuid.UUID]) -> set[uuid.UUID]:
             {"ids": [str(i) for i in requisition_ids]},
         ).all()
     }
-    return {of[i] for i in awards.awarded(db, list(of))}
+    return {of[i] for i in awards.awarded(db, list(of))} | awards.called_off(db, requisition_ids)
 
 
 def counts(db: Session, actor: Principal) -> dict[str, int]:

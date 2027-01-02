@@ -12,7 +12,7 @@ export async function receiving(route) {
   if (route.id === 'order') return receipts(route.part);
   const recorder = can('receiving.record');
   const looker = can('receiving.view', 'receiving.record');
-  return page('Receiving & GRN', 'What reached the site, what was accepted, and who confirmed it.', null, boxes(await get('receiving/summary')), tabs(route, [
+  return page('Receive Material (Challan & GRN)', 'What reached the site, what was accepted, and who confirmed it.', null, boxes(await get('receiving/summary')), tabs(route, [
     looker && ['due', 'Material deliveries', async () => card('Orders with material still to come', await table(await get('receiving/deliveries'), [['po_number', 'Order'], ['project_code', 'Project'], ['vendor_name', 'Vendor'], 'description', 'ordered', 'received', 'pending', ['delivery_due', 'Due'], ['overdue', 'Late'], ['challans_awaiting_grn', 'Waiting for GRN']], {
       open: (d) => `#/receiving/order/${d.po_id}`, empty: 'No delivery is expected.',
       acts: (d) => [recorder && act('Record a challan', { title: `Challan for ${d.po_number}`, fields: [{ name: 'challan_no', label: 'Challan number', required: true }, { name: 'challan_date', type: 'date', required: true, value: today() }, { name: 'qty', label: `Quantity (${d.uom})`, type: 'qty', required: true }, { name: 'store_id', label: 'Store', type: 'select', required: true, value: d.stores.length === 1 ? d.stores[0].id : '', options: d.stores.map((s) => [s.id, s.name]) },

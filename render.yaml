@@ -1,0 +1,19 @@
+# The demonstration on Render's free plan (docs/implementation/demo-hosting.md). The database
+# is inside the image, already filled: what people add is gone when the server sleeps.
+services:
+  - type: web
+    name: goxl-procurement
+    runtime: docker
+    dockerfilePath: ./deploy/demo/Dockerfile
+    dockerContext: .
+    plan: free
+    region: singapore
+    autoDeploy: false
+    healthCheckPath: /healthz
+    envVars:
+      # AI: leave the provider on "none" until there is a key, then set it to "anthropic".
+      # The key and the model are typed on Render's own page, never written here.
+      - { key: GOXL_AI_PROVIDER, value: none }
+      - { key: GOXL_AI_MODEL, sync: false }
+      - { key: GOXL_ANTHROPIC_API_KEY, sync: false }
+      - { key: GOXL_AI_MONTHLY_LIMIT_RUPEES, value: "1000" }

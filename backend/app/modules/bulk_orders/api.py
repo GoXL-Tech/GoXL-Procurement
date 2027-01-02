@@ -72,6 +72,7 @@ class CallOffIn(BaseModel):
     quantity: Qty
     required_by: date
     department_id: uuid.UUID | None = None
+    requisition_id: uuid.UUID | None = None
     remarks: Annotated[str | None, Field(max_length=1000)] = None
 
 

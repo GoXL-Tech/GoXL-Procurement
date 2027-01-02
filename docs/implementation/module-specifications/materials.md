@@ -172,6 +172,15 @@ project rates needs a project and goes through the usual project check, so it an
 while the `projects` module is not available. A sheet of rates never creates a material: an
 unknown code is reported as an error.
 
+**What the check catches (31 Dec 2026).** Everything that could not be stored is an invalid row
+with its reason, so it never stops the good rows at confirmation: an item code over 40
+characters (codes are compared with single spaces, as the catalogue keeps them), a rate above
+9223372036854775807 paise (`bigint`), a quantity of 10^14 or more (`numeric(18, 4)`), and `NaN` or
+`Infinity`. The same limits answer 422 when a line is set by hand. The row number is the one
+Excel shows, blank rows included; a CSV cell with a line break is still one row. A file over 5 MB
+and a damaged file are refused with 422. An upload being decided is locked, so two people
+cannot both decide it.
+
 Reading the sheet is deterministic and needs no new dependency: CSV, or the first worksheet
 of an `.xlsx` file read with the standard library (`sheets.py`). The file type is decided by
 what the file is, not by its name. A workbook carrying XML document-type or entity
@@ -255,6 +264,10 @@ movements refused, quantities needing the project check, a material not on the p
 price history needing its own licence, prices recorded and read back with the same order not
 counted twice, bad prices refused, company isolation for prices, no remaining-budget field
 anywhere, and the public reads.
+
+`backend/tests/test_material_import_checks.py` — 25 tests: the limits above at and just past the
+edge, row numbers in CSV and Excel, damaged and oversized files, two decisions at the same
+moment, and rates staying whole paise with a blank cell clearing the stored value.
 
 ## Published events (1 Dec 2026)
 

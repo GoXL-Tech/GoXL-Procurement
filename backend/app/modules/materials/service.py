@@ -27,6 +27,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.db import remembered
 from app.core.events import publish
 from app.core.principal import Principal
 from app.modules.materials import directory
@@ -48,6 +49,8 @@ BENCHMARK_SOURCE = "manual"  # BRG-M8: no other source exists yet
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 MAX_BRANDS = 20
+MAX_PAISE = 2**63 - 1  # the rate columns are bigint
+QUANTITY_LIMIT = Decimal(10) ** 14  # approved_qty is numeric(18, 4)
 HSN = re.compile(r"^[0-9]{1,8}$")  # BRG-M4: digits only; the agreed length is still open
 
 LIMITS = {
@@ -136,6 +139,8 @@ def _money(name: str, value: int | None) -> int | None:
         raise InvalidMaterial(f"{name} must be a whole number of paise")
     if value < 0:
         raise InvalidMaterial(f"{name} cannot be negative")
+    if value > MAX_PAISE:
+        raise InvalidMaterial(f"{name} is too large: at most {MAX_PAISE} paise")
     return value
 
 
@@ -147,11 +152,15 @@ def _quantity(value: str | int | float | None) -> str | None:
         amount = Decimal(str(value))
     except (ArithmeticError, TypeError, ValueError) as exc:
         raise InvalidMaterial("approved_qty must be a number") from exc
+    if not amount.is_finite():  # "NaN" and "Infinity" are numbers to Python
+        raise InvalidMaterial("approved_qty must be a number")
     if amount < 0:
         raise InvalidMaterial("approved_qty cannot be negative")
+    if amount >= QUANTITY_LIMIT:
+        raise InvalidMaterial("approved_qty is too large: at most 14 digits before the point")
     if amount.as_tuple().exponent < -4:  # type: ignore[operator]
         raise InvalidMaterial("approved_qty allows at most 4 decimal places")
-    return str(amount)
+    return f"{amount:f}"  # a spreadsheet writes 0.0001 as "1E-4"
 
 
 def _audit(
@@ -171,6 +180,7 @@ def _audit(
 
 def validate_item_fields(row: dict[str, Any]) -> None:
     """Check a material's fields without writing anything (used by the bulk import)."""
+    _text("item_code", row.get("item_code"), required=True)
     _text("description", row.get("description"), required=True)
     _text("uom", row.get("uom"), required=True)
     _text("specification", row.get("specification"))
@@ -182,7 +192,7 @@ def validate_line_fields(row: dict[str, Any]) -> None:
     """Check a project line's figures without writing anything."""
     for name in ("tender_rate_paise", "capex_rate_paise", "benchmark_rate_paise"):
         _money(name, row.get(name))
-    _quantity(row.get("approved_qty"))
+    row["approved_qty"] = _quantity(row.get("approved_qty"))  # as it will be stored
 
 
 def _publish(db: Session, actor: Principal, event_type: str, payload: dict[str, Any]) -> None:
@@ -336,7 +346,22 @@ def _item_view(row: Any) -> dict[str, Any]:
     }
 
 
+def item_briefs(db: Session) -> dict[str, dict[str, str | None]]:
+    """Item id -> its code, HSN code and category name, for the company's own catalogue."""
+    rows = db.execute(
+        text(
+            "SELECT i.id, i.item_code, i.hsn_code, c.name FROM material_items i"
+            " JOIN material_categories c ON c.id = i.category_id"
+        )
+    ).all()
+    return {str(r.id): {"code": r.item_code, "hsn": r.hsn_code, "category": r.name} for r in rows}
+
+
 def get_item(db: Session, item_id: uuid.UUID) -> dict[str, Any]:
+    return dict(remembered(db, ("material item", str(item_id)), lambda: _get_item(db, item_id)))
+
+
+def _get_item(db: Session, item_id: uuid.UUID) -> dict[str, Any]:
     row = (
         db.execute(
             text(
