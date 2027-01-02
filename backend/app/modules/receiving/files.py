@@ -8,9 +8,10 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.errors import NotAvailable
 from app.core.principal import Principal
 from app.modules.receiving.service import MODULE, InvalidReceipt
-from app.platform.documents.public import InvalidDocument, store
+from app.platform.documents.public import InvalidDocument, download_link, store
 
 MAX_FILES = 5
 PURPOSE = {"measurement": "measurement", "challan": "challan", "invoice": "vendor_invoice"}
@@ -66,3 +67,32 @@ def attachments(db: Session, kind: str, subject_id: uuid.UUID) -> list[dict[str,
     return [
         {"role": r.role, "document_id": str(r.document_id), "filename": r.filename} for r in rows
     ]
+
+
+def link(
+    db: Session, actor: Principal, kind: str, subject_id: uuid.UUID, document_id: uuid.UUID
+) -> dict[str, str]:
+    """A short-lived link (five minutes, this person only) to one file kept with a receipt.
+    The caller has already checked that the person may see the receipt; here the file must
+    really be one of that receipt's."""
+    row = db.execute(
+        text(
+            "SELECT filename FROM receiving_attachments"
+            " WHERE subject_kind = :k AND subject_id = :s AND document_id = :d"
+        ),
+        {"k": kind, "s": subject_id, "d": document_id},
+    ).first()
+    if row is None:
+        raise NotAvailable()
+    url = download_link(db, document_id, owner_module=MODULE, principal=actor)
+    return {"url": url, "filename": row.filename}
+
+
+def challan_link(db: Session, actor: Principal, document_id: uuid.UUID | None) -> dict[str, str]:
+    """The same for the one file of a delivery challan (already checked by the caller)."""
+    if document_id is None:
+        raise NotAvailable()
+    return {
+        "url": download_link(db, document_id, owner_module=MODULE, principal=actor),
+        "filename": "challan",
+    }

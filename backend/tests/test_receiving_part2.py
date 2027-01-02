@@ -350,3 +350,47 @@ def test_only_a_released_order_can_be_recorded_as_accepted(acx: Acx) -> None:
     assert r.status_code == 409 and "already accepted" in r.json()["detail"]
     view = acx.client.get(f"{API}/service-orders/{order['id']}", headers=team["officer"]).json()
     assert view["acknowledged_for_vendor"] is False  # the contractor's own yes
+
+
+# -- files kept with a receipt can be opened again (2 Jan 2027) -------------------------------
+
+
+def _open(acx: Acx, path: str, h: dict[str, str]) -> Any:
+    r = acx.client.get(path, headers=h)
+    if r.status_code != 200:
+        return r
+    return acx.client.get(r.json()["url"], headers=h)
+
+
+def test_the_measurement_sheet_of_a_service_grn_opens(works: Works) -> None:
+    g = works.record({works.shut: "10", works.paint: "0"}).json()
+    [f] = g["files"]
+    path = f"{RCV}/service-grns/{g['id']}/files/{f['document_id']}"
+    got = _open(works.acx, path, works.eic)
+    assert got.status_code == 200 and got.content == PDF[1]
+    # A file of another receipt is not reached through this one.
+    other = f"{RCV}/service-grns/{g['id']}/files/{uuid.uuid4()}"
+    assert works.acx.client.get(other, headers=works.eic).status_code == 404
+
+
+def test_the_bill_and_challan_of_a_site_purchase_open(site: Site) -> None:
+    p = site.buy("SC-FILES").json()
+    files = {f["role"]: f for f in p["files"]}
+    bill = _open(
+        site.acx,
+        f"{RCV}/site-purchases/{p['id']}/files/{files['invoice']['document_id']}",
+        site.manager,
+    )
+    assert bill.status_code == 200 and bill.content == b"%PDF-1.4 bill"
+    photo = _open(
+        site.acx,
+        f"{RCV}/site-purchases/{p['id']}/files/{files['challan']['document_id']}",
+        site.manager,
+    )
+    assert photo.status_code == 200 and photo.content.startswith(b"\xff\xd8")
+
+
+def test_the_file_of_a_delivery_challan_opens(site: Site) -> None:
+    c = site.challan("CH-FILE", "10").json()
+    got = _open(site.acx, f"{RCV}/challans/{c['id']}/file", site.manager)
+    assert got.status_code == 200 and got.content == b"%PDF-1.4 challan"

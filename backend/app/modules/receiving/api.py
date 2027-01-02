@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.core.http import RequestContext
 from app.modules.receiving import demand as _demand  # noqa: F401 - registers Inventory's source
-from app.modules.receiving import queue, routing, service, service_grn, site_purchases
+from app.modules.receiving import files, queue, routing, service, service_grn, site_purchases
 from app.modules.receiving.files import MAX_FILES
 from app.platform.entitlements.public import requires
 
@@ -107,6 +107,14 @@ async def upload_challan(
 @router.get("/challans/{challan_id}")
 def challan(challan_id: uuid.UUID, ctx: Ctx) -> dict[str, Any]:
     return service.challan(ctx.db, ctx.principal, challan_id)
+
+
+@router.get("/challans/{challan_id}/file")
+def challan_file(challan_id: uuid.UUID, ctx: Ctx) -> dict[str, str]:
+    """A short-lived link to open the challan's file (who may see the challan may open it)."""
+    c = service.challan(ctx.db, ctx.principal, challan_id)
+    doc = c.get("document_id")
+    return files.challan_link(ctx.db, ctx.principal, uuid.UUID(doc) if doc else None)
 
 
 @router.post("/challans/{challan_id}/grn", status_code=201)
@@ -217,6 +225,13 @@ def get_service_grn(grn_id: uuid.UUID, ctx: Ctx) -> dict[str, Any]:
     return service_grn.service_grn(ctx.db, ctx.principal, grn_id)
 
 
+@router.get("/service-grns/{grn_id}/files/{document_id}")
+def service_grn_file(grn_id: uuid.UUID, document_id: uuid.UUID, ctx: Ctx) -> dict[str, str]:
+    """A short-lived link to open a file of the service GRN (the measurement sheet)."""
+    service_grn.service_grn(ctx.db, ctx.principal, grn_id)  # may this person see it?
+    return files.link(ctx.db, ctx.principal, service_grn.KIND, grn_id, document_id)
+
+
 @router.post("/service-grns/{grn_id}/confirm")
 def confirm_service_grn(grn_id: uuid.UUID, body: ConfirmIn, ctx: Ctx) -> dict[str, Any]:
     return service_grn.confirm(ctx.db, ctx.principal, grn_id, remarks=body.remarks)
@@ -283,6 +298,13 @@ def list_site_purchases(ctx: Ctx, awaiting_confirmation: bool = False) -> list[d
 @router.get("/site-purchases/{purchase_id}")
 def get_site_purchase(purchase_id: uuid.UUID, ctx: Ctx) -> dict[str, Any]:
     return site_purchases.site_purchase(ctx.db, ctx.principal, purchase_id)
+
+
+@router.get("/site-purchases/{purchase_id}/files/{document_id}")
+def site_purchase_file(purchase_id: uuid.UUID, document_id: uuid.UUID, ctx: Ctx) -> dict[str, str]:
+    """A short-lived link to open a file of the site purchase (its challan or bill)."""
+    site_purchases.site_purchase(ctx.db, ctx.principal, purchase_id)  # may this person see it?
+    return files.link(ctx.db, ctx.principal, site_purchases.KIND, purchase_id, document_id)
 
 
 @router.post("/site-purchases/{purchase_id}/confirm")

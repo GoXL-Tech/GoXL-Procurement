@@ -108,6 +108,25 @@ suite('journey', async (t) => {
   await answer(b, 'Send an invoice', { invoice_no: BILL });
   const inv = sql(`SELECT id FROM purchase_invoices WHERE invoice_no = '${BILL}'`);
   await t.go(accounts, `#/orders/invoice/${inv}`);
+  // The bill file is attached, then opened again by the company and by the vendor.
+  const BILL_PDF = '%PDF-1.4 the bill of ' + BILL;
+  const opens = async (p) => {
+    const got = p.context().waitForEvent('response', (r) => r.url().includes('/documents/download/'));
+    await press(p, 'Open the bill');
+    const r = await got;
+    const again = await p.request.get(r.url(), { headers: await r.request().allHeaders() });
+    return r.status() === 200 && (await again.text()) === BILL_PDF;
+  };
+  await press(accounts, 'Attach the bill');
+  await accounts.setInputFiles('dialog [name=file]', { name: 'bill.pdf', mimeType: 'application/pdf', buffer: Buffer.from(BILL_PDF) });
+  await send(accounts);
+  t.check('the company opens the bill file', await opens(accounts));
+  await t.settle(accounts);
+  t.check('the bill can be replaced, not attached twice', await accounts.locator('#main').getByRole('button', { name: 'Replace the bill' }).count() === 1
+    && await accounts.locator('#main').getByRole('button', { name: 'Attach the bill' }).count() === 0);
+  await t.go(b, '#/myinvoices');
+  t.check('the vendor opens its own bill file', await opens(b));
+  await t.go(accounts, `#/orders/invoice/${inv}`);
   await press(accounts, 'Verify');
   await until(accounts, 'verified');
   await shot(accounts, '8-invoice');
