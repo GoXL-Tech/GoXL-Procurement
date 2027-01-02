@@ -29,11 +29,13 @@ from tests.test_service_orders import licence
 API = "/api/v1/reporting"
 CY = today().year
 HEAD = "Date,Description,Category,Qty,UoM,Rate,Amount,Vendor,Project\n"
+# This year's rows are dated 1 January: never in the future, whatever day the tests run
+# (a later January date failed every run in the first days of the year, as a future date).
 FILE = (
     HEAD
     + f"{CY - 1}-01-10,OPC 53 cement,Cement,1000,Bag,350,,Acme Cement,EPC-1\n"
-    + f"{CY}-01-10,OPC 53 cement,Cement,1000,Bag,385,,Acme Cement,EPC-1\n"
-    + f'{CY}-01-11,TMT bars 12mm,,10,MT,"60,000",,Steel Co,EPC-2\n'
+    + f"{CY}-01-01,OPC 53 cement,Cement,1000,Bag,385,,Acme Cement,EPC-1\n"
+    + f'{CY}-01-01,TMT bars 12mm,,10,MT,"60,000",,Steel Co,EPC-2\n'
     + "someday,Broken row,,1,Nos,1,,,\n"
     + "2099-01-01,Future row,,1,Nos,1,,,\n"
 )
@@ -103,7 +105,7 @@ def test_bad_imports_are_refused(acx: Acx) -> None:
 
 def test_pasted_rows_import_with_a_guessed_category(acx: Acx) -> None:
     b = buyer(acx)
-    pasted = f"{CY}-01-05, Diesel HSD, Ltr, 500, 95, Fuel Depot, EPC-3\n\n"
+    pasted = f"{CY}-01-01, Diesel HSD, Ltr, 500, 95, Fuel Depot, EPC-3\n\n"
     r = send(acx, b.admin, pasted=pasted, confirm=True)
     assert r.status_code == 200, r.text
     [line] = acx.client.get(f"{API}/history/lines", headers=b.admin).json()
@@ -213,7 +215,7 @@ def test_each_company_sees_only_its_own_history(acx: Acx) -> None:
 @pytest.fixture
 def live_source() -> Any:
     line = PurchaseLine(
-        date(CY, 1, 2),
+        date(CY, 1, 1),
         "Valves",
         "Gate valve 4in",
         "Nos",
