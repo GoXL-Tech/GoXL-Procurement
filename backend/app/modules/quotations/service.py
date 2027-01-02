@@ -37,7 +37,12 @@ from app.core.money import to_paise
 from app.core.principal import OrgKind, Principal
 from app.modules.quotations import figures, negotiation
 from app.modules.rfq.public import get as get_rfq
-from app.modules.rfq.public import invitations_for_vendor, rfqs_of_requisition
+from app.modules.rfq.public import (
+    hold_award_or_negotiation,
+    in_negotiation,
+    invitations_for_vendor,
+    rfqs_of_requisition,
+)
 from app.modules.vendors.public import approved_companies, party_refs
 from app.platform.ai_gateway import public as ai
 from app.platform.audit.public import record
@@ -463,6 +468,12 @@ def award(
     if AWARD not in actor.permissions:
         raise Forbidden()
 
+    hold_award_or_negotiation(db, rfq_id)  # a proposal clicked at the same moment waits
+    if in_negotiation(db, rfq_id):
+        # BR-313: the award is made at the negotiated rate, so not while vendors still bid.
+        raise Conflict(
+            "this RFQ is being negotiated; finalise or cancel the negotiation before the award"
+        )
     existing = _award_row(db, rfq_id)
     if existing and existing["status"] in ("pending_approval", "approved"):
         raise Conflict(f"this RFQ already has an award that is {existing['status']}")

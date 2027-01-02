@@ -20,6 +20,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 StageReader = Callable[[Session, uuid.UUID], bool | None]
@@ -36,3 +37,14 @@ def in_negotiation(db: Session, rfq_id: uuid.UUID) -> bool | None:
     if _reader is None:
         return None
     return _reader(db, rfq_id)
+
+
+def hold_award_or_negotiation(db: Session, rfq_id: uuid.UUID) -> None:
+    """Until this transaction ends, nobody else may award this RFQ or start a negotiation
+    on it. Quotations (the award) and Negotiation (the proposal) both take it before they
+    check each other, so an award and a proposal clicked at the same moment run one after
+    the other and the second sees the first."""
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"rfq-award-or-negotiation:{rfq_id}"},
+    )
