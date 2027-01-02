@@ -98,9 +98,11 @@ def remove_import(batch_id: uuid.UUID, body: Removal, ctx: ImportCtx) -> None:
 
 @router.get("/history/lines")
 def imported_lines(
-    ctx: ViewCtx, limit: Annotated[int, Query(ge=1, le=200)] = 15
+    ctx: ViewCtx,
+    limit: Annotated[int, Query(ge=1, le=200)] = 15,
+    project: Annotated[str | None, Query(max_length=60)] = None,
 ) -> list[dict[str, Any]]:
-    return history.imported_lines(ctx.db, limit=limit)
+    return history.imported_lines(ctx.db, limit=limit, project=project)
 
 
 @router.get("/history/template")

@@ -80,6 +80,7 @@ def _view(
     return {
         "id": row["id"],
         "number": row["number"],
+        "package_id": row["package_id"],  # the same for RFQs sent together, quoted together
         "company_org_id": row["company_org_id"],
         "company_name": company_name,
         "description": row["description"],

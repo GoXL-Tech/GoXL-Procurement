@@ -397,12 +397,22 @@ def _view(
     }
 
 
-def listing(db: Session, actor: Principal, *, tab: str = "all") -> list[dict[str, Any]]:
-    """The "Active" tab (active or awaiting approval) or "All bulk orders", newest first."""
+def listing(
+    db: Session,
+    actor: Principal,
+    *,
+    tab: str = "all",
+    project_id: uuid.UUID | None = None,
+) -> list[dict[str, Any]]:
+    """The "Active" tab (active or awaiting approval) or "All bulk orders", newest first;
+    with a project, the ones it has a share in."""
     rows = db.execute(
         text(f"SELECT {ORDER_COLUMNS} FROM bulk_orders ORDER BY created_at DESC, number DESC")  # noqa: S608
     ).all()
     views = _views(db, actor, list(rows))
+    if project_id is not None:
+        wanted = str(project_id)
+        views = [v for v in views if any(a["project_id"] == wanted for a in v["allocations"])]
     if tab == "active":
         views = [v for v in views if v["status"] in ("active", "pending_approval")]
     return views
@@ -415,10 +425,10 @@ def detail(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[str, Any]
     return views[0]
 
 
-def summary(db: Session, actor: Principal) -> dict[str, Any]:
+def summary(db: Session, actor: Principal, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """The four boxes: active (with how many await approval), bulk commitment, called off by
     sites (and its share of the commitment), volume-discount saving against CAPEX."""
-    views = listing(db, actor)
+    views = listing(db, actor, project_id=project_id)
     commitment = sum(v["commitment_paise"] for v in views)
     called = sum(v["called_off_value_paise"] for v in views)
     savings = [v["saving_paise"] for v in views if v["saving_paise"] is not None]
@@ -610,6 +620,22 @@ def _line_of(db: Session, actor: Principal, project_id: uuid.UUID, item_id: uuid
         if line["item_id"] == str(item_id):
             return line
     return None
+
+
+def before_ordering(
+    db: Session, actor: Principal, item_id: uuid.UUID, reference_project_id: uuid.UUID | None
+) -> dict[str, Any]:
+    """What to know while a bulk order is being written: the value above which it needs an
+    approval, and the project's own rate, which the saving is measured against."""
+    line = None
+    if reference_project_id is not None:
+        if not visible(db, actor, reference_project_id):
+            raise NotAvailable()
+        line = _line_of(db, actor, reference_project_id, item_id)
+    return {
+        "approval_above_paise": workflow.bulk_limit(db, actor.org_id),
+        "normal_rate_paise": line.get("capex_rate_paise") if line else None,
+    }
 
 
 # -- placing ------------------------------------------------------------------------------------

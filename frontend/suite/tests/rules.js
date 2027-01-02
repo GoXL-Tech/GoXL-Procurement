@@ -37,6 +37,17 @@ suite('rules', async (t) => {
   const vendor = await t.as(seed.vendorA);
   t.check('a vendor sees only the vendor side', !/Requisitions|Vendors|Approvals/.test(await vendor.textContent('#side')), await vendor.textContent('#side'));
 
+  // -- the project in the top bar
+  const screens = await page.locator('#side .nav a').evaluateAll((a) => a.map((x) => x.getAttribute('href')));
+  const without = [];
+  for (const at of screens) { await t.go(page, at); if (!await page.locator('#projSel').isVisible()) without.push(at); }
+  t.check('every screen has the project drop-down', screens.length > 20 && without.length === 0, without);
+  await page.selectOption('#projSel', seed.project);
+  await t.go(page, '#/orders');
+  t.check('the chosen project stays chosen', await page.inputValue('#projSel') === seed.project);
+  await page.selectOption('#projSel', '');
+  t.check('a vendor has no project drop-down', await vendor.locator('#projSel').count() === 0);
+
   // -- text is only text
   const evil = '<img src=x onerror="window.hacked=1"><b>bold</b>';
   sql(`UPDATE requisitions SET description = '${evil}' WHERE id = (SELECT id FROM requisitions LIMIT 1)`);

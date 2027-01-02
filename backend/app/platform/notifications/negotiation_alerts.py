@@ -1,6 +1,8 @@
-"""Instant alerts for the two Negotiation events (Notification Center, 25 Dec 2026).
+"""Instant alerts for the Negotiation events (Notification Center, 25 Dec 2026).
 
-Negotiation publishes `negotiation.round_started` and `negotiation.shortlist_proposed`;
+Negotiation publishes `negotiation.round_started`, `negotiation.round_closing_soon` (its
+timed job, once per round, for the invited vendors that have not bid yet) and
+`negotiation.shortlist_proposed`;
 the relay delivers both in the **buying company's** context. This module turns them into
 in-app alerts. It reads none of Negotiation's tables and never imports it.
 
@@ -153,6 +155,54 @@ def round_started(db: Session, event: Event) -> None:
                 link_path="/negotiations/me/requests",
                 # Stable for this round and this vendor: a replayed event changes nothing.
                 dedupe_key=f"negotiation_round_started:{round_id}",
+            )
+        finally:
+            set_tenant_context(db, org_id=buyer, org_kind=OrgKind.BUYER, user_id=None)
+
+
+@on("negotiation.round_closing_soon", version=1, consumer=MODULE, capability=CAPABILITY)
+def round_closing_soon(db: Session, event: Event) -> None:
+    """Remind each invited vendor that has not bid yet that the round closes soon. Sent
+    by Negotiation's timed job, once per round. As with a round started, the round is
+    checked in the vendor's own context first, and a round no longer open for the vendor
+    (closed, or the company stopped taking its bids) reminds nobody."""
+    payload = event.payload
+    round_id = _uuid(payload.get("round_id"))
+    vendors = payload.get("vendor_org_ids")
+    if round_id is None or not isinstance(vendors, list):
+        return
+    if not vendor_round_reader_available():
+        return  # nothing can be verified, so nothing is sent
+    deadline = _deadline(payload.get("deadline_at"))
+    buyer = event.org_id
+    for vendor in filter(None, map(_uuid, vendors)):
+        set_tenant_context(db, org_id=vendor, org_kind=OrgKind.VENDOR, user_id=None)
+        try:
+            row = _invited_round(db, round_id, buyer)
+            if row is None or not row.get("open"):
+                continue
+            users = _active_user_ids(db)
+            if not users:
+                continue
+            company = row.get("company_name") or "the buying company"
+            number = str(row.get("rfq_number") or payload.get("rfq_number") or "")
+            no = row.get("round_no")
+            body = f"Round {no} of {company} on RFQ {number} closes soon"
+            body += f", at {deadline}." if deadline else "."
+            body += " You have not sent a revised rate in this round yet."
+            notify_many(
+                db,
+                org_id=vendor,
+                recipient_user_ids=users,
+                source_module=MODULE,
+                event_type="negotiation_round_closing_soon",
+                kind="action",
+                title=f"Round {no} on RFQ {number} closes soon",
+                body=body,
+                subject_type="negotiation_round",
+                subject_id=str(round_id),
+                link_path="/negotiations/me/requests",
+                dedupe_key=f"negotiation_round_closing_soon:{round_id}",
             )
         finally:
             set_tenant_context(db, org_id=buyer, org_kind=OrgKind.BUYER, user_id=None)

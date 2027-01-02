@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Protocol
 
@@ -35,7 +36,7 @@ from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.money import to_paise
 from app.core.principal import OrgKind, Principal
-from app.modules.quotations import figures, negotiation
+from app.modules.quotations import figures, negotiation, questions, sheet
 from app.modules.rfq.public import get as get_rfq
 from app.modules.rfq.public import (
     hold_award_or_negotiation,
@@ -272,6 +273,51 @@ def submit(
     }
 
 
+def submit_package(
+    db: Session,
+    actor: Principal,
+    lines: list[dict[str, Any]],
+    *,
+    freight_paise: int = 0,
+    other_charges_paise: int = 0,
+    **terms: Any,
+) -> list[dict[str, Any]]:
+    """One vendor's rates for RFQs sent out together, on one form with the same terms. What
+    it cannot supply is left out. Freight and other charges are for all of them, and each
+    RFQ carries its share by value, so that the landed rates can be compared."""
+    asked = {str(i["id"]): i for i in invitations_for_vendor(db)}
+    invited = [asked.get(str(line["rfq_id"])) for line in lines]
+    if None in invited:
+        raise NotFound()
+    if len({str(line["rfq_id"]) for line in lines}) != len(lines):
+        raise Conflict("an item is there twice")
+    packages = {i["package_id"] for i in invited if i}
+    if len(packages) != 1 or None in packages:
+        raise Conflict("only items that were asked for together are quoted together")
+    worth = [
+        int(line["basic_rate_paise"]) * Decimal(str(i["quantity"]))
+        for line, i in zip(lines, invited, strict=True)
+        if i
+    ]
+    freight, other = _shared(freight_paise, worth), _shared(other_charges_paise, worth)
+    return [
+        submit(db, actor, freight_paise=freight[n], other_charges_paise=other[n], **terms, **line)
+        for n, line in enumerate(lines)
+    ]
+
+
+def _shared(total: int, worth: list[Decimal]) -> list[int]:
+    """An amount shared out by value, adding up exactly; the last one takes what is left."""
+    whole, given, out = sum(worth, Decimal(0)), 0, []
+    reached = Decimal(0)
+    for n, part in enumerate(worth, 1):
+        reached += part if whole else Decimal(1)
+        upto = to_paise(Decimal(total) * reached / (whole or Decimal(len(worth))))
+        out.append((total if n == len(worth) else upto) - given)
+        given = upto
+    return out
+
+
 def quotes_for_vendor(db: Session) -> list[dict[str, Any]]:
     """Vendor tenant context only: this vendor's own quotes, across the companies it works
     with. No other vendor's quote is ever returned."""
@@ -369,7 +415,15 @@ def advice(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
 
 
 def to_compare(db: Session, actor: Principal) -> list[dict[str, Any]]:
-    keep = ("id", "number", "description", "project_id", "quotation_deadline", "status")
+    keep = (
+        "id",
+        "number",
+        "description",
+        "project_id",
+        "quotation_deadline",
+        "status",
+        "package_id",
+    )
     rows = [
         {k: r[k] for k in keep} for r in rfq_listing(db, actor) if r["status"] in ("open", "closed")
     ]
@@ -443,6 +497,9 @@ def comparison(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, An
             "uom": rfq["uom"],
             "quantity": str(rfq["quantity"]),
             "status": rfq["status"],
+            "package_id": rfq["package_id"],
+            "project_id": str(rfq["project_id"]),
+            "bulk": rfq["bulk"] is not None,
         },
         "quotes": rows,
         "counts": counts,
@@ -455,10 +512,55 @@ def comparison(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, An
         "minimum_quotations": rules.min_quotations,
         "non_l1_reason_required": rules.non_l1_reason_required,
         "award": _award_row(db, rfq_id),
+        "questions": questions.asked(db, rfq_id),
         # The AI recommendation needs `ai_gateway` and vendor performance figures; neither
         # exists, and this module will not invent a score (BR-905).
         "recommendation": None,
     }
+
+
+def package(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
+    """Every item that went out with this RFQ beside every vendor: its rate for each, whose
+    is the lowest, and what each vendor asks for all that it quoted."""
+    rfq = _rfq_or_refuse(db, actor, rfq_id)
+    together = [uuid.UUID(r["id"]) for r in rfq["package"]] or [rfq_id]
+    items = [comparison(db, actor, r) for r in together]
+    vendors: dict[str, dict[str, Any]] = {}
+    for item in items:
+        for quote in item["quotes"]:
+            if quote["status"] != "submitted":
+                continue
+            row = vendors.setdefault(
+                str(quote["vendor_org_id"]), {"items": 0, "landed_value_paise": 0, "lowest": 0}
+            )
+            row["items"] += 1
+            row["landed_value_paise"] += int(quote["landed_value_paise"])
+            row["lowest"] += quote["rank"] == 1
+    lowest = [q for item in items for q in item["quotes"] if q["rank"] == 1]
+    return {
+        "items": items,
+        "vendors": sorted(
+            ({"vendor_org_id": v, **row} for v, row in vendors.items()),
+            key=lambda r: (-r["items"], r["landed_value_paise"]),
+        ),
+        # Each item from whoever is cheapest for it.
+        "lowest_value_paise": sum(int(q["landed_value_paise"]) for q in lowest),
+    }
+
+
+def statement_sheet(db: Session, actor: Principal, rfq_id: uuid.UUID) -> tuple[str, bytes]:
+    """The statement as an Excel file, with everything that went out with this RFQ."""
+    items = package(db, actor, rfq_id)["items"]
+    vendors = {uuid.UUID(str(q["vendor_org_id"])) for c in items for q in c["quotes"]}
+    names = {str(k): v.name for k, v in party_refs(db, actor.org_id, list(vendors)).items()}
+    number = next(c["rfq"]["number"] for c in items if c["rfq"]["id"] == str(rfq_id))
+    return f"comparison-{number}.xlsx", sheet.workbook(items, names)
+
+
+def ask_vendor(
+    db: Session, actor: Principal, rfq_id: uuid.UUID, quotation_id: uuid.UUID, question: str
+) -> dict[str, Any]:
+    return questions.ask(db, actor, _rfq_or_refuse(db, actor, rfq_id), quotation_id, question)
 
 
 def quote_counts(db: Session, rfq_ids: list[uuid.UUID]) -> dict[str, int]:
@@ -496,7 +598,8 @@ def _award_row(db: Session, rfq_id: uuid.UUID) -> dict[str, Any] | None:
             text(
                 "SELECT id, rfq_id, quotation_id, awarded_rank, quotes_compared, reason,"
                 " below_min_quotes_reason, exception, status, approval_id, decided_by, decided_at,"
-                " settled_at FROM quotation_awards WHERE rfq_id = :r"
+                " settled_at, coalesce(package_approval_id, approval_id) AS approval_request_id"
+                " FROM quotation_awards WHERE rfq_id = :r"
             ),
             {"r": rfq_id},
         )
@@ -506,22 +609,29 @@ def _award_row(db: Session, rfq_id: uuid.UUID) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
-def award(
+@dataclass(frozen=True)
+class Choice:
+    """One RFQ with the quote chosen on it, after the founder's award rules."""
+
+    rfq: dict[str, Any]
+    quote: dict[str, Any]
+    compared: int
+    warning: str | None
+
+
+def _choose(
     db: Session,
     actor: Principal,
     rfq_id: uuid.UUID,
     quotation_id: uuid.UUID,
     *,
-    reason: str | None = None,
-    below_min_quotes_reason: str | None = None,
-    exception_reason: str | None = None,
-) -> dict[str, Any]:
-    """Choose the vendor and send the award for approval.
-
-    This is where the founder's three award rules are enforced together, because they only
+    reason: str | None,
+    below_min_quotes_reason: str | None,
+    exception_reason: str | None,
+) -> Choice:
+    """This is where the founder's three award rules are enforced together, because they only
     make sense together: you cannot tell whether a reason is needed without knowing the
-    rank, and you cannot know the rank without the whole statement.
-    """
+    rank, and you cannot know the rank without the whole statement."""
     rfq = _rfq_or_refuse(db, actor, rfq_id)
     if AWARD not in actor.permissions:
         raise Forbidden()
@@ -582,6 +692,72 @@ def award(
         raise Conflict(f"this award needs a written reason: {'; '.join(breaks)}")
     warning = f"{'. '.join(breaks)}. Reason given: {why}" if breaks else None
 
+    return Choice(rfq, chosen, len(live), warning)
+
+
+def award(
+    db: Session,
+    actor: Principal,
+    rfq_id: uuid.UUID,
+    quotation_id: uuid.UUID,
+    *,
+    reason: str | None = None,
+    below_min_quotes_reason: str | None = None,
+    exception_reason: str | None = None,
+) -> dict[str, Any]:
+    """Choose the vendor and send the award for approval."""
+    reasons = {
+        "reason": reason,
+        "below_min_quotes_reason": below_min_quotes_reason,
+        "exception_reason": exception_reason,
+    }
+    choice = _choose(db, actor, rfq_id, quotation_id, **reasons)
+    _send_for_approval(db, actor, [choice], reasons)
+    return _award_row(db, rfq_id) or {}
+
+
+def award_package(
+    db: Session,
+    actor: Principal,
+    picks: dict[uuid.UUID, uuid.UUID],
+    *,
+    reason: str | None = None,
+    below_min_quotes_reason: str | None = None,
+    exception_reason: str | None = None,
+) -> list[dict[str, Any]]:
+    """Choose a quote on each of several RFQs that went out together, and send the lot for
+    approval as one request worth all of it. Each becomes an order of its own. The vendors
+    may differ, and what is left out can be awarded later."""
+    reasons = {
+        "reason": reason,
+        "below_min_quotes_reason": below_min_quotes_reason,
+        "exception_reason": exception_reason,
+    }
+    choices = []
+    for rfq_id, quotation_id in picks.items():
+        try:
+            choices.append(_choose(db, actor, rfq_id, quotation_id, **reasons))
+        except Conflict as exc:
+            number = _rfq_or_refuse(db, actor, rfq_id)["number"]
+            raise Conflict(f"{number}: {exc}") from exc
+    packages = {c.rfq["package_id"] for c in choices}
+    if len(packages) != 1 or None in packages:
+        raise Conflict("only RFQs that were sent out together can be awarded together")
+    _send_for_approval(db, actor, choices, reasons)
+    return [_award_row(db, rfq_id) or {} for rfq_id in picks]
+
+
+def _send_for_approval(
+    db: Session, actor: Principal, choices: list[Choice], reasons: dict[str, str | None]
+) -> None:
+    first = choices[0].rfq
+    several = len(choices) > 1
+    warnings = [
+        f"{c.rfq['description']}: {c.warning}" if several else c.warning
+        for c in choices
+        if c.warning
+    ]
+    more = f" and {len(choices) - 1} more" if several else ""
     try:
         request = start(
             db,
@@ -589,15 +765,30 @@ def award(
             ladder=LADDER,
             owner_module=MODULE,
             subject_type=SUBJECT,
-            subject_id=str(rfq_id),
-            amount_paise=int(chosen["landed_value_paise"]),
-            project_id=uuid.UUID(str(rfq["project_id"])),
-            title=f"{rfq['number']} — {rfq['description']}",
-            warning=warning,
+            subject_id=str(first["id"]),
+            amount_paise=sum(int(c.quote["landed_value_paise"]) for c in choices),
+            project_id=uuid.UUID(str(first["project_id"])),
+            title=f"{first['number']} — {first['description']}{more}",
+            warning=" ".join(warnings) or None,
         )
     except InvalidRequest as exc:
         raise Conflict(str(exc)) from exc
+    for choice in choices:
+        _store_award(db, actor, choice, request, reasons, together=several)
 
+
+def _store_award(
+    db: Session,
+    actor: Principal,
+    choice: Choice,
+    request: dict[str, Any],
+    reasons: dict[str, str | None],
+    *,
+    together: bool,
+) -> None:
+    rfq, chosen = choice.rfq, choice.quote
+    rfq_id, quotation_id = uuid.UUID(str(rfq["id"])), uuid.UUID(str(chosen["id"]))
+    reason = reasons["reason"]
     request_id = uuid.UUID(str(request["id"]))
     decided = str(request.get("status")) in ("approved", "rejected")
     status = str(request["status"]) if decided else "pending_approval"
@@ -606,15 +797,16 @@ def award(
         text(
             "INSERT INTO quotation_awards (id, org_id, rfq_id, quotation_id, awarded_rank,"
             " quotes_compared, reason, below_min_quotes_reason, exception, status, approval_id,"
-            " decided_by, settled_at)"
+            " package_approval_id, decided_by, settled_at)"
             " VALUES (:id, :org, :rfq, :q, :rank, :compared, :reason, :below, :exc, :status, :a,"
-            " :by, CASE WHEN :decided THEN now() ELSE NULL END)"
+            " :package, :by, CASE WHEN :decided THEN now() ELSE NULL END)"
             " ON CONFLICT (rfq_id) DO UPDATE SET quotation_id = EXCLUDED.quotation_id,"
             " awarded_rank = EXCLUDED.awarded_rank, quotes_compared = EXCLUDED.quotes_compared,"
             " reason = EXCLUDED.reason,"
             " below_min_quotes_reason = EXCLUDED.below_min_quotes_reason,"
             " exception = EXCLUDED.exception,"
             " status = EXCLUDED.status, approval_id = EXCLUDED.approval_id,"
+            " package_approval_id = EXCLUDED.package_approval_id,"
             " decided_by = EXCLUDED.decided_by, decided_at = now(),"
             " settled_at = EXCLUDED.settled_at"
         ),
@@ -624,12 +816,15 @@ def award(
             "rfq": rfq_id,
             "q": quotation_id,
             "rank": int(chosen["rank"]),
-            "compared": len(live),
+            "compared": choice.compared,
             "reason": reason,
-            "below": below_min_quotes_reason,
-            "exc": warning,
+            "below": reasons["below_min_quotes_reason"],
+            "exc": choice.warning,
             "status": status,
-            "a": request_id,
+            # Orders are made by this one, so each award has its own even where the approvers
+            # decided on several at once.
+            "a": uuid.uuid5(request_id, str(rfq_id)) if together else request_id,
+            "package": request_id if together else None,
             "by": actor.user_id,
             "decided": decided,
         },
@@ -643,10 +838,10 @@ def award(
         subject_id=str(rfq_id),
         data={
             "ref": rfq["number"],
-            "note": f"L{int(chosen['rank'])} of {len(live)} quotes chosen",
+            "note": f"L{int(chosen['rank'])} of {choice.compared} quotes chosen",
             "quotation_id": str(quotation_id),
             "rank": int(chosen["rank"]),
-            "quotes_compared": len(live),
+            "quotes_compared": choice.compared,
             "reason_given": bool((reason or "").strip()),
         },
     )
@@ -665,7 +860,6 @@ def award(
             "approval_request_id": str(request_id),
         },
     )
-    return _award_row(db, rfq_id) or {}
 
 
 def award_of(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any] | None:
@@ -719,11 +913,35 @@ def apply_decision(db: Session, *, request_id: uuid.UUID, outcome: str) -> bool:
     moved = db.scalar(
         text(
             "UPDATE quotation_awards SET status = :s, settled_at = now()"
-            " WHERE approval_id = :a AND status <> :s AND status <> 'withdrawn' RETURNING id"
+            " WHERE (approval_id = :a OR package_approval_id = :a)"
+            " AND status <> :s AND status <> 'withdrawn' RETURNING id"
         ),
         {"s": status, "a": request_id},
     )
     return moved is not None
+
+
+def awards_approved_by(db: Session, request_id: uuid.UUID) -> list[uuid.UUID]:
+    """The awards one approval decided, each by its own `approval_id`. Usually that is the
+    approval itself; awards sent for approval together have one each."""
+    rows = db.scalars(
+        text(
+            "SELECT a.approval_id FROM quotation_awards a JOIN quotations q"
+            " ON q.id = a.quotation_id WHERE a.approval_id = :a OR a.package_approval_id = :a"
+            " ORDER BY q.submitted_at, a.rfq_id"
+        ),
+        {"a": request_id},
+    )
+    return [uuid.UUID(str(i)) for i in rows]
+
+
+def approval_request_of(db: Session, approval_id: uuid.UUID) -> uuid.UUID:
+    """The approval the approvers saw, for an award known by its own `approval_id`."""
+    found = db.scalar(
+        text("SELECT package_approval_id FROM quotation_awards WHERE approval_id = :a"),
+        {"a": approval_id},
+    )
+    return uuid.UUID(str(found)) if found else approval_id
 
 
 def standing_awards(db: Session, rfq_ids: list[uuid.UUID]) -> set[uuid.UUID]:

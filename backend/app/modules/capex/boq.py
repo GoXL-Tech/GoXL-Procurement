@@ -61,12 +61,12 @@ def _row(raw: dict[str, str], *, number: int) -> dict[str, Any]:
         raise ValueError("quantity is not a number") from exc
     if quantity <= 0:
         raise ValueError("quantity must be more than zero")
-    line_type = (row.get("line_type") or "material").strip().lower()
-    if line_type in ("", "m", "mat"):
+    line_type = (row.get("line_type") or "").strip().lower() or None
+    if line_type in ("m", "mat"):
         line_type = "material"
     if line_type in ("s", "svc", "work", "works"):
         line_type = "service"
-    if line_type not in ("material", "service"):
+    if line_type not in (None, "material", "service"):
         raise ValueError("type must be material or service")
     return {
         "description": row["description"].strip(),
@@ -117,7 +117,7 @@ def template() -> dict[str, Any]:
         "optional": ["category", "item_code", "department", "type"],
         "notes": {
             "rate": "in rupees, as the screen shows it; stored as paise",
-            "type": "material (default) or service",
+            "type": "material or service; read from the description when left out",
             "quantity": "the BOQ quantity; the quantity formulator on step 3 can replace it",
         },
         "example": "description,uom,quantity,rate\nOPC 53 cement,bag,4000,410.50\n",

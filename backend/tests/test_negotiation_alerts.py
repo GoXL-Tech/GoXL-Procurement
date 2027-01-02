@@ -348,3 +348,26 @@ def test_the_round_still_works_for_the_vendor_after_the_alert(n: Negotiating) ->
     assert len(requests) == 1 and requests[0]["round_no"] == 1
     assert n.bid(n.a, 39000).status_code == 200
     assert n.acx.client.get(f"{NEG}/me/requests", headers=n.a.h).status_code == 200
+
+
+# -- a round closes soon: the vendors that have not bid (2 Jan 2027) --------------------------
+
+
+def test_a_vendor_that_has_not_bid_is_reminded_in_its_own_inbox(n: Negotiating) -> None:
+    from app.modules.negotiation.jobs import JOB
+    from app.platform.jobs.public import JobEnvelope, run_job
+    from tests.test_negotiation import _nearly_over
+
+    nid = n.opened()
+    assert n.round(nid).status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    assert n.bid(n.a, 39000, rid).status_code == 200
+    _nearly_over(rid, 20)
+    run_job(JobEnvelope(name=JOB, org_id=n.b.org_id))
+    drain()
+    drain()
+    [sent] = alerts(n.acx, n.v_b.h, "negotiation_round_closing_soon")
+    assert "closes soon" in sent["title"] and sent["link_path"] == "/negotiations/me/requests"
+    assert "have not sent a revised rate" in sent["body"]
+    assert alerts(n.acx, n.a.h, "negotiation_round_closing_soon") == []  # it had bid
+    assert alerts(n.acx, n.admin, "negotiation_round_closing_soon") == []  # not the buyer

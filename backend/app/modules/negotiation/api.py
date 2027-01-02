@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
+from app.modules.negotiation import jobs as _jobs  # noqa: F401  (registers the timed job)
 from app.modules.negotiation import service
 from app.platform.entitlements.public import requires
 
@@ -63,17 +64,26 @@ class CancelIn(BaseModel):
 
 
 class SettingsIn(BaseModel):
+    """The company's auction rules (founder questions in negotiation.md). A rule left out
+    keeps its present value."""
+
     model_config = {"extra": "forbid"}
-    min_drop_bp: Annotated[int, Field(ge=0, le=5000)] = 0
-    extend_minutes: Annotated[int, Field(ge=0, le=60)] = 0
-    extend_window_minutes: Annotated[int, Field(ge=0, le=60)] = 0
+    min_drop_bp: Annotated[int, Field(ge=0, le=5000)] | None = None
+    extend_minutes: Annotated[int, Field(ge=0, le=60)] | None = None
+    extend_window_minutes: Annotated[int, Field(ge=0, le=60)] | None = None
+    vendor_sees: Literal["rank", "rank_and_lowest", "nothing"] | None = None
+    max_rounds: Annotated[int, Field(ge=0, le=20)] | None = None
+    simple_skips_approvals: bool | None = None
+    target_visible_to: Literal["propose_or_run", "run_only", "all_viewers"] | None = None
+    confirm_drop_bp: Annotated[int, Field(ge=0, le=9000)] | None = None
+    tie_rule: Literal["first_reached", "shared"] | None = None
 
 
 class BidIn(BaseModel):
     model_config = {"extra": "forbid"}
     basic_rate_paise: Paise
     remarks: Annotated[str | None, Field(max_length=500)] = None
-    # a bid more than 20 % below the current rate is asked about once more
+    # a bid further below the current rate than the company's rule is asked about again
     confirm_big_drop: bool = False
 
 
@@ -117,8 +127,9 @@ def put_settings(body: SettingsIn, ctx: SettingsCtx) -> dict[str, Any]:
 def negotiations(
     ctx: ViewCtx,
     status: Literal["shortlist_pending", "open", "finalised", "cancelled"] | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    return service.listing(ctx.db, ctx.principal, status=status)
+    return service.listing(ctx.db, ctx.principal, status=status, project_id=project_id)
 
 
 @router.get("/rfqs/{rfq_id}/suggestion")

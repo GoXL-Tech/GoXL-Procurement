@@ -37,6 +37,7 @@ from app.core.errors import Conflict, NotAvailable
 from app.core.principal import Principal
 from app.platform.ai_gateway import public as ai
 from app.platform.audit.public import record
+from app.platform.documents.public import download_link
 from app.platform.documents.public import get as document_meta
 
 MODULE = "capex"
@@ -167,6 +168,19 @@ def documents(db: Session, project_id: uuid.UUID) -> list[dict[str, Any]]:
     )
     rows = db.execute(text(sql), {"p": project_id}).all()
     return [_with_filename(db, _document_view(r)) for r in rows]
+
+
+def link(db: Session, actor: Principal, project_id: uuid.UUID, document_id: uuid.UUID) -> str:
+    """A short-lived link to a file of this project's tender."""
+    if not db.scalar(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM capex_tender_documents"
+            " WHERE project_id = :p AND document_id = :d)"
+        ),
+        {"p": project_id, "d": document_id},
+    ):
+        raise NotAvailable()
+    return download_link(db, document_id, owner_module=MODULE, principal=actor)
 
 
 def mark_reviewed(

@@ -253,6 +253,12 @@ def org_recovery_cases(ctx: ManageCtx) -> list[dict[str, Any]]:
     return recovery.list_cases(ctx.db, ctx.principal.org_id)
 
 
+@tenant.get("/recovery-cases/mine")
+def own_recovery_case(ctx: MemberCtx) -> dict[str, Any] | None:
+    """The caller's own approved case, or null. Needs no permission: the nominee has none."""
+    return recovery.own_case(ctx.db, ctx.principal)
+
+
 @tenant.post("/recovery-cases/{case_id}/cancel", status_code=204)
 def org_cancel(case_id: uuid.UUID, body: CancelIn, ctx: ManageCtx) -> None:
     recovery.cancel_case(ctx.db, ctx.principal, case_id=case_id, reason=body.reason)

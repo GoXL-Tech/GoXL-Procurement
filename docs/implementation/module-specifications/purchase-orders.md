@@ -249,3 +249,13 @@ each is listed here with the part that still has to be settled before it can be.
    their own decision, or a short-close with a written reason.
 3. **A vendor suspended between award and approval: nothing may be issued.** A suspended
    vendor cannot be issued anything, so the PO is refused rather than raised. **Built 30 Dec.**
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **The order document**: a printable order with both parties, tax, totals and terms.
+- **Standard terms** (`GET` / `PUT /terms`, right `purchase_orders.terms`): an order keeps the
+  terms in force when it was issued, so a later change does not rewrite an old order.
+- **For a vendor outside the portal** (`POST /{id}/for-vendor`, right `purchase_orders.record`):
+  somebody here records the acceptance or dispatch, and the record says who did.
+- `bought(db, actor, project_id)` is public: ordered and received value and quantity per
+  material, read by Projects & Budget.

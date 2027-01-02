@@ -680,10 +680,10 @@ def invoice_view(db: Session, actor: Principal, inv: GstInvoice) -> dict[str, An
     )
 
 
-def summary(db: Session, actor: Principal) -> dict[str, Any]:
+def summary(db: Session, actor: Principal, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """Counts of screen 20: ITC eligible (matched), ITC at risk, vendors to chase, payments
     on GST hold; with the vendor GST compliance and HSN-wise summary tabs."""
-    rows = invoice_rows(db, actor)
+    rows = invoice_rows(db, actor, project_id=project_id)
     bad = [r for r in rows if r["status"] not in OK]
     vendors: dict[str, dict[str, Any]] = {}
     for r in rows:
@@ -733,6 +733,13 @@ def summary(db: Session, actor: Principal) -> dict[str, Any]:
         "by_vendor": sorted(vendors.values(), key=lambda v: -v["itc_at_risk_paise"]),
         "by_hsn": hsn,
     }
+
+
+def by_code(db: Session, actor: Principal) -> list[dict[str, Any]]:
+    """Value, tax and safe credit per HSN / SAC, the largest first."""
+    found = summary(db, actor)["by_hsn"]
+    rows = [{"code": None if code == "-" else code, **v} for code, v in found.items()]
+    return sorted(rows, key=lambda r: -r["taxable_paise"])
 
 
 # -- reminders (Notification Center "GST filing / ITC risk", prototype `gst_risk`) ----------

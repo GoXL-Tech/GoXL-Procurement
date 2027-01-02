@@ -77,18 +77,23 @@ def start(
 
 
 @router.get("/ceo-summary", dependencies=[Licensed])
-def ceo_summary(ctx: CeoCtx) -> dict[str, Any]:
-    """One page for the whole company: every project, every department, and what is absent."""
-    return service.ceo_summary(ctx.db, ctx.principal)
+def ceo_summary(
+    ctx: CeoCtx, project_id: Annotated[uuid.UUID | None, Query()] = None
+) -> dict[str, Any]:
+    """One page for the whole company, or for one project of it: every project, every
+    department, and what is absent."""
+    return service.ceo_summary(ctx.db, ctx.principal, project_id=project_id)
 
 
 @router.post("/ceo-summary/explain", dependencies=[Licensed])
-def explain_ceo_summary(ctx: CeoCtx) -> dict[str, Any]:
+def explain_ceo_summary(
+    ctx: CeoCtx, project_id: Annotated[uuid.UUID | None, Query()] = None
+) -> dict[str, Any]:
     """The same summary put into words by AI. The figures stay as they are."""
     return ai.explain(
         ctx.db,
         capability="company.summarise.v1",
         org_id=ctx.principal.org_id,
         user_id=ctx.principal.user_id,
-        data=service.ceo_summary(ctx.db, ctx.principal),
+        data=service.ceo_summary(ctx.db, ctx.principal, project_id=project_id),
     )

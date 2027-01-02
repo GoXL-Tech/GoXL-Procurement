@@ -1,0 +1,73 @@
+# One server for one installation. See docs/implementation/production-hosting.md.
+#   cd deploy/production && cp env.example .env   (then fill .env)
+#   docker compose up -d --build
+name: goxl
+x-app: &app
+  image: goxl-backend
+  env_file: .env
+  environment: &settings
+    GOXL_ENVIRONMENT: ${GOXL_ENVIRONMENT:-production}
+    GOXL_PUBLIC_BASE_URL: https://${GOXL_DOMAIN:?set GOXL_DOMAIN in .env}
+    GOXL_DATABASE_URL: postgresql+psycopg://goxl_app:${GOXL_APP_DB_PASSWORD:?set it in .env}@postgres:5432/goxl
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+  restart: unless-stopped
+  logging: { options: { max-size: 10m, max-file: "5" } }
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      GOXL_APP_DB_PASSWORD: ${GOXL_APP_DB_PASSWORD}
+      GOXL_OWNER_DB_PASSWORD: ${GOXL_OWNER_DB_PASSWORD:?set it in .env}
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./first-start.sh:/docker-entrypoint-initdb.d/10-goxl.sh:ro
+    healthcheck:
+      # Over the network: during the first start the server answers only on its socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "goxl"]
+      interval: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # Brings the tables and the module list up to date, then stops. Only this and the
+  # scheduler, which goes through every company, hold the owner's password.
+  migrate:
+    <<: *app
+    build: { context: ../.., dockerfile: deploy/production/Dockerfile }
+    command: sh -c "alembic upgrade heads && python -m app.cli sync-registry"
+    environment: &owner
+      <<: *settings
+      GOXL_DATABASE_OWNER_URL: postgresql+psycopg://goxl_owner:${GOXL_OWNER_DB_PASSWORD}@postgres:5432/goxl
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    <<: *app
+
+  # Carries news from one module to the next.
+  relay:
+    <<: *app
+    command: sh -c "while :; do python -m app.cli relay; sleep 3; done"
+
+  # Reminders, market rates and everything else that is due.
+  scheduler:
+    <<: *app
+    command: python -m app.cli run-scheduler --loop
+    environment: *owner
+
+  web:
+    image: goxl-web
+    build: { context: ../.., dockerfile: deploy/production/Dockerfile.web }
+    environment:
+      GOXL_DOMAIN: ${GOXL_DOMAIN}
+    ports: ["80:80", "443:443"]
+    volumes: ["certificates:/data"]
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  database:
+  certificates:

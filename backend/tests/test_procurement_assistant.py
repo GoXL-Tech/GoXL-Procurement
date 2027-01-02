@@ -100,6 +100,18 @@ def ordered(acx: Acx) -> Ordered:
     return made
 
 
+def test_a_named_vendor_is_known_even_with_nothing_bought_then() -> None:
+    from app.modules.procurement_assistant.questions import Ask, _vendors_named
+
+    def asked(words: str) -> set[str]:
+        ask_ = Ask(None, words, None, dt.date(2027, 1, 2))  # type: ignore[arg-type]
+        return _vendors_named(ask_, {"Narmada Ispat Ltd", "Shree Steel", "Shree Drives"})
+
+    assert asked("What did we buy in 2025 from Narmada?") == {"Narmada Ispat Ltd"}
+    assert asked("bought from shree") == {"Shree Steel", "Shree Drives"}
+    assert asked("What did we buy last year?") == set()
+
+
 # -- understanding the question ---------------------------------------------------------------
 
 
@@ -158,10 +170,37 @@ def test_words_that_fit_two_questions_ask_which(acx: Acx, ready: Ready) -> None:
     assert {c["id"] for c in reply["candidates"]} == {"urgent", "approvals"}
 
 
-def test_what_nobody_publishes_is_said_to_be_missing(acx: Acx, ready: Ready) -> None:
-    reply = ask(acx, ready.h, "What is the depreciation on our assets?")["reply"]
-    assert (reply["outcome"], reply["answer"]) == ("not_connected", None)
-    assert "Fixed assets" in reply["message"]
+@pytest.mark.parametrize(
+    ("words", "question", "summary"),
+    [
+        ("What is the depreciation on our assets?", "assets", "0 assets"),
+        ("What did we buy in 2025?", "past_purchases", "0 purchases in 2025."),
+        ("what was bought in Q2 2025", "past_purchases", "0 purchases in quarter 2 of 2025."),
+        ("What must we pay this week?", "due_this_week", "0 bills to pay"),
+        ("tax by HSN 7214", "hsn_codes", "0 HSN / SAC codes"),
+        ("project summary", "project_summary", "1 project;"),
+    ],
+)
+def test_questions_about_the_past_assets_dues_and_projects(
+    acx: Acx, ready: Ready, words: str, question: str, summary: str
+) -> None:
+    licensed(
+        acx,
+        ready.buyer.org_id,
+        "payables.ledger",
+        "inventory.core",
+        "capex.setup",
+        "materials.catalogue",
+        "quotations.core",
+        "purchase_orders.core",
+        "reporting.insights",
+    )
+    opens = ("payables.view", "payables.gst.view", "inventory.view", "capex.view")
+    _, h = person(acx, ready, *opens, "reporting.view", "projects.view_all")
+    reply = ask(acx, h, words)["reply"]
+    assert reply["outcome"] == "answered", reply
+    assert reply["answer"]["question"]["id"] == question
+    assert reply["message"].startswith(summary), reply["message"]
 
 
 @pytest.mark.parametrize(
@@ -372,14 +411,14 @@ def test_each_part_opens_with_its_own_right(acx: Acx) -> None:
     licensed(acx, bill.b.org_id, *caps)
     uid, h = acx.member(bill.b, "ceo")
     rights = {
-        "payables.view": {"bills"},
-        "payables.gst.view": {"gst"},
+        "payables.view": {"bills", "due_this_week"},
+        "payables.gst.view": {"gst", "hsn_codes"},
         "invoices.view": {"invoices", "actual_spend"},
-        "inventory.view": {"stock"},
+        "inventory.view": {"stock", "assets"},
         "receiving.view": {"expected_deliveries"},
         "service_orders.view": {"service_orders"},
         "negotiation.view": {"negotiations"},
-        "reporting.view": {"forecast"},
+        "reporting.view": {"forecast", "past_purchases"},
         "reporting.reports.view": {"vendor_performance"},
     }
     for right, opened in rights.items():

@@ -14,6 +14,8 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.modules.quotations import service
+from app.modules.rfq.public import for_order
+from app.platform.notifications.public import notify_many
 from app.platform.relay.public import Event, on
 
 
@@ -55,4 +57,30 @@ def service_order_cancelled(db: Session, event: Event) -> None:
         approval_id=uuid.UUID(approval_id),
         by=uuid.UUID(by),
         reason=f"service order {event.payload.get('order_no')} cancelled",
+    )
+
+
+@on(
+    "quotations.question_answered",
+    version=1,
+    consumer="quotations",
+    capability=service.CAPABILITY,
+)
+def question_answered(db: Session, event: Event) -> None:
+    """Tell whoever asked. The answer itself is read on the comparison."""
+    p = event.payload
+    rfq = for_order(db, uuid.UUID(str(p["rfq_id"])))
+    notify_many(
+        db,
+        org_id=event.org_id,
+        recipient_user_ids=[uuid.UUID(str(p["asked_by"]))],
+        source_module=service.MODULE,
+        event_type="quotation_answered",
+        kind="info",
+        title=f"A vendor answered your question on {rfq['number']}",
+        body=f"{rfq['description']}: read it on the comparison.",
+        subject_type="rfq",
+        subject_id=str(p["rfq_id"]),
+        link_path=f"/quotations/{p['rfq_id']}",
+        dedupe_key=f"quotation_answered:{p['question_id']}",
     )

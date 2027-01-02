@@ -92,3 +92,11 @@ company's RFQ lead time, in its own portal; once the deadline has passed, whoeve
 | F-1 | May an RFQ cover several requisitions at once? Real buying often batches them. | One requisition, one RFQ, as the screen says. |
 | F-2 | What happens to an RFQ whose deadline passes with no quotes — does it close itself? | Nothing automatic; somebody closes it. |
 | F-3 | Should a vendor suspended *after* release be withdrawn from an open RFQ? | No rule; the check is at release. |
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **One RFQ for a package** (`POST /package`): an RFQ per line, sent to the same vendors with
+  the same deadline.
+- **Reminders** go only to invited vendors who have not quoted; `rfq.reminded` is published.
+- A Project Manager may start an RFQ by default (`acc_0029`). Releasing it stays with the
+  Procurement Manager.

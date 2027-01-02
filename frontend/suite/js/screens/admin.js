@@ -2,8 +2,9 @@ import { del, download, get, patch, post, put, upload } from '../api.js';
 import { called, can, has, me } from '../me.js';
 import { pick, projects, roles as allRoles } from '../lookups.js';
 import { act, anyTable, badge, boxes, card, details, dialog, filled, filters, go, h, importer, link, muted, page, table, tabs } from '../ui.js';
-import { human, money, value } from '../format.js';
-import { MODELS, back, forProject, reason } from './common.js';
+import { human, money, month, value } from '../format.js';
+import { PAL, chart } from '../charts.js';
+import { MODELS, back, forProject, overTime, reason } from './common.js';
 import { departmentFields } from './overview.js';
 import { COMPANY, demo } from '../gate.js';
 
@@ -26,18 +27,25 @@ export async function setup(route) {
   return page(called('setup', 'Project & CAPEX Setup'), 'From the tender’s quantities to a project with its budget.', [has('costing.control') && can('costing.create') && link('Upload a BOQ', '#/boq', '.btn'), manage && act('Start a new setup', { primary: true, fields: draftFields(), run: (v) => post('capex/drafts', filled(v)), after: (d) => go(`#/setup/${d.id}`) })],
     card('Setups', await table(await get('capex/drafts'), [['Code', (d) => d.code ?? 'No code yet'], 'name', 'client', ['contract_value_paise', 'Contract'], ['target_saving_bp', 'Saving'], ['Made', (d) => (d.project_id ? badge('completed', 'Project made') : badge('draft'))]], { open: (d) => `#/setup/${d.id}` })));
 }
+const lineFields = (l = {}) => [{ name: 'description', value: l.description, required: true, wide: true }, { name: 'line_type', label: 'Kind', type: 'select', value: l.line_type, options: ['material', 'service'], help: 'Empty: read from the description.' }, { name: 'uom', value: l.uom, required: true }, { name: 'tender_rate_paise', label: 'Tender rate (₹)', type: 'money', value: l.tender_rate_paise, required: true }, { name: 'quantity', type: 'qty', value: l.driver_qty || !l.quantity ? null : String(Math.round((l.quantity / (1 + l.waste_bp / 10000)) * 1000) / 1000), help: 'Without waste. Or work it out from the next three.' }, { name: 'driver_qty', label: 'Size of the work', type: 'qty', value: l.driver_qty }, { name: 'factor', label: 'Needed per unit of work', type: 'qty', value: l.factor }, { name: 'waste_bp', label: 'Waste %', type: 'pct', value: l.waste_bp }, { name: 'item_code', value: l.item_code }, { name: 'category', value: l.category }, { name: 'department', value: l.department }];
 async function draft(id) {
   const [d, papers, sheet] = await Promise.all([get(`capex/drafts/${id}`), get(`capex/drafts/${id}/documents`), get('capex/boq-template')]);
   const at = `capex/drafts/${id}`;
   const open = can('capex.manage') && !d.project_id;
   return page(d.name ?? d.code ?? 'New setup', d.project_id ? 'The project has been made from this setup.' : 'Fill these four parts, then make the project.', [back('Setups', '#/setup'), d.project_id && link('Open the project', `#/budget/${d.project_id}`, '.btn'),
-    open && act('Make the project', { primary: true, ask: 'This makes the project, its departments, its approved items and its CAPEX budget in one step.', run: () => post(`${at}/create`), after: (p) => go(`#/budget/${p.project_id}`) })],
-  card('1. Project', await details(d, { skip: ['lines', 'totals', 'departments'] }), open && act('Edit', { fields: draftFields(d), run: (v) => patch(at, v), submit: 'Save' })),
+    open && act('Make the project', { primary: true, ask: 'This makes the project, its departments, its approved items and its CAPEX budget in one step.', fields: [
+      can('projects.team.manage') && { name: 'team', label: 'Who works on it', type: 'lines', more: 'Add a person', help: 'You can also do this later.', fields: [{ name: 'user_id', label: 'Person', type: 'select', required: true, options: pick.people }, { name: 'project_role', label: 'Role', type: 'select', required: true, options: async () => { const names = new Map((await allRoles()).map((r) => [r.code, r.name])); return (await get('project-teams/roles')).roles.map((r) => [r, names.get(r) ?? human(r)]); } }] },
+      has('inventory.core') && can('inventory.stores.manage') && { name: 'sites', label: 'Sites and stores', type: 'lines', more: 'Add a site', fields: [{ name: 'name', required: true }] }].filter(Boolean),
+    submit: 'Make the project', run: (v) => post(`${at}/create`, { team: v.team ?? [], sites: (v.sites ?? []).map((s) => s.name) }), after: (p) => go(`#/budget/${p.project_id}`) })],
+  card('1. Project', await details(d, { skip: ['lines', 'totals', 'departments', 'ready_departments', 'calendar', 'phasing'] }), open && act('Edit', { fields: draftFields(d), run: (v) => patch(at, v), submit: 'Save' })),
   card('2. Tender quantities (BOQ)', [boxes([['Lines', String(d.totals.lines)], ['Tender value', money(d.totals.tender_value_paise)], ['CAPEX budget', money(d.totals.capex_budget_paise)], ['Planned saving', money(d.totals.planned_saving_paise)]]),
-    await table(d.lines, [['item_code', 'Code'], 'description', ['line_type', 'Kind'], 'category', 'department', ['quantity', 'Quantity'], 'uom', ['tender_rate_paise', 'Tender rate'], ['value_paise', 'Value']], { empty: 'No line yet.', acts: (l) => open && [act('Remove', { ask: `Remove ${l.description}?`, danger: true, run: () => del(`${at}/lines/${l.id}`) })] })],
+    await table(d.lines, [['item_code', 'Code'], 'description', ['line_type', 'Kind'], 'category', 'department', ['quantity', 'Quantity'], 'uom', ['tender_rate_paise', 'Tender rate'], ['value_paise', 'Value']], { empty: 'No line yet.', acts: (l) => open && [act('Edit', { title: l.description, fields: lineFields(l), run: (v) => put(`${at}/lines/${l.id}`, filled(v)), submit: 'Save' }), act('Remove', { ask: `Remove ${l.description}?`, danger: true, run: () => del(`${at}/lines/${l.id}`) })] })],
   open && [act('Upload a sheet', { ask: `Columns: ${sheet.columns.join(', ')}. Optional: ${sheet.optional.join(', ')}. Rates in rupees.`, fields: [{ name: 'file', type: 'file', required: true, accept: '.csv,.xlsx' }], run: (v) => upload(`${at}/boq`, v) }), act('Paste rows', { fields: [{ name: 'text', label: 'Rows, with the column names first', type: 'area', rows: 8, required: true, value: sheet.example }], run: (v) => post(`${at}/boq/paste`, v) }),
-    act('Add a line', { fields: [{ name: 'description', required: true, wide: true }, { name: 'line_type', label: 'Kind', type: 'select', required: true, value: 'material', options: ['material', 'service'] }, { name: 'uom', required: true }, { name: 'tender_rate_paise', label: 'Tender rate (₹)', type: 'money', required: true }, { name: 'quantity', type: 'qty', help: 'Or work it out from the next three.' }, { name: 'driver_qty', label: 'Size of the work', type: 'qty' }, { name: 'factor', label: 'Needed per unit of work', type: 'qty' }, { name: 'waste_bp', label: 'Waste %', type: 'pct' }, { name: 'item_code' }, { name: 'category' }, { name: 'department' }], run: (v) => post(`${at}/lines`, filled(v)) })]),
-  card('3. Departments', await table(d.departments, [['name', 'Department'], ['capex_share_bp', 'Budget share'], ['head_user_id', 'Head']], { empty: 'No department yet.' }), open && act('Set departments', { fields: departmentFields(d.departments), run: (v) => put(`${at}/departments`, v), submit: 'Save' })),
+    act('Add a line', { fields: lineFields(), run: (v) => post(`${at}/lines`, filled(v)) })]),
+  card('3. Departments', await table(d.departments, [['name', 'Department'], ['capex_share_bp', 'Budget share'], ['head_user_id', 'Head']], { empty: 'No department yet.' }), open && act('Set departments', { ask: d.departments.length ? undefined : 'These departments and shares are read from the BOQ. Change them as you like.', fields: departmentFields(d.departments.length ? d.departments : d.ready_departments), run: (v) => put(`${at}/departments`, v), submit: 'Save' })),
+  d.calendar.length > 0 && card('When each item is bought', [overTime(d.calendar.map((i) => ({ name: i.description, parts: [['buy', i.release_rfq_by, i.needed_on_site, 'From RFQ to site']] })), [['buy', 'From releasing the RFQ to needed on site']]),
+    await table(d.calendar, [['item_code', 'Code'], 'description', 'category', ['release_rfq_by', 'Release RFQ by'], ['lead_time_days', 'Days to arrive'], ['needed_on_site', 'Needed on site'], ['capex_value_paise', 'Budget']])], null, 'a first guess from the project’s start and length'),
+  d.phasing.length > 0 && card('Budget by month', chart({ money: true, labels: d.phasing.map((m) => month(m.month)), sets: [{ name: 'Budget needed', values: d.phasing.map((m) => m.capex_paise), color: PAL.navy2 }] }), null, 'by the month the items are needed'),
   card('4. Papers', await table(papers, [['filename', 'File'], 'purpose', ['uploaded_at', 'Added']], { empty: 'No file yet.' }), open && act('Add a paper', { fields: [{ name: 'purpose', type: 'select', required: true, options: ['tender', 'boq', 'other'] }, { name: 'file', type: 'file', required: true }], run: (v) => upload(`${at}/documents`, v) })));
 }
 
@@ -113,8 +121,28 @@ export function access(route) {
     ['users', 'People', async () => { const names = new Map((await allRoles()).map((r) => [r.code, r.name])); return card(null, await table(await get('access/users'), [['full_name', 'Name'], 'email', 'phone', ['Roles', (u) => u.roles.map((r) => names.get(r) ?? human(r)).join(', ') || '—'], ['verified', 'Contact verified'], 'status'], { open: (u) => `#/access/${u.user_id}` })); }],
     ['roles', 'Roles', async () => { const rows = await allRoles(); const every = [...new Set(rows.flatMap((r) => r.default_permissions))].sort(); return card('Roles', await table(rows, ['name', ['Permissions', (r) => String(r.default_permissions.length)]], { acts: (r) => [act('Permissions', { title: `What ${r.name} may do`, submit: 'Save', fields: [{ name: 'chosen', label: 'Permissions', type: 'many', value: r.default_permissions, options: every.map((p) => [p, p.replaceAll('_', ' ')]), help: 'Hold Ctrl or ⌘ to choose several.' }], run: (v) => put(`access/roles/${r.code}/permissions`, { grant: v.chosen.filter((p) => !r.default_permissions.includes(p)), revoke: r.default_permissions.filter((p) => !v.chosen.includes(p)) }) }),
       act('Includes', { title: `Roles that ${r.name} includes`, submit: 'Save', fields: [{ name: 'inherits', label: 'Also has everything of', type: 'many', options: () => rows.filter((x) => x.code !== r.code && x.code !== 'super_admin').map((x) => [x.code, x.name]) }], ask: 'This replaces the roles it includes now.', run: (v) => put(`access/roles/${r.code}/inherits`, v) })] })); }],
-    ['recovery', 'Recovery', async () => card('Super Admin recovery requests', await table(await get('access/recovery-cases'), [['nominee_user_id', 'New Super Admin'], 'status', ['created_at', 'Asked'], ['earliest_completion_at', 'Not before']], { empty: 'None.', acts: (c) => ['open', 'approved'].includes(c.status) && [act('Stop it', { danger: true, fields: [reason(false)], run: (v) => post(`access/recovery-cases/${c.id}/cancel`, v) })] }))],
+    ['recovery', 'Recovery', async () => card('Super Admin recovery requests', await table(await get('access/recovery-cases'), [['nominee_user_id', 'New Super Admin'], 'status', ['opened_at', 'Asked'], ['earliest_completion_at', 'Not before']], { empty: 'None.', acts: (c) => ['open', 'approved'].includes(c.status) && [act('Stop it', { danger: true, fields: [reason(false)], run: (v) => post(`access/recovery-cases/${c.id}/cancel`, v) })] }))],
   ]));
+}
+/* The last step of a recovery, for the person GoXL named. They hold no permission for it:
+ * the back end knows them by the case, and decides everything again. */
+const WHY = { 'recovery invalid': 'That code is not right. Check it and try again.', 'recovery expired': 'That code is too old. Get a new one.', 'recovery no code': 'Get a code first.', 'recovery locked': 'Too many wrong codes. This recovery is locked: ask GoXL to start again.',
+  'recovery rate limited': 'You have asked for three codes in an hour. Wait a little, then ask again.', 'recovery not ready': 'It is too early. Try again after the time shown.', 'recovery closed': 'This recovery was stopped or is already finished.', 'recovery not found': 'This recovery is not open to you.' };
+const plainly = async (call) => { try { return await call; } catch (err) { if (WHY[err.message]) err.message = WHY[err.message]; throw err; } };
+export async function recovery() {
+  const c = await get('access/recovery-cases/mine');
+  const title = 'Super Admin Recovery';
+  if (!c) return page(title, null, null, card(null, muted('There is no recovery waiting for you. It was finished or stopped.')));
+  const at = `access/recovery-cases/${c.id}`;
+  const when = value('earliest_completion_at', c.earliest_completion_at);
+  return page(title, `GoXL has approved you as a Super Admin of ${me.access.org_name ?? 'your company'}.`, null,
+    c.locked ? h('p.notice', { role: 'alert' }, WHY['recovery locked'])
+      : !c.ready ? card('Wait until the time below', [boxes([['You can finish after', when]]), muted('Until then any Super Admin of your company can stop this. Nothing changes before you finish it here.')])
+        : card('Finish it in two steps', [h('p', null, '1. Get a code. It goes to your own verified e-mail or mobile number.'), h('p', null, '2. Enter the code here. You then become a Super Admin.'), c.code_valid_until && muted(`Your last code works until ${value('code_valid_until', c.code_valid_until)}. A new one replaces it.`)],
+          [act('Get a code', { primary: !c.code_valid_until, run: () => plainly(post(`${at}/request-code`)), done: 'Sent. Look in your e-mail or messages.' }),
+            act('Enter the code', { primary: Boolean(c.code_valid_until), submit: 'Become Super Admin', fields: [{ name: 'code', label: 'The 8 digits', required: true, autocomplete: 'one-time-code' }],
+              run: (v) => { if (!/^\d{8}$/.test(v.code)) throw Object.assign(new Error('The code has 8 digits.'), { status: 400 }); return plainly(post(`${at}/accept`, v)); },
+              after: () => { window.location.hash = '#/access'; window.location.reload(); } })]));
 }
 async function person(id) {
   const [users, e, rows] = await Promise.all([get('access/users'), get(`access/users/${id}/permissions`), allRoles()]);
@@ -144,6 +172,24 @@ export async function activity(route) {
 
 /* ---------- GoXL's own people ---------- */
 
+/* Opening and approving a recovery: only for the officers GoXL named, two of them per case. */
+const DOCUMENTS = [['passport', 'Passport'], ['driving_licence', 'Driving licence'], ['voter_id', 'Voter ID'], ['masked_aadhaar', 'Aadhaar, last 4 digits only']];
+async function recoveries(o, users) {
+  const cases = await get(`platform/organisations/${o.id}/recovery-cases`);
+  const live = cases.some((c) => ['open', 'approved'].includes(c.status));
+  const names = new Map(users.map((u) => [u.user_id, u.full_name]));
+  return card('Super Admin recovery', [muted('For a company that can no longer use any Super Admin account. A second officer approves; the person can finish only after the waiting time.'),
+    await table(cases, [['nominee_user_id', 'New Super Admin'], 'status', ['opened_at', 'Opened'], ['earliest_completion_at', 'Not before']], { empty: 'None.', names, acts: (c) => [
+      c.status === 'open' && (c.opened_by === me.access.user_id ? h('small', null, 'Another officer must approve') : act('Approve', { primary: true, ask: `Approve ${names.get(c.nominee_user_id) ?? 'this person'} as a Super Admin of ${o.name}? Every Super Admin is warned and can stop it.`, run: () => post(`platform/recovery-cases/${c.id}/approve`) })),
+      ['open', 'approved'].includes(c.status) && act('Stop it', { danger: true, fields: [reason(false)], run: (v) => post(`platform/recovery-cases/${c.id}/cancel`, v) })] })],
+  !live && o.status === 'active' && act('Open a recovery', { ask: 'Record how you checked who this person is. Never enter a full Aadhaar number.', fields: [
+    { name: 'nominee_user_id', label: 'New Super Admin', type: 'select', required: true, options: users.filter((u) => u.status === 'active' && u.contact_verified).map((u) => [u.user_id, u.full_name]) },
+    { name: 'method', label: 'How you met them', type: 'select', required: true, options: [['in_person', 'In person'], ['video_call', 'Video call']] },
+    { name: 'document_type', label: 'Photo ID seen', type: 'select', required: true, options: DOCUMENTS }, { name: 'document_reference', label: 'Its number', required: true },
+    { name: 'verified_by', label: 'Checked by', required: true, value: me.access.full_name }, { name: 'verified_at', label: 'Checked at', type: 'datetime', required: true },
+    { name: 'authority_evidence', label: 'Proof that they may act for the company', type: 'lines', start: 0, more: 'Add a paper', fields: [{ name: 'type', label: 'Paper', required: true }, { name: 'reference', label: 'Its number', required: true }] }, { name: 'notes', type: 'area' }],
+  run: ({ nominee_user_id, ...v }) => post(`platform/organisations/${o.id}/recovery-cases`, { nominee_user_id, verification: filled({ ...v, verified_at: new Date(v.verified_at).toISOString() }) }) }));
+}
 export async function platform(route) {
   if (route.id) return oneCompany(route.id);
   return page('Companies', 'Every company on GoXL.', null, filters(route, [['status', 'Status', ['pending_activation', 'active', 'suspended']]]), card(null, await table(await get('platform/organisations', { status: route.params.get('status') }), ['name', 'kind', 'gstin', 'city', 'state', 'created_at', 'status'], { open: (o) => `#/platform/${o.id}` })));
@@ -155,6 +201,7 @@ async function oneCompany(id) {
   return page(o.name, human(o.kind), [back('Companies', '#/platform'), badge(o.status), !['active', 'suspended'].includes(o.status) && act('Activate', { primary: true, fields: [{ name: 'initial_super_admin_user_id', label: 'First Super Admin', type: 'select', required: true, options: users.map((u) => [u.user_id, `${u.full_name}${u.contact_verified ? '' : ' (contact not verified)'}`]) }, reason(false)], run: (v) => post(`${at}/activate`, v) }),
     o.status === 'active' && act('Suspend', { danger: true, fields: [reason(false)], run: (v) => post(`${at}/suspend`, v) }), o.status === 'suspended' && act('Reinstate', { fields: [reason(false)], run: (v) => post(`${at}/reinstate`, v) })],
   card('Company', await details(o)), card('People', await table(users, [['full_name', 'Name'], 'email', 'phone', ['contact_verified', 'Contact verified'], 'status'])),
+  o.kind === 'buyer' && can('access.recover_super_admin') && await recoveries(o, users),
   o.kind === 'buyer' && card('Modules it has', licence.capabilities.length ? h('p', null, licence.capabilities.map((c) => human(c)).join(', ')) : muted('None yet.'), [act('Give modules', { fields: [{ name: 'capabilities', label: 'Module ids, with commas', type: 'list', required: true, wide: true }], run: (v) => post(`${at}/entitlements/grant`, v) }), act('Take modules away', { danger: true, fields: [{ name: 'capabilities', label: 'Modules', type: 'many', required: true, options: licence.capabilities.map((c) => [c, human(c)]) }], run: (v) => post(`${at}/entitlements/revoke`, v) })]));
 }
 export async function wpi() {

@@ -17,11 +17,15 @@ permissions:
 owns_tables:
   - quotations
   - quotation_awards
+  - quotation_questions
 api_prefix: /quotations
 events_published:
   - quotations.award_recorded
   - quotations.quote_submitted
+  - quotations.question_asked
+  - quotations.question_answered
 events_consumed:
+  - quotations.question_answered
   - workflow.approval_decided
   - service_orders.order_cancelled
 docs: docs/implementation/module-specifications/quotations.md

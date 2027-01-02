@@ -10,6 +10,7 @@
     approvals_summary(db, actor) -> open approvals counted and valued (by state, by ladder,
                                     on hold), scoped as the inbox is, plus "waiting for me"
     waiting_for(db, actor)       -> {"count", "value_paise", "oldest_at"} for one person
+    signatures(db, request_id)   -> who approved each step, for a printed document
     bulk_limit(db, org_id)       -> value above which a bulk order needs approval (paise)
 
 Ladders: "requisition", "order", "payment". Amounts in paise. The owning module listens to
@@ -27,6 +28,7 @@ from app.platform.workflow.service import (
     release_hold,
     resubmit,
     set_hold,
+    signatures,
     start,
     waiting_for,
     withdraw,
@@ -41,6 +43,7 @@ __all__ = [
     "release_hold",
     "resubmit",
     "set_hold",
+    "signatures",
     "start",
     "waiting_for",
     "withdraw",

@@ -21,7 +21,7 @@ function begin(given) {
   DB.login('admin');
   if (!Object.keys(PSUI.data().boq).length) PSUI.fromSample('civil');
   DB.login(who.id);
-  DB.data.ui.project = 'ALL';
+  DB.data.ui.project = given.project;
   document.querySelectorAll('.toast').forEach((t) => t.remove());
   const show = (name) => { App.cur = name; App.mount(); };
   App.nav = function (to) {
@@ -38,6 +38,7 @@ function begin(given) {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') tell({ escape: true }); });
   addEventListener('message', (e) => {
     if (e.source !== parent) return;
+    if (e.data.project) DB.data.ui.project = e.data.project;
     if (e.data.page) show(e.data.page);
     if (e.data.find) {
       let found = null;

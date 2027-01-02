@@ -140,6 +140,7 @@ class PartyRef:
     gstin: str
     status: str  # this company's relationship status
     city: str | None = None
+    vendor_type: str | None = None  # manufacturer, trader, service provider…
 
 
 def party_refs(
@@ -151,8 +152,8 @@ def party_refs(
     ids = None if vendor_org_ids is None else list(vendor_org_ids)
     rows = db.execute(
         text(
-            "SELECT r.vendor_org_id, p.display_name, r.vendor_code, p.gstin, r.status, p.city"
-            " FROM buyer_vendor_relationships r JOIN vendor_profiles p"
+            "SELECT r.vendor_org_id, p.display_name, r.vendor_code, p.gstin, r.status, p.city,"
+            " p.vendor_type FROM buyer_vendor_relationships r JOIN vendor_profiles p"
             " ON p.org_id = r.vendor_org_id WHERE r.org_id = :buyer"
             " AND (CAST(:ids AS uuid[]) IS NULL OR r.vendor_org_id = ANY (CAST(:ids AS uuid[])))"
         ),
@@ -160,7 +161,7 @@ def party_refs(
     ).all()
     return {
         r.vendor_org_id: PartyRef(
-            r.vendor_org_id, r.display_name, r.vendor_code, r.gstin, r.status, r.city
+            r.vendor_org_id, r.display_name, r.vendor_code, r.gstin, r.status, r.city, r.vendor_type
         )
         for r in rows
     }

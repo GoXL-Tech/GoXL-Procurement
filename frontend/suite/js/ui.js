@@ -65,7 +65,7 @@ export function page(title, sub, actions, ...body) {
   return [
     h('div.pagehead', null, h('div', null, h('h1', null, title), sub && h('p', null, sub)),
       h('div.acts', null, actions)),
-    ...body,
+    ...body.flat(3).filter((c) => c !== null && c !== undefined && c !== false),
   ];
 }
 export const card = (title, body, actions, note) => h('section.card', null,
@@ -204,7 +204,7 @@ export function absent(list) {
 export function filters(route, list) {
   return h('form.filters', { onsubmit: (e) => e.preventDefault() }, list.filter(Boolean).map(([name, text, kind, usual]) => {
     const change = (e) => {
-      if (/^project(_id)?$/.test(name)) view.project = null;
+      if (/^project(_id)?$/.test(name)) view.project = e.target.value || null;
       location.hash = route.link({ [name]: e.target.value }).slice(1);
     };
     const now = route.params.get(name) ?? '';
@@ -260,6 +260,9 @@ export const report = (err) => {
 };
 export const go = (hash) => { forget(); if (location.hash === hash) refresh(); else location.hash = hash; };
 
+/** Where something stands: [name, 'done' | 'now' | 'todo', a note under it]. */
+export const track = (list) => h('ol.steps', null, list.filter(Boolean).map(([name, at, note], i) => h(`li${at === 'done' ? '.done' : at === 'now' ? '.on' : ''}`, { 'aria-current': at === 'now' ? 'step' : undefined }, h('span', null, at === 'done' ? '✓' : String(i + 1)), h('div', null, name, note && h('small', null, note)))));
+
 /** One input. Returns { node, read(), name }. read() throws an Error with `.field`. */
 function field(f) {
   const id = `f${Math.random().toString(36).slice(2)}`;
@@ -272,9 +275,9 @@ function field(f) {
     input = h('select', { ...base, multiple: f.type === 'many', size: f.type === 'many' ? 6 : undefined, disabled: true },
       h('option', { value: '' }, 'Loading…'));
     input.fill = async (all) => {
-      const found = typeof f.options === 'function' ? await f.options(all) : f.options;
+      const found = await (typeof f.options === 'function' ? f.options(all) : f.options); // never at once: what depends on it must be listening first
       const rows = found.map((c) => (Array.isArray(c) ? new Option(c[1], c[0]) : new Option(human(c), c)));
-      const chosen = f.type === 'many' ? new Set([...start].map(String)) : null;
+      const chosen = f.type === 'many' ? new Set([...(f.start ? f.start(rows.map((o) => o.value)) : start)].map(String)) : null;
       input.replaceChildren(...(f.type === 'many' ? [] : [new Option(found.length ? (f.required ? 'Choose…' : 'None') : 'Nothing to choose from', '')]), ...rows);
       if (chosen) for (const o of input.options) o.selected = chosen.has(o.value);
       else input.value = rows.some((o) => o.value === String(start)) ? String(start) : '';
@@ -282,13 +285,18 @@ function field(f) {
       input.dispatchEvent(new Event('filled'));
     };
     read = () => (f.type === 'many' ? [...input.selectedOptions].map((o) => o.value) : input.value || null);
+    if (f.fills) input.addEventListener('change', async () => fillBeside(input, await f.fills(input.value)));
   } else if (f.type === 'lines') {
     return lines(f);
+  } else if (f.type === 'note') {
+    const node = h('p.muted.wide', { 'aria-live': 'polite' });
+    return { name: f.name, node, note: node, read: () => undefined };
   } else {
-    const kind = { date: 'date', file: 'file', check: 'checkbox', password: 'password', number: 'number', email: 'email' }[f.type] ?? 'text';
+    const kind = { date: 'date', datetime: 'datetime-local', file: 'file', check: 'checkbox', password: 'password', number: 'number', email: 'email' }[f.type] ?? 'text';
     input = f.type === 'area' ? h('textarea', { ...base, rows: f.rows ?? 3 }) : h('input', { ...base, type: kind, multiple: Boolean(f.multiple), accept: f.accept });
     if (['money', 'pct', 'qty'].includes(f.type)) input.inputMode = 'decimal';
     if (f.autocomplete) input.autocomplete = f.autocomplete;
+    if (f.suggest) suggest(input, f.suggest);
     if (f.type === 'check') input.checked = Boolean(f.value);
     else if (kind !== 'file') input.value = f.type === 'money' ? fromPaise(f.value) : f.type === 'pct' ? fromBp(f.value) : String(start);
     read = () => {
@@ -322,6 +330,20 @@ function field(f) {
   };
 }
 
+/** Put values into the other fields of the same form, or of the same line of it. */
+function fillBeside(input, values) {
+  const near = input.closest('.line, form');
+  for (const [name, v] of Object.entries(values ?? {})) { const other = near.querySelector(`[name="${name}"]`); if (other && v !== null && v !== undefined) other.value = v; }
+}
+/** Offer earlier entries while typing: `read` gives [text, what it fills in beside it]. Any other text may be typed too. */
+function suggest(input, read) {
+  const list = h('datalist', { id: `${input.id}l` });
+  input.setAttribute('list', list.id);
+  let known = new Map();
+  Promise.resolve(read()).then((rows) => { known = new Map(rows); list.replaceChildren(...rows.map(([text]) => h('option', { value: text }))); input.after(list); }).catch(console.error);
+  input.addEventListener('change', () => fillBeside(input, known.get(input.value)));
+}
+
 /** Repeated rows of fields, such as the lines of an order. */
 function lines(f) {
   const rows = [];
@@ -329,11 +351,19 @@ function lines(f) {
   const add = (given = {}) => {
     const cells = f.fields.map((c) => field({ ...c, value: given[c.name] ?? c.value }));
     const row = { cells, given };
-    row.node = h('div.line', null, cells.map((c) => c.node),
+    row.node = h('div.line', null, f.head && h('strong.lineHead', null, f.head(given)), cells.map((c) => c.node),
       !f.fixed && h('button.link', { type: 'button', onclick: () => { rows.splice(rows.indexOf(row), 1); row.node.remove(); } }, 'Remove'));
     rows.push(row);
     body.append(row.node);
-    cells.forEach((c) => c.input?.fill?.({}));
+    // A drop-down that depends on another one of the same line is read again when that changes.
+    f.fields.forEach((c, i) => {
+      if (!cells[i].input?.fill) return;
+      const parent = c.depends && cells[f.fields.findIndex((x) => x.name === c.depends)].input;
+      const fill = () => cells[i].input.fill(parent ? { [c.depends]: parent.value || null } : {}).catch(console.error);
+      if (!parent) { fill(); return; }
+      parent.addEventListener('change', fill);
+      parent.addEventListener('filled', fill);
+    });
   };
   (f.value?.length ? f.value : f.start === 0 ? [] : [{}]).forEach(add);
   return {
@@ -368,6 +398,19 @@ export function form({ fields, run, submit = 'Save', danger, cancel }) {
     if (!parent.input.fill) fill();
   });
   node.addEventListener('input', () => { node.dirty = true; });
+  // A line of text that follows what is chosen, such as the stock of the material.
+  for (const p of parts.filter((x) => x.note)) {
+    let last = 0;
+    const tell = async () => {
+      const now = Object.fromEntries(parts.filter((x) => x.input).map((x) => { try { return [x.name, x.read()]; } catch { return [x.name, null]; } }));
+      parts.forEach((x) => x.wrong?.());
+      const turn = last += 1;
+      const text = await Promise.resolve(p.f.tell(now)).catch(() => null);
+      if (turn === last) p.note.textContent = text ?? '';
+    };
+    node.addEventListener('change', tell);
+    tell();
+  }
   node.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (button.disabled) return;
@@ -375,7 +418,7 @@ export function form({ fields, run, submit = 'Save', danger, cancel }) {
     const out = {};
     let stop = null;
     for (const p of parts) {
-      try { out[p.name] = p.read(); } catch (err) { stop ??= err; }
+      try { const v = p.read(); if (v !== undefined) out[p.name] = v; } catch (err) { stop ??= err; }
     }
     if (stop) { say.textContent = stop.message; say.hidden = false; return; }
     button.disabled = true;

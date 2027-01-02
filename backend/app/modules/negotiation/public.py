@@ -12,8 +12,10 @@
                                      with its own rate and, in an auction, its own rank
 
 Events: `negotiation.shortlist_proposed`, `negotiation.round_started` (the invited vendors,
-the deadline and the kind; never a rate or the internal target) and `negotiation.finalised`
-(every shortlisted vendor's negotiated rate and the chosen vendor). Both functions run in the
+the deadline and the kind; never a rate or the internal target),
+`negotiation.round_closing_soon` (the same, for the invited vendors that have not bid yet,
+sent once by the timed job `negotiation.rounds_on_time`) and `negotiation.finalised`
+(every shortlisted vendor's negotiated rate and the chosen vendor). They are published in the
 buying company's own context.
 """
 

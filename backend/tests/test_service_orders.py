@@ -22,7 +22,7 @@ def licence(b: Buyer, *caps: str) -> None:
             conn.execute(
                 text(
                     "INSERT INTO organisation_entitlements (org_id, capability_id, source)"
-                    " VALUES (:o, :c, 'test')"
+                    " VALUES (:o, :c, 'test') ON CONFLICT DO NOTHING"
                 ),
                 {"o": b.org_id, "c": cap},
             )
@@ -279,6 +279,12 @@ def test_completing_an_order_and_the_summary(acx: Acx) -> None:
          quantities={lines_of(o)[0]: "10"})  # fmt: skip
     s = acx.client.get(f"{API}/service-orders/summary", headers=team["officer"]).json()
     assert s["in_progress"] == 1 and s["bills_to_certify_or_approve"] == 1
+    elsewhere = acx.client.get(
+        f"{API}/service-orders/summary",
+        params={"project_id": "00000000-0000-0000-0000-000000000001"},
+        headers=team["officer"],
+    ).json()
+    assert elsewhere["in_progress"] == 0 and elsewhere["value_billed_paise"] == 0
     assert s["value_billed_paise"] == 450_000 and s["retention_held_paise"] == 22_500
     r = post(acx, team["officer"], f"/{o['id']}/complete")
     assert r.status_code == 200 and r.json()["status"] == "completed"

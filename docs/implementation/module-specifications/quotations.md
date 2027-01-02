@@ -187,3 +187,13 @@ An award is refused for a vendor who is not approved, and while the same requisi
 standing award on another RFQ. When its order is cancelled, or cannot be issued, the award
 becomes `withdrawn` (`withdraw_award`) and the RFQ can be awarded again. `standing_awards`
 tells RFQ Management which RFQs are already buying something.
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **One quote form for a package** (`POST /package/quote`) and one award for it
+  (`GET /rfqs/{id}/package`, `POST /package/award`).
+- **Questions to a vendor** (`POST /rfqs/{id}/questions`, `GET /questions/mine`,
+  `POST /questions/{id}/answer`): asked about one quote, answered in the portal, kept beside the
+  comparison. Table `quotation_questions`; events `quotations.question_asked` / `_answered`.
+- **Comparison in Excel** (`GET /rfqs/{id}/comparison.xlsx`), with the distance from L1, tender,
+  CAPEX and market, as on the screen.

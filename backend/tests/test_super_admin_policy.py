@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import threading
 import uuid
+from typing import Any
 
 import pytest
 from sqlalchemy import text
@@ -424,6 +425,64 @@ def test_existing_super_admin_can_cancel_recovery(acx: Acx) -> None:
     assert accept(acx, nh, cid, "12345678") == 409
     assert "access.manage" not in acx.perms(b, nominee)
     assert "access.recovery_cancelled" in actions(acx, b.org_id)
+
+
+def own_case(acx: Acx, h: dict[str, str]) -> Any:
+    r = acx.client.get("/api/v1/access/recovery-cases/mine", headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_the_nominee_finds_their_own_case_and_nobody_else_does(acx: Acx) -> None:
+    b = acx.buyer()
+    nominee, nh = acx.member(b)
+    _, colleague = acx.member(b)
+    o1, o2 = officer(acx), officer(acx)
+    _, case = open_case(acx, b, nominee, o1)
+    cid = str(case["id"])
+    assert own_case(acx, nh) is None  # nobody has been told before it is approved
+    acx.client.post(f"/api/v1/platform/recovery-cases/{cid}/approve", headers=o2)
+    mine = own_case(acx, nh)
+    assert set(mine) == {
+        "id",
+        "approved_at",
+        "earliest_completion_at",
+        "ready",
+        "locked",
+        "code_valid_until",
+    }  # not the identity check, the officers, or anything of the code
+    assert (mine["id"], mine["ready"], mine["locked"]) == (cid, False, False)
+    other_company = acx.buyer()
+    assert own_case(acx, colleague) is None
+    assert own_case(acx, b.admin) is None
+    assert own_case(acx, other_company.admin) is None
+    assert acx.client.get("/api/v1/access/recovery-cases/mine", headers=o1).status_code == 404
+    assert acx.client.get("/api/v1/access/recovery-cases", headers=nh).status_code == 403
+    acx.client.cookies.clear()
+    assert acx.client.get("/api/v1/access/recovery-cases/mine").status_code == 401
+
+    ready(cid)
+    assert (own_case(acx, nh)["ready"], own_case(acx, nh)["code_valid_until"]) == (True, None)
+    assert request_code(acx, nh, cid) == 202
+    assert own_case(acx, nh)["code_valid_until"]
+    code = last_code(acx)
+    wrong = "00000000" if code != "00000000" else "11111111"
+    assert accept(acx, nh, cid, wrong) == 400
+    assert own_case(acx, nh)["locked"] is False
+    assert accept(acx, nh, cid, code) == 200
+    assert own_case(acx, nh) is None  # finished
+
+
+def test_the_nominee_is_told_when_their_case_is_locked_or_stopped(acx: Acx) -> None:
+    b, _, nh, cid = approved_case(acx)
+    ready(cid)
+    request_code(acx, nh, cid)
+    wrong = "00000000" if last_code(acx) != "00000000" else "11111111"
+    for _ in range(5):
+        accept(acx, nh, cid, wrong)
+    assert own_case(acx, nh)["locked"] is True
+    acx.client.post(f"/api/v1/access/recovery-cases/{cid}/cancel", json={}, headers=b.admin)
+    assert own_case(acx, nh) is None
 
 
 def test_recovery_code_rules(acx: Acx) -> None:

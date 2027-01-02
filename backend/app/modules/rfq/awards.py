@@ -27,6 +27,20 @@ def register_awards(reader: AwardReader | None) -> None:
     _reader = reader
 
 
+StatusReader = Callable[[Session, list[uuid.UUID]], dict[str, str]]
+_statuses: StatusReader | None = None
+
+
+def register_award_statuses(reader: StatusReader | None) -> None:
+    """Whether a standing award waits for approval or is approved, by RFQ id."""
+    global _statuses
+    _statuses = reader
+
+
+def statuses(db: Session, rfq_ids: list[uuid.UUID]) -> dict[str, str]:
+    return _statuses(db, rfq_ids) if _statuses is not None and rfq_ids else {}
+
+
 # Bulk Orders depends on nothing here and is optional too: a requisition answered by a
 # call-off from a bulk order is bought, and needs no RFQ.
 CallOffReader = Callable[[Session, list[uuid.UUID]], set[uuid.UUID]]
