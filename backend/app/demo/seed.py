@@ -29,23 +29,26 @@ from app.core.config import Environment, get_settings
 from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind
 from app.demo.people import (
+    CAMPUS_COMPANY,
     COMPANY,
     EPC,
     EVERYONE,
+    GEN,
     KEY_OF,
     MFG,
     PASSWORD,
     SELLERS,
     STORY,
+    Person,
     Seller,
     email,
+    passwords,
     seller_email,
 )
 
 API = "/api/v1"
 PAST = Path(__file__).with_name("past-purchases.csv")
 PRICES = Path(__file__).with_name("prices")
-FILLING = f"{COMPANY} (being filled)"
 PDF = b"%PDF-1.4 invented document for the demonstration "
 TODAY = dt.date.today()
 YEAR = (TODAY - dt.timedelta(days=30)).year  # when most of the story happened: its numbers
@@ -92,6 +95,19 @@ RIGHTS = {
 ON = {
     EPC: {"project_manager": "project", "site": "site", "store": "store"},
     MFG: {"project_manager": "neha", "site": "meenal", "store": "imran"},
+    GEN: {"project_manager": "project", "site": "site", "store": "store"},
+}
+# Who manages each store, and who takes material in there.
+KEEPERS = {
+    "Dahej Site Store 1": ("store", "mahesh"),
+    "Dahej Site Yard A": ("kiran", "chirag"),
+    "Dahej Pipe Fab Shop": ("kiran", ""),
+    "EPC-001 \u2013 Site Office": ("hetal", ""),
+    "EPC-001 \u2013 Service Desk": ("jignesh", ""),
+    "Halol Plant Store": ("imran", "imtiyaz"),
+    "Halol Plant \u2013 Bay 4": ("sanjay", "dhaval"),
+    "MFG-002 \u2013 Site Office": ("poojam", ""),
+    "MFG-002 \u2013 Plant Service Desk": ("naresh", ""),
 }
 TURN = {
     "ceo": "ceo", "super_admin": "admin", "accounts_finance": "accounts",
@@ -206,7 +222,10 @@ def numbered(function: str, written: str) -> Iterator[None]:
 # -- the company, its people and its vendors --------------------------------------------------
 
 
-def company(f: Filler) -> uuid.UUID:
+def company(
+    f: Filler, name: str, staff: tuple[Person, ...], model: str = "epc", without: str = ""
+) -> uuid.UUID:
+    """A buyer with every module switched on but those in `without`, and its people."""
     from app.cli import bootstrap_platform
     from app.core.registry_state import get_registry
     from app.platform.identity.public import VerifiedContact, create_user
@@ -218,21 +237,21 @@ def company(f: Filler) -> uuid.UUID:
                 "INSERT INTO organisations (id, kind, name, status)"
                 " VALUES (:i, 'buyer', :n, 'active')"
             ),
-            {"i": org, "n": FILLING},
+            {"i": org, "n": f"{name} (being filled)"},
         )
-        number, pan = gstin(COMPANY, "Gujarat")
+        number, pan = gstin(name, "Gujarat")
         conn.execute(
             text(
                 "INSERT INTO organisation_profiles (org_id, org_kind, legal_name, gstin, pan,"
                 " gstin_status, pan_status) VALUES (:o, 'buyer', :n, :g, :p, 'valid', 'valid')"
             ),
-            {"o": org, "n": COMPANY, "g": number, "p": pan},
+            {"o": org, "n": name, "g": number, "p": pan},
         )
         conn.execute(
-            text("INSERT INTO organisation_settings (org_id, business_model) VALUES (:o, 'epc')"),
-            {"o": org},
+            text("INSERT INTO organisation_settings (org_id, business_model) VALUES (:o, :m)"),
+            {"o": org, "m": model},
         )
-        for capability in get_registry().capabilities:
+        for capability in set(get_registry().capabilities) - set(without.split()):
             conn.execute(
                 text(
                     "INSERT INTO organisation_entitlements (org_id, capability_id, source)"
@@ -240,14 +259,14 @@ def company(f: Filler) -> uuid.UUID:
                 ),
                 {"o": org, "c": capability},
             )
-    people = [(org, OrgKind.BUYER, p.key, p.name, email(p), p.role) for p in EVERYONE]
-    for of, kind, key, name, address, role in people:
+    people = [(org, OrgKind.BUYER, p.key, p.name, email(p), p.role) for p in staff]
+    for of, kind, key, full_name, address, role in people:
         with tenant_session(org_id=of, org_kind=kind) as db:
             f.ids[key] = str(
                 create_user(
                     db,
                     org_id=of,
-                    full_name=name,
+                    full_name=full_name,
                     password=PASSWORD,
                     verified=VerifiedContact("email", address),
                 )
@@ -271,16 +290,16 @@ def company(f: Filler) -> uuid.UUID:
             "purchase_team_size": 9,
             "sites": 2,
             "contact_name": "Rajiv Malhotra",
-            "contact_email": "admin@meridian.example",
+            "contact_email": email(next(p for p in staff if p.key == "admin")),
         },
     )
     f.call(
         "admin",
         "PATCH",
         "organisation/rules",
-        json={"company_size": "medium", "business_model": "epc", "min_quotations": 2},
+        json={"company_size": "medium", "business_model": model, "min_quotations": 2},
     )
-    for p in EVERYONE:
+    for p in staff:
         if p.role in RIGHTS:
             grant = (SEES + RIGHTS[p.role]).split()
             f.put("admin", f"access/users/{f.ids[p.key]}/overrides", grant=grant)
@@ -334,8 +353,10 @@ def projects(f: Filler) -> None:
                     "capex_share_bp": d["share"] * 100,
                     "head_user_id": f.ids[KEY_OF[d["head"]]],
                 }
-                for d in STORY["departments"]
-                if d["project"] == code
+                for d in [
+                    *(d for d in STORY["departments"] if d["project"] == code),
+                    {"name": "Stores", "head": "Vivek Pandya", "share": 0},
+                ]
             ],
         )
         made = f.ids[code] = f.post("admin", f"capex/drafts/{draft}/create")["project_id"]
@@ -360,16 +381,15 @@ def projects(f: Filler) -> None:
         for d in f.call("admin", "GET", f"projects/{made}/departments"):
             f.ids[f"{code} {d['name']}"] = d["id"]
         opening(f, code)
-    second = {EPC: ("mahesh", "chirag"), MFG: ("imtiyaz", "dhaval")}
-    for n, s in enumerate(STORY["stores"]):
+    for s in STORY["stores"]:
         f.ids[s["name"]] = f.post(
             "admin",
             "inventory/stores",
             project_id=f.ids[s["project"]],
             name=s["name"],
             kind=s["kind"],
-            manager_user_id=f.ids[ON[s["project"]]["store"]],
-            in_charge_user_id=f.ids[second[s["project"]][n % 2]],
+            manager_user_id=f.ids[KEEPERS[s["name"]][0]],
+            in_charge_user_id=f.ids.get(KEEPERS[s["name"]][1]),
         )["id"]
     f.put(
         "admin",
@@ -401,7 +421,8 @@ def exact_budget(project: str, budget: int) -> None:
         )
         conn.execute(
             text(
-                "UPDATE capex_allocations SET amount_paise = round(:b * share_bp / 10000.0)"
+                "UPDATE capex_allocations SET amount_paise = round(CAST(:b AS bigint)"
+                " * share_bp / 10000.0)"
                 " WHERE plan_id = :p"
             ),
             {"b": budget, "p": plan},
@@ -1079,9 +1100,8 @@ def running_bill(
 
 
 def stock(f: Filler) -> None:
-    place = {s["name"]: s["project"] for s in STORY["stores"]}
     for s in STORY["stock"]:
-        keeper, store = ON[place[s["site"]]]["store"], f.ids[s["site"]]
+        keeper, store = KEEPERS[s["site"]][0], f.ids[s["site"]]
         held = f.call(keeper, "GET", f"inventory/stock?store_id={store}")
         there = next((h for h in held if h["item_code"] == s["item"]), None)
         if there:  # a delivery opened this card; the count brings it to the shelf's figure
@@ -1387,6 +1407,26 @@ def history() -> None:
             conn.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER {table}_append_only"))
 
 
+def shown_passwords() -> None:
+    """Gives those on the sign-in page the short passwords shown there. Written straight in:
+    the system itself accepts no password this short, from anyone."""
+    from app.platform.identity.security import hash_password
+
+    made = {p: hash_password(p) for p in set(passwords().values())}
+    with owner_engine().begin() as conn:
+        done = sum(
+            conn.execute(
+                text(
+                    "UPDATE user_credentials SET password_hash = :h WHERE user_id ="
+                    " (SELECT id FROM users WHERE lower(email) = :e)"
+                ),
+                {"h": made[p], "e": address},
+            ).rowcount
+            for address, p in passwords().items()
+        )
+    assert done == len(passwords()), done
+
+
 def main() -> int:
     settings = get_settings()
     if settings.environment is Environment.PRODUCTION or not settings.demo:
@@ -1406,11 +1446,12 @@ def main() -> int:
 
     from fastapi.testclient import TestClient
 
+    from app.demo import campus
     from app.main import create_app
 
     with TestClient(create_app(), base_url="https://demo.invalid") as client:
         f = Filler(client)
-        org = company(f)
+        org = company(f, COMPANY, EVERYONE)
         prices(f)
         masters(f)
         projects(f)
@@ -1454,11 +1495,14 @@ def main() -> int:
         planning(f)
         accounts(f)
         deliver()
-    history()
+        history()
+        second = campus.fill(f)
+    shown_passwords()
     with owner_engine().begin() as conn:
-        conn.execute(
-            text("UPDATE organisations SET name = :n WHERE id = :i"), {"n": COMPANY, "i": org}
-        )
+        for made, name in ((second, CAMPUS_COMPANY), (org, COMPANY)):
+            conn.execute(
+                text("UPDATE organisations SET name = :n WHERE id = :i"), {"n": name, "i": made}
+            )
     print("Filled:", COMPANY)
     return 0
 

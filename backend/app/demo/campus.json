@@ -1,0 +1,452 @@
+{
+ "project": {
+  "code": "DEMO-GEN",
+  "name": "Corporate Campus MEP & Fit-out",
+  "client": "Orchid Realty",
+  "value": 60000000,
+  "months": 10,
+  "start": -40,
+  "state": "Gujarat",
+  "location": "Vadodara, Gujarat",
+  "tender": 22715640,
+  "capex": 21352702,
+  "conditions": [
+   {
+    "clause": "Completion period",
+    "term": "10 months, milestone-based handover",
+    "risk": "Medium"
+   },
+   {
+    "clause": "Liquidated damages",
+    "term": "1% per week, capped at 10% (\u20b960.00 L)",
+    "risk": "High"
+   },
+   {
+    "clause": "Price basis",
+    "term": "Lump-sum fixed price, no escalation",
+    "risk": "High"
+   },
+   {
+    "clause": "Payment terms",
+    "term": "10% mobilisation advance against BG; monthly RA bills paid in 30 days",
+    "risk": "Medium"
+   },
+   {
+    "clause": "Approved vendor list",
+    "term": "Materials only from client-approved makes / vendors",
+    "risk": "Medium"
+   },
+   {
+    "clause": "Performance guarantee & DLP",
+    "term": "5% performance BG; 12-month defect liability",
+    "risk": "Low"
+   },
+   {
+    "clause": "Insurance & force majeure",
+    "term": "CAR insurance by contractor; force majeure per GCC",
+    "risk": "Low"
+   }
+  ]
+ },
+ "departments": [
+  {
+   "name": "Civil",
+   "head": "Karan Shah",
+   "share": 20
+  },
+  {
+   "name": "Mechanical",
+   "head": "Vikram Joshi",
+   "share": 20
+  },
+  {
+   "name": "Piping",
+   "head": "Isha Trivedi",
+   "share": 10
+  },
+  {
+   "name": "Electrical",
+   "head": "Arjun Nair",
+   "share": 25
+  },
+  {
+   "name": "EC / IT",
+   "head": "Dev Solanki",
+   "share": 10
+  },
+  {
+   "name": "Maintenance",
+   "head": "Rahul Bhatt",
+   "share": 10
+  },
+  {
+   "name": "Admin",
+   "head": "Pooja Menon",
+   "share": 5
+  },
+  {
+   "name": "Stores",
+   "head": "Vivek Pandya",
+   "share": 0
+  }
+ ],
+ "stores": [
+  {
+   "name": "Campus Tower A",
+   "kind": "Site store",
+   "manager": "store",
+   "in_charge": "incharge"
+  },
+  {
+   "name": "Campus Tower B",
+   "kind": "Site office",
+   "manager": "store2",
+   "in_charge": "incharge2"
+  },
+  {
+   "name": "DEMO-GEN \u2013 Site Office",
+   "kind": "Site office",
+   "manager": "office",
+   "in_charge": null
+  },
+  {
+   "name": "DEMO-GEN \u2013 Service Desk",
+   "kind": "Service desk",
+   "manager": "desk",
+   "in_charge": null
+  }
+ ],
+ "items": [
+  {
+   "code": "C-G101",
+   "desc": "OPC 53 cement for minor civil",
+   "uom": "Bag",
+   "tender": 395,
+   "capex": 371.3,
+   "approved": 2472,
+   "cat": "Cement",
+   "hsn": "2523"
+  },
+  {
+   "code": "RS-G101",
+   "desc": "TMT bars Fe500D",
+   "uom": "MT",
+   "tender": 61500,
+   "capex": 57810,
+   "approved": 32,
+   "cat": "Reinforcement Steel",
+   "hsn": "7214"
+  },
+  {
+   "code": "SS-G101",
+   "desc": "Fabricated steel supports",
+   "uom": "MT",
+   "tender": 78000,
+   "capex": 73320,
+   "approved": 45,
+   "cat": "Structural Steel",
+   "hsn": "7208"
+  },
+  {
+   "code": "CC-G101",
+   "desc": "LT power cable 4C x 50",
+   "uom": "m",
+   "tender": 540,
+   "capex": 507.6,
+   "approved": 6480,
+   "cat": "Cables & Conductors",
+   "hsn": "8544"
+  },
+  {
+   "code": "TS-G101",
+   "desc": "LT panels / MCC",
+   "uom": "Nos",
+   "tender": 380000,
+   "capex": 357200,
+   "approved": 12,
+   "cat": "Transformers & Switchgear",
+   "hsn": "8504"
+  },
+  {
+   "code": "P-G101",
+   "desc": "Circulation pumps 7.5 kW",
+   "uom": "Nos",
+   "tender": 96000,
+   "capex": 90240,
+   "approved": 10,
+   "cat": "Pumps",
+   "hsn": "8413"
+  },
+  {
+   "code": "PF-G101",
+   "desc": "GI / CPVC piping 2\"",
+   "uom": "m",
+   "tender": 690,
+   "capex": 648.6,
+   "approved": 2520,
+   "cat": "Piping & Fittings",
+   "hsn": "7304"
+  },
+  {
+   "code": "V-G101",
+   "desc": "Isolation valves 2\"",
+   "uom": "Nos",
+   "tender": 6200,
+   "capex": 5828,
+   "approved": 126,
+   "cat": "Valves",
+   "hsn": "8481"
+  },
+  {
+   "code": "AC-G101",
+   "desc": "Structured cabling & access control",
+   "uom": "Lot",
+   "tender": 2400000,
+   "capex": 2256000,
+   "approved": 1,
+   "cat": "Automation & Controls",
+   "hsn": "8537"
+  },
+  {
+   "code": "MD-G101",
+   "desc": "HVAC drives 11 kW",
+   "uom": "Nos",
+   "tender": 78000,
+   "capex": 73320,
+   "approved": 14,
+   "cat": "Motors & Drives",
+   "hsn": "8501"
+  },
+  {
+   "code": "TC-G101",
+   "desc": "Installation consumables",
+   "uom": "Set",
+   "tender": 4100,
+   "capex": 3854,
+   "approved": 300,
+   "cat": "Tools & Consumables",
+   "hsn": "8207"
+  },
+  {
+   "code": "SM-DEMO-001",
+   "desc": "Block-work & plastering",
+   "uom": "m\u00b2",
+   "tender": 295,
+   "capex": 295,
+   "approved": 9000,
+   "cat": "Services",
+   "svc": true,
+   "hsn": "995419",
+   "sub": "Site works"
+  },
+  {
+   "code": "SM-DEMO-002",
+   "desc": "Electrical conduiting & wiring",
+   "uom": "pt",
+   "tender": 608,
+   "capex": 608,
+   "approved": 2400,
+   "cat": "Services",
+   "svc": true,
+   "hsn": "995442",
+   "sub": "Site works"
+  },
+  {
+   "code": "SM-DEMO-003",
+   "desc": "Tiling & interior finishing",
+   "uom": "m\u00b2",
+   "tender": 520,
+   "capex": 494,
+   "approved": 6800,
+   "cat": "Services",
+   "svc": true,
+   "hsn": "995451",
+   "sub": "Site works"
+  },
+  {
+   "code": "SM-DEMO-004",
+   "desc": "Scaffolding & shuttering service",
+   "uom": "m\u00b2",
+   "tender": 95,
+   "capex": 90,
+   "approved": 12000,
+   "cat": "Services",
+   "svc": true,
+   "hsn": "995469",
+   "sub": "Site works"
+  },
+  {
+   "code": "SM-DEMO-005",
+   "desc": "False ceiling & partition works",
+   "uom": "m\u00b2",
+   "tender": 640,
+   "capex": 608,
+   "approved": 5200,
+   "cat": "Services",
+   "svc": true,
+   "hsn": "995419",
+   "sub": "Site works"
+  },
+  {
+   "code": "SM-DEMO-006",
+   "desc": "HVAC duct fabrication & installation",
+   "uom": "kg",
+   "tender": 285,
+   "capex": 271,
+   "approved": 14000,
+   "cat": "Services",
+   "svc": true,
+   "hsn": "995473",
+   "sub": "Site works"
+  },
+  {
+   "code": "SM-DEMO-007",
+   "desc": "Fire-fighting system installation",
+   "uom": "point",
+   "tender": 2100,
+   "capex": 1995,
+   "approved": 380,
+   "cat": "Services",
+   "svc": true,
+   "hsn": "995442",
+   "sub": "Site works"
+  },
+  {
+   "code": "SM-DEMO-008",
+   "desc": "Housekeeping & manpower supply",
+   "uom": "man-day",
+   "tender": 820,
+   "capex": 779,
+   "approved": 2600,
+   "cat": "Services",
+   "svc": true,
+   "hsn": "998519",
+   "sub": "Site works"
+  }
+ ],
+ "reqs": [
+  {
+   "no": "REQ-PRJ-9079",
+   "item": "P-G101",
+   "qty": 10,
+   "dept": "Mechanical",
+   "priority": "Urgent",
+   "rfq": null,
+   "remarks": "Raised from tender BOQ (demo)",
+   "requiredBy": 20
+  },
+  {
+   "no": "REQ-PRJ-9080",
+   "item": "TS-G101",
+   "qty": 12,
+   "dept": "Electrical",
+   "priority": "Urgent",
+   "rfq": "RFQ-2026-0120",
+   "remarks": "Raised from tender BOQ (demo)",
+   "requiredBy": 51
+  },
+  {
+   "no": "REQ-PRJ-9081",
+   "item": "SS-G101",
+   "qty": 45,
+   "dept": "Civil",
+   "priority": "Urgent",
+   "rfq": "RFQ-2026-0119",
+   "remarks": "Raised from tender BOQ (demo)",
+   "requiredBy": -25
+  }
+ ],
+ "rfqs": {
+  "RFQ-2026-0119": {
+   "invited": [
+    "v002",
+    "v003",
+    "v004",
+    "v005",
+    "v083"
+   ],
+   "quotes": {
+    "v002": {
+     "rate": 73400,
+     "freight": 43500,
+     "days": 45,
+     "advance": 0,
+     "credit": 30,
+     "validity": 30,
+     "compliance": "Full",
+     "techNote": "Compliant with specification"
+    },
+    "v003": {
+     "rate": 76050,
+     "freight": 27000,
+     "days": 28,
+     "advance": 0,
+     "credit": 45,
+     "validity": 30,
+     "compliance": "Partial",
+     "techNote": "Deviations noted in compliance sheet"
+    },
+    "v004": {
+     "rate": 72150,
+     "freight": 36500,
+     "days": 19,
+     "advance": 0,
+     "credit": 45,
+     "validity": 30,
+     "compliance": "Full",
+     "techNote": "Compliant with specification"
+    }
+   }
+  },
+  "RFQ-2026-0120": {
+   "invited": [
+    "v017",
+    "v020",
+    "v021",
+    "v008"
+   ],
+   "quotes": {
+    "v017": {
+     "rate": 373550,
+     "freight": 41000,
+     "days": 42,
+     "advance": 0,
+     "credit": 0,
+     "validity": 30,
+     "compliance": "Full",
+     "techNote": "Compliant with specification"
+    },
+    "v020": {
+     "rate": 351150,
+     "freight": 42000,
+     "days": 19,
+     "advance": 10,
+     "credit": 45,
+     "validity": 30,
+     "compliance": "Full",
+     "techNote": "Compliant with specification"
+    },
+    "v021": {
+     "rate": 360150,
+     "freight": 30000,
+     "days": 49,
+     "advance": 0,
+     "credit": 30,
+     "validity": 30,
+     "compliance": "Full",
+     "techNote": "Compliant with specification"
+    },
+    "v008": {
+     "rate": 352000,
+     "freight": 73500,
+     "days": 20,
+     "advance": 0,
+     "credit": 45,
+     "validity": 30,
+     "compliance": "Full",
+     "techNote": "Compliant with specification"
+    }
+   }
+  }
+ }
+}

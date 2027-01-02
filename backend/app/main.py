@@ -1455,7 +1455,7 @@ def create_app(
         return {"status": "ok"}
 
     @app.get(f"{API_PREFIX}/demo/logins", include_in_schema=False)
-    def demo_logins() -> dict[str, list[dict[str, str]]]:
+    def demo_logins() -> dict[str, list[dict[str, Any]]]:
         """The invented company's logins, on a demonstration only. Elsewhere: none."""
         from app.demo.people import logins
 

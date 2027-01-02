@@ -1,5 +1,5 @@
 import { del, get, patch, post, put, save, upload } from '../api.js';
-import { can, has } from '../me.js';
+import { called, can, has } from '../me.js';
 import { lines as projectLines, pick } from '../lookups.js';
 import { absent, act, anyTable, badge, boxes, card, details, dialog, filters, go, h, link, maybe, muted, page, report, table, tabs } from '../ui.js';
 import { human, short, value } from '../format.js';
@@ -11,7 +11,7 @@ import { approvalTrail } from './buy.js';
 
 const RISKS = ['high', 'medium', 'low'];
 const CONDITION = ['completion_period', 'liquidated_damages', 'defect_liability', 'price_variation', 'earnest_money_deposit'];
-export const tender = (route) => page('Tender & Project Plan', 'The tender papers and the clauses that matter, each checked by a person.', null,
+export const tender = (route) => page(called('tender', 'Tender & Project Plan'), 'The tender papers and the clauses that matter, each checked by a person.', null,
   forProject(route, async (project) => {
     const base = `capex/projects/${project.id}/tender`;
     const [state, papers, found] = await Promise.all([get(base), get(`${base}/documents`), get(`${base}/conditions`)]);

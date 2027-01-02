@@ -4,6 +4,18 @@ import { get } from './api.js';
 
 /** The project chosen in the top bar: kept for this page only, never in the browser. */
 export const view = { project: null };
+/** What kind of business each project is, by its id. */
+export const models = new Map();
+/* The names two screens go by in a kind of business. The final design's own. */
+const NAMES = {
+  manufacturing_capex: { tender: 'Capex Approval & Plan', setup: 'Capex Package Setup' },
+  other: { tender: 'Contract & Project Plan', setup: 'Project Setup' },
+};
+/** A screen's name for the project in the top bar, or for all of them when they are alike. */
+export function called(screen, name) {
+  const inView = view.project ? [models.get(view.project)] : [...new Set(models.values())];
+  return (inView.length === 1 && NAMES[inView[0]]?.[screen]) || name;
+}
 export const me = { access: null, capabilities: new Set() };
 export const can = (...permissions) => permissions.some((p) => me.access.permissions.includes(p));
 export const has = (capability) => me.capabilities.has(capability);
