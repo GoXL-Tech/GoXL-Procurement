@@ -138,6 +138,12 @@ def management_analytics(ctx: ReportsCtx, project_id: uuid.UUID | None = None) -
     return reports.analytics(ctx.db, ctx.principal, project_id)
 
 
+@router.get("/analytics/more")
+def more_charts(ctx: ReportsCtx, project_id: uuid.UUID | None = None) -> dict[str, Any]:
+    """This system's own charts, which the screen shows below those of the final design."""
+    return insights.more_charts(ctx.db, ctx.principal, project_id)
+
+
 @router.get("/reports")
 def report_catalogue(ctx: ReportsCtx) -> list[dict[str, Any]]:
     """The Reports tab: each report, and whether it can be produced."""

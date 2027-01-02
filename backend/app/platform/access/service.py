@@ -593,6 +593,21 @@ def designation_names(db: Session) -> dict[str, str]:
     return {r.role_code: r.name for r in rows}
 
 
+def people_roles(db: Session) -> dict[uuid.UUID, list[str]]:
+    """Everyone in this company -> the codes of their roles."""
+    out: dict[uuid.UUID, list[str]] = {}
+    for r in db.execute(text("SELECT user_id, role_code FROM user_roles ORDER BY role_code")):
+        out.setdefault(r.user_id, []).append(r.role_code)
+    return out
+
+
+def role_names(db: Session) -> dict[str, str]:
+    """Every role a buyer company can give -> what this company calls it, in name order."""
+    rows = db.execute(text("SELECT code, name FROM system_roles WHERE org_kind = 'buyer'")).all()
+    named = {r.code: r.name for r in rows} | designation_names(db)
+    return dict(sorted(named.items(), key=lambda x: x[1].lower()))
+
+
 def rename_designations(db: Session, actor: Principal, names: dict[str, str]) -> dict[str, str]:
     """Rename designations (Organisation Setup & Rules, screen 3).
 

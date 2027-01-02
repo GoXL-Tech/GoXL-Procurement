@@ -558,6 +558,8 @@ def award(
         subject_type=SUBJECT,
         subject_id=str(rfq_id),
         data={
+            "ref": rfq["number"],
+            "note": f"L{int(chosen['rank'])} of {len(live)} quotes chosen",
             "quotation_id": str(quotation_id),
             "rank": int(chosen["rank"]),
             "quotes_compared": len(live),

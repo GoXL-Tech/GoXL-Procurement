@@ -400,7 +400,12 @@ def _audit(db: Session, actor: Principal, action: str, row_id: uuid.UUID, **data
         actor_user_id=actor.user_id,
         subject_type="negotiation",
         subject_id=str(row_id),
-        data=data or None,
+        data={
+            "ref": db.scalar(
+                text("SELECT rfq_number FROM negotiations WHERE id = :i"), {"i": row_id}
+            ),
+            **data,
+        },
     )
 
 
@@ -585,7 +590,15 @@ def start_round(
         },
     )
     _audit(
-        db, actor, "round_started", negotiation_id, round=number, kind=kind, vendors=len(invited)
+        db,
+        actor,
+        "round_started",
+        negotiation_id,
+        note=("Live auction" if kind == "auction" else "Sealed re-quote")
+        + f", {len(invited)} vendors",
+        round=number,
+        kind=kind,
+        vendors=len(invited),
     )
     # For the Notification Center (Savitri): tell the invited vendors a revised rate is
     # asked for. No rate and no target is in the payload.
@@ -620,7 +633,8 @@ def close_round(db: Session, actor: Principal, negotiation_id: uuid.UUID) -> dic
         text("UPDATE negotiation_rounds SET closed_at = now(), closed_by = :u WHERE id = :i"),
         {"u": actor.user_id, "i": current.id},
     )
-    _audit(db, actor, "round_closed", negotiation_id, round=current.round_no)
+    _audit(db, actor, "round_closed", negotiation_id, note=f"Round {current.round_no} closed",
+           round=current.round_no)  # fmt: skip
     return get(db, actor, negotiation_id)
 
 
@@ -693,6 +707,7 @@ def finalise(
         actor,
         "finalised",
         negotiation_id,
+        note=f"Final rate: {_names(db, actor, [vendor_org_id]).get(vendor_org_id, 'the vendor')}",
         vendor=str(vendor_org_id),
         basic_rate_paise=basic,
         landed_rate_paise=landed,

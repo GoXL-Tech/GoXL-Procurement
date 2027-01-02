@@ -128,7 +128,12 @@ def _audit(
         actor_user_id=user_id,
         subject_type=SUBJECT,
         subject_id=str(inv_id),
-        data={k: (str(v) if isinstance(v, uuid.UUID | Decimal) else v) for k, v in data.items()},
+        data={
+            "ref": db.scalar(
+                text("SELECT invoice_no FROM purchase_invoices WHERE id = :i"), {"i": inv_id}
+            ),
+            **{k: (str(v) if isinstance(v, uuid.UUID | Decimal) else v) for k, v in data.items()},
+        },
     )
 
 

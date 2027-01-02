@@ -126,8 +126,8 @@ const MODEL = { manufacturing_capex: 'Manufacturing', epc: 'EPC' };
 const APPROVERS = { engineering_head: 'Engineering Head', procurement_manager: 'Procurement Manager', accounts_finance: 'Accounts / Finance', project_manager: 'Project Manager', super_admin: 'Super Admin' };
 const crore = (paise) => (paise === null || paise === undefined ? null : paise / 1e9);
 const CRORE = { bare: true, format: (v) => short(v * 1e9) };
-const firstWords = (name) => name.split(' ').slice(0, 2).join(' ');
-const GRAPHS = {
+export const firstWords = (name) => name.split(' ').slice(0, 2).join(' ');
+export const GRAPHS = {
   budget: ({ by_project: p }) => p?.length > 0 && ['Budget vs actual procurement', '₹ Cr by project', chart({ ...CRORE, axis: '₹ Cr', labels: p.map((x) => x.code), sets: [
     { name: 'Tender estimate', color: PAL.grey, values: p.map((x) => crore(x.tender_value_paise)) }, { name: 'Approved CAPEX', color: PAL.navy, values: p.map((x) => crore(x.approved_capex_paise)) },
     { name: 'Committed', color: PAL.em, values: p.map((x) => crore(x.committed_paise)) }, ...(p.some((x) => x.received_paise !== null) ? [{ name: 'Actual (received)', color: PAL.em2, values: p.map((x) => crore(x.received_paise)) }] : [])] })],
@@ -175,7 +175,7 @@ const recent = (p, n) => {
   const first = [...new Set([...(p.committed?.by_month ?? []), ...(p.spend?.by_month ?? [])].map((m) => m.month))].sort().slice(-n)[0];
   return { ...p, committed: keep(p.committed) ?? p.committed, spend: keep(p.spend) ?? p.spend };
 };
-const graphs = (names, ...given) => names.map((n) => GRAPHS[n](...given)).filter(Boolean).map(([title, note, picture]) => card(title, picture, null, note));
+export const graphs = (names, ...given) => names.map((n) => GRAPHS[n](...given)).filter(Boolean).map(([title, note, picture]) => card(title, picture, null, note));
 
 /* ---------- the four dashboards ---------- */
 

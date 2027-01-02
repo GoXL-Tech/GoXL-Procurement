@@ -13,6 +13,7 @@ screens show a history.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import random
 import re
 import sys
@@ -47,6 +48,7 @@ PRICES = Path(__file__).with_name("prices")
 FILLING = f"{COMPANY} (being filled)"
 PDF = b"%PDF-1.4 invented document for the demonstration "
 TODAY = dt.date.today()
+YEAR = (TODAY - dt.timedelta(days=30)).year  # when most of the story happened: its numbers
 LINKED_FROM = "2026-09-01"
 
 PROJECTS = {p["code"]: p for p in STORY["projects"]}
@@ -73,17 +75,18 @@ RIGHTS = {
     "ceo": "projects.view_all requisitions.view_all rfq.view_all quotations.view_all"
     " purchase_orders.view_all history.view reporting.view reporting.reports.view capex.view"
     " payables.view invoices.view negotiation.view",
-    "procurement_manager": "requisitions.raise rfq.create rfq.release quotations.award"
+    "procurement_manager": "history.view requisitions.raise rfq.create rfq.release quotations.award"
     " purchase_orders.cancel materials.manage services.manage vendors.manage reporting.import"
     " capex.view",
     "procurement_officer": "requisitions.raise rfq.create rfq.release quotations.award"
     " materials.manage planner.manage",
-    "project_manager": "requisitions.raise capex.view reporting.view reporting.reports.view",
+    "project_manager": "requisitions.raise capex.view reporting.view"
+    " reporting.reports.view history.view",
     "engineering_head": "requisitions.raise materials.manage",
     "engineer_in_charge": "requisitions.raise",
     "department_head": "requisitions.raise",
     "store_manager": "requisitions.raise",
-    "accounts_finance": "reporting.view",
+    "accounts_finance": "reporting.view history.view",
 }
 # Who takes a project role's turn, on each project.
 ON = {
@@ -116,8 +119,8 @@ def paise(rupees: float) -> int:
 
 
 def number(written: str) -> str:
-    """The prototype's record number, in this year."""
-    return written.replace("-2026-", f"-{TODAY.year}-")
+    """The prototype's record number, in the story's year."""
+    return written.replace("-2026-", f"-{YEAR}-")
 
 
 def gstin(company: str, state: str) -> tuple[str, str]:
@@ -488,6 +491,19 @@ def rates(f: Filler) -> None:
             **({} if i.get("svc") else {"benchmark_rate_paise": paise(market)}),
         )
         f.ids[f"line {code}"] = line["id"]
+
+
+def openings(f: Filler) -> None:
+    """What each project had bought before this system, 3% under the approved rate. Entered
+    after the buying: as in the prototype, one request asks for more than is then left."""
+    for i in STORY["items"]:
+        if i.get("before"):
+            f.put(
+                "admin",
+                f"materials/projects/{f.ids[i['project']]}/items/{f.ids[i['code']]}/opening",
+                ordered_qty=str(i["before"]),
+                value_paise=round(paise(i["capex"]) * i["before"] * 0.97),
+            )
 
 
 def vendor(f: Filler, s: Seller, upto: str = "approved") -> None:
@@ -966,7 +982,7 @@ def call_off(f: Filler, r: dict[str, Any], po: dict[str, Any], bulk: dict[str, A
             requisition_id=req,
         )
         deliver()
-    alter("bulk_call_offs", called["id"], released_at=po["issued"])
+    alter("bulk_call_offs", called["call_off"]["id"], released_at=po["issued"])
     orders = f.call("admin", "GET", "purchase-orders")
     deliveries(f, next(p for p in orders if p["number"] == number(po["no"])), po, r["project"])
 
@@ -1204,6 +1220,173 @@ def prices(f: Filler) -> None:
     print("Government prices up to", f.ids["prices"])
 
 
+STATES = {
+    "Chhattisgarh": "22", "Gujarat": "24", "Haryana": "06", "Jharkhand": "20", "Karnataka": "29",
+    "Maharashtra": "27", "Odisha": "21", "Punjab": "03", "Rajasthan": "08", "Tamil Nadu": "33",
+    "Telangana": "36", "West Bengal": "19",
+}  # fmt: skip
+WORKS = ("contractor", "service_provider")
+STANDING = {
+    "Approved": "approved", "Pending Verification": "pending_check",
+    "Blacklisted": "blacklisted", "Suspended": "suspended",
+}  # fmt: skip
+
+
+def vendor_base(f: Filler, org: uuid.UUID) -> None:
+    """The rest of the prototype's vendor list: firms the company has known for years, which
+    play no part in the story. More than two hundred, so they are written straight in."""
+    from app.integrations.tax_identity import gstin_check_digit
+    from app.modules.vendors.service import normalise_any_categories
+
+    rows = []
+    for v in json.loads(Path(__file__).with_name("vendor-base.json").read_text("utf-8")):
+        _, pan = gstin(f"{v['id']} {v['name']}", v["state"])
+        kind = {"Contractor": "contractor", "Service Provider": "service_provider"}.get(
+            v["type"], "material_supplier"
+        )
+        cats = normalise_any_categories(v["cats"])
+        first = f"{STATES[v['state']]}{pan}1Z"
+        rows.append(
+            {
+                "v": uuid.uuid4(), "r": uuid.uuid4(), "o": org, "by": f.ids["admin"],
+                "name": v["name"], "gst": first + gstin_check_digit(first), "pan": pan,
+                "contact": v["contact"], "email": f"sales@{v['id'].lower()}.example",
+                "city": v["city"], "state": v["state"], "kind": kind,
+                "trade": None if kind in WORKS else v["type"].split(" /")[0].lower(),
+                "goods": [] if kind in WORKS else cats, "works": cats if kind in WORKS else [],
+                "cats": cats, "status": STANDING[v["status"]],
+                "since": int(v["since"]), "orders": v["orders"], "on_time": v["onTime"],
+                **v["scores"],
+            }
+        )  # fmt: skip
+    with owner_engine().begin() as conn:
+        for written in (
+            "INSERT INTO organisations (id, kind, name, status) VALUES (:v, 'vendor', :name,"
+            " 'active')",
+            "INSERT INTO organisation_profiles (org_id, org_kind, legal_name, gstin, pan, city,"
+            " state, contact_name, contact_email) VALUES (:v, 'vendor', :name, :gst, :pan, :city,"
+            " :state, :contact, :email)",
+            "INSERT INTO vendor_profiles (org_id, display_name, gstin, pan, contact_name,"
+            " contact_email, city, state, vendor_kind, vendor_type, product_categories,"
+            " service_categories, registered_by_org)"
+            " VALUES (:v, :name, :gst, :pan, :contact, :email, :city, :state, :kind,"
+            " :trade, :goods, :works, :o)",
+            "INSERT INTO buyer_vendor_relationships (id, org_id, vendor_org_id, buyer_name,"
+            " status, initiated_by, categories, created_by, vendor_since)"
+            " VALUES (:r, :o, :v, :company, :status, 'buyer', :cats, :by, :since)",
+            "INSERT INTO vendor_opening_records (org_id, vendor_org_id, orders, price_pct,"
+            " delivery_pct, quality_pct, terms_pct, on_time_pct, updated_by) VALUES (:o, :v,"
+            " :orders, :price, :delivery, :quality, :terms, :on_time, :by)",
+        ):
+            conn.execute(text(written), [{**row, "company": COMPANY} for row in rows])
+    print("Vendors known before:", len(rows))
+
+
+# When each kind of event happened, by the record it is about ({e} is the event). The records
+# carry the story's dates; the events were all written while the database was being filled.
+HAPPENED = {
+    "requisitions.%": "SELECT created_at FROM requisitions WHERE id = {id}",
+    "workflow.request_started": "SELECT least(r.created_at, (SELECT min(acted_at)"
+    " - interval '1 day' FROM approval_steps s WHERE s.request_id = r.id))"
+    " FROM approval_requests r WHERE id = {id}",
+    "workflow.step_%": "SELECT acted_at FROM approval_steps WHERE request_id = {id}"
+    " AND step_no = (e.data->>'step_no')::int ORDER BY round DESC LIMIT 1",
+    "rfq.created": "SELECT created_at FROM rfqs WHERE id = {id}",
+    "rfq.released": "SELECT released_at FROM rfqs WHERE id = {id}",
+    "rfq.reminded": "SELECT least(now(), released_at + interval '2 days') FROM rfqs"
+    " WHERE id = {id}",
+    "quotations.awarded": "SELECT decided_at FROM quotation_awards WHERE rfq_id = {id}"
+    " ORDER BY decided_at DESC LIMIT 1",
+    "negotiation.finalised": "SELECT finalised_at FROM negotiations WHERE id = {id}",
+    "negotiation.%": "SELECT proposed_at + interval '3 hours' * (SELECT count(*) FROM audit_events"
+    " b WHERE b.subject_id = e.subject_id AND b.id < e.id) FROM negotiations WHERE id = {id}",
+    "purchase_orders.issued": "SELECT issued_at FROM purchase_orders WHERE id = {id}",
+    "purchase_orders.closed": "SELECT closed_at FROM purchase_orders WHERE id = {id}",
+    "receiving.challan_recorded": "SELECT challan_date + time '10:00' FROM receiving_challans"
+    " WHERE id = {id}",
+    "receiving.grn_%": "SELECT received_on + time '11:30' FROM receiving_grns WHERE id = {id}",
+    "invoices.invoice_submitted": "SELECT submitted_at FROM purchase_invoices WHERE id = {id}",
+    "invoices.invoice_paid": "SELECT coalesce(p.paid_on + time '15:00', i.paid_at) FROM"
+    " purchase_invoices i LEFT JOIN payables_payments p ON p.id = i.payment_id WHERE i.id = {id}",
+    "invoices.%": "SELECT submitted_at + interval '1 day' FROM purchase_invoices WHERE id = {id}",
+    "bulk_orders.order_placed": "SELECT created_at FROM bulk_orders WHERE id = {id}",
+    "bulk_orders.call_off_released": "SELECT released_at FROM bulk_call_offs"
+    " WHERE number = e.data->>'call_off'",
+    "service_orders.order_created": "SELECT created_at FROM service_orders WHERE id = {id}",
+    "service_orders.order_acknowledged": "SELECT released_at + interval '4 hours'"
+    " FROM service_orders WHERE id = {id}",
+    "service_orders.order_completed": "SELECT max(created_at) + interval '1 day' FROM ra_bills"
+    " WHERE order_id = {id}",
+    "service_orders.order_%": "SELECT released_at FROM service_orders WHERE id = {id}",
+    "service_orders.equipment_added": "SELECT created_at FROM service_orders WHERE id = {id}",
+    "service_orders.ra_bill_submitted": "SELECT created_at FROM ra_bills WHERE id = {id}",
+    "service_orders.ra_bill_certified": "SELECT certified_at FROM ra_bills WHERE id = {id}",
+    "service_orders.ra_bill_paid": "SELECT coalesce(p.paid_on + time '15:00', b.paid_at) FROM"
+    " ra_bills b LEFT JOIN payables_payments p ON p.id = b.payment_id WHERE b.id = {id}",
+    "service_orders.%": "SELECT created_at + interval '1 day' FROM ra_bills WHERE id = {id}",
+    "payables.payment_%": "SELECT paid_on + time '15:00' FROM payables_payments WHERE id = {id}",
+    "payables.bill_%": "SELECT entry_date + time '16:00' FROM ledger_entries WHERE id = {id}",
+    "vendors.bank_details_used": "SELECT created_at - interval '60 days' FROM"
+    " vendor_bank_accounts WHERE id = {id}",
+}
+# Where the numbers of bulk orders, call-offs, service orders and their bills are written.
+# Those modules number by today's year, which in January is not yet the story's.
+NUMBERS = {
+    "bulk_orders": "number", "bulk_call_offs": "number", "service_orders": "order_no",
+    "ra_bills": "bill_no", "purchase_orders": "source_reference", "approval_requests": "title",
+    "notifications": "title, body", "ledger_entries": "particulars",
+    "payables_payments": "purpose", "audit_events": "data",
+}  # fmt: skip
+APPEND_ONLY = ("audit_events", "ledger_entries")
+SET_UP = 75  # days ago: when the company set the system up, which is every other event
+
+
+def history() -> None:
+    """Gives each event in the history log the date of its record, puts them in order, and
+    gives every record a number of the story's year."""
+    with owner_engine().begin() as conn:
+        for table in APPEND_ONLY:
+            conn.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER {table}_append_only"))
+        for table, columns in NUMBERS.items() if TODAY.year != YEAR else ():
+            for c in columns.split(", "):
+                to = "jsonb" if c == "data" else "text"
+                conn.execute(
+                    text(
+                        f"UPDATE {table} SET {c} = CAST(regexp_replace(CAST({c} AS text),"  # noqa: S608
+                        f" '\\m(BPO|CO|SO|RA)-{TODAY.year}-', '\\1-{YEAR}-', 'g') AS {to})"
+                        f" WHERE CAST({c} AS text) ~ '-{TODAY.year}-'"
+                    )
+                )
+        conn.execute(
+            text(
+                "UPDATE audit_events SET occurred_at = now() - make_interval(days => :d)"
+                " + (occurred_at - (SELECT min(occurred_at) FROM audit_events))"
+            ),
+            {"d": SET_UP},
+        )
+        dated: list[str] = []
+        for kind, when in HAPPENED.items():
+            earlier = "".join(f" AND e.action NOT LIKE '{k}'" for k in dated)
+            found = when.replace("{id}", "e.subject_id::uuid")
+            conn.execute(
+                text(
+                    f"UPDATE audit_events e SET occurred_at = least(now(), ({found}))"  # noqa: S608
+                    f" WHERE e.action LIKE '{kind}'{earlier} AND ({found}) IS NOT NULL"
+                )
+            )
+            dated.append(kind)
+        # The log is read by its own numbers, which follow the dates.
+        conn.execute(
+            text(
+                "UPDATE audit_events a SET id = -o.place FROM (SELECT id, row_number() OVER"
+                " (ORDER BY occurred_at, id) AS place FROM audit_events) o WHERE o.id = a.id"
+            )
+        )
+        conn.execute(text("UPDATE audit_events SET id = -id"))
+        for table in APPEND_ONLY:
+            conn.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER {table}_append_only"))
+
+
 def main() -> int:
     settings = get_settings()
     if settings.environment is Environment.PRODUCTION or not settings.demo:
@@ -1244,6 +1427,7 @@ def main() -> int:
                 **{f"{part}_pct": earlier["scores"][part] for part in earlier["scores"]},
             )
             print("Vendor", n + 1, s.company)
+        vendor_base(f, org)
         for waiting, name, person, upto in (
             ("zenith", "Zenith Pumps Works", "Leela Nair", "to check"),
             ("vertex", "Vertex Fasteners", "Arun Pillai", "to approve"),
@@ -1264,11 +1448,13 @@ def main() -> int:
                 upto,
             )
         buying(f)
+        openings(f)
         services(f)
         stock(f)
         planning(f)
         accounts(f)
         deliver()
+    history()
     with owner_engine().begin() as conn:
         conn.execute(
             text("UPDATE organisations SET name = :n WHERE id = :i"), {"n": COMPANY, "i": org}

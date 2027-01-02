@@ -9,7 +9,7 @@ const LINES = { color: '#eef1f5' };
 const plain = (v) => Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
 /** sets: [{ name, values, color?, dash?, stack?, band?: 'high' then 'low', shaded between }]; color may be one per bar. min, max: where the figures' axis starts and ends; axis: its title. bare: plain figures on the axis. kind: bar | line | ring | across. money: values are paise. */
-export function chart({ kind = 'bar', labels, sets, money = false, tall = false, format, legend, legendAt, min, max, axis, bare }) {
+export function chart({ kind = 'bar', labels, sets, money = false, tall = false, format, legend, legendAt, cutout = '62%', min, max, axis, bare }) {
   const say = format ?? (money ? short : plain);
   const box = document.createElement('div');
   box.className = `chart${tall ? ' tall' : ''}`;
@@ -46,7 +46,7 @@ export function chart({ kind = 'bar', labels, sets, money = false, tall = false,
       data,
       options: {
         responsive: true, maintainAspectRatio: false, animation: { duration: matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 350 },
-        indexAxis: flat ? 'y' : 'x', cutout: ring ? '62%' : undefined, interaction: { mode: ring ? 'nearest' : 'index', intersect: ring },
+        indexAxis: flat ? 'y' : 'x', cutout: ring ? cutout : undefined, interaction: { mode: ring ? 'nearest' : 'index', intersect: ring },
         plugins: {
           legend: { display: legend ?? (ring || sets.length > 1), position: legendAt ?? (ring ? 'right' : 'bottom'), labels: { boxWidth: 10, filter: (i) => ring || !sets[i.datasetIndex]?.band } },
           tooltip: { callbacks: { label: (x) => `${ring ? x.label : x.dataset.label ? `${x.dataset.label}` : ''}${ring || x.dataset.label ? ': ' : ''}${say(x.raw)}` } },

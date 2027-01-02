@@ -316,7 +316,13 @@ def start(
         actor_org_id=actor.org_id,
         subject_type="approval_request",
         subject_id=str(request_id),
-        data={"ladder": ladder, "owner_module": owner_module, "subject_id": str(subject_id)},
+        data={
+            "ref": _reference(title),
+            "note": (title or "").partition(" \u2014 ")[2][:160] or None,
+            "ladder": ladder,
+            "owner_module": owner_module,
+            "subject_id": str(subject_id),
+        },
     )
     return view(db, request_id)
 
@@ -508,6 +514,11 @@ def _current(db: Session, req: Any) -> Any:
 ACTIONS = ("approve", "reject", "clarify")
 
 
+def _reference(title: str | None) -> str | None:
+    """The record a request is about: its title begins with the record's own number."""
+    return title.split(" \u2014 ")[0].split(" - ")[0].strip()[:80] if title else None
+
+
 def act(
     db: Session, principal: Principal, request_id: uuid.UUID, action: str, comment: str | None
 ) -> dict[str, Any]:
@@ -558,7 +569,13 @@ def act(
         subject_type="approval_request",
         subject_id=str(request_id),
         data={
+            "ref": _reference(req.title),
+            "note": note,
             "step_no": step.step_no,
+            "steps": db.scalar(
+                text("SELECT count(*) FROM approval_steps WHERE request_id = :r AND round = :n"),
+                {"r": request_id, "n": req.round},
+            ),
             "role": step.role,
             "as_super_admin": as_sa,
             "on_behalf_of": str(for_whom) if for_whom else None,

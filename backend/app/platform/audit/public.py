@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -45,10 +46,36 @@ def record(
     )
 
 
-def search(
-    db: Session,
+_WHERE = (
+    " FROM audit_events WHERE org_id = app_current_org()"
+    " AND (CAST(:u AS uuid) IS NULL OR actor_user_id = :u)"
+    " AND (CAST(:us AS uuid[]) IS NULL OR actor_user_id = ANY (CAST(:us AS uuid[])))"
+    " AND (CAST(:p AS text) IS NULL OR action LIKE :p || '.%')"
+    " AND (CAST(:a AS text) IS NULL OR action = :a)"
+    " AND (CAST(:st AS text) IS NULL OR subject_type = :st)"
+    " AND (CAST(:si AS text) IS NULL OR subject_id = :si)"
+    " AND (CAST(:since AS timestamptz) IS NULL OR occurred_at >= :since)"
+    " AND (CAST(:until AS timestamptz) IS NULL OR occurred_at < :until)"
+    " AND (CAST(:b AS bigint) IS NULL OR id < :b)"
+    " AND (CAST(:q AS text) IS NULL OR action = ANY (CAST(:qa AS text[]))"
+    "  OR actor_user_id = ANY (CAST(:qu AS uuid[]))"
+    "  OR EXISTS (SELECT 1 FROM jsonb_each_text(data) d WHERE d.value ILIKE :q))"
+)
+
+
+@dataclass(frozen=True)
+class Words:
+    """Words to look for: in an event's own data, or an action or a person they name."""
+
+    text: str
+    actions: list[str] = field(default_factory=list)
+    people: list[uuid.UUID] = field(default_factory=list)
+
+
+def _params(
     *,
     actor_user_id: uuid.UUID | None = None,
+    actor_user_ids: list[uuid.UUID] | None = None,
     action_prefix: str | None = None,
     action: str | None = None,
     subject_type: str | None = None,
@@ -56,37 +83,45 @@ def search(
     since: datetime | None = None,
     until: datetime | None = None,
     before_id: int | None = None,
-    limit: int = 50,
-) -> list[dict[str, Any]]:
-    """Events of the organisation in the current tenant context (RLS), newest first.
-    `since` is inclusive, `until` exclusive; `before_id` continues a previous page."""
+    words: Words | None = None,
+) -> dict[str, Any]:
+    sought = None
+    if words is not None:
+        plain = words.text.replace("\\", r"\\").replace("%", r"\%").replace("_", r"\_")
+        sought = f"%{plain}%"
+    return {
+        "u": actor_user_id,
+        "us": actor_user_ids,
+        "p": action_prefix,
+        "a": action,
+        "st": subject_type,
+        "si": subject_id,
+        "since": since,
+        "until": until,
+        "b": before_id,
+        "q": sought,
+        "qa": words.actions if words else [],
+        "qu": words.people if words else [],
+    }
+
+
+def search(db: Session, *, limit: int = 50, **narrowed: Any) -> list[dict[str, Any]]:
+    """Events of the organisation in the current tenant context (RLS), newest first. What
+    narrows them is named in `_params`: `since` is inclusive, `until` exclusive, and
+    `before_id` continues a previous page."""
     rows = db.execute(
         text(
-            "SELECT id, org_id, actor_user_id, actor_org_id, action, subject_type, subject_id,"
-            " data, occurred_at FROM audit_events WHERE org_id = app_current_org()"
-            " AND (CAST(:u AS uuid) IS NULL OR actor_user_id = :u)"
-            " AND (CAST(:p AS text) IS NULL OR action LIKE :p || '.%')"
-            " AND (CAST(:a AS text) IS NULL OR action = :a)"
-            " AND (CAST(:st AS text) IS NULL OR subject_type = :st)"
-            " AND (CAST(:si AS text) IS NULL OR subject_id = :si)"
-            " AND (CAST(:since AS timestamptz) IS NULL OR occurred_at >= :since)"
-            " AND (CAST(:until AS timestamptz) IS NULL OR occurred_at < :until)"
-            " AND (CAST(:b AS bigint) IS NULL OR id < :b)"
-            " ORDER BY id DESC LIMIT :lim"
+            "SELECT id, org_id, actor_user_id, actor_org_id, action, subject_type,"
+            f" subject_id, data, occurred_at{_WHERE} ORDER BY id DESC LIMIT :lim"
         ),
-        {
-            "u": actor_user_id,
-            "p": action_prefix,
-            "a": action,
-            "st": subject_type,
-            "si": subject_id,
-            "since": since,
-            "until": until,
-            "b": before_id,
-            "lim": max(1, min(limit, 10_000)),
-        },
+        {**_params(**narrowed), "lim": max(1, min(limit, 10_000))},
     ).mappings()
     return [dict(r) for r in rows]
+
+
+def count(db: Session, **narrowed: Any) -> int:
+    """How many events `search` would find in all."""
+    return int(db.scalar(text(f"SELECT count(*){_WHERE}"), _params(**narrowed)) or 0)
 
 
 def actions_and_actors(db: Session) -> tuple[list[str], list[uuid.UUID]]:
