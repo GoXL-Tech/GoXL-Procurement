@@ -198,3 +198,11 @@ register(name, reader)           wiring, called only by app.main.wire_analytics
 |---|---|---|
 | A-1 | Should the Dashboard be one screen whose panels follow a person's permissions, instead of four named views? | Four named views, as the prototype has them, on the founder's instruction of 9 Dec 2026. The permission check is still per panel's source, so a person sees only what their modules and project scope allow. |
 | A-2 | Should the CEO Summary's narrative be written by a model once a provider is approved (**D24**)? | Deterministic sentences, labelled as such. Nothing here would change but the label, and the figures would still be read off the records. |
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **Needs your attention** on the CEO Summary: at most twelve lines read off the same figures,
+  each with the screen that explains it. "High" is over an approved budget, penalty at risk, a
+  condition a person rated high, or an overdue bill; the rest is "medium".
+- **Approvals waiting by designation**, and per project the items late to buy and the penalty at
+  risk. Project health as red, yellow or green still waits for the founder's rule.

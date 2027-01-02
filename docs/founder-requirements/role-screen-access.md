@@ -102,7 +102,7 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
 | Material Requisitions | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
 | **Source** | | | | | | | | | | | | | |
 | Vendor Management | ✓ |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
-| RFQ Management | ✓ | ✓ | ✓ | ✓ |  |  |  |  |  | ✓ |  |  |  |
+| RFQ Management | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |  | ✓ |  |  |  |
 | AI Quotation Comparison | ✓ |  | ✓ | ✓ |  | ✓ | ✓ |  |  |  |  |  |  |
 | Market Rate Intelligence | ✓ |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | Negotiation & Auction | ✓ | ✓ | ✓ | ✓ |  |  | ✓ |  |  | ✓ |  |  |  |
@@ -134,9 +134,11 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
 | Action | SA | CEO | PM | PO | PrM | EIC | EH | EO | DH | AF | SM | SI | V |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | Raise a requisition | ✓ |  |  |  | ✓ | ✓ | ✓ | ✓ | ✓ |  | ✓ |  |  |
-| Create an RFQ | ✓ |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
+| Create an RFQ | ✓ |  | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
 | Manage RFQs | ✓ |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | Release an RFQ to vendors | ✓ |  | ✓ |  |  |  |  |  |  |  |  |  |  |
+| Record a vendor's acceptance or dispatch given outside the portal | ✓ |  | ✓ | ✓ | ✓ |  |  |  |  |  |  |  |  |
+| Write the standard terms printed on purchase orders | ✓ |  | ✓ |  |  |  |  |  |  |  |  |  |  |
 | Approve a vendor (final step) | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
 | Propose a negotiation | ✓ |  | ✓ | ✓ |  |  |  |  |  |  |  |  |  |
 | Technical OK for negotiation | ✓ |  |  |  |  |  | ✓ |  |  |  |  |  |  |
@@ -164,6 +166,9 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
 | Import past data | ✓ |  |  |  |  |  |  |  |  |  |  |  |  |
 
 Roles: SA = Super Admin (`super_admin`), CEO = CEO (`ceo`), PM = Procurement Manager (`procurement_manager`), PO = Procurement Officer (`procurement_officer`), PrM = Project Manager (`project_manager`), EIC = Engineer-in-charge (`engineer_in_charge`), EH = Engineering Head (`engineering_head`), EO = Engineering Officer (`engineering_officer`), DH = Department Head (`department_head`), AF = Accounts / Finance (`accounts_finance`), SM = Store Manager (`store_manager`), SI = Store In-charge (`store_in_charge`), V = Vendor (`vendor`)
+
+The Project Manager starting an RFQ, and the two rows after "Release an RFQ", follow the approved
+design v2.5 (`acc_0029`, 2 Jan 2027). A company can change them on the Access screen.
 
 ## Questions for the client (current default in brackets)
 1. Confirm the screen table and the action table above.

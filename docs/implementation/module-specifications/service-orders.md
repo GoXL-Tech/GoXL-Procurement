@@ -106,3 +106,9 @@ project and per month, in the shape of the purchase orders' figure. Committed me
 the vendor or later (released, acknowledged, in progress, completed, closed); drafts, orders
 waiting for approval and cancelled ones do not count. Projects & Budget, the Dashboard, the CEO
 Summary, the assistant and the project and budget reports add the two.
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **Straight from an approved requisition**, without an RFQ, where the contractor is already
+  known. The requisition is then closed to an RFQ.
+- **The order document** (`GET /service-orders/{id}/document`).

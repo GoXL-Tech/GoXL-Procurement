@@ -190,3 +190,18 @@ source, and the same figure twice would be the figure to doubt.
 | C-3 | Is the target saving a percentage of the tender value, or a figure a person types? | A percentage, as the screen shows. |
 | C-4 | Who may settle a tender condition (**O-10**)? | **Answered 11 Dec 2026: the Super Admin alone**, replacing the 8 Dec instruction (see `docs/founder-requirements/founder-answers-11dec2026.md`). `acc_0014` still grants `capex.tender.review` to eight designations; taking it back is a new access migration, not a code change here. |
 | C-5 | Who rates a clause's risk (**BRG-T5**)? | **Answered 11 Dec 2026: AI rates it** from the tender document, as a labelled suggestion a person can change. Nothing is built: `risk` is still empty until a person sets it, and it needs the Claude key (**D24**). The screen and the CEO Summary count ratings as human judgements today, so both must start saying which came from the model. |
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **From tender to what is left** (`GET /control`, `GET /projects/{id}/control`): tender value,
+  budget, asked for, at RFQ, ordered, received, left. An unknown figure is null, never zero.
+  Each material carries one warning at most: over budget, over quantity, rate above tender or
+  budget, or more asked for than is left. Values are without GST.
+- **Setup reads more from the BOQ**: material or service, category, department and the departments'
+  shares are guessed from the description (`app/core/phasing.py`) and can all be changed. A line
+  can be edited (`PUT /drafts/{id}/lines/{line_id}`).
+- **Calendar and budget by month**: needed-on-site is the project's start plus a usual share of
+  its length for that category, and the RFQ date is that less a usual lead time. These are the
+  approved design's planning assumptions, not rules the founder has set.
+- **Team and sites** can be given in the same step; the team needs `projects.team.manage`.
+- `GET /projects/{id}/tender/documents/{document_id}/link` opens a tender file.
