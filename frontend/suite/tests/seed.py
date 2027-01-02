@@ -62,6 +62,9 @@ with TestClient(create_app()) as client:
         assert r.status_code < 300, f"{method} {path}: {r.status_code} {r.text}"
         return r.json() if r.content else None
 
+    # A company of its own, so that changing its rules disturbs no other suite.
+    rules_company = acx.buyer()
+
     # -- names a person can read
     people = {"admin": admin, "pm": n.pm, "officer": n.po, "engineering": n.eh}
     people |= {"approver": ready.approver, "raiser": ready.raiser}
@@ -206,8 +209,7 @@ with TestClient(create_app()) as client:
 
     out = {
         "pw": PW,
-        # A company of its own, so that changing its rules disturbs no other suite.
-        "rulesAdmin": emails[acx.buyer().admin["Authorization"]],
+        "rulesAdmin": emails[rules_company.admin["Authorization"]],
         "org": str(org),
         "project": ready.project_id,
         "item": ready.item_id,
