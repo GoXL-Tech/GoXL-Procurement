@@ -19,13 +19,15 @@ const decision = (id, action, text, needs) => act(text, { primary: action === 'a
 
 export async function approvals(route) {
   if (route.id) {
-    const a = await get(`approvals/${route.id}`);
+    const a = await get(`approvals/${route.id}`).catch((e) => { if (e.status !== 404) throw e; });
+    if (!a) return page('Approval', null, [back('Approvals', '#/approvals')], h('p.notice', null, 'Only the person who raised this and the people who approve it can open it.'));
     const mineOpen = a.you_raised_it && ['pending', 'clarification'].includes(a.status);
     return page(a.title, `${human(a.ladder)} approval`, [back('Approvals', '#/approvals'), badge(a.status),
       a.you_can_act && [decision(a.id, 'approve', 'Approve', false), decision(a.id, 'clarify', 'Ask a question', true), decision(a.id, 'reject', 'Reject', true)],
       a.you_raised_it && a.status === 'clarification' && decision(a.id, 'resubmit', 'Answer and send again', true), mineOpen && decision(a.id, 'withdraw', 'Withdraw', false),
       subjectLink(a) && link('What it is about', subjectLink(a), '.btn')],
     a.you_act_as_super_admin && a.you_can_act && h('p.notice', null, 'You are not this step’s approver: you would act as Super Admin, and it is recorded so.'),
+    a.warning && h('p.notice', null, h('b', null, 'Look at this before you approve'), a.warning),
     card('Request', await details(a, { only: ['amount_paise', 'project_id', 'raised_by', 'created_at', 'decided_at', 'hold_reason', 'round'] })), card('Steps', await approvalTrail(a)));
   }
   const columns = ['title', 'ladder', ['amount_paise', 'Amount'], ['project_id', 'Project'], ['raised_by', 'Raised by'], ['created_at', 'Raised'], 'status'];
@@ -100,7 +102,7 @@ async function purchaseOrder(id) {
   card('Order', await details(p, { skip: ['lines', 'received', 'number', 'status', 'not_available'] })),
   card('Lines', await table(p.lines, [['line_ref', 'Line'], 'description', ['Quantity', qtyOf], ['basic_rate_paise', 'Rate'], ['gst_bp', 'GST'], ['basic_value_paise', 'Value'], ['received_quantity', 'Received']])),
   bills && card('Invoices', await table(await get('invoices', { po_id: id }), [['invoice_no', 'Invoice'], 'invoice_date', ['total_paise', 'Total'], 'status'], { open: (i) => `#/orders/invoice/${i.id}`, empty: 'No invoice yet.' })),
-  link('RFQ', `#/rfq/${p.rfq_id}`), absent(p.not_available));
+  p.rfq_id && link('RFQ', `#/rfq/${p.rfq_id}`), absent(p.not_available));
 }
 async function invoice(id) {
   const i = await get(`invoices/${id}`);

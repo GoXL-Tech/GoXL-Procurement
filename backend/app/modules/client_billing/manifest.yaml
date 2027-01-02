@@ -1,0 +1,24 @@
+id: client_billing
+name: Work Done & Client Billing
+version: 0.1.0
+kind: optional
+depends_on: [costing]   # the BOQ lines, their rates and their planned cost
+capabilities:
+  - id: client_billing.running_bills
+    name: Site measurement, running bills to the client and profit on work done
+    default: true
+permissions:
+  - id: client_billing.view
+    description: See the work done, the bills sent to the client and the profit on them
+  - id: client_billing.manage
+    description: Enter the work done, raise or upload a bill, and record what the client certified and paid
+owns_tables:
+  - client_bill_work
+  - client_bills
+  - client_bill_lines
+api_prefix: /client-billing
+document_purposes:
+  - id: client_bill
+    types: [xlsx, pdf, csv, txt]
+    max_mb: 20
+docs: docs/implementation/module-specifications/client_billing.md

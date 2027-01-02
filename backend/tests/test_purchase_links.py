@@ -192,7 +192,9 @@ def test_a_vendor_suspended_before_the_final_approval_gets_no_order(acx: Acx) ->
 
     # The award no longer stands, so the next vendor can be chosen and gets the order.
     assert b.q.award(b.q.rank(1), reason="r").status_code == 409  # still the suspended one
-    second = b.q.award(b.q.rank(2), reason="the lowest bidder is suspended")
+    second = b.q.award(
+        b.q.rank(2), reason="the lowest bidder is suspended", exception_reason="no one else"
+    )
     assert second.status_code == 201, second.text
     b.q.decide(second.json()["approval_id"])
     drain()
@@ -312,7 +314,9 @@ def test_after_a_cancelled_order_the_need_can_be_bought_again(acx: Acx) -> None:
     assert b.o.cancel(first, reason="vendor withdrew").status_code == 200
 
     # On the same RFQ, from the next vendor.
-    again = b.q.award(b.q.rank(2), reason="the first vendor withdrew")
+    again = b.q.award(
+        b.q.rank(2), reason="the first vendor withdrew", exception_reason="no one else is left"
+    )
     assert again.status_code == 201, again.text
     b.q.decide(again.json()["approval_id"])
     drain()

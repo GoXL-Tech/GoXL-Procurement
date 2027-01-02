@@ -6,6 +6,8 @@
     plans(db, actor=None)            every project's plan, for a list or a roll-up
     tender_risk_counts(db)           per project: tender conditions by the risk a person set
     openings(db)                     per project: totals bought before this system was used
+    create_from_items(db, actor, ..) a project, its plan and its items in one go
+    set_plan_value(db, actor, ..)    an approved BOQ change moves the plan
     register_committed(reader)       wiring: who says what has been committed per project
 
 Projects & Budget and Department Views read these for the figures in rupees. A project
@@ -22,15 +24,24 @@ from __future__ import annotations
 
 from app.modules.capex.opening import openings
 from app.modules.capex.ports import register_committed
-from app.modules.capex.service import CAPABILITY, plan, plan_or_none, plans
+from app.modules.capex.service import (
+    CAPABILITY,
+    create_from_items,
+    plan,
+    plan_or_none,
+    plans,
+    set_plan_value,
+)
 from app.modules.capex.tender import risk_counts as tender_risk_counts
 
 __all__ = [
     "CAPABILITY",
+    "create_from_items",
     "openings",
     "plan",
     "plan_or_none",
     "plans",
     "register_committed",
+    "set_plan_value",
     "tender_risk_counts",
 ]

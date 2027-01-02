@@ -49,6 +49,9 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.services",
     "app.modules.requisitions",
     "app.modules.capex",
+    "app.modules.costing",
+    "app.modules.client_billing",
+    "app.modules.schedule",
     "app.modules.rfq",
     "app.modules.quotations",
     "app.modules.purchase_orders",
@@ -1392,6 +1395,97 @@ def build_registry(extra_packages: Sequence[str] = ()) -> ModuleRegistry:
     return ModuleRegistry.from_packages([*PLATFORM_PACKAGES, *OPTIONAL_PACKAGES, *extra_packages])
 
 
+def wire_purchase_rules(registry: ModuleRegistry) -> None:
+    """Check an award against what the company has agreed in Our Rules."""
+    if not {"costing", "quotations"} <= set(registry.modules):
+        return
+    from app.modules.costing.public import RULES, check_purchase
+    from app.modules.quotations.public import register_purchase_checks
+    from app.platform.entitlements.public import is_available
+
+    def checks(
+        db: Session, actor: Principal, *, rfq: dict[str, Any], vendor: str, rate_paise: int
+    ) -> dict[str, list[str]]:
+        if not is_available(db, actor.org_id, RULES):
+            return {"breaks": [], "notes": []}
+        return check_purchase(
+            db,
+            description=str(rfq["description"]),
+            unit=str(rfq["uom"]),
+            rate_paise=rate_paise,
+            vendor_name=vendor,
+        )
+
+    register_purchase_checks(checks)
+
+
+def wire_client_billing(registry: ModuleRegistry) -> None:
+    """Show what has been ordered beside the work done. None without an orders module."""
+    if "client_billing" not in registry.modules:
+        return
+    from app.modules.client_billing.public import register_ordered
+
+    read = committed_reader(registry)
+
+    def ordered(db: Session, actor: Principal, project_id: uuid.UUID) -> int | None:
+        figures = read(db, actor, project_id=project_id)
+        if figures is None:
+            return None
+        return sum(int(r["committed_paise"]) for r in figures["projects"])
+
+    register_ordered(ordered)
+
+
+def wire_schedule(registry: ModuleRegistry) -> None:
+    """Give the schedule a project's items when it has no BOQ, and the procurement plan the
+    dates of a frozen schedule. Each only where the company has the other module."""
+    if "schedule" not in registry.modules:
+        return
+    from app.modules.schedule.public import register_buying_dates, register_items
+    from app.platform.entitlements.public import is_available
+
+    def items(db: Session, actor: Principal, project_id: uuid.UUID) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for module, code, words, unit in (
+            ("materials", "item_code", "description", "uom"),
+            ("services", "service_code", "title", "unit"),
+        ):
+            if module not in registry.modules:
+                continue
+            master = import_module(f"app.modules.{module}.public")
+            if not is_available(db, actor.org_id, master.CAPABILITY):
+                continue
+            out += [
+                {
+                    "id": line["id"],
+                    "code": line[code],
+                    "description": line[words],
+                    "unit": line[unit],
+                    "quantity": line["approved_qty"],
+                    "rate_paise": line["capex_rate_paise"],
+                    "service": module == "services",
+                }
+                for line in master.project_items(db, actor, project_id)
+                if line["approved_qty"] and float(line["approved_qty"]) > 0
+            ]
+        return out
+
+    register_items(items)
+
+    if "planner" in registry.modules:
+        from app.modules.planner.public import CAPABILITY as PLANNER
+        from app.modules.planner.public import set_dates
+
+        def dates(
+            db: Session, actor: Principal, project_id: uuid.UUID, rows: list[dict[str, Any]]
+        ) -> int | None:
+            if not is_available(db, actor.org_id, PLANNER):
+                return None
+            return set_dates(db, actor, project_id, rows)
+
+        register_buying_dates(dates)
+
+
 def wire_modules(registry: ModuleRegistry) -> None:
     """Join the installed modules through their ports. Every process that runs module code
     needs this, not only the API: a timed job run by the scheduler without it would find
@@ -1414,6 +1508,9 @@ def wire_modules(registry: ModuleRegistry) -> None:
     wire_market_rates(registry)
     wire_vendor_portal(registry)
     wire_bulk_orders(registry)
+    wire_purchase_rules(registry)
+    wire_client_billing(registry)
+    wire_schedule(registry)
 
 
 def create_app(

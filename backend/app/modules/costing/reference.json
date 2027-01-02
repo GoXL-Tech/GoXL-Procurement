@@ -1,0 +1,749 @@
+{
+ "norms": [
+  {
+   "code": "R01",
+   "work": "TMT / rebar steel",
+   "match": "reinforc|tmt|rebar|reinforcement bar",
+   "unit": "MT",
+   "item": "Binding wire 18 SWG",
+   "item_unit": "kg",
+   "per": "9",
+   "rate_paise": 7500,
+   "kind": "consumable",
+   "source": "InfraLens: 8–12 kg per tonne, commonly 9–10"
+  },
+  {
+   "code": "R02",
+   "work": "TMT / rebar steel",
+   "match": "reinforc|tmt|rebar|reinforcement bar",
+   "unit": "MT",
+   "item": "Cover blocks",
+   "item_unit": "Nos",
+   "per": "100",
+   "rate_paise": 600,
+   "kind": "consumable",
+   "source": "Default – confirm"
+  },
+  {
+   "code": "R03",
+   "work": "TMT / rebar steel",
+   "match": "reinforc|tmt|rebar|reinforcement bar",
+   "unit": "MT",
+   "item": "TMT steel (incl. 3% wastage)",
+   "item_unit": "MT",
+   "per": "1.03",
+   "rate_paise": 6250000,
+   "kind": "main",
+   "source": "Wastage default – confirm"
+  },
+  {
+   "code": "R04",
+   "work": "Weld mesh",
+   "match": "weld ?mesh|wire ?mesh fabric",
+   "unit": "MT",
+   "item": "Binding wire 18 SWG",
+   "item_unit": "kg",
+   "per": "15",
+   "rate_paise": 7500,
+   "kind": "consumable",
+   "source": "From your roads rate sheet"
+  },
+  {
+   "code": "R05",
+   "work": "Structural steel",
+   "match": "structural steel|ms (structural|section|fabricat)|steel structure|gantry|truss|purlin|insert plate|embedded parts",
+   "unit": "MT",
+   "item": "Welding electrodes",
+   "item_unit": "kg",
+   "per": "10",
+   "rate_paise": 12000,
+   "kind": "consumable",
+   "source": "Default – confirm"
+  },
+  {
+   "code": "R06",
+   "work": "Structural steel",
+   "match": "structural steel|ms (structural|section|fabricat)|steel structure|gantry|truss|purlin|insert plate|embedded parts",
+   "unit": "MT",
+   "item": "Oxygen and cutting gas",
+   "item_unit": "cyl",
+   "per": "0.6",
+   "rate_paise": 90000,
+   "kind": "consumable",
+   "source": "Default – confirm"
+  },
+  {
+   "code": "R07",
+   "work": "Structural steel",
+   "match": "structural steel|ms (structural|section|fabricat)|steel structure|gantry|truss|purlin|insert plate|embedded parts",
+   "unit": "MT",
+   "item": "Primer and enamel paint",
+   "item_unit": "L",
+   "per": "10",
+   "rate_paise": 21000,
+   "kind": "consumable",
+   "source": "Default – confirm"
+  },
+  {
+   "code": "R08",
+   "work": "Structural steel",
+   "match": "structural steel|ms (structural|section|fabricat)|steel structure|gantry|truss|purlin|insert plate|embedded parts",
+   "unit": "MT",
+   "item": "MS steel sections (incl. 3% wastage)",
+   "item_unit": "MT",
+   "per": "1.03",
+   "rate_paise": 7200000,
+   "kind": "main",
+   "source": "Default – confirm"
+  },
+  {
+   "code": "R10",
+   "work": "Brick work 230 mm",
+   "match": "brick(?!.*half)|brick ?work|aac|autoclaved|block ?work|block masonry",
+   "unit": "cum",
+   "item": "Cement",
+   "item_unit": "Bag",
+   "per": "1.25",
+   "rate_paise": 37500,
+   "kind": "main",
+   "source": "1:6 mortar – confirm"
+  },
+  {
+   "code": "R11",
+   "work": "Brick work 230 mm",
+   "match": "brick(?!.*half)|brick ?work",
+   "unit": "cum",
+   "item": "Bricks",
+   "item_unit": "Nos",
+   "per": "500",
+   "rate_paise": 800,
+   "kind": "main",
+   "source": "From your roads rate sheet"
+  },
+  {
+   "code": "R12",
+   "work": "Brick work 230 mm",
+   "match": "brick|aac|autoclaved|block ?work|block masonry",
+   "unit": "cum",
+   "item": "Sand",
+   "item_unit": "cum",
+   "per": "0.27",
+   "rate_paise": 160000,
+   "kind": "main",
+   "source": "Default – confirm"
+  },
+  {
+   "code": "R20",
+   "work": "Plaster",
+   "match": "plaster",
+   "unit": "sqm",
+   "item": "Cement",
+   "item_unit": "Bag",
+   "per": "0.1",
+   "rate_paise": 37500,
+   "kind": "main",
+   "source": "CPWD 1:4 to 1:6 mortar, approx."
+  },
+  {
+   "code": "R21",
+   "work": "Plaster",
+   "match": "plaster",
+   "unit": "sqm",
+   "item": "Sand",
+   "item_unit": "cum",
+   "per": "0.016",
+   "rate_paise": 160000,
+   "kind": "main",
+   "source": "CPWD mortar 0.144 cum per 10 sqm"
+  },
+  {
+   "code": "R30",
+   "work": "Painting",
+   "match": "paint|distemper|emulsion|epoxy coat",
+   "unit": "sqm",
+   "item": "Primer, putty and abrasive paper",
+   "item_unit": "set",
+   "per": "1",
+   "rate_paise": 1200,
+   "kind": "consumable",
+   "source": "Default – confirm"
+  },
+  {
+   "code": "R31",
+   "work": "Painting",
+   "match": "paint|distemper|emulsion",
+   "unit": "sqm",
+   "item": "Paint (2 coats)",
+   "item_unit": "L",
+   "per": "0.2",
+   "rate_paise": 32000,
+   "kind": "main",
+   "source": "Default – confirm"
+  },
+  {
+   "code": "R40",
+   "work": "Tiling and stone",
+   "match": "vitrified|ceramic|tile|granite|marble|kota",
+   "unit": "sqm",
+   "item": "Tile adhesive and grout",
+   "item_unit": "kg",
+   "per": "5",
+   "rate_paise": 2200,
+   "kind": "consumable",
+   "source": "Default – confirm"
+  },
+  {
+   "code": "R50",
+   "work": "Concrete",
+   "match": "\\bm ?-?(10|15|20|25|30|35|40)\\b|\\brcc\\b|\\bpcc\\b|cement concrete|reinforced concrete",
+   "unit": "cum",
+   "item": "Curing and vibrator consumables",
+   "item_unit": "set",
+   "per": "1",
+   "rate_paise": 6000,
+   "kind": "consumable",
+   "source": "Default – confirm"
+  },
+  {
+   "code": "R51",
+   "work": "Concrete",
+   "match": "\\bm ?-?(10|15|20|25|30|35|40)\\b|\\brcc\\b|\\bpcc\\b|cement concrete|reinforced concrete",
+   "unit": "cum",
+   "item": "Ready-mix concrete (incl. 2% wastage)",
+   "item_unit": "cum",
+   "per": "1.02",
+   "rate_paise": 535000,
+   "kind": "main",
+   "source": "Your BOQ basic rate for RMC"
+  },
+  {
+   "code": "R60",
+   "work": "Shuttering",
+   "match": "shutter|form ?work|centering",
+   "unit": "sqm",
+   "item": "Shuttering oil and nails",
+   "item_unit": "set",
+   "per": "1",
+   "rate_paise": 1800,
+   "kind": "consumable",
+   "source": "Default – confirm"
+  },
+  {
+   "code": "R70",
+   "work": "Steel and MS pipe",
+   "match": "(ms|gi|g\\.i\\.|m\\.s\\.|carbon steel|cs|erw|seamless)[^.]{0,40}pipe|pipe[^.]{0,40}(is ?1239|is ?3589)",
+   "unit": "m",
+   "item": "Welding electrodes and gas",
+   "item_unit": "kg",
+   "per": "0.15",
+   "rate_paise": 16000,
+   "kind": "consumable",
+   "source": "Sample M&E norm – confirm"
+  },
+  {
+   "code": "R71",
+   "work": "Steel and MS pipe",
+   "match": "(ms|gi|g\\.i\\.|m\\.s\\.|carbon steel|cs|erw|seamless)[^.]{0,40}pipe|pipe[^.]{0,40}(is ?1239|is ?3589)",
+   "unit": "m",
+   "item": "Supports, clamps and paint",
+   "item_unit": "set",
+   "per": "1",
+   "rate_paise": 9000,
+   "kind": "consumable",
+   "source": "Sample M&E norm – confirm"
+  },
+  {
+   "code": "R80",
+   "work": "Cables",
+   "match": "cable(?!.*(tray|trench|termination))",
+   "unit": "m",
+   "item": "Ties, clamps, tags and ferrules",
+   "item_unit": "set",
+   "per": "1",
+   "rate_paise": 900,
+   "kind": "consumable",
+   "source": "Sample M&E norm – confirm"
+  },
+  {
+   "code": "R81",
+   "work": "Cable termination",
+   "match": "termination",
+   "unit": "Nos",
+   "item": "Glands, lugs and tape",
+   "item_unit": "set",
+   "per": "1",
+   "rate_paise": 26000,
+   "kind": "consumable",
+   "source": "Sample M&E norm – confirm"
+  },
+  {
+   "code": "R82",
+   "work": "Earthing",
+   "match": "earthing (pit|electrode|station)",
+   "unit": "Nos",
+   "item": "Salt, charcoal and clamps",
+   "item_unit": "set",
+   "per": "1",
+   "rate_paise": 45000,
+   "kind": "consumable",
+   "source": "Sample M&E norm – confirm"
+  }
+ ],
+ "rates": [
+  {
+   "match": "septic tank",
+   "unit": "Nos",
+   "material_paise": 8500000,
+   "labour_paise": 4500000
+  },
+  {
+   "match": "soak pit",
+   "unit": "Nos",
+   "material_paise": 3500000,
+   "labour_paise": 1800000
+  },
+  {
+   "match": "\\bgates?\\b",
+   "unit": "Nos",
+   "material_paise": 18000000,
+   "labour_paise": 2500000
+  },
+  {
+   "match": "water closet|wash ?basin|urinal|\\bsink\\b|water cooler",
+   "unit": "Nos",
+   "material_paise": 650000,
+   "labour_paise": 90000
+  },
+  {
+   "match": "trap|cock|shower|towel|holder|dispenser|cistern|mirror|flush",
+   "unit": "Nos",
+   "material_paise": 120000,
+   "labour_paise": 35000
+  },
+  {
+   "match": "water tank|polyethylene",
+   "unit": "Nos",
+   "material_paise": 900000,
+   "labour_paise": 80000
+  },
+  {
+   "match": "exhaust fan",
+   "unit": "Nos",
+   "material_paise": 260000,
+   "labour_paise": 30000
+  },
+  {
+   "match": "fixture|fitting|jaquar",
+   "unit": "Nos",
+   "material_paise": 150000,
+   "labour_paise": 30000
+  },
+  {
+   "match": "fencing|fence",
+   "unit": "m",
+   "material_paise": 140000,
+   "labour_paise": 35000
+  },
+  {
+   "match": "fencing|fence",
+   "unit": "sqm",
+   "material_paise": 75000,
+   "labour_paise": 20000
+  },
+  {
+   "match": "boundary wall",
+   "unit": "m",
+   "material_paise": 450000,
+   "labour_paise": 150000
+  },
+  {
+   "match": "kerb",
+   "unit": "m",
+   "material_paise": 35000,
+   "labour_paise": 15000
+  },
+  {
+   "match": "poly(thene|mer) sheet|ldpe",
+   "unit": "sqm",
+   "material_paise": 2500,
+   "labour_paise": 800
+  },
+  {
+   "match": "bitumen|premix carpet|asphalt",
+   "unit": "sqm",
+   "material_paise": 42000,
+   "labour_paise": 9000
+  },
+  {
+   "match": "water bound|wbm|crushed metal|soling",
+   "unit": "cum",
+   "material_paise": 190000,
+   "labour_paise": 35000
+  },
+  {
+   "match": "stone|pitching|aggregate|metal",
+   "unit": "sqm",
+   "material_paise": 18000,
+   "labour_paise": 9000
+  },
+  {
+   "match": "horticulture|landscap|weed|glyphos",
+   "unit": "sqm",
+   "material_paise": 6000,
+   "labour_paise": 3500
+  },
+  {
+   "match": "grating|chequer",
+   "unit": "MT",
+   "material_paise": 7600000,
+   "labour_paise": 2400000
+  },
+  {
+   "match": "rail",
+   "unit": "m",
+   "material_paise": 520000,
+   "labour_paise": 90000
+  },
+  {
+   "match": "water ?stopper|expansion joint|sealant|groove",
+   "unit": "m",
+   "material_paise": 22000,
+   "labour_paise": 9000
+  },
+  {
+   "match": "bored[^.]{0,30}pile|cast[- ]in[- ]situ pile",
+   "unit": "cum",
+   "material_paise": 480000,
+   "labour_paise": 220000
+  },
+  {
+   "match": "bored[^.]{0,30}pile",
+   "unit": "m",
+   "material_paise": 90000,
+   "labour_paise": 90000
+  },
+  {
+   "match": "excavat|earth ?work|cutting of earth",
+   "unit": "cum",
+   "material_paise": 0,
+   "labour_paise": 26000
+  },
+  {
+   "match": "back ?fill|filling|compaction|moorum|murrum|granular sub|gsb|wmm|wet mix",
+   "unit": "cum",
+   "material_paise": 75000,
+   "labour_paise": 18000
+  },
+  {
+   "match": "dismant|demoli",
+   "unit": "sqm",
+   "material_paise": 0,
+   "labour_paise": 7500
+  },
+  {
+   "match": "dismant|demoli",
+   "unit": "cum",
+   "material_paise": 0,
+   "labour_paise": 85000
+  },
+  {
+   "match": "shutter|form ?work|centering",
+   "unit": "sqm",
+   "material_paise": 13000,
+   "labour_paise": 33000
+  },
+  {
+   "match": "reinforc|tmt|rebar",
+   "unit": "MT",
+   "material_paise": 6250000,
+   "labour_paise": 900000
+  },
+  {
+   "match": "reinforc|tmt|rebar",
+   "unit": "kg",
+   "material_paise": 6250,
+   "labour_paise": 900
+  },
+  {
+   "match": "structural steel|ms structural|steel structure|truss|girder|insert plate|embedded",
+   "unit": "MT",
+   "material_paise": 7200000,
+   "labour_paise": 2200000
+  },
+  {
+   "match": "structural steel|ms |insert|embedded",
+   "unit": "kg",
+   "material_paise": 7200,
+   "labour_paise": 2200
+  },
+  {
+   "match": "\\bpcc\\b|plain cement|lean concrete|\\bm ?-?(7\\.5|10|15)\\b",
+   "unit": "cum",
+   "material_paise": 430000,
+   "labour_paise": 80000
+  },
+  {
+   "match": "\\bm ?-?(20|25)\\b|\\brcc\\b|reinforced cement|concrete",
+   "unit": "cum",
+   "material_paise": 550000,
+   "labour_paise": 90000
+  },
+  {
+   "match": "\\bm ?-?(30|35|40)\\b",
+   "unit": "cum",
+   "material_paise": 600000,
+   "labour_paise": 100000
+  },
+  {
+   "match": "brick|block|aac|autoclaved",
+   "unit": "cum",
+   "material_paise": 450000,
+   "labour_paise": 170000
+  },
+  {
+   "match": "brick|block|aac|autoclaved",
+   "unit": "sqm",
+   "material_paise": 85000,
+   "labour_paise": 35000
+  },
+  {
+   "match": "plaster|punning",
+   "unit": "sqm",
+   "material_paise": 7500,
+   "labour_paise": 21000
+  },
+  {
+   "match": "paint|distemper|emulsion|white ?wash",
+   "unit": "sqm",
+   "material_paise": 6500,
+   "labour_paise": 5500
+  },
+  {
+   "match": "water ?proof",
+   "unit": "sqm",
+   "material_paise": 30000,
+   "labour_paise": 20000
+  },
+  {
+   "match": "vitrified|ceramic|tile",
+   "unit": "sqm",
+   "material_paise": 75000,
+   "labour_paise": 38000
+  },
+  {
+   "match": "granite|marble",
+   "unit": "sqm",
+   "material_paise": 220000,
+   "labour_paise": 65000
+  },
+  {
+   "match": "kota|flooring|ips|trimix",
+   "unit": "sqm",
+   "material_paise": 45000,
+   "labour_paise": 25000
+  },
+  {
+   "match": "false ceiling",
+   "unit": "sqm",
+   "material_paise": 70000,
+   "labour_paise": 35000
+  },
+  {
+   "match": "alumin",
+   "unit": "sqm",
+   "material_paise": 480000,
+   "labour_paise": 90000
+  },
+  {
+   "match": "door|window|ventilator|shutter",
+   "unit": "sqm",
+   "material_paise": 380000,
+   "labour_paise": 70000
+  },
+  {
+   "match": "subgrade|rolling|preparation",
+   "unit": "sqm",
+   "material_paise": 0,
+   "labour_paise": 2500
+  },
+  {
+   "match": "(ms|gi|g\\.i\\.|carbon steel|erw|seamless)[^.]{0,40}pipe|pipe[^.]{0,40}is ?1239",
+   "unit": "m",
+   "material_paise": 95000,
+   "labour_paise": 26000
+  },
+  {
+   "match": "pipe",
+   "unit": "m",
+   "material_paise": 18000,
+   "labour_paise": 9000
+  },
+  {
+   "match": "cable tray",
+   "unit": "m",
+   "material_paise": 52000,
+   "labour_paise": 14000
+  },
+  {
+   "match": "earth(ing)? (strip|flat)|gi flat|gi strip",
+   "unit": "m",
+   "material_paise": 13000,
+   "labour_paise": 6000
+  },
+  {
+   "match": "conduit|point wiring",
+   "unit": "pt",
+   "material_paise": 65000,
+   "labour_paise": 45000
+  },
+  {
+   "match": "cable",
+   "unit": "m",
+   "material_paise": 72000,
+   "labour_paise": 7000
+  },
+  {
+   "match": "termination",
+   "unit": "Nos",
+   "material_paise": 45000,
+   "labour_paise": 35000
+  },
+  {
+   "match": "earthing (pit|electrode|station)",
+   "unit": "Nos",
+   "material_paise": 380000,
+   "labour_paise": 150000
+  },
+  {
+   "match": "panel|distribution board|\\bmcc\\b|\\bdb\\b",
+   "unit": "Nos",
+   "material_paise": 6800000,
+   "labour_paise": 650000
+  },
+  {
+   "match": "light fitting|luminaire|led",
+   "unit": "Nos",
+   "material_paise": 190000,
+   "labour_paise": 25000
+  },
+  {
+   "match": "valve",
+   "unit": "Nos",
+   "material_paise": 620000,
+   "labour_paise": 65000
+  },
+  {
+   "match": "pump",
+   "unit": "Nos",
+   "material_paise": 9600000,
+   "labour_paise": 850000
+  },
+  {
+   "match": "transformer",
+   "unit": "Nos",
+   "material_paise": 105000000,
+   "labour_paise": 6500000
+  },
+  {
+   "match": "hydrant|hose reel|hose cabinet",
+   "unit": "Nos",
+   "material_paise": 850000,
+   "labour_paise": 90000
+  },
+  {
+   "match": "extinguisher",
+   "unit": "Nos",
+   "material_paise": 260000,
+   "labour_paise": 15000
+  }
+ ],
+ "units": {
+  "cum": "^(cum|cu\\.?m\\.?|m3|m³)$",
+  "sqm": "^(sqm|sq\\.?m\\.?|m2|m²|smt)$",
+  "m": "^(m|mtr|mtrs|rmt|rm|metre|meter)\\.?$",
+  "MT": "^(mt|ton|tonne|tonnes|t)$",
+  "kg": "^(kg|kgs)$",
+  "Nos": "^(nos?|each|ea|number|pcs)\\.?$",
+  "Bag": "^bags?$",
+  "L": "^(l|ltr|litre|liter)s?$",
+  "Set": "^sets?$",
+  "LS": "^(ls|lumpsum|lump sum|au|job)\\.?$",
+  "pt": "^(pt|point)s?$"
+ },
+ "makes": [
+  "Jaquar",
+  "Sika",
+  "Fosroc",
+  "Asian Paints",
+  "Berger",
+  "UltraTech",
+  "Ambuja",
+  "ACC",
+  "Tata Tiscon",
+  "JSW",
+  "SAIL",
+  "Jindal",
+  "Kajaria",
+  "Somany",
+  "Johnson",
+  "Hindware",
+  "Parryware",
+  "Cera",
+  "Prince",
+  "Finolex",
+  "Supreme",
+  "Astral",
+  "Polycab",
+  "KEI",
+  "Havells",
+  "L&T",
+  "Siemens",
+  "Schneider",
+  "ABB",
+  "Legrand",
+  "Kirloskar",
+  "Saint-Gobain",
+  "Asahi",
+  "Hindalco",
+  "Jindal Aluminium",
+  "Dr. Fixit"
+ ],
+ "terms": [
+  [
+   "Payment terms",
+   "payment|credit days|ra bill"
+  ],
+  [
+   "Retention",
+   "retention"
+  ],
+  [
+   "Liquidated damages",
+   "liquidated|\\bld\\b|penalt"
+  ],
+  [
+   "Performance guarantee",
+   "performance|bank guarantee|\\bpbg\\b|sblc"
+  ],
+  [
+   "Mobilisation",
+   "mobili[sz]ation"
+  ],
+  [
+   "Defect liability",
+   "defect|warranty"
+  ],
+  [
+   "Price escalation",
+   "escalation|price variation|basic rate"
+  ],
+  [
+   "Duration",
+   "duration|completion period|contract period|time limit"
+  ],
+  [
+   "Approved makes",
+   "approved make|make\\s*[:\\-]|equivalent make"
+  ]
+ ]
+}
