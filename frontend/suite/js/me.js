@@ -4,6 +4,11 @@ import { get } from './api.js';
 
 /** The project chosen in the top bar: kept for this page only, never in the browser. */
 export const view = { project: null };
+export const me = { access: null, capabilities: new Set() };
+export const can = (...permissions) => permissions.some((p) => me.access.permissions.includes(p));
+export const has = (capability) => me.capabilities.has(capability);
+export const isRole = (code) => me.access.roles.some((r) => r.code === code);
+
 /** What kind of business each project is, by its id. */
 export const models = new Map();
 /* The names two screens go by in a kind of business. The final design's own. */
@@ -16,10 +21,6 @@ export function called(screen, name) {
   const inView = view.project ? [models.get(view.project)] : [...new Set(models.values())];
   return (inView.length === 1 && NAMES[inView[0]]?.[screen]) || name;
 }
-export const me = { access: null, capabilities: new Set() };
-export const can = (...permissions) => permissions.some((p) => me.access.permissions.includes(p));
-export const has = (capability) => me.capabilities.has(capability);
-export const isRole = (code) => me.access.roles.some((r) => r.code === code);
 
 export async function readMe() {
   const access = await get('me/access');
