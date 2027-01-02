@@ -167,9 +167,10 @@ def test_the_catalogue_names_a_capability_version_and_never_a_prompt() -> None:
         "assistant.choose.v1",
         "assistant.answer.v1",
     }
-    for entry in offered.values():
+    for name, entry in offered.items():
         assert entry["method"] == "ai"
-        assert entry["prompt_version"] == "v1"
+        # The tender prompt also asks for a risk, a comment and an action since its v2.
+        assert entry["prompt_version"] == ("v2" if name.startswith("tender.") else "v1")
         # The prompt itself is never exposed, only the version it was recorded under.
         assert "prompt" not in entry
         assert entry["output_schema"]["additionalProperties"] is False
