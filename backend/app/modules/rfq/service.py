@@ -48,7 +48,7 @@ VIEW_ALL = "rfq.view_all"
 _COLUMNS = (
     "id, number, requisition_id, project_id, description, uom, quantity, category,"
     " required_by, status, quotation_deadline, send_via, commercial_terms, created_by,"
-    " created_at, released_by, released_at, closed_at, close_reason, bulk_spec"
+    " created_at, released_by, released_at, closed_at, close_reason, bulk_spec, package_id"
 )
 
 
@@ -64,6 +64,8 @@ def _view(
         # None for a bulk RFQ, which has the contract it asks for in `bulk` instead.
         "requisition_id": str(row.requisition_id) if row.requisition_id else None,
         "bulk": row.bulk_spec,
+        # The first of the RFQs sent out together; None for one on its own.
+        "package_id": str(row.package_id) if row.package_id else None,
         "project_id": str(row.project_id),
         "description": row.description,
         "uom": row.uom,
@@ -101,6 +103,14 @@ def _row(db: Session, rfq_id: uuid.UUID) -> Any:
     if row is None:
         raise NotAvailable()
     return row
+
+
+def _together(db: Session, row: Any) -> list[Any]:
+    """This RFQ and those sent out with it, in the order they were made."""
+    if row.package_id is None:
+        return [row]
+    sql = f"SELECT {_COLUMNS} FROM rfqs WHERE package_id = :p ORDER BY number"  # noqa: S608
+    return list(db.execute(text(sql), {"p": row.package_id}).all())
 
 
 # -- reading ----------------------------------------------------------------------------------
@@ -162,7 +172,13 @@ def vendors_of(db: Session, rfq_id: uuid.UUID) -> list[dict[str, Any]]:
 def get(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
     row = _row(db, rfq_id)
     _require_may_see(db, actor, row.project_id)
-    return _view(row, vendors_of(db, rfq_id), in_negotiation=negotiation.in_negotiation(db, rfq_id))
+    out = _view(row, vendors_of(db, rfq_id), in_negotiation=negotiation.in_negotiation(db, rfq_id))
+    keep = ("id", "number", "requisition_id", "description", "uom", "quantity", "status")
+    out["package"] = [
+        {k: v for k, v in _view(r).items() if k in keep}
+        for r in (_together(db, row) if row.package_id else [])
+    ]
+    return out
 
 
 def listing(
@@ -341,6 +357,60 @@ def create(
     commercial_terms: str | None = None,
 ) -> dict[str, Any]:
     """Make an RFQ from an approved requisition and invite vendors to it."""
+    requisition = _ready(db, actor, requisition_id)
+    _check_vendors(db, actor, vendor_org_ids)
+    return _insert(
+        db,
+        actor,
+        _asked(requisition, commercial_terms),
+        vendor_org_ids,
+        quotation_deadline=quotation_deadline,
+        send_via=send_via,
+    )
+
+
+MAX_TOGETHER = 50
+
+
+def create_package(
+    db: Session,
+    actor: Principal,
+    *,
+    requisition_ids: list[uuid.UUID],
+    vendor_org_ids: list[uuid.UUID],
+    quotation_deadline: dt.date | None = None,
+    send_via: str = "portal",
+    commercial_terms: str | None = None,
+) -> list[dict[str, Any]]:
+    """Several approved requisitions of one project sent to the same vendors together, one RFQ
+    each. They need not have been asked for on the same form."""
+    unique = list(dict.fromkeys(requisition_ids))
+    if not 2 <= len(unique) <= MAX_TOGETHER:
+        raise Conflict(f"choose 2 to {MAX_TOGETHER} requisitions to send together")
+    ready = [_ready(db, actor, r) for r in unique]
+    if len({r["project_id"] for r in ready}) > 1:
+        raise Conflict("requisitions sent together belong to one project")
+    _check_vendors(db, actor, vendor_org_ids)
+    made = [
+        _insert(
+            db,
+            actor,
+            _asked(requisition, commercial_terms),
+            vendor_org_ids,
+            quotation_deadline=quotation_deadline,
+            send_via=send_via,
+        )
+        for requisition in ready
+    ]
+    db.execute(
+        text("UPDATE rfqs SET package_id = :first WHERE id = ANY(CAST(:ids AS uuid[]))"),
+        {"first": made[0]["id"], "ids": [m["id"] for m in made]},
+    )
+    return [{**m, "package_id": made[0]["id"]} for m in made]
+
+
+def _ready(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, Any]:
+    """A requisition that may go out for quotation now; else why it may not."""
     requisition = get_requisition(db, actor, requisition_id)
     if requisition["status"] != "approved":
         raise Conflict(
@@ -355,7 +425,7 @@ def create(
         ),
         {"r": requisition_id, "live": list(LIVE)},
     ):
-        raise Conflict("this requisition already has an RFQ out")
+        raise Conflict(f"requisition {requisition['number']} already has an RFQ out")
     if _bought(db, [requisition_id]):
         raise Conflict(
             "this requisition is already bought: a vendor was awarded on its earlier RFQ."
@@ -367,26 +437,22 @@ def create(
             f"only {left} {requisition['uom']} of the approved project quantity is still"
             " free: the rest has been ordered since this requisition was approved"
         )
-    _check_vendors(db, actor, vendor_org_ids)
+    return requisition
 
-    return _insert(
-        db,
-        actor,
-        {
-            "requisition_id": requisition_id,
-            "bulk_spec": None,
-            "project_id": project_id,
-            "description": requisition["description"],
-            "uom": requisition["uom"],
-            "quantity": requisition["quantity"],
-            "category": requisition.get("category"),
-            "required_by": requisition["required_by"],
-            "commercial_terms": commercial_terms,
-        },
-        vendor_org_ids,
-        quotation_deadline=quotation_deadline,
-        send_via=send_via,
-    )
+
+def _asked(requisition: dict[str, Any], commercial_terms: str | None) -> dict[str, Any]:
+    """What is copied from the requisition onto its RFQ."""
+    return {
+        "requisition_id": uuid.UUID(requisition["id"]),
+        "bulk_spec": None,
+        "project_id": uuid.UUID(requisition["project_id"]),
+        "description": requisition["description"],
+        "uom": requisition["uom"],
+        "quantity": requisition["quantity"],
+        "category": requisition.get("category"),
+        "required_by": requisition["required_by"],
+        "commercial_terms": commercial_terms,
+    }
 
 
 def create_bulk(
@@ -505,12 +571,13 @@ def set_vendors(
     if row.status not in ("draft", "pending_release"):
         raise Conflict(f"an RFQ that is {row.status} cannot change its vendors")
     _check_vendors(db, actor, vendor_org_ids)
-    db.execute(text("DELETE FROM rfq_vendors WHERE rfq_id = :r"), {"r": rfq_id})
-    for vendor_org_id in dict.fromkeys(vendor_org_ids):
-        db.execute(
-            text("INSERT INTO rfq_vendors (rfq_id, org_id, vendor_org_id) VALUES (:r, :o, :v)"),
-            {"r": rfq_id, "o": actor.org_id, "v": vendor_org_id},
-        )
+    for each in _together(db, row):  # what goes out together goes to the same vendors
+        db.execute(text("DELETE FROM rfq_vendors WHERE rfq_id = :r"), {"r": each.id})
+        for vendor_org_id in dict.fromkeys(vendor_org_ids):
+            db.execute(
+                text("INSERT INTO rfq_vendors (rfq_id, org_id, vendor_org_id) VALUES (:r, :o, :v)"),
+                {"r": each.id, "o": actor.org_id, "v": vendor_org_id},
+            )
     return _view(_row(db, rfq_id), vendors_of(db, rfq_id))
 
 
@@ -521,8 +588,11 @@ def submit_for_release(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict
     if row.status != "draft":
         raise Conflict(f"an RFQ that is {row.status} is not waiting to be sent")
     db.execute(
-        text("UPDATE rfqs SET status = 'pending_release', updated_at = now() WHERE id = :r"),
-        {"r": rfq_id},
+        text(
+            "UPDATE rfqs SET status = 'pending_release', updated_at = now()"
+            " WHERE (id = :r OR package_id = :p) AND status = 'draft'"
+        ),
+        {"r": rfq_id, "p": row.package_id},
     )
     return _view(_row(db, rfq_id), vendors_of(db, rfq_id))
 
@@ -546,6 +616,23 @@ def release(
     # Asked again here, not only when the vendor was added: a vendor suspended in between
     # must not receive the RFQ (ADR-0004).
     _check_vendors(db, actor, invited)
+    rows = [r for r in _together(db, row) if r.status in ("draft", "pending_release")]
+    for at, each in enumerate(rows):
+        _send(db, actor, each, invited, deadline, together=len(rows), first=at == 0)
+    return _view(_row(db, rfq_id), vendors_of(db, rfq_id))
+
+
+def _send(
+    db: Session,
+    actor: Principal,
+    row: Any,
+    invited: list[uuid.UUID],
+    deadline: dt.date,
+    *,
+    together: int,
+    first: bool,
+) -> None:
+    rfq_id = row.id
     db.execute(
         text(
             "UPDATE rfqs SET status = 'open', quotation_deadline = :d, released_by = :by,"
@@ -580,9 +667,11 @@ def release(
             "requisition_id": str(row.requisition_id) if row.requisition_id else None,
             "vendor_org_ids": [str(v) for v in invited],
             "quotation_deadline": deadline.isoformat(),
+            # Sent out with others: one message is enough, about the first of them.
+            "together": together,
+            "announce": first,
         },
     )
-    return _view(_row(db, rfq_id), vendors_of(db, rfq_id))
 
 
 def remind(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
@@ -591,7 +680,13 @@ def remind(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
     _require_may_see(db, actor, row.project_id)
     if row.status != "open":
         raise Conflict("only an open RFQ can be chased")
-    db.execute(text("UPDATE rfq_vendors SET reminded_at = now() WHERE rfq_id = :r"), {"r": rfq_id})
+    db.execute(
+        text(
+            "UPDATE rfq_vendors SET reminded_at = now() WHERE rfq_id IN (SELECT id FROM rfqs"
+            " WHERE (id = :r OR package_id = :p) AND status = 'open')"
+        ),
+        {"r": rfq_id, "p": row.package_id},
+    )
     record(
         db,
         org_id=actor.org_id,
@@ -605,12 +700,26 @@ def remind(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
 
 
 def close(
-    db: Session, actor: Principal, rfq_id: uuid.UUID, *, reason: str | None = None
+    db: Session,
+    actor: Principal,
+    rfq_id: uuid.UUID,
+    *,
+    reason: str | None = None,
+    whole_package: bool = False,
 ) -> dict[str, Any]:
+    """Stop asking. One RFQ, or with `whole_package` everything still live that went with it."""
     row = _row(db, rfq_id)
     _require_may_see(db, actor, row.project_id)
     if row.status in ("closed", "cancelled"):
         raise Conflict(f"this RFQ is already {row.status}")
+    rows = [r for r in _together(db, row) if r.status in LIVE] if whole_package else [row]
+    for at, each in enumerate(rows):
+        _close(db, actor, each, reason, announce=at == 0)
+    return _view(_row(db, rfq_id), vendors_of(db, rfq_id))
+
+
+def _close(db: Session, actor: Principal, row: Any, reason: str | None, *, announce: bool) -> None:
+    rfq_id = row.id
     status = "closed" if row.status == "open" else "cancelled"
     db.execute(
         text(
@@ -634,6 +743,10 @@ def close(
         module=MODULE,
         event_type="rfq.closed",
         version=1,
-        payload={"rfq_id": str(rfq_id), "status": status, "reason": reason},
+        payload={
+            "rfq_id": str(rfq_id),
+            "status": status,
+            "reason": reason,
+            "announce": announce,
+        },
     )
-    return _view(_row(db, rfq_id), vendors_of(db, rfq_id))

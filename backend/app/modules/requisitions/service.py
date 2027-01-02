@@ -67,7 +67,7 @@ _COLUMNS = (
     " uom, quantity, required_by, location, priority, estimated_rate_paise,"
     " estimated_value_paise, specification, remarks, status, approval_request_id,"
     " decided_at, raised_by, created_at, updated_at, sac_code, scope, stock_on_hand,"
-    " stock_justification"
+    " stock_justification, package_id"
 )
 
 
@@ -113,6 +113,8 @@ def _view(row: Any) -> dict[str, Any]:
         # where the guard did not run at all. See migration req_0003.
         "stock_on_hand": str(row.stock_on_hand) if row.stock_on_hand is not None else None,
         "stock_justification": row.stock_justification,
+        # The first of the requisitions raised on the same form; None for one on its own.
+        "package_id": str(row.package_id) if row.package_id else None,
     }
 
 
@@ -127,6 +129,14 @@ def _row(db: Session, requisition_id: uuid.UUID) -> Any:
     if row is None:
         raise NotFound()
     return row
+
+
+def _together(db: Session, row: Any) -> list[Any]:
+    """This requisition and those raised with it on one form, in the order they were written."""
+    if row.package_id is None:
+        return [row]
+    sql = f"SELECT {_COLUMNS} FROM requisitions WHERE package_id = :p ORDER BY number"  # noqa: S608
+    return list(db.execute(text(sql), {"p": row.package_id}).all())
 
 
 def for_order(db: Session, requisition_id: uuid.UUID) -> dict[str, Any]:
@@ -197,7 +207,20 @@ def get(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, A
     if only is not None and row.department_id not in only and row.raised_by != actor.user_id:
         raise NotFound()
     view = _view(row)
-    view["approval"] = live_approval(db, requisition_id)
+    # One approval for the whole form, kept under its first requisition.
+    view["approval"] = live_approval(db, row.package_id or requisition_id)
+    view["package"] = [
+        {
+            "id": str(r.id),
+            "number": r.number,
+            "description": r.description,
+            "quantity": str(r.quantity),
+            "uom": r.uom,
+            "estimated_value_paise": r.estimated_value_paise,
+            "status": r.status,
+        }
+        for r in (_together(db, row) if row.package_id else [])
+    ]
     return view
 
 
@@ -527,6 +550,35 @@ def create(
     return view
 
 
+MAX_TOGETHER = 50
+
+
+def create_package(
+    db: Session, actor: Principal, lines: list[dict[str, Any]], **common: Any
+) -> list[dict[str, Any]]:
+    """Several items asked for on one form: one requisition each, approved as one.
+
+    The approvers see one request worth the whole form, so a large purchase cannot be cut
+    into small ones to stay under a limit. Nothing is written if one of them is refused.
+    """
+    if not 2 <= len(lines) <= MAX_TOGETHER:
+        raise Conflict(f"a form holds 2 to {MAX_TOGETHER} items")
+    named = [line["item_id"] for line in lines if line.get("item_id")]
+    if len(named) != len(set(named)):
+        raise Conflict("the same material is there twice; put its whole quantity on one line")
+    made = []
+    for at, line in enumerate(lines, 1):
+        try:
+            made.append(create(db, actor, **common, **line))
+        except Conflict as exc:
+            raise Conflict(f"item {at}: {exc}") from exc
+    db.execute(
+        text("UPDATE requisitions SET package_id = :first WHERE id = ANY(CAST(:ids AS uuid[]))"),
+        {"first": made[0]["id"], "ids": [m["id"] for m in made]},
+    )
+    return [{**m, "package_id": made[0]["id"]} for m in made]
+
+
 def _stock_view(
     held: OnHand | None, guard: str | None, covered: bool, item_code: str | None
 ) -> dict[str, Any]:
@@ -582,13 +634,16 @@ def _own_or_refuse(actor: Principal, row: Any) -> None:
 
 
 def submit(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, Any]:
-    """Send it for approval. The stored value picks the band, and the raiser's own role is
-    skipped by the engine."""
+    """Send it for approval, with everything raised on the same form. Their stored value
+    picks the band, and the raiser's own role is skipped by the engine."""
     row = _row(db, requisition_id)
     _require_may_see(db, actor, row.project_id)
     _own_or_refuse(actor, row)
     if row.status not in ("draft", "clarification"):
         raise Conflict(f"a requisition that is {row.status} cannot be submitted")
+    rows = _together(db, row)
+    first, value = rows[0], sum(r.estimated_value_paise for r in rows)
+    more = f" and {len(rows) - 1} more" if len(rows) > 1 else ""
     try:
         request = start(
             db,
@@ -596,10 +651,10 @@ def submit(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str
             ladder=LADDER,
             owner_module=MODULE,
             subject_type=SUBJECT,
-            subject_id=str(requisition_id),
-            amount_paise=row.estimated_value_paise,
+            subject_id=str(first.package_id or first.id),
+            amount_paise=value,
             project_id=row.project_id,
-            title=f"{row.number} — {row.description}",
+            title=f"{first.number} — {first.description}{more}",
         )
     except InvalidRequest as exc:
         raise Conflict(str(exc)) from exc
@@ -610,17 +665,23 @@ def submit(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str
         text(
             "UPDATE requisitions SET status = :s, approval_request_id = :a,"
             " decided_at = CASE WHEN :decided THEN now() ELSE NULL END, updated_at = now()"
-            " WHERE id = :r"
+            " WHERE id = ANY(CAST(:ids AS uuid[]))"
         ),
-        {"s": status, "a": request_id, "decided": decided, "r": requisition_id},
+        {"s": status, "a": request_id, "decided": decided, "ids": [str(r.id) for r in rows]},
     )
+    for each in rows:
+        _sent(db, actor, each, request_id)
+    return _view(_row(db, requisition_id))
+
+
+def _sent(db: Session, actor: Principal, row: Any, request_id: uuid.UUID) -> None:
     record(
         db,
         org_id=actor.org_id,
         action="requisitions.submitted",
         actor_user_id=actor.user_id,
         subject_type=SUBJECT,
-        subject_id=str(requisition_id),
+        subject_id=str(row.id),
         data={
             "ref": row.number,
             "note": "Sent for approval",
@@ -635,13 +696,12 @@ def submit(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str
         event_type="requisitions.submitted",
         version=1,
         payload={
-            "requisition_id": str(requisition_id),
+            "requisition_id": str(row.id),
             "number": row.number,
             "project_id": str(row.project_id),
             "value_paise": row.estimated_value_paise,
         },
     )
-    return _view(_row(db, requisition_id))
 
 
 def withdraw_requisition(
@@ -657,19 +717,20 @@ def withdraw_requisition(
             withdraw(db, actor, row.approval_request_id, reason=reason)
         except InvalidRequest as exc:
             raise Conflict(str(exc)) from exc
-    db.execute(
-        text("UPDATE requisitions SET status = 'withdrawn', updated_at = now() WHERE id = :r"),
-        {"r": requisition_id},
-    )
-    record(
-        db,
-        org_id=actor.org_id,
-        action="requisitions.withdrawn",
-        actor_user_id=actor.user_id,
-        subject_type=SUBJECT,
-        subject_id=str(requisition_id),
-        data={"reason": reason},
-    )
+    for each in _together(db, row):  # what was asked for together is taken back together
+        db.execute(
+            text("UPDATE requisitions SET status = 'withdrawn', updated_at = now() WHERE id = :r"),
+            {"r": each.id},
+        )
+        record(
+            db,
+            org_id=actor.org_id,
+            action="requisitions.withdrawn",
+            actor_user_id=actor.user_id,
+            subject_type=SUBJECT,
+            subject_id=str(each.id),
+            data={"reason": reason},
+        )
     return _view(_row(db, requisition_id))
 
 

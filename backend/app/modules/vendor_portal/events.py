@@ -53,8 +53,9 @@ def _uuid(value: Any) -> uuid.UUID | None:
 def rfq_released(db: Session, event: Event) -> None:
     rfq_id = _uuid(event.payload.get("rfq_id"))
     vendors = event.payload.get("vendor_org_ids")
-    if rfq_id is None or not isinstance(vendors, list):
+    if rfq_id is None or not isinstance(vendors, list) or not event.payload.get("announce", True):
         return
+    more = int(event.payload.get("together") or 1) - 1
 
     def alert(db: Session, vendor: uuid.UUID, row: dict[str, Any], users: list[Any]) -> None:
         notify_many(
@@ -65,7 +66,8 @@ def rfq_released(db: Session, event: Event) -> None:
             event_type="rfq_invitation",
             kind="action",
             title=f"New RFQ {row['number']} from {row['company_name']}",
-            body=f"{row['description']}: {row['quantity']} {row['uom']}. Quote by "
+            body=f"{row['description']}: {row['quantity']} {row['uom']}"
+            f"{f', and {more} more' if more else ''}. Quote by "
             f"{row['quotation_deadline'].strftime('%d %b %Y')}.",
             subject_type="rfq",
             subject_id=str(rfq_id),
@@ -82,6 +84,8 @@ def rfq_closed(db: Session, event: Event) -> None:
     rfq_id = _uuid(event.payload.get("rfq_id"))
     if rfq_id is None or event.payload.get("status") != "closed":
         return  # a cancelled RFQ never reached any vendor
+    if not event.payload.get("announce", True):
+        return  # closed with others, and the vendors have been told once
     from app.modules.rfq.public import vendors_of
 
     invited = [_uuid(v["vendor_org_id"]) for v in vendors_of(db, rfq_id) if v.get("invited_at")]

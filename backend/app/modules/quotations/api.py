@@ -67,13 +67,47 @@ class QuoteIn(BaseModel):
     remarks: str | None = Field(default=None, max_length=2000)
 
 
-class AwardIn(BaseModel):
+class LineIn(BaseModel):
+    """One item of a package: its own rate, tax and make."""
+
     model_config = ConfigDict(extra="forbid")
 
-    quotation_id: uuid.UUID
+    rfq_id: uuid.UUID
+    basic_rate_paise: int = Field(gt=0)
+    gst_bp: int = Field(ge=0, le=10_000)
+    make_brand: str | None = Field(default=None, max_length=200)
+
+
+class PackageQuoteIn(BaseModel):
+    """One vendor's rates for items asked for together. The terms are for all of them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lines: list[LineIn] = Field(min_length=1, max_length=50)
+    delivery_days: int = Field(ge=0, le=3650)
+    validity_days: int = Field(ge=1, le=3650)
+    technical_compliance: Compliance
+    freight_paise: int = Field(default=0, ge=0)
+    other_charges_paise: int = Field(default=0, ge=0)
+    advance_bp: int = Field(default=0, ge=0, le=10_000)
+    credit_days: int = Field(default=0, ge=0, le=3650)
+    remarks: str | None = Field(default=None, max_length=2000)
+
+
+class Reasons(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     reason: str | None = Field(default=None, max_length=1000)
     below_min_quotes_reason: str | None = Field(default=None, max_length=1000)
     exception_reason: str | None = Field(default=None, max_length=1000)
+
+
+class AwardIn(Reasons):
+    quotation_id: uuid.UUID
+
+
+class PackageAwardIn(Reasons):
+    picks: dict[uuid.UUID, uuid.UUID] = Field(min_length=1, max_length=50)  # RFQ -> quotation
 
 
 # -- the vendor's side ------------------------------------------------------------------------
@@ -91,6 +125,13 @@ class AwardIn(BaseModel):
 def submit_quote(rfq_id: uuid.UUID, body: QuoteIn, ctx: VendorDep) -> dict[str, Any]:
     """Place this vendor's one quote. Sealed once placed (BR-304)."""
     return service.submit(ctx.db, ctx.principal, rfq_id, **body.model_dump())
+
+
+@router.post("/package/quote", status_code=201)
+def submit_package_quote(body: PackageQuoteIn, ctx: VendorDep) -> list[dict[str, Any]]:
+    """Rates for several items asked for together, on one form."""
+    values = body.model_dump()
+    return service.submit_package(ctx.db, ctx.principal, values.pop("lines"), **values)
 
 
 @router.get("/mine")
@@ -112,6 +153,19 @@ def to_compare(ctx: ViewerDep) -> list[dict[str, Any]]:
 def comparison(rfq_id: uuid.UUID, ctx: ViewerDep) -> dict[str, Any]:
     """The comparative statement for one RFQ."""
     return service.comparison(ctx.db, ctx.principal, rfq_id)
+
+
+@router.get("/rfqs/{rfq_id}/package", dependencies=[Licensed])
+def package(rfq_id: uuid.UUID, ctx: ViewerDep) -> dict[str, Any]:
+    """Everything sent out with this RFQ, item by item and vendor by vendor."""
+    return service.package(ctx.db, ctx.principal, rfq_id)
+
+
+@router.post("/package/award", status_code=201, dependencies=[Licensed])
+def award_package(body: PackageAwardIn, ctx: BuyerDep) -> list[dict[str, Any]]:
+    """Choose a quote for several items at once: one approval, and an order for each."""
+    values = body.model_dump()
+    return service.award_package(ctx.db, ctx.principal, values.pop("picks"), **values)
 
 
 @router.post("/rfqs/{rfq_id}/comparison/advice", dependencies=[Licensed])

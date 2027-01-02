@@ -862,6 +862,8 @@ def print_view(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any
     order is what was ordered and agreed, and what has arrived since belongs on the screen
     and on the goods receipt, not on the order the vendor was sent.
     """
+    from app.modules.quotations.public import approval_request_of
+
     row = _po_or_refuse(db, actor, po_id)
     # A call-off order has no RFQ and no approval of its own: it names the call-off and
     # the bulk order it draws on, which is the whole of its provenance.
@@ -871,7 +873,7 @@ def print_view(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any
         "rfq_number": rfq["number"] if rfq else None,
         "required_by": rfq["required_by"].isoformat() if rfq else row.delivery_due.isoformat(),
         # The approval chain itself belongs to the engine; the screen links to it by id.
-        "approval_id": str(row.approval_id) if row.approval_id else None,
+        "approval_id": str(approval_request_of(db, row.approval_id)) if row.approval_id else None,
         "source_reference": row.source_reference,
     }
 
