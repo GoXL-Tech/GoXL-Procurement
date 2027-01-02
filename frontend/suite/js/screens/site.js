@@ -73,7 +73,9 @@ function workDone(route, c, may) {
   const typed = new Map();
   const words = (route.params.get('q') ?? '').toLowerCase();
   const [shown, more] = paged(route, c.lines.filter((l) => `${l.code} ${l.name}`.toLowerCase().includes(words)));
-  const button = h('button.btn.primary', { type: 'button', disabled: true, onclick: async () => {
+  const button = h('button.btn.primary', { type: 'button', onclick: async () => {
+    if (document.querySelector('.qty[aria-invalid=true]')) { toast('Correct the quantity marked in red first.', true); return; }
+    if (!typed.size) { toast('Nothing has changed yet.'); return; }
     button.disabled = true;
     try {
       await put(`client-billing/projects/${c.project.id}/work`, { lines: [...typed].map(([line_id, done]) => ({ line_id, done })) });
@@ -85,7 +87,6 @@ function workDone(route, c, may) {
     const good = /^\d+(\.\d{1,3})?$/.test(v);
     e.target.setAttribute('aria-invalid', String(!good));
     if (good && Number(v) !== Number(l.done)) typed.set(l.id, v); else typed.delete(l.id);
-    button.disabled = !typed.size || Boolean(document.querySelector('.qty[aria-invalid=true]'));
   } });
   return card('Work done so far', [filters(route, [['q', 'Find a line', 'text']]), loaded(() => table(shown, [['code', 'No.'], ['Work', (l) => [l.name, l.above_boq && h('small.warn', null, 'More than the BOQ: get the extra approved first')]], 'unit', ['quantity', 'In the BOQ'], ['billed', 'Billed'],
     ['Done so far', (l) => (may ? box(l) : number(l.done)), 'num'], ['done_paise', 'Value']])), more], may && button, 'total to date, not only this month');

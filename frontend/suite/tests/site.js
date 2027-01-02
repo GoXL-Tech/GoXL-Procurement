@@ -25,7 +25,7 @@ suite('site', async (t) => {
   t.check('the baseline is frozen', /Baseline\s*Frozen/i.test(await text()), await text());
   await at('schedule', 'docs');
   await press('Add as milestone');
-  await t.settle(page);
+  await page.getByText('On the schedule', { exact: true }).waitFor();
   t.check('a contract’s limit goes on the schedule', /On the schedule/.test(await text()), await text());
   await t.shot(page, 'documents.png');
   for (const tab of ['material', 'man', 'progress']) { await at('schedule', tab); await t.shot(page, `${tab}.png`); }
@@ -38,6 +38,7 @@ suite('site', async (t) => {
   t.check('the first bill is there', /RA-1/.test(await text()) && /With the client/.test(await text()), await text());
   await page.locator('tr', { hasText: 'RCC M25' }).locator('.qty').fill('70');
   await press('Save the work done');
+  await page.getByText('Work done saved.').waitFor();
   await t.settle(page);
   t.check('new work is ready to bill', /Ready to bill\s*₹2.40 L/i.test(await text()), await text());
   await t.shot(page, 'clientbill.png');
