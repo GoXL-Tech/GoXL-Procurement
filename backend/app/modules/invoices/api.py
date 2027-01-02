@@ -120,6 +120,12 @@ def my_invoices(ctx: VendorCtx) -> list[dict[str, Any]]:
     return service.for_vendor(ctx.db)
 
 
+@router.get("/me/{invoice_id}/file")
+def my_bill_file(invoice_id: uuid.UUID, ctx: VendorCtx) -> dict[str, str]:
+    """A short-lived link to open the bill file of one of the vendor's own invoices."""
+    return service.vendor_bill_link(ctx.db, ctx.principal, invoice_id)
+
+
 @router.get("/me/orders/{po_id}")
 def my_order(po_id: uuid.UUID, ctx: VendorCtx) -> dict[str, Any]:
     """What can still be invoiced on one of the vendor's purchase orders."""
@@ -201,6 +207,12 @@ def record(po_id: uuid.UUID, body: InvoiceIn, ctx: Ctx) -> dict[str, Any]:
 def get(invoice_id: uuid.UUID, ctx: Ctx) -> dict[str, Any]:
     """One invoice: PO, GRN and invoice side by side with the match's checks and issues."""
     return service.get(ctx.db, ctx.principal, invoice_id)
+
+
+@router.get("/{invoice_id}/file")
+def bill_file(invoice_id: uuid.UUID, ctx: Ctx) -> dict[str, str]:
+    """A short-lived link (five minutes, this person only) to open the invoice's bill file."""
+    return service.bill_link(ctx.db, ctx.principal, invoice_id)
 
 
 @router.post("/{invoice_id}/file")

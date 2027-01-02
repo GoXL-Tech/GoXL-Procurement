@@ -81,3 +81,18 @@ function `purchase_invoices_for_vendor()` serves the vendor's own rows across co
   `purchase_orders`; they can now read `receiving.public.received_by_order` and
   `invoices.public.summary` / `invoiced_by_order`.
 - Credit notes and debit notes against an invoice are not in the sources.
+
+## Opening the bill file (2 Jan 2027)
+
+A bill file attached to an invoice used to be stored but could never be opened again:
+nothing made a download link for it.
+
+- `GET /invoices/{id}/file` gives a link to the bill file to anyone who may see the
+  invoice (the same project check as opening it). The link is the documents module's usual
+  one: five minutes, for this person only. No file gives 404.
+- `GET /invoices/me/{id}/file` gives the vendor a link to the bill of one of its own
+  invoices. `purchase_invoices_for_vendor()` now also returns `document_id`
+  (migration `pinv_0002`). Another vendor gets 404.
+- The invoice page shows `bill_file` (the file's name). The company sees "Open the bill" and,
+  while the invoice can still be checked, "Replace the bill". The vendor's invoice list
+  shows "Open the bill" where a file is attached.

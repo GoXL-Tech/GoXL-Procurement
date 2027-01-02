@@ -91,7 +91,7 @@ export async function work(route) {
     card('Bills', await table(o.bills, [['bill_no', 'Bill'], 'bill_date', ['taxable_paise', 'Work value'], ['gst_paise', 'GST'], ['tds_paise', 'TDS'], ['retention_paise', 'Retention'], ['net_paise', 'To be paid'], ['invoice_no', 'Invoice'], 'status', ['reject_reason', 'Reason']], { empty: 'No bill yet.', acts: (b) => b.status === 'approved' && [act('Add the invoice', { primary: true, fields: billInvoice(b), run: (v) => post(`${at}/ra-bills/${b.id}/invoice`, v) })] })));
 }
 
-export const invoices = async () => page('Invoices', 'To send one, open the purchase order it is for.', null, card(null, await table(await get('invoices/me'), [['invoice_no', 'Invoice'], 'invoice_date', ['po_number', 'Order'], ['total_paise', 'Total'], 'due_date', 'status', ['returned_reason', 'Why returned'], 'paid_at'], { empty: 'No invoice yet.', acts: (i) => [link('Order', `#/myorders/${i.po_id}`, '.btn')] })));
+export const invoices = async () => page('Invoices', 'To send one, open the purchase order it is for.', null, card(null, await table(await get('invoices/me'), [['invoice_no', 'Invoice'], 'invoice_date', ['po_number', 'Order'], ['total_paise', 'Total'], 'due_date', 'status', ['returned_reason', 'Why returned'], 'paid_at'], { empty: 'No invoice yet.', acts: (i) => [link('Order', `#/myorders/${i.po_id}`, '.btn'), i.document_id && act('Open the bill', { run: async () => download((await get(`invoices/me/${i.id}/file`)).url), done: 'Opened.' })] })));
 
 /* ---------- Money ---------- */
 

@@ -50,7 +50,8 @@ from app.modules.purchase_orders.public import po_lines
 from app.modules.receiving.public import received_by_order
 from app.modules.vendors.public import party_refs
 from app.platform.audit.public import record
-from app.platform.documents.public import InvalidDocument, store
+from app.platform.documents.public import InvalidDocument, download_link, store
+from app.platform.documents.public import get as document
 from app.platform.organisations.public import match_tolerance_bp
 from app.platform.projects.public import get as get_project
 from app.platform.projects.public import visible
@@ -800,6 +801,7 @@ def view(db: Session, inv_id: uuid.UUID) -> dict[str, Any]:
     out = _summary_view(row, ref.name if ref else None, project.code if project else None)
     out["lines"] = _lines(db, inv_id)
     out["document_id"] = str(row.document_id) if row.document_id else None
+    out["bill_file"] = _file_name(db, row.document_id) if row.document_id else None
     out["payment_request_id"] = str(row.payment_request_id) if row.payment_request_id else None
     out["payment_id"] = str(row.payment_id) if row.payment_id else None
     out["verified_at"] = row.verified_at.isoformat() if row.verified_at else None
@@ -821,6 +823,38 @@ def _visible_row(db: Session, actor: Principal, inv_id: uuid.UUID) -> Any:
     if not _sees(db, actor, row.project_id):
         raise NotAvailable()
     return row
+
+
+def _file_name(db: Session, document_id: uuid.UUID) -> str | None:
+    try:
+        return str(document(db, document_id, owner_module=MODULE).safe_filename)
+    except NotAvailable:
+        return None
+
+
+def bill_link(db: Session, actor: Principal, inv_id: uuid.UUID) -> dict[str, str]:
+    """A short-lived link to open the invoice's bill file, for a person who may see the
+    invoice (the same check as opening it)."""
+    row = _visible_row(db, actor, inv_id)
+    if row.document_id is None:
+        raise NotAvailable()
+    url = download_link(db, row.document_id, owner_module=MODULE, principal=actor)
+    return {"url": url, "filename": _file_name(db, row.document_id) or "bill"}
+
+
+def vendor_bill_link(db: Session, actor: Principal, inv_id: uuid.UUID) -> dict[str, str]:
+    """Vendor context: a link to the bill file of one of the vendor's own invoices."""
+    mine = next((r for r in for_vendor(db) if r["id"] == str(inv_id)), None)
+    if mine is None or not mine.get("document_id"):
+        raise NotAvailable()
+    url = download_link(
+        db,
+        uuid.UUID(mine["document_id"]),
+        owner_module=MODULE,
+        principal=actor,
+        document_org_id=uuid.UUID(mine["company_org_id"]),
+    )
+    return {"url": url, "filename": f"bill-{mine['invoice_no']}"}
 
 
 def get(db: Session, actor: Principal, inv_id: uuid.UUID) -> dict[str, Any]:
