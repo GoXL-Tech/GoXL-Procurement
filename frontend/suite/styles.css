@@ -234,3 +234,13 @@ input.qty{width:96px;text-align:right;height:32px;padding:0 8px;border:1px solid
 .chan{display:inline-flex;flex-wrap:wrap;gap:2px 10px;font-size:12px}.chan span{white-space:nowrap}.to{display:inline-flex;flex-wrap:wrap;gap:3px}td .sm{font-size:12px;color:#475569;white-space:normal}td span.sm{display:block;min-width:220px;max-width:420px}
 .rules{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:14px}.rules h3{margin:0 0 8px;font-size:12.5px}.rules div>h3:not(:first-child){margin-top:16px}.rules .chk{display:flex;gap:8px;align-items:flex-start;margin:7px 0}.rules .leads{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px}.rules .leads label{font-size:12px}.rules .leads input{display:block;width:84px;margin-top:3px}
 @media(max-width:760px){.rules{grid-template-columns:1fr}}
+/* Tender & Project Plan */
+.pagehead .choose{min-width:300px;width:auto}.notice.warn{background:var(--amb-l)}.notice.good{background:var(--em-l);border-color:#a7dcc3;color:#0a5c40}.notice.row b{font-weight:700}
+.hd input.files{width:240px;padding:4px 8px;min-height:0;font-size:12.5px}.file{white-space:nowrap}.file .ico{vertical-align:-2px}
+.clause .bd{display:grid;grid-template-columns:1fr 2fr;gap:16px}.clause .bd>div>div+div{margin-top:14px}.clause .hd .r{align-items:center}.lab{display:block;font-size:12.5px;font-weight:600;color:#48586b;margin-bottom:4px}
+.noteline{display:flex;gap:10px;align-items:center}.noteline input{flex:1;min-width:0}
+.gantt.full .g-row{grid-template-columns:220px 1fr;min-height:42px}.gantt.full .g-row>span{white-space:normal;padding:4px 10px 4px 0;font-size:12px;line-height:1.3}.gantt.full .g-row small{display:block;color:var(--mut);font-size:11px;font-weight:400}.gantt.full .g-row>div{margin-right:34px}
+.gantt.full .g-head{min-height:28px}.gantt.full .g-head>div{display:block}.gantt.full .g-head>span{font-weight:600}.gantt.full .g-head small{position:absolute;top:8px;border:0;padding:0;overflow:visible}
+.gantt.full i.work{top:12px;height:16px;background:var(--navy)}.gantt.full i.buy,.gantt.full i.ship{top:30px;height:5px}.gantt.full i.ship{background:#8fb8e8}.gantt.full i.line{top:0;width:1px;height:100%;border-radius:0;background:var(--line-2)}
+.g-key:has(+.scroll .full){margin:0 0 10px;padding:0}.g-key:has(+.scroll .full) i.work{background:var(--navy)}.g-key:has(+.scroll .full) i.ship{background:#8fb8e8}
+@media(max-width:760px){.clause .bd{grid-template-columns:1fr}.pagehead .choose{min-width:0;width:100%}}

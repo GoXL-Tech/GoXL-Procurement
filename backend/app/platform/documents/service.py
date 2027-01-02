@@ -82,7 +82,7 @@ def safe_filename(original: str, file_type: str) -> str:
     name = unicodedata.normalize("NFKC", name)
     name = "".join(c for c in name if unicodedata.category(c)[0] != "C")
     stem = name.split(".", 1)[0]  # drops every extension, so "x.pdf.exe" cannot survive
-    stem = re.sub(r"[^A-Za-z0-9 _()-]+", "_", stem).strip(" ._-") or "file"
+    stem = re.sub(r"[^A-Za-z0-9 _()&-]+", "_", stem).strip(" ._-") or "file"
     stem = re.sub(r"[ _]{2,}", "_", stem)[: MAX_FILENAME - 6]
     return f"{stem}.{sniff.EXTENSIONS[file_type]}"
 

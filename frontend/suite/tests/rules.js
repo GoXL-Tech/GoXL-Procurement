@@ -204,6 +204,34 @@ suite('rules', async (t) => {
   t.check('a department is renamed without losing its place', /dept=/.test(dept.url()) && (await dept.innerText('#department h2')) === `${chosen} works department`);
   await t.shot(dept, 'departments.png');
 
+  // -- Tender & Project Plan: several files at once, their kinds, and the team's note
+  const bid = await t.as(seed.admin);
+  await t.go(bid, '#/tender');
+  const sheet = { mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 a small file') };
+  await bid.setInputFiles('#main input[type=file]', [{ name: 'Addendum 01.pdf', ...sheet }, { name: 'GCC & SCC.pdf', ...sheet }]);
+  await bid.waitForSelector('#main td:has-text("GCC & SCC.pdf")');
+  t.check('two files are added at once and sorted by their names', /Addendum/.test(await bid.innerText('#main tr:has-text("Addendum 01.pdf")')) && /Commercial/.test(await bid.innerText('#main tr:has-text("GCC & SCC.pdf")')), await bid.innerText('#main'));
+  await bid.click('#main tr:has-text("GCC & SCC.pdf") button:has-text("Mark reviewed")');
+  await bid.waitForSelector('#main tr:has-text("GCC & SCC.pdf") .badge.good');
+  await bid.click('[role=tab]:has-text("Conditions & AI comments")');
+  await bid.click('button:has-text("Add a condition")');
+  await bid.selectOption('dialog [name=kind]', 'payment_terms');
+  await bid.fill('dialog [name=quoted_text]', 'Bills are paid in 45 days');
+  await bid.selectOption('dialog [name=risk]', 'high');
+  await bid.click('dialog button:has-text("Add")');
+  const terms = bid.locator('.clause', { hasText: 'Bills are paid in 45 days' });
+  await terms.waitFor();
+  await terms.locator('input').fill('Ask for 30 days');
+  await terms.locator('button:has-text("Save")').click();
+  await bid.waitForSelector('text=Comment saved.');
+  await bid.reload();
+  await terms.waitFor();
+  t.check('a condition shows its risk and keeps the note of the team', /High risk/.test(await terms.innerText()) && (await terms.locator('input').inputValue()) === 'Ask for 30 days');
+  await bid.click('[role=tab]:has-text("Project bar charts")');
+  await t.settle(bid);
+  t.check('its charts open', !/Something went wrong/.test(await bid.innerText('#main')));
+  await t.shot(bid, 'tender.png');
+
   // -- a phone
   const phone = await t.as(seed.officer, { viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true });
   for (const at of ['#/home', '#/dashboard', '#/departments', '#/requisitions', '#/vendors', '#/rfq', '#/orders', '#/approvals', '#/services']) {

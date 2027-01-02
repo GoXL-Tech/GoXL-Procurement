@@ -14,6 +14,7 @@ CONTENT_TYPES = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "csv": "text/csv; charset=utf-8",
     "txt": "text/plain; charset=utf-8",
+    "zip": "application/zip",
 }
 EXTENSIONS = {
     "pdf": "pdf",
@@ -23,6 +24,7 @@ EXTENSIONS = {
     "xlsx": "xlsx",
     "csv": "csv",
     "txt": "txt",
+    "zip": "zip",
 }
 TEXT = "text"  # plain UTF-8 text: acceptable as csv or txt
 
@@ -34,7 +36,7 @@ def _office(data: bytes) -> str | None:
     except (zipfile.BadZipFile, ValueError):
         return None
     if "[Content_Types].xml" not in names:
-        return None
+        return "zip"  # kept as it is and never unpacked here
     if any(n.startswith("word/") for n in names):
         return "docx"
     if any(n.startswith("xl/") for n in names):
@@ -43,7 +45,7 @@ def _office(data: bytes) -> str | None:
 
 
 def detect(data: bytes) -> str | None:
-    """pdf, png, jpeg, docx, xlsx, TEXT, or None."""
+    """pdf, png, jpeg, docx, xlsx, zip, TEXT, or None."""
     if data.startswith(b"%PDF-"):
         return "pdf"
     if data.startswith(b"\x89PNG\r\n\x1a\n"):

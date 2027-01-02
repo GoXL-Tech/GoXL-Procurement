@@ -67,7 +67,15 @@ def one_project(db: Session, actor: Principal, project_id: uuid.UUID) -> dict[st
     return {
         "project": next(r for r in control(db, actor) if r["project_id"] == str(project_id)),
         "items": None if facts is None else [_item(line) for line in facts["items"]],
-        "departments": _departments(db, project_id),
+        "departments": _departments(
+            db,
+            project_id,
+            {
+                line["item_code"]: line["capex_rate_paise"]
+                for line in (facts["items"] if facts else ())
+                if line["capex_rate_paise"] is not None
+            },
+        ),
     }
 
 
@@ -110,8 +118,9 @@ def _item(line: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _departments(db: Session, project_id: uuid.UUID) -> list[dict[str, Any]]:
-    """Each department's share of the budget beside what the BOQ gives it to buy."""
+def _departments(db: Session, project_id: uuid.UUID, rates: dict[str, int]) -> list[dict[str, Any]]:
+    """Each department's share of the budget beside what the BOQ gives it to buy: at the item's
+    CAPEX rate where it has one (`rates`), and else at the tender rate less the saving."""
     plan = db.execute(
         text(
             "SELECT draft_id, target_saving_bp, capex_budget_paise FROM capex_plans"
@@ -125,12 +134,17 @@ def _departments(db: Session, project_id: uuid.UUID) -> list[dict[str, Any]]:
     asked: dict[str, int] = defaultdict(int)
     for r in db.execute(
         text(
-            "SELECT lower(coalesce(department, '')) AS name, sum(value_paise) AS value"
-            " FROM capex_boq_lines WHERE draft_id = :d GROUP BY 1"
+            "SELECT lower(coalesce(department, '')) AS name, item_code, quantity, value_paise"
+            " FROM capex_boq_lines WHERE draft_id = :d"
         ),
         {"d": plan.draft_id},
     ):
-        asked[r.name] = money.after_saving_paise(int(r.value), plan.target_saving_bp)
+        rate = rates.get(r.item_code)
+        asked[r.name] += (
+            money.after_saving_paise(int(r.value_paise), plan.target_saving_bp)
+            if rate is None
+            else money.line_value_paise(r.quantity, rate)
+        )
     rows = [
         {
             "name": d.name,

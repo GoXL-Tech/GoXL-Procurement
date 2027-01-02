@@ -45,10 +45,15 @@ _EXPLAIN = (
 _PROMPTS: dict[str, str] = {
     "tender.extract_conditions.v1": (
         " Read the tender and quote the clauses that set these conditions, using these kinds:"
-        " completion_period, liquidated_damages, defect_liability, price_variation,"
-        " earnest_money_deposit. `quoted_text` must be copied word for word from the document,"
-        " long enough to be understood alone. At most one clause per kind. Leave out a kind the"
-        " document does not state."
+        " completion_period, commissioning_date, liquidated_damages, price_variation,"
+        " payment_terms, approved_vendor_list, performance_guarantee_dlp, defect_liability,"
+        " warranty_spares, insurance_force_majeure, earnest_money_deposit."
+        " `quoted_text` must be copied word for word from the document, long enough to be"
+        " understood alone. At most one clause per kind. Leave out a kind the document does not"
+        " state. For each clause, `risk` is how much it can hurt the contractor if material is"
+        " bought late or at a higher price: high, medium or low. `comment` says in one or two"
+        " plain sentences what the clause means for buying, and `action` in one sentence what"
+        " the buying team should do. Use only figures that the document states."
     ),
     "quotation.extract.v1": (
         " Read the lines of this vendor's quotation. Copy every figure exactly as written, and"

@@ -47,7 +47,7 @@ class PermissionSpec(BaseModel):
 
 
 # File types the documents module can recognise by content (app.platform.documents.sniff).
-DOCUMENT_TYPES = ("pdf", "png", "jpeg", "docx", "xlsx", "csv", "txt")
+DOCUMENT_TYPES = ("pdf", "png", "jpeg", "docx", "xlsx", "csv", "txt", "zip")
 
 
 class DocumentPurposeSpec(BaseModel):

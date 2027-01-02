@@ -29,6 +29,7 @@ from sqlalchemy import text
 from app.core.config import Environment, get_settings
 from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind
+from app.demo import tender
 from app.demo.people import (
     COMPANY,
     EPC,
@@ -364,6 +365,7 @@ def projects(f: Filler) -> None:
                 quantity=str(item["approved"]),
                 line_type="service" if item.get("svc") else "material",
                 item_code=item["code"],
+                department=item["dept"],
             )
         if left >= 1:
             f.post(
@@ -374,6 +376,7 @@ def projects(f: Filler) -> None:
                 tender_rate_paise=paise(left),
                 quantity="1",
                 line_type="service",
+                department="Not split into items yet",
             )
         f.put(
             "admin",
@@ -393,14 +396,7 @@ def projects(f: Filler) -> None:
         made = f.ids[code] = f.post("admin", f"capex/drafts/{draft}/create")["project_id"]
         deliver()
         exact_budget(made, paise(p["capex"]))
-        for c in p["conditions"]:
-            f.post(
-                "admin",
-                f"capex/projects/{made}/tender/conditions",
-                kind=re.sub("[^a-z]+", "_", c["clause"].lower()).strip("_"),
-                quoted_text=c["term"],
-                risk=c["risk"].lower(),
-            )
+        tender.fill(f, code)
         for person in f.firm.people:
             if person.role not in ("super_admin", "ceo") and code in person.projects:
                 f.post(
@@ -1231,6 +1227,12 @@ def planning(f: Filler) -> None:
             )
             if row["code"] in TOLD:
                 f.post("officer", f"planner/items/{made['id']}/notify")
+        f.post(
+            "admin",
+            f"schedule/projects/{f.ids[code]}/draft",
+            start_date=day(p["start"]),
+            months=p["months"],
+        )
     with owner_engine().begin() as conn:  # the team has read them
         conn.execute(
             text("UPDATE notifications SET read_at = now() WHERE source_module = 'planner'")

@@ -6,16 +6,17 @@ What these tests hold is the line between a suggestion and a decision:
 * a condition the gateway suggests arrives **pending**, and nothing accepts it but a person;
 * correcting an AI wording keeps the model's own words, so the two can still be compared;
 * an AI suggestion is rejected, never deleted, so the record keeps what a model said;
-* `risk` stays empty until somebody rates it - nothing here computes the risk of a clause;
+* the risk, comment and action a model suggests count for nothing until a person accepts them;
 * with no provider configured, a reading produces nothing and says to enter the conditions
   by hand, which is the required behaviour and not a failure (AI hard rule 3);
-* the procurement schedule the prototype draws is named as **absent**, because no lead time
-  or release-by date exists anywhere in this system (BRG-C1, BRG-C3).
+* the team adds files and writes notes, and decides nothing.
 """
 
 from __future__ import annotations
 
+import io
 import uuid
+import zipfile
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ from sqlalchemy import text
 from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind
 from app.integrations import ai
+from app.modules.capex import tender
 from app.platform.documents import public as documents
 from tests.conftest import World
 from tests.test_ai_gateway import Stub
@@ -33,6 +35,7 @@ API = "/api/v1/capex"
 CAPS = ("capex.setup",)
 REVIEWER = ("capex.tender.view", "capex.tender.review", "projects.view_all", "projects.manage")
 READER = ("capex.tender.view", "projects.view_all")
+TEAM = (*READER, "capex.tender.contribute")
 
 PROJECT = {
     "code": "EPC-001",
@@ -118,6 +121,46 @@ def test_a_tender_file_is_stored_and_registered_with_its_name(site: Site) -> Non
 
     listed = site.world.client.get(f"{site.base}/documents", headers=site.headers).json()
     assert [d["document_id"] for d in listed] == [row["document_id"]]
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("NIT & Instructions to Bidders.pdf", "notice"),
+        ("Bill of Quantities Rev-B.xlsx", "boq"),
+        ("General Conditions of Contract.pdf", "commercial"),
+        ("SCC_final.pdf", "commercial"),
+        ("Technical Specifications Vol-1.pdf", "technical"),
+        ("Drawings Set Rev-C.zip", "drawings"),
+        ("Addendum 01 to drawings.pdf", "addendum"),
+        ("Approved Vendor List.pdf", "vendor_list"),
+        ("Capex Approval Note.pdf", "approval"),
+        ("Tender.pdf", "tender"),
+        ("Scan 0012.pdf", "other"),
+    ],
+)
+def test_the_kind_of_a_document_is_read_from_its_name(name: str, kind: str) -> None:
+    assert tender.purpose_of(name) == kind
+
+
+def test_a_file_needs_no_kind_and_keeps_its_name(site: Site) -> None:
+    def send(name: str, data: bytes) -> Any:
+        return site.world.client.post(
+            f"{site.base}/documents", files={"file": (name, data)}, headers=site.headers
+        )
+
+    added = send("NIT & Instructions.pdf", pdf(["Notice"]))
+    assert added.status_code == 201, added.text
+    assert (added.json()["purpose"], added.json()["filename"]) == (
+        "notice",
+        "NIT & Instructions.pdf",
+    )
+    pack = io.BytesIO()
+    with zipfile.ZipFile(pack, "w") as z:
+        z.writestr("plan.dwg", b"lines")
+    assert send("Drawings.zip", pack.getvalue()).json()["purpose"] == "drawings"
+    refused = send("Conditions.zip.pdf", pack.getvalue())
+    assert refused.status_code == 409, "a zip is taken only as drawings"
 
 
 def test_only_a_person_can_say_a_file_has_been_read(site: Site) -> None:
@@ -270,6 +313,29 @@ def test_a_reading_arrives_as_pending_suggestions_nobody_has_accepted(site: Site
     assert provider.calls[0].documents[0].fragments[0][:2] == ("page", 1)
 
 
+def test_what_a_model_says_about_a_condition_counts_once_a_person_accepts_it(site: Site) -> None:
+    says = {"risk": "high", "comment": "Delay costs money.", "action": "Order early."}
+    wording = {"kind": "liquidated_damages", "quoted_text": "0.5% per week."}
+    ai.set_provider(Stub(simulated=True, output={"conditions": [{**wording, **says}]}))
+    try:
+        site.upload(purpose="commercial")
+        site.upload(purpose="technical")
+        read = site.world.client.post(f"{site.base}/extract", headers=site.headers).json()
+    finally:
+        ai.set_provider(None)
+    assert read["documents_read"] == 1, "a specification states no contract conditions"
+    row = site.conditions()[0]
+    assert says.items() <= row.items()
+    assert row["simulated"] is True and row["decision"] == "pending"
+    assert _counts(site)[site.project_id]["high"] == 0
+
+    site.world.client.patch(
+        f"{site.base}/conditions/{row['id']}", json={"decision": "accepted"}, headers=site.headers
+    )
+    assert _counts(site)[site.project_id]["high"] == 1
+    assert site.overview()["conditions"]["high_risk"] == 1
+
+
 def test_correcting_an_ai_wording_keeps_what_the_model_said(site: Site) -> None:
     """The gateway holds the suggestion, this row holds the decision, and the correction
     loses neither: that comparison is the whole point of recording a review."""
@@ -375,7 +441,7 @@ def test_a_second_reading_waits_for_the_first_one_to_be_decided(site: Site) -> N
 # -- the screen's header ----------------------------------------------------------------------
 
 
-def test_the_overview_counts_what_is_there_and_names_what_is_not(site: Site) -> None:
+def test_the_overview_counts_what_is_there(site: Site) -> None:
     ai.set_provider(ai.NoProvider())
     try:
         site.upload()
@@ -394,10 +460,7 @@ def test_the_overview_counts_what_is_there_and_names_what_is_not(site: Site) -> 
     assert overview["extraction"]["provider"] == "none"
     assert "by hand" in overview["extraction"]["note"]
 
-    absent = " ".join(overview["not_available"])
-    assert "BRG-C1" in absent and "BRG-C3" in absent, "the schedule is named as absent"
-    assert "Procurement Planner" in absent
-    assert "risk rating" in absent
+    assert overview["not_available"] == []
 
 
 def test_the_overview_carries_the_labels_of_the_provider_that_would_answer(site: Site) -> None:
@@ -422,6 +485,47 @@ def test_seeing_the_screen_is_not_reviewing_it(world: World) -> None:
     assert site.add().status_code == 403
     assert site.upload().status_code == 403
     assert world.client.post(f"{site.base}/extract", headers=site.headers).status_code == 403
+
+
+def test_the_team_adds_files_and_notes_but_decides_nothing(world: World) -> None:
+    site = Site(world)
+    condition = f"{site.base}/conditions/{site.add().json()['id']}"
+    site.headers = world.user(site.org, *TEAM)
+    added = site.upload()
+    assert added.status_code == 201, added.text
+    paper = f"{site.base}/documents/{added.json()['document_id']}"
+    call = world.client.request
+    assert call("POST", f"{paper}/reviewed", headers=site.headers).json()["status"] == "reviewed"
+    changed = call("PATCH", paper, json={"purpose": "technical"}, headers=site.headers)
+    assert changed.json()["purpose"] == "technical"
+    assert call("PATCH", paper, json={"purpose": "poem"}, headers=site.headers).status_code == 422
+    noted = call("PUT", f"{condition}/note", json={"note": " Ask legal "}, headers=site.headers)
+    assert noted.json()["note"] == "Ask legal"
+
+    assert call("PATCH", condition, json={"risk": "low"}, headers=site.headers).status_code == 403
+    assert call("DELETE", condition, headers=site.headers).status_code == 403
+    assert site.add().status_code == 403
+    assert call("POST", f"{site.base}/extract", headers=site.headers).status_code == 403
+
+    only_reads = world.user(site.org, *READER)
+    for method, url, body in (
+        ("PUT", f"{condition}/note", {"note": "x"}),
+        ("PATCH", paper, {"purpose": "boq"}),
+        ("POST", f"{paper}/reviewed", None),
+    ):
+        assert call(method, url, json=body, headers=only_reads).status_code == 403
+
+
+def test_a_note_or_a_new_kind_never_reaches_another_company(world: World) -> None:
+    site = Site(world)
+    condition = f"{site.base}/conditions/{site.add().json()['id']}"
+    paper = f"{site.base}/documents/{site.upload().json()['document_id']}"
+    stranger = Site(world).headers
+    for method, url, body in (
+        ("PUT", f"{condition}/note", {"note": "x"}),
+        ("PATCH", paper, {"purpose": "boq"}),
+    ):
+        assert world.client.request(method, url, json=body, headers=stranger).status_code == 404
 
 
 def test_the_setup_wizard_s_own_permission_does_not_open_this_screen(world: World) -> None:
@@ -568,7 +672,7 @@ def test_a_suggestion_nobody_has_decided_is_counted_as_waiting(site: Site) -> No
     counts = _counts(site)[site.project_id]
 
     assert counts["pending"] == 1
-    assert counts["unrated"] == 1, "nothing rates a clause but a person"
+    assert counts["unrated"] == 1, "this model gave no risk"
 
 
 def test_another_companys_conditions_are_not_in_this_companys_count(

@@ -73,11 +73,13 @@ capability's gate to change.
 ```
 GET    /projects/{id}/tender                      counts, labels, what is absent  capex.tender.view
 GET    /projects/{id}/tender/documents            the pack                        capex.tender.view
-POST   /projects/{id}/tender/documents            store a file and register it    capex.tender.review
-POST   /projects/{id}/tender/documents/{d}/reviewed  "I have read this"           capex.tender.review
+POST   /projects/{id}/tender/documents            store a file and register it    capex.tender.contribute
+POST   /projects/{id}/tender/documents/{d}/reviewed  "I have read this"           capex.tender.contribute
+PATCH  /projects/{id}/tender/documents/{d}        what kind of document it is     capex.tender.contribute
 GET    /projects/{id}/tender/conditions           the review table                capex.tender.view
 POST   /projects/{id}/tender/conditions           type a condition in             capex.tender.review
 PATCH  /projects/{id}/tender/conditions/{c}       rate, note, correct, decide     capex.tender.review
+PUT    /projects/{id}/tender/conditions/{c}/note  the team's own note             capex.tender.contribute
 DELETE /projects/{id}/tender/conditions/{c}       remove one typed by mistake     capex.tender.review
 POST   /projects/{id}/tender/extract              ask the gateway to read it      capex.tender.review
 ```
@@ -91,9 +93,14 @@ suggestion is **rejected, never deleted**, so the history keeps that a model sai
 person threw it out. A condition typed by hand is recorded as accepted by the person who
 typed it: they are the reviewer.
 
-`risk` is **empty until somebody rates it**. Nothing in this system computes the risk of a
-clause and no capability returns one; a default of "medium" on a penalty clause would be a
-fabricated assessment.
+With the wording the model may suggest a `risk`, a `comment` (what it means for buying) and an
+`action` (what to do). They are part of the suggestion: the risk is counted only once a person
+has accepted or corrected the condition, and it stays empty where neither gave one. `simulated`
+marks a suggestion that no AI made (the demonstration's), and every screen says so.
+
+The kind of a document is read from its file name when nobody gives it, and a person can change
+it. Conditions are read from `commercial`, `tender`, `addendum`, `notice` and `approval` files
+(pdf or docx), ten at most in one reading. Drawings may be a zip, kept as it is.
 
 With no provider configured — the state today, decision **D24** — `extract` produces
 nothing, says so in words a screen can show, and the conditions are typed in. That is the
@@ -101,24 +108,15 @@ required behaviour, not a failure (AI hard rule 3). A second reading is refused 
 suggestions from the first are still waiting for a decision, so nothing silently replaces
 a suggestion nobody has looked at.
 
-Who may decide a clause is **open question O-10**: the screen's eight roles got
-`capex.tender.review` on the founder's instruction, because the prototype gates the comment
-box and "mark reviewed" by page access alone, but the role document's action table has no
-row for it.
+Who may do what (O-10, 11 Dec 2026, and GoXL, 2 Jan 2027): only the **Super Admin** decides a
+clause (`capex.tender.review`). The Project Manager, the Procurement Manager and the Engineering
+Head add files, mark them reviewed and write the team's note (`capex.tender.contribute`,
+acc_0030). The other roles on the screen only look.
 
-### What this screen does *not* show
-
-- **The procurement schedule.** The prototype's third tab is a bar chart of when each
-  category must be ordered. It needs a lead time per item and a release-RFQ-by date, and
-  **this system stores neither**: where lead times come from is **BRG-C1**, the release-by
-  formula is **BRG-C3**, both unanswered, and the schedule itself is screen 6 (AI
-  Procurement Planner, unowned). `overview` names it as absent rather than drawing a chart
-  out of invented numbers.
-- **"Why it matters" and "what to do about it"** per clause. The prototype writes both,
-  computed from the contract value. No capability returns either —
-  `tender.extract_conditions.v1` returns quoted wording and nothing else — so writing them
-  here would be this module inventing commercial advice. `note` is where a person writes
-  their own.
+The screen's bar charts are read from the Project Schedule, the Procurement Planner and the
+CAPEX control endpoints; this module computes no dates. In the chart by department a BOQ line
+counts at its item's CAPEX rate, else at the tender rate less the target saving, and what
+belongs to no department is stated beside the chart.
 
 ## Public interface
 
@@ -132,8 +130,8 @@ tender_risk_counts(db)           Y12: per project, how many tender conditions a 
                                  how many AI suggestions still await a decision
 ```
 
-`tender_risk_counts` is a count of **human judgements**, not a score: nothing in this
-system computes the risk of a clause. A project with no conditions has no row at all,
+`tender_risk_counts` is a count of **human judgements**, not a score: a risk that a model
+suggested counts only once a person has accepted it. A project with no conditions has no row at all,
 rather than a row of zeros that would read as "nothing here is risky".
 
 ## Committed against the plan (26 Dec 2026)

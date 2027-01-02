@@ -55,6 +55,9 @@ role gets (Users & Access Control: role defaults, and grants / denies per person
     `acc_0014` has not been changed yet - a new migration must remove those eight rows
     (see `docs/founder-requirements/founder-answers-11dec2026.md`). Seeing the screen
     (`capex.tender.view`) is unaffected.
+  - **Tender & Project Plan, 2 Jan 2027 (acc_0030):** the Project Manager, the Procurement
+    Manager and the Engineering Head add files, mark them reviewed and write the team's note
+    (`capex.tender.contribute`). Deciding a clause stays with the Super Admin.
   - Dashboard and CEO Summary (acc_0017): the Dashboard goes to the **eight** designations
     ticked on its row - Procurement Manager and Officer, Project Manager,
     Engineer-in-charge, Engineering Head, Engineering Officer, Department Head, Accounts /

@@ -15,7 +15,9 @@ permissions:
   - id: capex.tender.view
     description: See a project's tender documents and the review of its conditions (screen 5)
   - id: capex.tender.review
-    description: Add a tender document, mark it read, and decide a tender condition
+    description: Decide a tender condition, add one by hand and ask the AI to read the tender
+  - id: capex.tender.contribute
+    description: Add a tender document, mark it reviewed, and write the team's note on a condition
 owns_tables:
   - capex_setup_drafts
   - capex_boq_lines
@@ -38,4 +40,25 @@ document_purposes:
   - id: other
     types: [pdf, png, jpeg, docx, xlsx]
     max_mb: 10
+  - id: notice
+    types: [pdf, docx]
+    max_mb: 20
+  - id: commercial
+    types: [pdf, docx]
+    max_mb: 20
+  - id: addendum
+    types: [pdf, docx, xlsx]
+    max_mb: 20
+  - id: approval
+    types: [pdf, docx, xlsx]
+    max_mb: 20
+  - id: technical
+    types: [pdf, docx, xlsx]
+    max_mb: 20
+  - id: vendor_list
+    types: [pdf, docx, xlsx]
+    max_mb: 20
+  - id: drawings
+    types: [pdf, png, jpeg, zip]
+    max_mb: 20
 docs: docs/implementation/module-specifications/capex.md

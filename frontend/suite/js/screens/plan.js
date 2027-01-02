@@ -1,57 +1,154 @@
 import { del, download, get, patch, post, put, save, upload } from '../api.js';
-import { called, can, has } from '../me.js';
-import { departments, lines as projectLines, pick } from '../lookups.js';
+import { called, can, has, view } from '../me.js';
+import { departments, lines as projectLines, pick, projects } from '../lookups.js';
+import { icon } from '../icons.js';
 import { PAL, chart } from '../charts.js';
-import { absent, act, anyTable, badge, boxes, card, details, dialog, filled, filters, go, h, link, maybe, muted, page, report, table, tabs, toast, track } from '../ui.js';
-import { date, human, number, short, value } from '../format.js';
+import { absent, act, anyTable, badge, boxes, card, changed, details, dialog, filled, filters, go, h, link, loaded, maybe, muted, page, report, table, tabs, toast, track } from '../ui.js';
+import { date, human, month, number, short, today, value } from '../format.js';
 import { MODELS, PRIORITY, back, departmentField, forProject, overTime, projectField, reason } from './common.js';
 import { departmentFields } from './departments.js';
 import { approvalTrail } from './buy.js';
 
-/* ---------- Tender & AI Extraction ---------- */
+/* ---------- Tender & Project Plan ---------- */
 
 const RISKS = ['high', 'medium', 'low'];
-const CONDITION = ['completion_period', 'liquidated_damages', 'defect_liability', 'price_variation', 'earnest_money_deposit'];
-export const tender = (route) => page(called('tender', 'Tender & Project Plan'), 'The tender papers and the clauses that matter, each checked by a person.', null,
-  forProject(route, async (project) => {
-    const base = `capex/projects/${project.id}/tender`;
-    const [state, papers, found, buying, money_] = await Promise.all([get(base), get(`${base}/documents`), get(`${base}/conditions`),
-      has('planner.schedule') && can('planner.view') ? maybe(`planner/projects/${project.id}`) : null, can('capex.view') ? maybe(`capex/projects/${project.id}/control`) : null]);
-    const manage = can('capex.manage');
-    const review = can('capex.tender.review');
-    const ai = state.extraction;
-    const decide = (c, decision) => patch(`${base}/conditions/${c.id}`, { decision });
-    return [
-      boxes([['Papers', String(state.documents.total)], ['Papers read', String(state.documents.reviewed)], ['Clauses', String(state.conditions.total)],
-        ['Waiting for a decision', String(state.conditions.pending)], ['Suggested by AI', String(state.conditions.from_ai)]]),
-      card('Tender papers', await table(papers, [['filename', 'File'], 'purpose', ['uploaded_at', 'Received'], ['status', 'Status'], ['reviewed_at', 'Read'], ['reviewed_by', 'Read by']], {
-        empty: 'No tender paper yet.',
-        acts: (d) => [openPaper(project.id, d), review && d.status !== 'reviewed' && act('Mark as read', { run: () => post(`${base}/documents/${d.id}/reviewed`) })],
-      }), manage && act('Add a paper', { fields: [{ name: 'purpose', type: 'select', required: true, options: ['tender', 'boq', 'other'], value: 'tender' }, { name: 'file', type: 'file', required: true }],
-        run: (v) => upload(`${base}/documents`, v) })),
-      card('Clauses', [
-        ai.simulated && muted('No AI provider is connected yet: extraction runs on a stand-in and finds nothing real. Add clauses by hand until then.'),
-        await table(found, [['kind', 'Clause'], ['quoted_text', 'Wording'], ['risk', 'Risk'], 'note', ['source', 'From'], ['decision', 'Decision'], ['decided_by', 'Decided by']], {
-          empty: 'No clause recorded yet.',
-          acts: (c) => review && [
-            !c.decision && act('Accept', { run: () => decide(c, 'accepted') }),
-            !c.decision && act('Reject', { run: () => decide(c, 'rejected') }),
-            act('Edit', { fields: [{ name: 'quoted_text', label: 'Wording', type: 'area', value: c.quoted_text, required: true }, { name: 'risk', type: 'select', options: RISKS, value: c.risk }, { name: 'note', type: 'area', value: c.note }],
-              run: (v) => patch(`${base}/conditions/${c.id}`, { risk: v.risk, note: v.note ?? '', ...(v.quoted_text !== c.quoted_text ? { quoted_text: v.quoted_text, decision: 'corrected' } : {}) }), submit: 'Save' }),
-            act('Delete', { ask: 'Delete this clause?', danger: true, run: () => del(`${base}/conditions/${c.id}`) }),
-          ],
-        }),
-      ], review && [
-        ai.available && !ai.simulated && act('Extract with AI', { run: () => post(`${base}/extract`) }),
-        act('Add a clause', { fields: [{ name: 'kind', label: 'Clause', type: 'select', required: true, options: CONDITION }, { name: 'risk', type: 'select', options: RISKS }, { name: 'quoted_text', label: 'Wording in the tender', type: 'area', required: true }, { name: 'note', type: 'area' }],
-          run: (v) => post(`${base}/conditions`, { ...v, note: v.note ?? '' }), submit: 'Add' }),
-      ]),
-      buying?.items.length > 0 && card('When each item is bought', overTime(buying.items.map((i) => ({ name: i.description, parts: [['buy', day(i.release_rfq_by, i.needed_on_site), i.needed_on_site, 'From RFQ to site']] })), [['buy', 'From releasing the RFQ to needed on site']]), link('Open the planner', `#/planner?project=${project.id}`), 'from the procurement plan'),
-      money_?.departments.length > 0 && card('Budget and BOQ by department', departmentChart(money_.departments), null, 'what each may spend, and what the BOQ gives it to buy'),
-      absent(state.not_available),
-    ];
-  }));
+const KIND = [['notice', 'Notice inviting tender'], ['boq', 'BOQ'], ['commercial', 'Commercial'], ['technical', 'Technical'], ['drawings', 'Drawings'], ['addendum', 'Addendum'], ['vendor_list', 'Vendor list'], ['approval', 'Internal approval'], ['tender', 'Tender'], ['other', 'Other']];
+const CONDITION = ['completion_period', 'commissioning_date', 'liquidated_damages', 'price_variation', 'price_basis', 'payment_terms', 'approved_vendor_list', 'performance_guarantee_dlp', 'defect_liability', 'warranty_spares', 'insurance_force_majeure', 'earnest_money_deposit'];
+const CLAUSE = { performance_guarantee_dlp: 'Performance guarantee & DLP', warranty_spares: 'Warranty & spares', insurance_force_majeure: 'Insurance & force majeure' };
+const DEPARTMENTS = ['Civil', 'Mechanical', 'Piping', 'Electrical', 'EC / IT', 'Maintenance', 'Admin', 'Stores'];
+const clause = (c) => CLAUSE[c.kind] ?? human(c.kind);
+const WHO = [['epc', 'EPC contractor'], ['civil_infrastructure', 'Civil contractor'], ['manufacturing_capex', 'Manufacturer'], ['other', 'General contractor']];
+const riskBadge = (risk) => (risk ? h(`span.badge.${{ high: 'bad', medium: 'wait', low: 'good' }[risk]}`, null, `${human(risk)} risk`) : badge('unrated', 'Risk not set'));
+const note = (kind, sign, ...words) => h(`div.notice.${kind}.row`, null, icon(sign), h('div', null, words));
+
+export const tender = (route) => loaded(async () => {
+  const head = (actions) => [called('tender', 'Tender & Project Plan'), 'Tender documents, AI review of tender conditions and the project procurement bar chart.', actions];
+  const all = await projects();
+  if (!all.length) return page(...head(), muted('No project here yet, or none you may see.'));
+  const project = all.find((p) => p.id === route.params.get('project')) ?? all[0];
+  const chooser = h('select.choose', { 'aria-label': 'Project', onchange: (e) => { view.project = e.target.value; location.hash = route.link({ project: e.target.value }).slice(1); } }, all.map((p) => h('option', { value: p.id, selected: p.id === project.id }, `${p.code} · ${p.name}`)));
+  const base = `capex/projects/${project.id}/tender`;
+  const [state, papers, found, full] = await Promise.all([get(base), get(`${base}/documents`), get(`${base}/conditions`), maybe(`projects/${project.id}`)]);
+  const live = found.filter((c) => c.decision !== 'rejected');
+  const high = live.filter((c) => c.risk === 'high').length;
+  return page(...head(chooser),
+    boxes([
+      ['Project', project.code, { icon: 'folder', note: Object.fromEntries(WHO)[full?.business_model ?? project.business_model] }],
+      ['Duration', full?.duration_months ? `${full.duration_months} months` : '—', { icon: 'clock', tone: '', note: full?.start_date && `from ${date(full.start_date)}` }],
+      ['Tender documents', String(papers.length), { icon: 'file', tone: 'em', note: `${state.documents.reviewed} reviewed` }],
+      ['High-risk conditions', String(high), { icon: 'alert', tone: high ? 'red' : 'em', note: `of ${live.length} ${state.conditions.pending ? `· ${state.conditions.pending} to decide` : 'reviewed'}` }],
+    ]),
+    tabs(route, [
+      ['docs', 'Tender documents', () => tenderPapers(project, base, state, papers), papers.length],
+      ['cond', 'Conditions & AI comments', () => tenderConditions(base, state, found, live, high), live.length],
+      ['chart', 'Project bar charts', () => tenderCharts(project)],
+    ]));
+});
+
+async function tenderPapers(project, base, state, papers) {
+  const helps = can('capex.tender.contribute') || can('capex.tender.review');
+  const input = h('input.files', { type: 'file', multiple: true, 'aria-label': 'Add tender documents', accept: '.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.zip', onchange: async () => {
+    const files = [...input.files];
+    input.disabled = true;
+    const refused = [];
+    for (const file of files) {
+      try { await upload(`${base}/documents`, { file }); } catch (err) { refused.push(`${file.name}: ${err.message}`); }
+    }
+    if (refused.length) toast(refused.join(' '), true);
+    const added = files.length - refused.length;
+    changed(added ? `${added} ${added === 1 ? 'document' : 'documents'} added.` : undefined);
+  } });
+  const reading = state.extraction;
+  return [
+    card('Tender documents', await table(papers, [['Document', (d) => h('b.file', null, icon('file'), ' ', d.filename ?? 'File removed')], ['Type', (d) => Object.fromEntries(KIND)[d.purpose] ?? human(d.purpose)], ['Added', (d) => date(d.added_at).split(',')[0]], ['Status', (d) => h(`span.badge.${d.status === 'reviewed' ? 'good' : 'wait'}`, null, human(d.status))], ['reviewed_by_name', 'Reviewed by']], {
+      empty: 'No tender documents yet.',
+      acts: (d) => [
+        helps && d.status !== 'reviewed' && act('Mark reviewed', { run: () => post(`${base}/documents/${d.document_id}/reviewed`), done: 'Marked as reviewed.' }),
+        d.available && openPaper(project.id, d),
+        helps && act('Change type', { title: d.filename, submit: 'Save', fields: [{ name: 'purpose', label: 'Type', type: 'select', required: true, options: KIND, value: d.purpose }], run: (v) => patch(`${base}/documents/${d.document_id}`, v), done: 'Type changed.' }),
+      ],
+    }), helps && input, `${papers.length} ${papers.length === 1 ? 'file' : 'files'} registered`),
+    note('sim', 'alert', 'Files are kept with the project. ', reading.available && !reading.simulated
+      ? 'The AI can read the conditions in them, from the next tab. A person checks each one.'
+      : 'No AI is connected yet, so the comments in the next tab are not read from these files.'),
+  ];
+}
+
+async function tenderConditions(base, state, found, live, high) {
+  const review = can('capex.tender.review');
+  const helps = review || can('capex.tender.contribute');
+  const ai = state.extraction;
+  const sample = live.some((c) => c.simulated);
+  const decide = (c, decision) => patch(`${base}/conditions/${c.id}`, { decision });
+  const choices = (c) => review && c.decision === 'pending' && [act('Accept', { primary: true, run: () => decide(c, 'accepted'), done: 'Accepted.' }), act('Reject', { run: () => decide(c, 'rejected'), done: 'Rejected.' })];
+  const part = (name, ...what) => h('div', null, h('small.lab', null, name), what);
+  const ours = (c) => {
+    if (!helps) return c.note || '—';
+    const input = h('input', { value: c.note, maxlength: 2000, placeholder: 'Add your own note…', 'aria-label': `Team comment on ${clause(c)}` });
+    return h('div.noteline', null, input, act('Save', { run: () => put(`${base}/conditions/${c.id}/note`, { note: input.value }), done: 'Comment saved.' }));
+  };
+  const fields = (c = {}) => [{ name: 'quoted_text', label: 'Wording in the tender', type: 'area', value: c.quoted_text, required: true }, { name: 'risk', type: 'select', options: RISKS, value: c.risk },
+    { name: 'comment', label: 'What it means', type: 'area', value: c.comment }, { name: 'action', label: 'What we should do', type: 'area', value: c.action }];
+  return [
+    live.length > 0 && note(high ? 'warn' : 'good', high ? 'alert' : 'check', h('b', null, `AI tender review${sample ? ' (simulated)' : ''}:`), ` ${live.length} key conditions analysed – `, h('b', null, `${high} high-risk`), `, ${live.filter((c) => c.risk === 'medium').length} medium. `,
+      high ? 'Procurement timing is the main lever: the planner is already prioritising long-lead items against these clauses.' : 'No critical exposure found.'),
+    live.map((c) => h('section.card.clause', null,
+      h('div.hd', null, h('h2', null, clause(c)), riskBadge(c.risk), h('div.r', null, c.decision === 'pending' && badge('pending', 'To be decided'), c.source === 'ai' ? h('span.badge.ai', null, icon('spark'), c.simulated ? ' AI (simulated)' : ' AI') : badge('manual', 'Added by hand'), choices(c))),
+      h('div.bd', null, part('Tender condition', c.quoted_text), h('div', null, part(c.source === 'ai' ? 'AI comment' : 'Comment', c.comment || '—'), part('Suggested procurement action', h('b', null, c.action || '—')), part('Team comment', ours(c)))))),
+    !live.length && h('p.empty', null, 'No condition recorded yet.'),
+    card('Decisions on the conditions', await table(found, [['Condition', clause], ['quoted_text', 'Wording'], ['risk', 'Risk'], ['source', 'From'], ['decision', 'Decision'], ['decided_by_name', 'Decided by'], ['decided_at', 'On']], {
+      empty: 'No condition recorded yet.',
+      acts: (c) => review && [
+        choices(c),
+        act('Edit', { title: clause(c), submit: 'Save', fields: fields(c), run: (v) => patch(`${base}/conditions/${c.id}`, { ...(v.risk ? { risk: v.risk } : {}), comment: v.comment ?? '', action: v.action ?? '', ...(v.quoted_text !== c.quoted_text ? { quoted_text: v.quoted_text, decision: 'corrected' } : {}) }) }),
+        c.source !== 'ai' && act('Delete', { ask: 'Delete this condition?', danger: true, run: () => del(`${base}/conditions/${c.id}`) }),
+      ],
+    }), review && [
+      ai.available && !ai.simulated && act('Read with AI', { run: () => post(`${base}/extract`), after: (r) => { changed(r.conditions.length ? `${r.conditions.length} conditions were found. Accept or reject each one.` : undefined); if (!r.conditions.length) toast(r.note || 'The AI found no condition.', true); } }),
+      act('Add a condition', { submit: 'Add', fields: [{ name: 'kind', label: 'Condition', type: 'select', required: true, options: CONDITION.map((k) => [k, clause({ kind: k })]) }, ...fields()], run: (v) => post(`${base}/conditions`, { ...v, comment: v.comment ?? '', action: v.action ?? '' }) }),
+    ], 'who agreed to what'),
+  ];
+}
+
+async function tenderCharts(project) {
+  const [plan, buying, money_] = await Promise.all([
+    has('schedule.planning') && can('schedule.view') ? maybe(`schedule/projects/${project.id}`) : null,
+    has('planner.schedule') && can('planner.view') ? maybe(`planner/projects/${project.id}`) : null,
+    can('capex.view') ? maybe(`capex/projects/${project.id}/control`) : null]);
+  const open = link('Open schedule', `#/schedule?project=${project.id}`, '.btn.em');
+  const named = money_?.departments.filter((d) => d.name).sort((a, b) => b.allocation_paise - a.allocation_paise || DEPARTMENTS.indexOf(a.name) - DEPARTMENTS.indexOf(b.name)) ?? [];
+  const loose = money_?.departments.find((d) => !d.name)?.boq_paise;
+  return [
+    plan && card('Project schedule, full duration', plan.drafted ? fullSchedule(plan) : h('p.empty', null, 'No schedule yet. It is drafted on the Project Schedule screen.'), open),
+    named.length > 0 && card('CAPEX by department', [chart({ bare: true, axis: '₹ Cr', labels: named.map((d) => d.name), sets: [{ name: 'CAPEX allocation', values: named.map((d) => d.allocation_paise / 1e9), color: PAL.grey }, { name: 'BOQ value (CAPEX rate)', values: named.map((d) => d.boq_paise / 1e9), color: PAL.navy2 }] }), loose > 0 && muted(`${short(loose)} of the BOQ is not in any department yet, so it is not in this chart.`)], null, 'allocation vs BOQ value (₹ Cr)'),
+    buying?.items.length > 0 && card('When each item is bought', overTime(buying.items.map((i) => ({ name: i.description, parts: [['buy', day(i.release_rfq_by, i.needed_on_site), i.needed_on_site, 'From RFQ to site']] })), [['buy', 'From releasing the RFQ to needed on site']]), link('Open the planner', `#/planner?project=${project.id}`), 'from the procurement plan'),
+    !plan && !named.length && !buying?.items.length && h('p.empty', null, 'Nothing to draw yet.'),
+  ];
+}
 const day = (from, to) => (from < to ? from : to);
+/** Every activity from the first day to the last: the work, and under it the buying before it. */
+function fullSchedule(s) {
+  const at = (text) => Date.parse(`${text}T00:00:00Z`);
+  const rows = [...s.activities].sort((a, b) => a.start.localeCompare(b.start));
+  const first = at(s.start_date);
+  const last = Math.max(at(s.finish), at(s.contract_finish));
+  const left = (text) => Math.min(100, Math.max(0, ((at(text) - first) / (last - first)) * 100));
+  const bar = (kind, from, to, text) => left(to) > left(from) && h(`i.${kind}`, { style: `left:${left(from)}%;width:${left(to) - left(from)}%`, title: `${text}: ${date(from)} to ${date(to)}` });
+  const months = s.calendar.map((m, i) => [i ? left(`${m}-01`) : 0, m]);
+  const brief = (text) => new Date(at(text)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit', timeZone: 'UTC' }).replace('Sept', 'Sep');
+  const every = Math.ceil(months.length / 10);
+  const now = today();
+  const line = () => at(now) > first && at(now) < last && h('i.now', { style: `left:${left(now)}%` });
+  return [
+    h('p.g-key', null, [['buy', 'Quotes and order'], ['ship', 'Delivery'], ['work', 'Site work'], line() && ['now', 'Today']].filter(Boolean).map(([k, text]) => h('span', null, h(`i.${k}`), text))),
+    h('div.scroll', null, h('div.gantt.full', { role: 'img', 'aria-label': rows.map((a) => `${a.name}: ${date(a.start)} to ${date(a.finish)}`).join('; ') },
+      h('div.g-row.g-head', null, h('span', null, 'Activity'), h('div', null, months.map(([x, m], i) => i % every === 0 && h('small', { style: `left:${x}%` }, month(m))))),
+      rows.map((a) => h('div.g-row', null, h('span', null, h('b', null, a.name), h('small', null, a.milestone ? brief(a.finish) : `${brief(a.start)} to ${brief(a.finish)}`)), h('div', null,
+        months.slice(1).map(([x]) => h('i.line', { style: `left:${x}%` })), line(),
+        a.buy && bar('buy', ...a.buy, 'Quotes and order'), a.deliver && bar('ship', ...a.deliver, 'Delivery'),
+        a.milestone ? h('i.mile', { style: `left:${left(a.finish)}%` }) : bar('work', a.start, a.finish, a.name)))))),
+  ];
+}
 const openPaper = (project, d) => act('Open', { run: async () => download((await get(`capex/projects/${project}/tender/documents/${d.document_id}/link`)).url), after: () => {} });
 const departmentChart = (rows) => chart({ money: true, labels: rows.map((d) => d.name ?? 'Not in any department'), sets: [
   { name: 'Share of the budget', values: rows.map((d) => d.allocation_paise), color: PAL.grey }, { name: 'In the BOQ', values: rows.map((d) => d.boq_paise), color: PAL.navy2 }] });

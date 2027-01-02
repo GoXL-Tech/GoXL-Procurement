@@ -1,32 +1,23 @@
 """Tender & Project Plan (screen 5): the tender pack, and the review of its conditions.
 
-The screen has two halves that this module serves and a third it cannot.
-
 **The documents.** A project's tender pack is registered here: which stored files belong to
-the project, and whether a person has read each one. The file itself lives in `documents`.
+the project, what kind of document each one is, and whether a person has read it. The file
+itself lives in `documents`.
 
-**The conditions.** Each condition is one row carrying the tender's own wording, where that
-wording came from, and what a person did with it. `extract` asks the AI gateway to read the
-registered tender files and records whatever it returns as **pending suggestions** - never
-as decided conditions, because AI never decides (hard rule 1) and an extraction is a
-suggestion awaiting review (hard rule 4). With no provider configured - the state today,
-decision D24 - nothing comes back, `extract` says so in words a screen can show, and the
-conditions are typed in by hand. That is the required behaviour, not a failure.
+**The conditions.** Each condition is one row carrying the tender's own wording, what it means
+for buying (`risk`, `comment`, `action`), where that came from, and what a person did with it.
+`extract` asks the AI gateway to read the registered tender files and records whatever it
+returns as **pending suggestions** - never as decided conditions, because AI never decides
+(hard rule 1) and an extraction is a suggestion awaiting review (hard rule 4). With no provider
+configured nothing comes back, `extract` says so in words a screen can show, and the conditions
+are typed in by hand. That is the required behaviour, not a failure.
 
-**The schedule the prototype draws is not here.** The third tab is a bar chart of when each
-category must be ordered. It needs a lead time per item and a release-RFQ-by date, and this
-system stores neither: where lead times come from is BRG-C1 and the release-by formula is
-BRG-C3, both unanswered, and the procurement schedule itself is screen 6 (AI Procurement
-Planner). `overview` names it as absent rather than drawing a chart out of invented numbers.
-
-Two other things the prototype shows and this does not: a per-clause "why it matters" and
-"what to do about it". No capability returns either - `tender.extract_conditions.v1` returns
-quoted wording and nothing else - and writing them here would be this module inventing
-commercial advice. `note` is where a person writes their own.
+The screen's bar charts are read from the `schedule`, `planner` and budget endpoints.
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Any
 
@@ -39,34 +30,42 @@ from app.platform.ai_gateway import public as ai
 from app.platform.audit.public import record
 from app.platform.documents.public import download_link
 from app.platform.documents.public import get as document_meta
+from app.platform.identity.public import tenant_users
 
 MODULE = "capex"
 AI_CAPABILITY = "tender.extract_conditions.v1"
-PURPOSES = ("tender", "boq", "other")
+# What each kind of document is called in its file's name; the first that fits is taken.
+_NAMES = (
+    ("addendum", r"addend|corrigend"),
+    ("vendor_list", r"vendor|makes?\b|\bavl\b"),
+    ("boq", r"\bboq\b|quantit"),
+    ("drawings", r"drawing|layout|\bgad?\b|\.zip$"),
+    ("technical", r"technical|specification|\bspecs?\b|data ?sheet"),
+    ("approval", r"approval"),
+    ("notice", r"\bnit\b|notice|instructions? to|\bitb\b"),
+    ("commercial", r"condition|commercial|\bgcc\b|\bscc\b|contract"),
+    ("tender", r"tender"),
+)
+PURPOSES = (*(name for name, _ in _NAMES), "other")
+# The documents that state conditions, and the files that words can be read from.
+STATES_CONDITIONS = ("commercial", "tender", "addendum", "notice", "approval")
+READABLE = (".pdf", ".docx")
 RISKS = ("high", "medium", "low")
 DECISIONS = ("accepted", "corrected", "rejected")
 MAX_CONDITIONS = 100
+MAX_READ = 10  # files in one reading, as the AI gateway allows
 
 RECEIVED = "received"
 REVIEWED = "reviewed"
 PENDING = "pending"
-
-NOT_AVAILABLE = (
-    "The procurement schedule (when each category must be ordered) is not shown: no lead"
-    " time or release-by date is recorded anywhere in this system. Where lead times come"
-    " from is BRG-C1 and the release-by rule is BRG-C3, both unanswered, and the schedule"
-    " itself belongs to the AI Procurement Planner.",
-    "A clause carries the tender's own wording and whatever a reviewer writes about it."
-    " Nothing produces a per-clause risk rating, an explanation of why it matters or a"
-    " suggested action; a person rates and writes those.",
-)
+SETTLED = ("accepted", "corrected")  # what a person has agreed to
 
 _DOC_COLUMNS = (
     "id, project_id, document_id, purpose, status, reviewed_by, reviewed_at, added_by, added_at"
 )
 _CONDITION_COLUMNS = (
     "id, project_id, position, kind, quoted_text, source, ai_request_id, ai_text, risk,"
-    " note, decision, decided_by, decided_at, created_at, updated_at"
+    " note, decision, decided_by, decided_at, created_at, updated_at, comment, action, simulated"
 )
 
 
@@ -167,7 +166,15 @@ def documents(db: Session, project_id: uuid.UUID) -> list[dict[str, Any]]:
         " FROM capex_tender_documents WHERE project_id = :p ORDER BY added_at"
     )
     rows = db.execute(text(sql), {"p": project_id}).all()
-    return [_with_filename(db, _document_view(r)) for r in rows]
+    names = _names(db)
+    return [
+        _with_filename(db, _document_view(r)) | {"reviewed_by_name": names.get(r.reviewed_by)}
+        for r in rows
+    ]
+
+
+def _names(db: Session) -> dict[uuid.UUID, str]:
+    return {uuid.UUID(str(u["user_id"])): str(u["full_name"]) for u in tenant_users(db)}
 
 
 def link(db: Session, actor: Principal, project_id: uuid.UUID, document_id: uuid.UUID) -> str:
@@ -181,6 +188,37 @@ def link(db: Session, actor: Principal, project_id: uuid.UUID, document_id: uuid
     ):
         raise NotAvailable()
     return download_link(db, document_id, owner_module=MODULE, principal=actor)
+
+
+def purpose_of(filename: str) -> str:
+    """What kind of tender document a file is, by its name."""
+    name = filename.lower().replace("_", " ").replace("-", " ")
+    return next((kind for kind, words in _NAMES if re.search(words, name)), "other")
+
+
+def set_purpose(
+    db: Session, actor: Principal, project_id: uuid.UUID, document_id: uuid.UUID, purpose: str
+) -> dict[str, Any]:
+    """A person says what kind of document it is, where its name did not."""
+    row_id = db.scalar(
+        text(
+            "UPDATE capex_tender_documents SET purpose = :k"
+            " WHERE project_id = :p AND document_id = :d RETURNING id"
+        ),
+        {"k": purpose, "p": project_id, "d": document_id},
+    )
+    if row_id is None:
+        raise NotAvailable()
+    record(
+        db,
+        org_id=actor.org_id,
+        action="capex.tender_document_kind_changed",
+        subject_type="project",
+        subject_id=str(project_id),
+        actor_user_id=actor.user_id,
+        data={"document_id": str(document_id), "purpose": purpose},
+    )
+    return _with_filename(db, _document_view(_document_row(db, row_id)))
 
 
 def mark_reviewed(
@@ -233,6 +271,9 @@ def _condition_view(row: Any) -> dict[str, Any]:
         "ai_text": row.ai_text,
         "corrected": row.ai_text is not None and row.ai_text != row.quoted_text,
         "risk": row.risk,
+        "comment": row.comment,
+        "action": row.action,
+        "simulated": row.simulated,
         "note": row.note,
         "decision": row.decision,
         "decided_by": str(row.decided_by) if row.decided_by else None,
@@ -262,7 +303,8 @@ def conditions(db: Session, project_id: uuid.UUID) -> list[dict[str, Any]]:
         " FROM capex_tender_conditions WHERE project_id = :p ORDER BY position, created_at"
     )
     rows = db.execute(text(sql), {"p": project_id}).all()
-    return [_condition_view(r) for r in rows]
+    names = _names(db)
+    return [_condition_view(r) | {"decided_by_name": names.get(r.decided_by)} for r in rows]
 
 
 def _next_position(db: Session, project_id: uuid.UUID) -> int:
@@ -309,9 +351,9 @@ def add_condition(
     db.execute(
         text(
             "INSERT INTO capex_tender_conditions (id, org_id, project_id, position, kind,"
-            " quoted_text, source, risk, note, decision, decided_by, decided_at, created_by)"
-            " VALUES (:id, :o, :p, :pos, :kind, :text, 'manual', :risk, :note, 'accepted',"
-            " :by, now(), :by)"
+            " quoted_text, source, risk, note, comment, action, decision, decided_by, decided_at,"
+            " created_by) VALUES (:id, :o, :p, :pos, :kind, :text, 'manual', :risk, :note,"
+            " :comment, :action, 'accepted', :by, now(), :by)"
         ),
         {
             "id": condition_id,
@@ -322,6 +364,8 @@ def add_condition(
             "text": quoted_text,
             "risk": risk,
             "note": str(fields.get("note") or ""),
+            "comment": str(fields.get("comment") or "").strip(),
+            "action": str(fields.get("action") or "").strip(),
             "by": actor.user_id,
         },
     )
@@ -357,8 +401,9 @@ def decide(
         if fields["risk"] not in RISKS:
             raise Conflict(f"risk must be one of {list(RISKS)}")
         changes["risk"] = fields["risk"]
-    if "note" in fields and fields["note"] is not None:
-        changes["note"] = str(fields["note"])
+    for own in ("note", "comment", "action"):
+        if fields.get(own) is not None:
+            changes[own] = str(fields[own])
     if "quoted_text" in fields and fields["quoted_text"] is not None:
         corrected = str(fields["quoted_text"]).strip()
         if not corrected:
@@ -385,7 +430,9 @@ def decide(
     record(
         db,
         org_id=actor.org_id,
-        action="capex.tender_condition_decided",
+        action="capex.tender_condition_noted"
+        if set(changes) == {"note"}
+        else "capex.tender_condition_decided",
         subject_type="project",
         subject_id=str(project_id),
         actor_user_id=actor.user_id,
@@ -432,9 +479,18 @@ def extract(db: Session, actor: Principal, project_id: uuid.UUID) -> dict[str, A
     is accepted here, and no figure is parsed out of the wording: the clause is stored as
     the document spelled it.
     """
-    pack = [d for d in documents(db, project_id) if d["purpose"] == "tender" and d["available"]]
+    pack = [
+        d
+        for d in documents(db, project_id)
+        if d["purpose"] in STATES_CONDITIONS
+        and d["available"]
+        and d["filename"].lower().endswith(READABLE)
+    ]
     if not pack:
         raise Conflict("add the tender document to the project before asking for a reading")
+    pack.sort(key=lambda d: STATES_CONDITIONS.index(d["purpose"]))
+    left_out = pack[MAX_READ:]
+    pack = pack[:MAX_READ]
     waiting = db.execute(
         text(
             "SELECT count(*) FROM capex_tender_conditions"
@@ -460,7 +516,10 @@ def extract(db: Session, actor: Principal, project_id: uuid.UUID) -> dict[str, A
     suggested: list[dict[str, Any]] = []
     output = result.output if result else None
     for condition in (output or {}).get("conditions", ()):
-        suggested.append(_suggest(db, actor, project_id, ref.id, condition))
+        suggested.append(_suggest(db, actor, project_id, ref.id, condition, ref.simulated))
+    note = result.note if result else ""
+    if left_out:
+        note += f" {len(left_out)} more documents were not read: {MAX_READ} is the most at once."
     return {
         "request_id": str(ref.id),
         "capability": ref.capability,
@@ -470,7 +529,7 @@ def extract(db: Session, actor: Principal, project_id: uuid.UUID) -> dict[str, A
         "simulated": ref.simulated,
         "method": ai.METHOD,
         "documents_read": len(pack),
-        "note": result.note if result else "",
+        "note": note.strip(),
         "conditions": suggested,
         "manual_entry_needed": not suggested,
     }
@@ -482,6 +541,7 @@ def _suggest(
     project_id: uuid.UUID,
     request_id: uuid.UUID,
     condition: dict[str, Any],
+    simulated: bool,
 ) -> dict[str, Any]:
     kind = _normal_kind(str(condition.get("kind") or ""))
     quoted_text = str(condition.get("quoted_text") or "").strip()
@@ -491,8 +551,9 @@ def _suggest(
     db.execute(
         text(
             "INSERT INTO capex_tender_conditions (id, org_id, project_id, position, kind,"
-            " quoted_text, source, ai_request_id, ai_text, created_by)"
-            " VALUES (:id, :o, :p, :pos, :kind, :text, 'ai', :req, :text, :by)"
+            " quoted_text, source, ai_request_id, ai_text, risk, comment, action, simulated,"
+            " created_by) VALUES (:id, :o, :p, :pos, :kind, :text, 'ai', :req, :text, :risk,"
+            " :comment, :action, :simulated, :by)"
         ),
         {
             "id": condition_id,
@@ -502,6 +563,10 @@ def _suggest(
             "kind": kind,
             "text": quoted_text,
             "req": request_id,
+            "risk": condition.get("risk"),
+            "comment": str(condition.get("comment") or "").strip(),
+            "action": str(condition.get("action") or "").strip(),
+            "simulated": simulated,
             "by": actor.user_id,
         },
     )
@@ -535,6 +600,7 @@ def overview(db: Session, project_id: uuid.UUID) -> dict[str, Any]:
         },
         "conditions": {
             "total": len(rows),
+            "high_risk": sum(1 for c in rows if c["risk"] == "high" and c["decision"] in SETTLED),
             "pending": sum(1 for c in rows if c["decision"] == PENDING),
             "from_ai": sum(1 for c in rows if c["source"] == "ai"),
             "rated": sum(1 for c in rows if c["risk"] is not None),
@@ -552,7 +618,7 @@ def overview(db: Session, project_id: uuid.UUID) -> dict[str, Any]:
                 else "No AI provider is configured, so the conditions are entered by hand."
             ),
         },
-        "not_available": list(NOT_AVAILABLE),
+        "not_available": [],
     }
 
 
@@ -567,9 +633,12 @@ def risk_counts(db: Session) -> dict[str, dict[str, int]]:
     rows = db.execute(
         text(
             "SELECT project_id,"
-            " count(*) FILTER (WHERE risk = 'high') AS high,"
-            " count(*) FILTER (WHERE risk = 'medium') AS medium,"
-            " count(*) FILTER (WHERE risk = 'low') AS low,"
+            " count(*) FILTER (WHERE risk = 'high' AND decision IN ('accepted', 'corrected'))"
+            "   AS high,"
+            " count(*) FILTER (WHERE risk = 'medium' AND decision IN ('accepted', 'corrected'))"
+            "   AS medium,"
+            " count(*) FILTER (WHERE risk = 'low' AND decision IN ('accepted', 'corrected'))"
+            "   AS low,"
             " count(*) FILTER (WHERE risk IS NULL) AS unrated,"
             " count(*) FILTER (WHERE decision = 'pending') AS pending,"
             " count(*) AS total"

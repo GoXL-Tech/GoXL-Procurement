@@ -28,7 +28,7 @@ Two rules show up in the shapes themselves rather than in a comment:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -48,9 +48,15 @@ class _Model(BaseModel):
 
 CONDITION_KINDS = (
     "completion_period",
+    "commissioning_date",
     "liquidated_damages",
-    "defect_liability",
     "price_variation",
+    "payment_terms",
+    "approved_vendor_list",
+    "performance_guarantee_dlp",
+    "defect_liability",
+    "warranty_spares",
+    "insurance_force_majeure",
     "earnest_money_deposit",
 )
 
@@ -62,10 +68,14 @@ class TenderInputs(_Model):
 class TenderCondition(_Model):
     kind: str = Field(pattern=r"^[a-z_]{3,40}$")
     quoted_text: str = Field(min_length=1, max_length=MAX_TEXT)
+    # What it means for buying, for a person to accept or change.
+    risk: Literal["high", "medium", "low"] | None = None
+    comment: str = Field(default="", max_length=2000)
+    action: str = Field(default="", max_length=2000)
 
 
 class TenderConditions(_Model):
-    """The five conditions the founder's brief names, quoted from the document.
+    """The conditions that matter for buying, quoted from the document.
 
     `quoted_text` is the tender's own wording, not a paraphrase: a person has to read the
     clause before relying on it, and a paraphrase of a penalty clause is a liability.
@@ -214,11 +224,11 @@ REGISTRY: dict[str, Capability] = {
         Capability(
             "tender.extract_conditions.v1",
             requires="capex.setup",
-            prompt_version="v1",
+            prompt_version="v2",
             inputs=TenderInputs,
             output=TenderConditions,
-            description="Quote the completion period, LD, defect liability, price variation"
-            " and EMD clauses from a tender document.",
+            description="Quote the clauses of a tender that matter for buying, and suggest for"
+            " each a risk, what it means and what to do.",
         ),
         Capability(
             "quotation.extract.v1",

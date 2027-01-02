@@ -453,6 +453,10 @@ def test_deny_by_default(acx: Acx) -> None:
             )
             for p in ("capex.tender.view",)
         },
+        # Who works on a tender besides the Super Admin (acc_0030).
+        ("project_manager", "capex.tender.contribute"),
+        ("procurement_manager", "capex.tender.contribute"),
+        ("engineering_head", "capex.tender.contribute"),
         # Dashboard and CEO Summary (acc_0017, role-screen-access.md screen table). The CEO
         # has no Dashboard tick; the Super Admin needs no row.
         *{
@@ -577,6 +581,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "analytics.dashboard.view",
             "bulk_orders.release",
             "bulk_orders.view",
+            "capex.tender.contribute",
             "capex.tender.view",
             "inventory.view",
             "invoices.view",
@@ -607,6 +612,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "bulk_orders.create",
             "bulk_orders.release",
             "bulk_orders.view",
+            "capex.tender.contribute",
             "capex.tender.view",
             "inventory.view",
             "invoices.view",
@@ -659,6 +665,7 @@ def test_deny_by_default(acx: Acx) -> None:
             "analytics.dashboard.view",
             "bulk_orders.release",
             "bulk_orders.view",
+            "capex.tender.contribute",
             "capex.tender.view",
             "inventory.assets.manage",
             "inventory.stock.move",
@@ -705,6 +712,7 @@ def test_deny_by_default(acx: Acx) -> None:
         "bulk_orders.create",
         "bulk_orders.release",
         "bulk_orders.view",
+        "capex.tender.contribute",
         "capex.tender.view",
         "inventory.assets.manage",
         "inventory.stock.move",
@@ -765,6 +773,7 @@ PROCUREMENT_MANAGER = everyday(_PM) | {
     "bulk_orders.create",
     "bulk_orders.release",
     "bulk_orders.view",
+    "capex.tender.contribute",
     "capex.tender.view",
     "inventory.view",
     "invoices.view",

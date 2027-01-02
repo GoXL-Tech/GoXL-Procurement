@@ -53,7 +53,7 @@ its inputs and its output:
 
 | Capability | Gated on | Output |
 |---|---|---|
-| `tender.extract_conditions.v1` | `capex.setup` | the five conditions, each as the tender's own wording |
+| `tender.extract_conditions.v1` | `capex.setup` | the conditions that matter for buying, each as the tender's own wording, with a suggested risk, comment and action |
 | `quotation.extract.v1` | `quotations.core` | quotation lines, each figure as written |
 | `invoice.extract.v1` | `payables.ledger` | invoice header fields, as written |
 | `rfq.match_vendors.v1` | `rfq.core` | the already-eligible vendors in an order, with a reason each |

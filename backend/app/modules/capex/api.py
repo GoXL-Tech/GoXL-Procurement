@@ -28,6 +28,10 @@ router = APIRouter(prefix="/capex", tags=["capex"])
 BusinessModel = Literal["epc", "civil_infrastructure", "manufacturing_capex", "other"]
 LineType = Literal["material", "service"]
 Purpose = Literal["tender", "boq", "other"]
+TenderPurpose = Literal[
+    "tender", "boq", "other", "notice", "commercial", "technical", "drawings", "addendum",
+    "vendor_list", "approval",
+]  # fmt: skip
 Risk = Literal["high", "medium", "low"]
 Decision = Literal["accepted", "corrected", "rejected"]
 MAX_UPLOAD = 20 * 1024 * 1024
@@ -51,10 +55,13 @@ def _manager(ctx: Annotated[RequestContext, Depends(_buyer)]) -> RequestContext:
     return ctx
 
 
+_WORK = ("capex.tender.contribute", "capex.tender.review")
+
+
 def _tender_viewer(ctx: Annotated[RequestContext, Depends(_buyer)]) -> RequestContext:
     """Screen 5 is its own screen: eight roles see it, while the setup wizard behind
     `capex.view` stays with the Super Admin (role-screen-access.md)."""
-    if not {"capex.tender.view", "capex.tender.review"} & set(ctx.principal.permissions):
+    if not {"capex.tender.view", *_WORK} & set(ctx.principal.permissions):
         raise Forbidden()
     return ctx
 
@@ -65,10 +72,19 @@ def _tender_reviewer(ctx: Annotated[RequestContext, Depends(_buyer)]) -> Request
     return ctx
 
 
+def _tender_contributor(ctx: Annotated[RequestContext, Depends(_buyer)]) -> RequestContext:
+    """Adds documents, marks them reviewed and writes the team's note. Deciding a condition
+    is the reviewer's."""
+    if not set(_WORK) & set(ctx.principal.permissions):
+        raise Forbidden()
+    return ctx
+
+
 ViewerCtx = Annotated[RequestContext, Depends(_viewer)]
 ManagerCtx = Annotated[RequestContext, Depends(_manager)]
 TenderViewerCtx = Annotated[RequestContext, Depends(_tender_viewer)]
 TenderReviewerCtx = Annotated[RequestContext, Depends(_tender_reviewer)]
+TenderContributorCtx = Annotated[RequestContext, Depends(_tender_contributor)]
 Licensed = Depends(requires(service.CAPABILITY))
 
 
@@ -339,6 +355,8 @@ class ConditionIn(BaseModel):
     quoted_text: str = Field(min_length=1, max_length=4000)
     risk: Risk | None = None
     note: str = Field(default="", max_length=2000)
+    comment: str = Field(default="", max_length=2000)
+    action: str = Field(default="", max_length=2000)
 
 
 class DecisionIn(BaseModel):
@@ -350,7 +368,21 @@ class DecisionIn(BaseModel):
     risk: Risk | None = None
     note: str | None = Field(default=None, max_length=2000)
     quoted_text: str | None = Field(default=None, min_length=1, max_length=4000)
+    comment: str | None = Field(default=None, max_length=2000)
+    action: str | None = Field(default=None, max_length=2000)
     decision: Decision | None = None
+
+
+class KindOfDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    purpose: TenderPurpose
+
+
+class NoteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str = Field(max_length=2000)
 
 
 @router.get("/projects/{project_id}/tender", dependencies=[Licensed])
@@ -369,11 +401,13 @@ def tender_documents(project_id: uuid.UUID, ctx: TenderViewerCtx) -> list[dict[s
 @router.post("/projects/{project_id}/tender/documents", status_code=201, dependencies=[Licensed])
 async def add_tender_document(
     project_id: uuid.UUID,
-    ctx: TenderReviewerCtx,
-    purpose: Annotated[Purpose, Form()],
+    ctx: TenderContributorCtx,
     file: Annotated[UploadFile, File()],
+    purpose: Annotated[TenderPurpose | None, Form()] = None,
 ) -> dict[str, Any]:
-    """Store a file against the project and put it in the tender pack."""
+    """Store a file against the project and put it in the tender pack. What kind of document
+    it is, when nobody says, is read from its name and can be changed."""
+    kind = purpose or tender.purpose_of(file.filename or "")
     require_visible(ctx.db, ctx.principal, project_id)
     data = await file.read(MAX_UPLOAD + 1)
     if len(data) > MAX_UPLOAD:
@@ -383,7 +417,7 @@ async def add_tender_document(
             ctx.db,
             org_id=ctx.principal.org_id,
             owner_module=service.MODULE,
-            purpose=purpose,
+            purpose=kind,
             filename=file.filename or "attachment",
             data=data,
             subject=("capex_project", str(project_id)),
@@ -391,7 +425,7 @@ async def add_tender_document(
         )
     except InvalidDocument as exc:
         raise Conflict(str(exc)) from exc
-    return tender.register(ctx.db, ctx.principal, project_id, meta.id, purpose)
+    return tender.register(ctx.db, ctx.principal, project_id, meta.id, kind)
 
 
 @router.get("/projects/{project_id}/tender/documents/{document_id}/link", dependencies=[Licensed])
@@ -406,11 +440,19 @@ def open_tender_document(
     "/projects/{project_id}/tender/documents/{document_id}/reviewed", dependencies=[Licensed]
 )
 def mark_tender_document_read(
-    project_id: uuid.UUID, document_id: uuid.UUID, ctx: TenderReviewerCtx
+    project_id: uuid.UUID, document_id: uuid.UUID, ctx: TenderContributorCtx
 ) -> dict[str, Any]:
     """A person says they have read this file. Only a person can say that."""
     require_visible(ctx.db, ctx.principal, project_id)
     return tender.mark_reviewed(ctx.db, ctx.principal, project_id, document_id)
+
+
+@router.patch("/projects/{project_id}/tender/documents/{document_id}", dependencies=[Licensed])
+def change_tender_document(
+    project_id: uuid.UUID, document_id: uuid.UUID, body: KindOfDocument, ctx: TenderContributorCtx
+) -> dict[str, Any]:
+    require_visible(ctx.db, ctx.principal, project_id)
+    return tender.set_purpose(ctx.db, ctx.principal, project_id, document_id, body.purpose)
 
 
 @router.get("/projects/{project_id}/tender/conditions", dependencies=[Licensed])
@@ -434,6 +476,17 @@ def decide_tender_condition(
     require_visible(ctx.db, ctx.principal, project_id)
     return tender.decide(
         ctx.db, ctx.principal, project_id, condition_id, body.model_dump(exclude_unset=True)
+    )
+
+
+@router.put("/projects/{project_id}/tender/conditions/{condition_id}/note", dependencies=[Licensed])
+def note_on_tender_condition(
+    project_id: uuid.UUID, condition_id: uuid.UUID, body: NoteIn, ctx: TenderContributorCtx
+) -> dict[str, Any]:
+    """The team's own note. It decides nothing about the condition."""
+    require_visible(ctx.db, ctx.principal, project_id)
+    return tender.decide(
+        ctx.db, ctx.principal, project_id, condition_id, {"note": body.note.strip()}
     )
 
 
