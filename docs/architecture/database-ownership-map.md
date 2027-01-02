@@ -37,6 +37,7 @@ plus `outbox_pending()` and `outbox_mark_published()` in `core` (core_0002), bec
 | org chart | **Ayush** | inside `organisations` and `access` | org_0003, acc_0002 | org_chart_entries; (invitations reuse identity tokens) |
 | workflow (approval engine) | **Aarya** | `workflow` | acc_0002 | **built 30 Nov 2026** — see `app/platform/workflow/migrations/0001_workflow.py` |
 | notifications | **Savitri** | `notifications` | core, identity | **built 1 Dec 2026** — see `app/platform/notifications/migrations/` |
+| material reconciliation | **Savitri** | `reconciliation` | rcn_0001 | material_reconciliation |
 
 ## Planned — Ayush
 

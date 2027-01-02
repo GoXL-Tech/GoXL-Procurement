@@ -15,10 +15,11 @@ const state = (s) => badge(STATUS[s][0], STATUS[s][1]);
 const KIND = { material: 'Material', consumable: 'Consumable', labour: 'Labour', back_to_back: 'Subcontract' };
 const trim = (text, n = 140) => (text.length > n ? h('span', { title: text }, `${text.slice(0, n)}…`) : text);
 
-/** A page about one project that came from a BOQ: a chooser, and what `draw` shows for it. */
-export function withBoq(route, draw) {
+/** A page about one project that came from a BOQ: a chooser, and what `draw` shows for it.
+ * `from` lists those projects, for a page whose people may not open the costs. */
+export function withBoq(route, draw, from = 'costing/projects') {
   return loaded(async () => {
-    const all = await get('costing/projects');
+    const all = await get(from);
     if (!all.length) return h('p.notice.info', null, 'No project has been made from a BOQ yet. ', can('costing.create') ? link('Add your BOQ', '#/boq') : 'The Super Admin adds one from “Add your BOQ”.');
     const asked = route.params.get('project');
     const now = asked ? all.find((p) => p.id === asked) : all[0];

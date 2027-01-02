@@ -87,6 +87,7 @@ flowchart LR
 | invoices (B) | purchase_orders, receiving, payables, vendors | — ; offers its invoices to Bills & Payables and GST Verification through payables' registries; listens to `workflow.approval_decided`; publishes `invoices.invoice_submitted`, `invoices.mismatch_found`, `invoices.invoice_verified`, `invoices.invoice_paid` | workflow, organisations (match tolerance), projects, documents, audit |
 | vendor_portal (B) | vendors | rfq, quotations, negotiation, purchase_orders, invoices, gst, payables | identity |
 | analytics | **none** | every module it can show a figure from, through readers registered at start-up (`wire_analytics`): projects, capex, requisitions, rfq, quotations, purchase_orders, vendors, organisations | projects, access, entitlements |
+| reconciliation | costing (the BOQ and what each line uses) | materials, purchase_orders, receiving — what was ordered and accepted, read through a port joined in `app/main.py` | projects, audit |
 
 Changes from ADR-0010's original grouping (founder decision 22 Nov):
 - `materials` and `services` are **separate modules** (Material Master, Service Master).

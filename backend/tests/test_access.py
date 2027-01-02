@@ -259,6 +259,8 @@ EVERYDAY = {
     "costing.revisions.approve": (_PM, _PRJ, _EH, _CEO),
     "client_billing.view": (_PM, _PRJ, _EIC, _CEO, _AF),
     "client_billing.manage": (_PM, _PRJ, _EIC, _AF),
+    "reconciliation.view": (_PM, _PRJ, _EH, _EIC, _PO, _SM, _SI),
+    "reconciliation.record": (_PM, _PRJ, _EH, _EIC, _PO, _SM, _SI),
     "schedule.view": (_PRJ, _EH, _PM, _PO, _EIC, _EO, _CEO),
     "schedule.manage": (_PRJ, _EH, _PM),
 }

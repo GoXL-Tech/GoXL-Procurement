@@ -21,7 +21,7 @@ const PAGE = {
   boq: [['boq', '.steps', 'Three steps', 'Upload, check, then set the margin and create the project.'], ['boq', '#drop, #main .card', 'Upload or check', 'Flagged lines need a human look. Untick anything that should not be counted.']],
   costing: [['costing', '#main .kpis, #main .card', 'Headline figures', 'Estimates are labelled. Replace them with your own rates before quoting.'], ['costing', '#main .tabs, #main table', 'Lines and budgets', 'Edit any line, set buying limits, staff budget and market base rates.']],
   rules: [MAIN[5], MAIN[6], ['rules', '#main .tabs', 'Standard norms', 'The default consumption figures, such as binding wire per tonne, are in the second tab.']],
-  reconcile: [['reconcile', '#content .card', 'Norm against actual', 'Enter progress and actual use. Excess consumption is flagged.']],
+  reconcile: [['reconcile', '#main .card', 'Norm against actual', 'Enter progress and actual use. Excess consumption is flagged.']],
   revisions: [['revisions', '#main .card', 'Changes to the BOQ', 'Upload a revised BOQ or add an extra item. Nothing is bought until it is approved.']],
   brand: [['brand', '[data-drop]', 'Make it yours', 'Drop your logo or brand book here. Colours and typeface are read for you.'], ['brand', '#bApply', 'Apply when happy', 'Check the preview first. You can restore the original theme at any time.']],
   schedule: [['schedule', '#scProj', 'One project at a time', 'Pick the project. Its duration and start date drive every plan.'], ['schedule', '#main .tabs', 'Documents first', 'Add the contract, drawings and specifications.'],

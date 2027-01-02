@@ -17,6 +17,7 @@ import * as source from './screens/source.js';
 import * as buy from './screens/buy.js';
 import * as cost from './screens/cost.js';
 import * as site from './screens/site.js';
+import { reconcile } from './screens/reconcile.js';
 import * as stock from './screens/stock.js';
 import * as money from './screens/money.js';
 import * as insights from './screens/insights.js';
@@ -28,7 +29,6 @@ const root = document.getElementById('app');
 const open = (id) => menu().some(([, items]) => items.some(([known]) => known === id)) || (id === 'boq' && allowed(BOQ));
 /* Screens of the final design without a back end yet, each with the designations that see it. */
 const soon = (id, name, ...codes) => [id, name, preview, 'demo', null, ['super_admin', ...codes]];
-const [PM, PROJ, ENG, SITE, OFFICER, STORE, INCHARGE] = ['procurement_manager', 'project_manager', 'engineering_head', 'engineer_in_charge', 'procurement_officer', 'store_manager', 'store_in_charge'];
 /** Not in the menu: opened from Start here and from Project & CAPEX Setup. */
 const BOQ = ['boq', 'Add your BOQ', cost.boq, 'costing.control', ['costing.create']];
 
@@ -53,7 +53,7 @@ const BUYER = [
   ['Cost & Control', [
     ['costing', 'Cost & Margin Control', cost.costing, 'costing.control', ['costing.view']],
     ['rules', 'Our Rules', cost.rules, 'costing.rules', ['costing.rules.view']],
-    soon('reconcile', 'Material Reconciliation', PM, PROJ, ENG, SITE, OFFICER, STORE, INCHARGE),
+    ['reconcile', 'Material Reconciliation', reconcile, 'reconciliation.materials', ['reconciliation.view']],
     ['revisions', 'BOQ Revisions & Extras', cost.revisions, 'costing.revisions', ['costing.revisions.view']],
     ['clientbill', 'Work Done & Client Billing', site.clientBill, 'client_billing.running_bills', ['client_billing.view']],
   ]],

@@ -51,6 +51,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.capex",
     "app.modules.costing",
     "app.modules.client_billing",
+    "app.modules.reconciliation",
     "app.modules.schedule",
     "app.modules.rfq",
     "app.modules.quotations",
@@ -1697,6 +1698,44 @@ def wire_client_billing(registry: ModuleRegistry) -> None:
     register_ordered(ordered)
 
 
+def wire_reconciliation(registry: ModuleRegistry) -> None:
+    """What was ordered and received of each material of a BOQ, by its item code. Each only
+    where the company has the module that knows it."""
+    if "reconciliation" not in registry.modules:
+        return
+    from app.modules.reconciliation.public import Bought, register_bought
+    from app.platform.entitlements.public import is_available
+
+    def module(name: str, db: Session, actor: Principal) -> Any:
+        if name not in registry.modules:
+            return None
+        found = import_module(f"app.modules.{name}.public")
+        return found if is_available(db, actor.org_id, found.CAPABILITY) else None
+
+    def bought(db: Session, actor: Principal, project_id: uuid.UUID) -> Bought:
+        orders = module("purchase_orders", db, actor)
+        materials = module("materials", db, actor)
+        if orders is None or materials is None:
+            return Bought()
+        before = materials.openings(db)
+        ordered: dict[str, Decimal] = {}
+        received: dict[str, Decimal] = {}
+        codes = {}
+        for m in materials.project_items(db, actor, project_id):
+            codes[m["id"]] = code = m["item_code"]
+            earlier = before.get(m["id"], {"qty": Decimal(0)})["qty"]
+            ordered[code] = ordered.get(code, Decimal(0)) + earlier
+        for line in orders.bought(db, actor, project_id):
+            code = codes.get(line["project_line_id"])
+            if code is not None:
+                ordered[code] += line["quantity"]
+                received[code] = received.get(code, Decimal(0)) + (line["received"] or 0)
+        known = module("receiving", db, actor) is not None
+        return Bought(ordered, received if known else None)
+
+    register_bought(bought)
+
+
 def wire_schedule(registry: ModuleRegistry) -> None:
     """Give the schedule a project's items when it has no BOQ, and the procurement plan the
     dates of a frozen schedule. Each only where the company has the other module."""
@@ -1773,6 +1812,7 @@ def wire_modules(registry: ModuleRegistry) -> None:
     wire_bulk_orders(registry)
     wire_purchase_rules(registry)
     wire_client_billing(registry)
+    wire_reconciliation(registry)
     wire_schedule(registry)
 
 

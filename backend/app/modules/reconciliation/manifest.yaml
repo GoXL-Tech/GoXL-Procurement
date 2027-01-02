@@ -1,0 +1,18 @@
+id: reconciliation
+name: Material Reconciliation
+version: 0.1.0
+kind: optional
+depends_on: [costing]   # what the BOQ work should use, by the company's norms
+capabilities:
+  - id: reconciliation.materials
+    name: What the BOQ work should use, against what was ordered, received and used
+    default: true
+permissions:
+  - id: reconciliation.view
+    description: See what the BOQ work should use, against what was ordered, received and used
+  - id: reconciliation.record
+    description: Enter how far the work is, what was used and what the client supplied
+owns_tables:
+  - material_reconciliation
+api_prefix: /reconciliation
+docs: docs/implementation/module-specifications/reconciliation.md

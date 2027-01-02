@@ -120,6 +120,7 @@ integration contracts; contract changes are agreed by the owners involved.
 | Project Teams | Savitri + Ayush | Teams belong to projects, which Ayush builds. **Screen read side built 5 Dec 2026** (`project_teams`, read-only on `projects.public`, no table and no migration) — `module-specifications/project-teams.md`. **Sites and stores added 7 Dec 2026**: read only, through `inventory.public.stores_of` and a store directory port wired in the composition root, safe for a company without the Inventory licence. A store's manager and in-charge are not reported, because `stores_of` does not return them. |
 | Material & Service Masters | Savitri, used by all | Categories must match the 15 product and 12 service vendor categories. |
 | Notification Center | Savitri, used by all | Every screen sends its alerts here (in-app, email, SMS). |
+| Material Reconciliation | Savitri | Founder’s task list: after BOQ and Our Rules. **Built 2 Jan 2027** (`reconciliation`) — `module-specifications/reconciliation.md` |
 | Dashboards & reports | Ayush + Aarya | They read numbers from everyone's screens. |
 
 ## 4. How we work
