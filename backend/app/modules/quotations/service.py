@@ -36,7 +36,7 @@ from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.money import to_paise
 from app.core.principal import OrgKind, Principal
-from app.modules.quotations import figures, negotiation
+from app.modules.quotations import figures, negotiation, questions, sheet
 from app.modules.rfq.public import get as get_rfq
 from app.modules.rfq.public import (
     hold_award_or_negotiation,
@@ -498,6 +498,8 @@ def comparison(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, An
             "quantity": str(rfq["quantity"]),
             "status": rfq["status"],
             "package_id": rfq["package_id"],
+            "project_id": str(rfq["project_id"]),
+            "bulk": rfq["bulk"] is not None,
         },
         "quotes": rows,
         "counts": counts,
@@ -510,6 +512,7 @@ def comparison(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, An
         "minimum_quotations": rules.min_quotations,
         "non_l1_reason_required": rules.non_l1_reason_required,
         "award": _award_row(db, rfq_id),
+        "questions": questions.asked(db, rfq_id),
         # The AI recommendation needs `ai_gateway` and vendor performance figures; neither
         # exists, and this module will not invent a score (BR-905).
         "recommendation": None,
@@ -543,6 +546,21 @@ def package(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
         # Each item from whoever is cheapest for it.
         "lowest_value_paise": sum(int(q["landed_value_paise"]) for q in lowest),
     }
+
+
+def statement_sheet(db: Session, actor: Principal, rfq_id: uuid.UUID) -> tuple[str, bytes]:
+    """The statement as an Excel file, with everything that went out with this RFQ."""
+    items = package(db, actor, rfq_id)["items"]
+    vendors = {uuid.UUID(str(q["vendor_org_id"])) for c in items for q in c["quotes"]}
+    names = {str(k): v.name for k, v in party_refs(db, actor.org_id, list(vendors)).items()}
+    number = next(c["rfq"]["number"] for c in items if c["rfq"]["id"] == str(rfq_id))
+    return f"comparison-{number}.xlsx", sheet.workbook(items, names)
+
+
+def ask_vendor(
+    db: Session, actor: Principal, rfq_id: uuid.UUID, quotation_id: uuid.UUID, question: str
+) -> dict[str, Any]:
+    return questions.ask(db, actor, _rfq_or_refuse(db, actor, rfq_id), quotation_id, question)
 
 
 def quote_counts(db: Session, rfq_ids: list[uuid.UUID]) -> dict[str, int]:

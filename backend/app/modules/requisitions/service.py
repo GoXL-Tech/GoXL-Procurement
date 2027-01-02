@@ -39,6 +39,7 @@ from app.core.errors import Conflict, Forbidden, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
 from app.modules.materials.public import approved_left, get_item, project_items, quantities
+from app.modules.requisitions.progress import progress
 from app.modules.requisitions.stock import OnHand, on_hand
 from app.platform.access.public import limited_to
 from app.platform.audit.public import record
@@ -209,6 +210,7 @@ def get(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, A
     view = _view(row)
     # One approval for the whole form, kept under its first requisition.
     view["approval"] = live_approval(db, row.package_id or requisition_id)
+    view["steps"] = progress(db, actor, [requisition_id]).get(str(requisition_id), [])
     view["package"] = [
         {
             "id": str(r.id),
@@ -247,6 +249,10 @@ def listing(
     department_id: uuid.UUID | None = None,
     status: str | None = None,
     mine: bool = False,
+    kind: str | None = None,
+    priority: str | None = None,
+    search: str | None = None,
+    urgent_first: bool = False,
 ) -> list[dict[str, Any]]:
     """Department Views opens one department and shows its requisitions, which is why
     `department_id` is here."""
@@ -273,11 +279,64 @@ def listing(
     if mine:
         where.append("raised_by = :me")
         params["me"] = actor.user_id
+    if kind is not None:
+        where.append("kind = :kind")
+        params["kind"] = kind
+    if priority is not None:
+        where.append("priority = :priority")
+        params["priority"] = priority
+    if (search or "").strip():
+        # Plain words, not a pattern: % and _ mean themselves.
+        where.append("position(lower(:q) IN lower(number || ' ' || description)) > 0")
+        params["q"] = str(search).strip()
+    first = (
+        "CASE WHEN status NOT IN ('draft', 'pending_approval', 'clarification', 'approved')"
+        " THEN 3 WHEN priority = 'critical' THEN 0 WHEN priority = 'urgent' THEN 1 ELSE 2 END,"
+        if urgent_first
+        else ""
+    )
     sql = (
         f"SELECT {_COLUMNS} FROM requisitions WHERE {' AND '.join(where)}"  # noqa: S608
-        " ORDER BY created_at DESC"
+        f" ORDER BY {first} created_at DESC"
     )
     return [_view(r) for r in db.execute(text(sql), params).all()]
+
+
+def with_stage(db: Session, actor: Principal, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each requisition with the last step it has reached since it was approved."""
+    steps = progress(db, actor, [uuid.UUID(r["id"]) for r in rows if r["status"] == "approved"])
+    return [{**r, "stage": next(reversed(steps.get(r["id"], [])), None)} for r in rows]
+
+
+def small_items(db: Session, actor: Principal) -> list[dict[str, Any]]:
+    """Small items asked for before, each once with its last unit and rate, so that the next
+    form can be filled by choosing one."""
+    seen: dict[str, dict[str, Any]] = {}
+    for r in listing(db, actor, kind="small_store"):  # newest first
+        seen.setdefault(
+            r["description"].strip().lower(),
+            {k: r[k] for k in ("description", "uom", "estimated_rate_paise")},
+        )
+    return sorted(seen.values(), key=lambda r: r["description"].lower())
+
+
+def before_asking(
+    db: Session, actor: Principal, project_id: uuid.UUID, item_id: uuid.UUID
+) -> dict[str, Any]:
+    """What to know while a material is being asked for: how much of the approved quantity is
+    left, and what stores hold here and elsewhere."""
+    require_visible(db, actor, project_id)
+    line = _line_for_item(db, actor, project_id, item_id)
+    check = quantity_left(db, line)
+    item = get_item(db, item_id)
+    held = on_hand(db, actor, str(item["item_code"]), project_id)  # told even with no guard
+    return {
+        "uom": item["uom"],
+        "approved": str(check.approved) if check.approved is not None else None,
+        "left": str(check.left) if check.left is not None else None,
+        "on_hand": str(held.own_qty) if held else None,
+        "spare_elsewhere": str(held.spare_elsewhere) if held else None,
+    }
 
 
 def summary(

@@ -5,17 +5,18 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
+from app.core.sheets import xlsx_reply
 
 # Importing `events` here is what registers the relay handler: the module registry imports
 # `api` at start-up, and nothing else would pull `events` in.
 from app.modules.quotations import events as _events  # noqa: F401
-from app.modules.quotations import service
+from app.modules.quotations import questions, service
 from app.platform.entitlements.public import requires
 
 router = APIRouter(prefix="/quotations", tags=["quotations"])
@@ -102,6 +103,19 @@ class Reasons(BaseModel):
     exception_reason: str | None = Field(default=None, max_length=1000)
 
 
+class QuestionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quotation_id: uuid.UUID
+    question: str = Field(min_length=3, max_length=1000)
+
+
+class AnswerIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str = Field(min_length=1, max_length=2000)
+
+
 class AwardIn(Reasons):
     quotation_id: uuid.UUID
 
@@ -153,6 +167,28 @@ def to_compare(ctx: ViewerDep) -> list[dict[str, Any]]:
 def comparison(rfq_id: uuid.UUID, ctx: ViewerDep) -> dict[str, Any]:
     """The comparative statement for one RFQ."""
     return service.comparison(ctx.db, ctx.principal, rfq_id)
+
+
+@router.get("/rfqs/{rfq_id}/comparison.xlsx", dependencies=[Licensed])
+def comparison_sheet(rfq_id: uuid.UUID, ctx: ViewerDep) -> Response:
+    return xlsx_reply(*service.statement_sheet(ctx.db, ctx.principal, rfq_id))
+
+
+@router.post("/rfqs/{rfq_id}/questions", status_code=201, dependencies=[Licensed])
+def ask_vendor(rfq_id: uuid.UUID, body: QuestionIn, ctx: BuyerDep) -> dict[str, Any]:
+    """Ask a vendor to clear up something in its quote before the award."""
+    return service.ask_vendor(ctx.db, ctx.principal, rfq_id, body.quotation_id, body.question)
+
+
+@router.get("/questions/mine")
+def my_questions(ctx: VendorDep) -> list[dict[str, Any]]:
+    """What companies asked this vendor about its quotes."""
+    return questions.for_vendor(ctx.db)
+
+
+@router.post("/questions/{question_id}/answer")
+def answer_question(question_id: uuid.UUID, body: AnswerIn, ctx: VendorDep) -> dict[str, Any]:
+    return questions.answer(ctx.db, question_id, body.answer)
 
 
 @router.get("/rfqs/{rfq_id}/package", dependencies=[Licensed])

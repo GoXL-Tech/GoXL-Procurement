@@ -748,6 +748,18 @@ def listing(
     ]
 
 
+def made_from(db: Session, rfq_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
+    """The live order of each of these RFQs: its number and status, never its price."""
+    rows = db.execute(
+        text(
+            "SELECT rfq_id, id, number, status, delivery_due FROM purchase_orders"
+            " WHERE rfq_id = ANY(CAST(:ids AS uuid[])) AND status <> 'cancelled'"
+        ),
+        {"ids": [str(i) for i in rfq_ids]},
+    )
+    return [dict(r) for r in rows.mappings()]
+
+
 def counts(db: Session, actor: Principal) -> dict[str, Any]:
     """The screen's count boxes: live orders and their value, how many are waiting for the
     vendor to acknowledge, and how many are past their delivery date.
