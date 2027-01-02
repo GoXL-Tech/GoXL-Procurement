@@ -17,6 +17,8 @@ suite('rules', async (t) => {
   t.check('nothing is kept in the browser', await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length) === 0);
 
   t.check('Start here is the first page', /^#\/home/.test(await page.evaluate(() => location.hash)) && /From BOQ to payment/.test(await page.innerText('#main')));
+  const lines = await page.$$eval('#side .nav a', (as) => as.map((a) => [Boolean(a.querySelector('.ico svg')), a.innerText.trim()]));
+  t.check('every menu line has its icon and its name once', lines.length > 5 && lines.every(([pic, text]) => pic && !/^(.+)\s+\1$/s.test(text)), JSON.stringify(lines.slice(0, 4)));
   t.check('a real company is shown no preview screens', !/Material Reconciliation|Brand & Theme/.test(await page.textContent('#side')));
   await page.mouse.move(700, 400);
   await page.mouse.move(5, 300);
