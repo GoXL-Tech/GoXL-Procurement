@@ -78,6 +78,9 @@ suite('brand', async (t) => {
   t.check('nothing is kept in the browser', await page.evaluate(() => localStorage.length + sessionStorage.length) === 0);
   await page.emulateMedia({ media: 'print' });
   t.check('a printed page carries the logo and name', await page.locator('#printHead img').isVisible() && /Example Builders/.test(await page.innerText('#printHead')));
+  await page.evaluate(() => { const d = document.createElement('div'); d.className = 'doc'; document.getElementById('main').append(d); });
+  t.check('an order document, which says the name itself, gets only the logo', await page.locator('#printHead img').isVisible() && !await page.locator('#printHead b').isVisible());
+  await page.evaluate(() => document.querySelector('#main .doc').remove());
   await page.emulateMedia({ media: 'screen' });
   t.check('which the screen does not show', !await page.locator('#printHead').isVisible());
 
