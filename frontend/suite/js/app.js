@@ -215,7 +215,8 @@ function projectChooser(all) {
 }
 /** The names in the menu that go with the project in the top bar. */
 const rename = () => menu().forEach(([, items]) => items.forEach(([id, name]) => {
-  const label = document.querySelector(`#side a[data-id="${id}"] span`);
+  // The name, never the icon before it (also a span).
+  const label = document.querySelector(`#side a[data-id="${id}"] > span:not(.ico)`);
   if (label) label.textContent = called(id, name);
 }));
 
