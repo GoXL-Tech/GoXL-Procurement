@@ -100,7 +100,8 @@ Smaller problems, fixed the same day (`neg_0003`):
 
 `negotiations` (one live per RFQ), `negotiation_vendors` (the shortlist with each first
 offer), `negotiation_rounds` (one open per negotiation), `negotiation_bids` (append-only),
-`negotiation_settings`.
+`negotiation_settings` (the company's auction rules), `negotiation_round_extensions`
+(`neg_0003`).
 
 ## For other modules
 
@@ -111,20 +112,53 @@ offer), `negotiation_rounds` (one open per negotiation), `negotiation_bids` (app
 | `negotiation.public.vendor_requests(db)` | Vendor Portal: the dashboard's "Negotiation requests" box and "Revised rate requested" tasks |
 | Event `negotiation.shortlist_proposed` | **Notification Center (Savitri)**: tell the Engineering and Procurement approvers |
 | Event `negotiation.round_started` (invited vendors, kind, deadline; no rate, no target) | **Notification Center (Savitri)**: tell the invited vendors |
+| Event `negotiation.round_closing_soon` (the invited vendors that have not bid yet; no rate, no target) | **Notification Center (Savitri)**: remind them in their own inbox |
 | Event `negotiation.finalised` (every negotiated rate and the chosen vendor) | **Quotations (Ayush)**, BR-313 |
 
-## Founder questions (asked at the end; the built default in brackets)
+## Founder questions: now each company's own "Auction rules" (2 Jan 2027)
 
-1. Minimum drop per auction bid? (Any lower bid; company setting, 0.)
-2. Extend the auction for a last-minute bid? (No; company setting, off.)
-3. What does a vendor see in an auction? (Only its own rank, as in the prototype.)
-4. Vendors revise the basic rate and ranking is on the landed rate — correct? (Yes.)
-5. Maximum number of rounds per RFQ? (No limit; one open at a time.)
-6. May the Simple preset skip the two shortlist approvals? (Yes, as in the prototype.)
-7. Are vendors left off the shortlist told? (No.)
-8. Who inside the company sees the internal target? (Those who may propose or run negotiations.)
-9. How big a drop in one bid should be asked about again? (More than 20 %.)
-10. Who ranks higher at the same rate? (The vendor that reached it first.)
+Each buying company answers these differently, so every answer that is a choice is a row of
+`negotiation_settings` (`neg_0004`), changed by the Super Admin in **Auction rules** on the
+Negotiations screen (`PUT /negotiations/settings`; a rule left out keeps its value). The
+default is what a new company starts with, and what the demo shows.
+
+| # | Question | Setting | Default | Choices |
+|---|---|---|---|---|
+| 1 | Minimum drop per auction bid? | `min_drop_bp` | any lower bid (0) | 0–50 % |
+| 2 | Extend the auction for a last-minute bid? | `extend_minutes`, `extend_window_minutes` | no (0, 0) | both 1–60 minutes, or neither |
+| 3 | What does a vendor see in an auction? | `vendor_sees` | `rank`: only its own rank | `rank_and_lowest` (and the lowest landed rate among the invited, never whose), `nothing` |
+| 4 | Vendors revise the basic rate; ranking is on the landed rate? | — | yes (BR-305) | fixed: the landed rate is the fair comparison |
+| 5 | Maximum number of rounds? | `max_rounds` | no limit (0) | 1–20; one open at a time always (BR-312) |
+| 6 | May the Simple preset skip the two shortlist approvals? | `simple_skips_approvals` | yes | no: Simple also needs both approvals |
+| 7 | Are vendors left off the shortlist told? | — | no | fixed: they are never told of the negotiation at all, so nothing leaks to them |
+| 8 | Who inside the company sees the internal target? | `target_visible_to` | `propose_or_run` | `run_only`, `all_viewers`; never a vendor (BR-311) |
+| 9 | How big a drop in one bid is asked about again? | `confirm_drop_bp` | more than 20 % (2000) | 0 (never ask) – 90 % |
+| 10 | Who ranks higher at the same landed rate? | `tie_rule` | `first_reached`: the vendor that reached it first | `shared`: the same rank |
+
+## A vendor the company does not approve now (2 Jan 2027)
+
+A shortlisted vendor the company has since suspended, blacklisted or deactivated is shown
+**"Approved now: No"** on the shortlist. It cannot be invited to a round, its bids are
+refused ("this company has not approved you as a vendor at the moment"), its rounds show
+closed in its portal with the reason, and the negotiation cannot be finalised with it —
+the award would refuse it anyway (PO-3). Reinstated, it may bid again.
+
+The Vendor Portal dashboard reads the same rounds (`vendor_requests`), so its "Negotiation
+requests" count and tasks leave out rounds of a company that switched Negotiation off and
+rounds the vendor may not bid in.
+
+## On time: the timed job `negotiation.rounds_on_time` (2 Jan 2027)
+
+Every five minutes, for every licensed buying company (`jobs.py`, the suite's scheduler):
+
+- a round past its deadline is closed (stamped at its deadline) and written to the audit
+  trail as `negotiation.round_expired` **then**, not only when someone next opens the screen;
+- a round closing soon — under two hours left, or in the last quarter of a shorter round
+  (15 minutes of a one-hour round) — sends `negotiation.round_closing_soon` once
+  (`negotiation_rounds.reminded_at`) for the invited vendors that have not bid in it yet, and
+  logs `negotiation.round_reminded`. The Notification Center puts "Round N on RFQ X closes
+  soon" in each of those vendors' own inbox, after checking in the vendor's own context that
+  the round is still open for it. No rate, rank or target is in the event.
 
 ## Not built
 
@@ -132,6 +166,6 @@ offer), `negotiation_rounds` (one open per negotiation), `negotiation_bids` (app
 |---|---|
 | ~~Comparison and award at the negotiated rate (BR-313)~~ | **Built 26 Dec 2026** (Ayush, `quotations`): the statement, the ranking, the award and the purchase order all take the rates a finalised negotiation settled; the RFQ queue and detail carry the Negotiation stage. |
 | Alerts to approvers and invited vendors | Notification Center events are Savitri's; the events are published. |
-| Deadline reminders | Need the scheduler the suite does not have yet. |
+| ~~Deadline reminders~~ | **Built 2 Jan 2027**: the timed job above. |
 | Live push of auction ranks | The vendor's screen reads again every 15 seconds while a round is open; push can come later. |
 | The screens | The new front end (Ayush). |
