@@ -3,7 +3,7 @@
 import { get, post, session } from './api.js';
 import { demo, gate } from './gate.js';
 import { icon } from './icons.js';
-import { can, has, isRole, me, readMe, view } from './me.js';
+import { called, can, has, isRole, me, models, readMe, view } from './me.js';
 import { badge, closeDialogs, h, load, onChanged, page, report, toast } from './ui.js';
 import { forget, projects } from './lookups.js';
 import { buildMenu, edge, sideMenu } from './sidemenu.js';
@@ -195,30 +195,35 @@ async function counts() {
   });
 }
 
-function projectChooser() {
+function projectChooser(all) {
   const select = h('select.proj', { id: 'projSel', 'aria-label': 'Project', hidden: true, onchange: () => {
     view.project = select.value || null;
     const [path, search = ''] = location.hash.split('?');
     const params = new URLSearchParams(search);
     params.delete('project'); params.delete('project_id');
+    rename();
     const next = `${path}${params.size ? `?${params}` : ''}`;
     if (next === location.hash) draw(); else location.hash = next;
   } }, h('option', { value: '' }, 'All projects'));
-  projects().then((all) => select.append(...all.map((p) => h('option', { value: p.id }, `${p.code} · ${p.name}`))));
+  select.append(...all.map((p) => h('option', { value: p.id }, `${p.code} · ${p.name}`)));
   return select;
 }
+/** The names in the menu that go with the project in the top bar. */
+const rename = () => menu().forEach(([, items]) => items.forEach(([id, name]) => {
+  const label = document.querySelector(`#side a[data-id="${id}"] span`);
+  if (label) label.textContent = called(id, name);
+}));
 
 /** Only on a demonstration: change to another person of the invented company in one step. */
 function swapPerson() {
   if (!demo.logins.length) return null;
-  const mine = demo.logins.find((p) => p.name === me.access.full_name);
-  const groups = [...new Set(demo.logins.map((p) => p.group))];
+  const mine = demo.mine(me.access);
   const select = h('select', { 'aria-label': 'Login as', onchange: async () => {
-    const next = demo.logins.find((p) => p.identifier === select.value);
+    const next = demo.people().find((p) => p.identifier === select.value);
     if (!next) return;
     select.disabled = true;
     try { await post('auth/logout'); clear(null); await post('auth/login', { identifier: next.identifier, password: next.password }); history.replaceState(null, '', '#/'); await start(); } catch (err) { report(err); draw(); }
-  } }, !mine && h('option', { value: '' }, 'Choose…'), groups.map((g) => h('optgroup', { label: g }, demo.logins.filter((p) => p.group === g).map((p) => h('option', { value: p.identifier, selected: p === mine }, `${p.role} – ${p.name}`)))));
+  } }, !mine && h('option', { value: '' }, 'Choose…'), demo.people().map((p) => h('option', { value: p.identifier, selected: p === mine }, `${p.role} – ${p.name}`)));
   return h('div.swap', null, h('span', null, 'Login as'), select);
 }
 
@@ -229,18 +234,17 @@ function tourButton() {
   return box;
 }
 
-function frame() {
-  view.project = null;
+function frame(all) {
   const buyer = me.access.org_kind === 'buyer';
   const side = buildMenu([h('div.logo', null, 'G'), h('div', null, h('b', null, 'GoXL'), h('small', null, 'Procurement Suite'))],
-    menu().map(([group, items]) => [group, items.map(([id, name]) => h('a', { href: `#/${id}`, 'data-id': id }, icon(ICONS[id]), h('span', null, name), isPreview(id) && h('em', { title: 'Preview – not connected yet' }, h('span.sr', null, 'preview'))))]),
+    menu().map(([group, items]) => [group, items.map(([id, name]) => h('a', { href: `#/${id}`, 'data-id': id }, icon(ICONS[id]), h('span', null, called(id, name)), isPreview(id) && h('em', { title: 'Preview – not connected yet' }, h('span.sr', null, 'preview'))))]),
     h('div.foot', null, demo.logins.length ? 'Demonstration · invented company and figures' : me.access.org_name ?? ''), buyer);
   const roles = me.access.roles.map((r) => r.name).join(', ');
   root.replaceChildren(side,
     h('header', { id: 'top' },
       h('button.icon-btn', { id: 'menuBtn', type: 'button', 'aria-label': 'Menu', 'aria-controls': 'side', 'aria-expanded': 'false', title: 'Menu  ( / )', onclick: sideMenu.toggle }, icon('menu')),
       h('div.crumb', null, h('span', null, ''), h('small', null, me.access.org_name ?? '')),
-      h('div.right', null, buyer && tourButton(), buyer && projectChooser(), swapPerson(), bell(),
+      h('div.right', null, buyer && tourButton(), buyer && projectChooser(all), swapPerson(), bell(),
         h('button.icon-btn', { type: 'button', 'aria-label': 'Sign out', title: 'Sign out', onclick: signOut }, icon('logout')),
         popup(h('button.avatar', { type: 'button', 'aria-label': 'Who is signed in' }, initials(me.access.full_name)),
           (panel) => panel.replaceChildren(h('div.who', null, h('b', null, me.access.full_name ?? ''), h('small', null, me.access.org_name ?? ''), h('p', { style: 'margin:8px 0 0' }, roles && badge(roles, 'note'))))))),
@@ -266,11 +270,11 @@ function draw() {
   });
   document.getElementById('side').sort();
   place(item && route.screen);
-  document.querySelector('#top .crumb span').textContent = item?.[1] ?? '';
+  document.querySelector('#top .crumb span').textContent = item ? called(item[0], item[1]) : '';
   document.getElementById('ask')?.toggleAttribute('hidden', route.screen === 'assistant');
   const chooser = document.querySelector('#top .proj');
   if (chooser) { chooser.hidden = !BY_PROJECT.has(route.screen) || Boolean(route.id); chooser.value = route.params.get('project_id') ?? route.params.get('project') ?? view.project ?? ''; }
-  document.title = `${item?.[1] ?? 'GoXL Procurement'} · GoXL Procurement`;
+  document.title = `${item ? called(item[0], item[1]) : 'GoXL Procurement'} · GoXL Procurement`;
   main.className = '';
   if (!item) {
     load(main, () => page('Not available', 'This screen does not exist, or your company or role does not include it.'));
@@ -283,7 +287,11 @@ let note = null;
 async function start() {
   await readMe();
   session.userId = me.access.user_id;
-  frame();
+  const all = me.access.org_kind === 'buyer' ? await projects().catch(() => []) : [];
+  models.clear();
+  all.forEach((p) => models.set(p.id, p.business_model));
+  view.project = all.find((p) => p.code === demo.project)?.id ?? null;
+  frame(all);
   draw();
 }
 function clear(why) {
@@ -301,7 +309,7 @@ function clear(why) {
 let returning = false;
 session.ended = (why) => {
   if (!me.access || returning) return;
-  const mine = !why && demo.logins.find((p) => p.name === me.access.full_name);
+  const mine = !why && demo.mine(me.access);
   if (!mine) { clear(why ?? 'Your session has ended. Sign in again.'); return; }
   returning = true;
   session.userId = null;

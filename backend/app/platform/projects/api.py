@@ -152,6 +152,7 @@ def my_projects(ctx: Annotated[RequestContext, Depends(_buyer)]) -> list[dict[st
             "code": p.code,
             "name": p.name,
             "status": p.status,
+            "business_model": p.business_model,
             "departments": [
                 {"id": str(d.id), "name": d.name} for d in service.departments(ctx.db, p.id)
             ],

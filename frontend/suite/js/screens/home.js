@@ -17,11 +17,28 @@ const STEPS = [
   ['orders', 'Order and receive', 'Release the PO and record delivery', 'orders in progress'],
   ['payables', 'Pay the bill', 'Match order, delivery and invoice', 'bills not paid'],
 ];
+/* The steps each designation follows, as in the final design. One not listed here follows
+ * every step it may open; whoever holds two follows both. */
+const FOLLOWS = {
+  ceo: ['costing', 'requisitions', 'rfq', 'approvals', 'orders', 'payables'],
+  procurement_manager: ['costing', 'rules', 'requisitions', 'rfq', 'comparison', 'approvals', 'orders', 'payables'],
+  procurement_officer: ['rules', 'requisitions', 'rfq', 'comparison', 'orders'],
+  engineering_head: ['costing', 'rules', 'requisitions', 'comparison', 'approvals', 'orders'],
+  accounts_finance: ['costing', 'requisitions', 'rfq', 'approvals', 'orders', 'payables'],
+  project_manager: ['costing', 'rules', 'requisitions', 'approvals', 'orders', 'payables'],
+  engineer_in_charge: ['rules', 'requisitions', 'comparison', 'approvals', 'orders'],
+  store_manager: ['rules', 'requisitions', 'orders'],
+  store_in_charge: ['rules', 'orders'],
+  department_head: ['requisitions', 'orders'],
+};
+const follows = (id) => me.access.roles.some(({ code }) => !FOLLOWS[code] || FOLLOWS[code].includes(id));
 
 /** `open(id)`: may this person open that screen? `tour()`: starts the walk through the app. */
 export const home = (open, tour) => async (route) => {
   const { steps: found } = await get('analytics/start', { project_id: route.params.get('project_id') ?? undefined });
-  const steps = STEPS.filter(([id, , , what]) => open(id) && (isPreview(id) || found[id] || !what));
+  // A project manager sees the bills of their projects among the orders, not the company's ledger.
+  const place = (id) => (id === 'payables' && !open(id) && open('orders') ? 'orders?tab=invoices' : id);
+  const steps = STEPS.filter(([id, , , what]) => follows(id) && open(place(id).split('?')[0]) && (isPreview(id) || found[id] || !what));
   const todo = steps.filter(([id]) => found[id]?.waiting > 0);
   const next = todo[0];
   const lower = (text) => text[0].toLowerCase() + text.slice(1);
@@ -29,12 +46,12 @@ export const home = (open, tour) => async (route) => {
     h('div.hello', null,
       h('div', null, h('h1', null, `Hello, ${(me.access.full_name ?? '').split(' ')[0]}`),
         h('p', null, next ? ['Your next step is ', h('b', null, lower(next[1])), '.'] : 'Nothing is waiting for you right now.')),
-      h('div.acts', null, next && h('a.btn.em.big', { href: `#/${next[0]}` }, next[1]), h('button.btn.big', { type: 'button', onclick: tour }, 'Show me around'))),
+      h('div.acts', null, next && h('a.btn.em.big', { href: `#/${place(next[0])}` }, next[1]), h('button.btn.big', { type: 'button', onclick: tour }, 'Show me around'))),
     h('div.grid21', null,
       Object.assign(card('From BOQ to payment', h('ol.flow', null, steps.map(([id, title, note, what], i) => h(`li${id === next?.[0] ? '.next' : ''}`, null,
-        h('a', { href: `#/${id}` }, h('span.n', null, String(i + 1)), h('span.t', null, h('b', null, title), h('small', null, note)),
+        h('a', { href: `#/${place(id)}` }, h('span.n', null, String(i + 1)), h('span.t', null, h('b', null, title), h('small', null, note)),
           h('span.c', null, isPreview(id) ? h('small', null, 'preview') : what && [h('b', null, String(found[id].open)), h('small', null, what)])))))), { id: 'journey' }),
-      Object.assign(card('Waiting for you', todo.length ? h('div.waits', null, todo.map(([id, title]) => h('a', { href: `#/${id}` }, h('b', null, String(found[id].waiting)), h('span', null, title))))
+      Object.assign(card('Waiting for you', todo.length ? h('div.waits', null, todo.map(([id, title]) => h('a', { href: `#/${place(id)}` }, h('b', null, String(found[id].waiting)), h('span', null, title))))
         : h('p.empty', null, icon('check'), ' You are all caught up.')), { id: 'waiting' })),
   ];
 };

@@ -135,7 +135,10 @@ dialog .formActs{margin:18px -20px -14px;padding:14px 20px;border-top:1px solid 
 .gate .side{background:linear-gradient(160deg,#0B2A4A,#091f37);color:#c9d6e6;padding:40px;display:flex;flex-direction:column;justify-content:center}
 .gate .side .brand{color:#fff}.gate .side h1{color:#fff;font-size:26px;line-height:1.2;margin:22px 0 10px}.gate .side ul{padding-left:18px;margin:10px 0}.gate .side li{margin:8px 0}
 .gate .in{padding:34px 40px;overflow:auto;max-width:1000px}.gate .in>.card{max-width:620px}.gate .in>.card.logins{max-width:none}
-.gate .in h3{margin:20px 0 8px;font-size:13px;color:var(--mut)}.gate .same code{font:600 13px ui-monospace,monospace;background:#fff;border:1px solid #bcd0f8;border-radius:6px;padding:2px 7px;user-select:all}.gate .same{max-width:620px;margin-top:18px}
+.gate .in h3{margin:20px 0 8px;font-size:13px;color:var(--mut)}
+.gate.demo .side{justify-content:flex-start;position:sticky;top:0;height:100vh;overflow:auto}.gate.demo .side>p{color:#7f98b6;margin-top:20px}.gate.demo .in{max-width:940px}.gate.demo .in>h1{font-size:22px;margin-bottom:6px}.gate.demo .in>.card{max-width:none}
+.gate.demo .kind{border-color:#b9e3d0;background:#f6fbf8}.gate.demo .kind select{max-width:360px;font-weight:600;margin-bottom:8px}.gate.demo .kind p{margin:0 0 6px;color:var(--mut)}.gate.demo label,.gate.demo .step{display:block;font-size:12px;font-weight:600;margin-bottom:5px}.gate.demo .kind select,.gate.demo .two input{width:100%}.gate.demo .kind .good{color:var(--em-d)}.gate.demo .kind .bad{color:var(--red)}.gate.demo .kind p:last-child{margin:0}.gate.demo label,.gate.demo .step{color:#475569}.gate.demo td b{font-weight:600}.gate.demo .formError{margin:0 0 14px}
+.gate.demo .two{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:6px 0 14px}.gate.demo code{font:12.5px ui-monospace,monospace}.gate.demo .sees{color:var(--mut);font-size:11.5px}.gate.demo .acts{text-align:right;white-space:nowrap}.gate.demo .own{margin-top:22px;font-size:12px}
 
 /* the assistant */
 .said{border-left:3px solid var(--em);padding-left:12px;margin:10px 0}
@@ -192,7 +195,7 @@ main:has(>.notice.preview){padding-bottom:0}
  .scroll tr{border-bottom:1px solid var(--line);padding:8px 14px}
  .scroll td{border:0;padding:4px 0;display:flex;justify-content:space-between;gap:12px;text-align:right;white-space:normal!important}
  .scroll td::before{content:attr(data-label);color:var(--mut);text-align:left;flex:0 0 42%;font-weight:400}.scroll td.acts{position:static;display:flex;flex-wrap:wrap;justify-content:flex-end}
- .gate,.as{grid-template-columns:minmax(0,1fr)}.gate .side{padding:24px}.gate .in{padding:20px 14px}.as-side{position:static;max-height:220px}
+ .gate,.as{grid-template-columns:minmax(0,1fr)}.gate .side{padding:24px}.gate .in{padding:20px 14px}.gate.demo .side{position:static;height:auto}.gate.demo .two{grid-template-columns:minmax(0,1fr)}.as-side{position:static;max-height:220px}
 }
 @media(max-width:900px){.choices{grid-template-columns:minmax(0,1fr)}.choices .bd{flex-wrap:wrap}}
 @media(max-width:700px){.filters.line1 .phone{display:block}.filters.line1 .say{display:none}#top .proj,#top .swap{display:none}}
