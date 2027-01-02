@@ -256,6 +256,7 @@ def test_logins_are_shown_only_on_a_demonstration(world: World) -> None:
     from fastapi.testclient import TestClient
 
     from app.core.registry_state import get_registry, set_registry
+    from app.demo.people import FIRMS
     from app.main import create_app
 
     before = get_registry()
@@ -264,7 +265,7 @@ def test_logins_are_shown_only_on_a_demonstration(world: World) -> None:
             logins = client.get(f"{API}/demo/logins").json()["logins"]
     finally:
         set_registry(before)
-    assert len(logins) == 55
+    assert len(logins) == sum(len(f.people) for f in FIRMS) + 1, "everyone, and one vendor"
     assert all(p["identifier"].endswith(".example") and p["password"] for p in logins)
 
 

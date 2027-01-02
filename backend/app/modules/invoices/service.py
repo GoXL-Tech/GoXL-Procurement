@@ -889,9 +889,9 @@ def listing(
     ]
 
 
-def summary(db: Session, actor: Principal) -> dict[str, Any]:
+def summary(db: Session, actor: Principal, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """The screen's count box "Invoices to action" (with mismatches) and the rest."""
-    rows = listing(db, actor)
+    rows = listing(db, actor, project_id=project_id)
     counts = {s: 0 for s in ("submitted", "mismatch", "verified", "approved", "paid", "returned")}
     for r in rows:
         counts[r["status"]] += 1

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections import Counter
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -89,6 +90,9 @@ def _projects(db: Session, actor: Principal) -> list[dict[str, Any]]:
     return list(rows or ())
 
 
+DAYS_IN_MONTH = 30.4  # the duration is held in months; the reference counts them so
+
+
 def _elapsed_bp(project: dict[str, Any], today: dt.date) -> int | None:
     """How much of the project's own duration has passed, in basis points.
 
@@ -101,7 +105,7 @@ def _elapsed_bp(project: dict[str, Any], today: dt.date) -> int | None:
         return None
     start_date = dt.date.fromisoformat(str(start))
     days = (today - start_date).days
-    total = int(months) * 30  # the duration is held in months; no calendar rule is recorded
+    total = int(months) * DAYS_IN_MONTH
     if total <= 0:
         return None
     return max(0, min(FULL_SHARE_BP, round(days * FULL_SHARE_BP / total)))
@@ -374,11 +378,6 @@ def _service_orders(orders: list[dict[str, Any]] | None) -> dict[str, Any] | Non
     }
 
 
-def _stock(db: Session, actor: Principal) -> dict[str, Any] | None:
-    found = _call("stock", db, actor)
-    return None if found is None else dict(found["kpis"])
-
-
 def _negotiations(
     db: Session, actor: Principal, rfq_ids: set[str] | None = None
 ) -> dict[str, Any] | None:
@@ -397,9 +396,11 @@ def _plan(
     db: Session, actor: Principal, project_id: uuid.UUID | None = None
 ) -> dict[str, Any] | None:
     """Nothing in the plan is not "nothing overdue", so then there is no box."""
-    counts = [
-        c for c in (_call("plan", db, actor, **_only(project_id)) or ()) if c["items_in_plan"]
-    ]
+    return _plan_of(_call("plan", db, actor, **_only(project_id)))
+
+
+def _plan_of(found: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    counts = [c for c in found or () if c["items_in_plan"]]
     if not counts:
         return None
     exposures = [c["ld_exposure_paise"] for c in counts if c["ld_exposure_paise"] is not None]
@@ -852,6 +853,7 @@ def _project_rows(
                 "paid_paise": spent["paid_paise"] if spent else None,
                 "achieved_saving_paise": (savings or {}).get("by_project", {}).get(project["code"]),
                 "elapsed_bp": _elapsed_bp(project, today),
+                "duration_months": project.get("duration_months"),
                 "late_orders": int(late.get(pid, 0)) if pos and "late_by_project" in pos else None,
                 "tender_conditions": risk.get(pid),
             }
@@ -912,34 +914,43 @@ def start(db: Session, actor: Principal, *, project_id: uuid.UUID | None = None)
 # -- the CEO summary --------------------------------------------------------------------
 
 
-def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
-    """One page for the whole company. Read-only, and deliberately plain: it carries the
-    figures and the counts, and it names what it cannot carry."""
+def ceo_summary(
+    db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
+) -> dict[str, Any]:
+    """One page for the whole company, or for one project of it. Read-only, and deliberately
+    plain: it carries the figures and the counts, and it names what it cannot carry."""
     projects = _projects(db, actor)
-    money = _money(db, actor, projects)
-    pos = _po_summary(db, actor)
-    rfqs = _rfq_counts(db, actor)
-    requisitions = _requisition_summary(db, actor)
+    if project_id is not None:
+        projects = [p for p in projects if str(p["id"]) == str(project_id)]
+        if not projects:
+            raise NotAvailable()
+    asked = _Asked(db, actor, projects, project_id, None)
+    desk = asked.desk
+    money = _money(db, actor, projects, project_id)
+    pos = asked.orders()
+    rfqs = asked.rfqs()
+    requisitions = _requisition_summary(db, actor, project_id)
     vendors = _vendor_counts(db, actor)
-    approvals = _approvals(db, actor)
+    approvals = _approvals(db, actor, project_id)
     risk = _risk(db, projects)
-    performance = _call("performance", db, actor)
-    spend, savings = (
-        _spend(db, actor, len(projects)),
-        _savings(performance, money["openings"], projects),
-    )
+    performance = asked.performance()
+    spend, savings = asked.spend(), asked.savings(money, performance)
+    bills, planned = asked.invoices(), _call("plan", db, actor, **_only(project_id))
+    overdue = [i for p in planned or () for i in p["overdue"]]
     figures: dict[str, Any] = {}
     served = _served(
         _add(
             figures,
             spend=spend,
             savings=savings,
-            invoices=_invoices(_call("invoices", db, actor), len(projects)),
-            payables=_payables(db, actor),
-            stock=_stock(db, actor),
-            negotiations=_negotiations(db, actor),
+            invoices=_invoices(bills, len(projects)),
+            payables=_payables(db, actor, project_id),
+            stock=asked.stock(),
+            negotiations=_negotiations(
+                db, actor, {r["id"] for r in desk.rfqs or ()} if project_id is not None else None
+            ),
             vendor_performance=_vendors_perform(performance),
-            procurement_plan=_plan(db, actor),
+            procurement_plan=_plan_of(planned),
         )
     )
 
@@ -968,19 +979,44 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
         headline["vendor_on_time_pct"] = figures["vendor_performance"]["on_time_pct"]
     if "procurement_plan" in figures:
         headline["overdue_to_procure"] = figures["procurement_plan"]["overdue_to_procure"]
+        headline["ld_exposure_paise"] = figures["procurement_plan"]["ld_exposure_paise"]
     if pos is not None:
         headline["live_orders"] = pos.get("live")
         headline["orders_overdue"] = pos.get("overdue")
+    placed = desk.order_panels()
+    if placed:
+        # With those placed before this system was used, as the committed value has them.
+        before = sum(int(o["orders"]) for p, o in money["openings"].items() if p in desk.codes)
+        headline["orders_total"] = placed["orders_total"] + before
+        headline["orders_awaiting_delivery"] = placed["to_receive"]["count"]
     if rfqs is not None:
         headline["open_rfqs"] = rfqs["open"]
     if approvals is not None:
         headline["approvals_open"] = approvals["open"]
         headline["approvals_open_value_paise"] = approvals["open_value_paise"]
+        # The purchases in the chain, as the Dashboard's box has them; the two above also
+        # count requisitions.
+        chain = approvals["by_ladder"].get("order", {})
+        headline["order_approvals"] = {
+            "open": int(chain.get("open", 0)),
+            "open_value_paise": int(chain.get("open_value_paise", 0)),
+            "waiting_on": chain.get("waiting_on", {}),
+        }
         if "waiting_for_me" in approvals:
             headline["approvals_waiting_for_me"] = approvals["waiting_for_me"]
     if vendors is not None:
         headline["vendors_registered"] = vendors["registered"]
         headline["vendors_approved"] = vendors["approved"]
+    late_items = Counter(i["project_id"] for i in overdue)
+    departments = _department_rows(db, actor, projects, requisitions)
+    opened, committed = desk.open_by_department(), desk.committed_by_department()
+    late_for = Counter(i["department_id"] for i in overdue)
+    for row in departments:
+        row["requisitions_open"] = opened[row["department_id"]]
+        row["committed_paise"] = (
+            None if committed is None else committed.get(row["department_id"], 0)
+        )
+        row["overdue_to_procure"] = None if planned is None else late_for[row["department_id"]]
     high_risk = sum(int(r.get("high", 0)) for r in risk.values())
     pending_conditions = sum(int(r.get("pending", 0)) for r in risk.values())
     if risk:
@@ -991,10 +1027,17 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
         "method": METHOD,
         "generated_at": dt.datetime.now(dt.UTC).isoformat(),
         "headline": headline,
+        "executive": _executive_lines(headline),
         "summary": _summary_lines(headline, requisitions),
         "figures": figures,
-        "projects": _project_rows(db, actor, projects, money, pos, spend, savings),
-        "departments": _department_rows(db, actor, projects, requisitions),
+        "attention": desk.attention(
+            overdue, bills, names={d["department_id"]: d["name"] for d in departments}
+        ),
+        "projects": [
+            row | _health(row, None if planned is None else late_items[row["project_id"]])
+            for row in _project_rows(db, actor, projects, money, pos, spend, savings)
+        ],
+        "departments": departments,
         "not_available": sources.absences(
             *_without(
                 (
@@ -1002,8 +1045,8 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
                     "savings_achieved",
                     "overdue_to_procure",
                     "pending_approvals",
-                    "committed_by_department",
-                    "project_health",
+                    *(("committed_by_department",) if committed is None else ()),
+                    *(("project_health",) if planned is None else ()),
                     "invoices",
                     "payables",
                     "stock_on_hand",
@@ -1015,6 +1058,74 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
             )
         ),
     }
+
+
+def _health(row: dict[str, Any], overdue: int | None) -> dict[str, Any]:
+    """Red: three planned materials past their RFQ date, or any late order. Watch: one or two
+    such materials. Not judged when the plan cannot be read."""
+    late = row["late_orders"] or 0
+    if overdue is None:
+        return {"overdue_to_procure": None, "health": None}
+    health = "red" if overdue >= 3 or late else "watch" if overdue else "on_track"
+    return {"overdue_to_procure": overdue, "health": health}
+
+
+def _short(paise: int) -> str:
+    """Crores, lakhs or whole rupees, as the boxes on the page write them."""
+    rupees = paise / 100
+    for size, name in ((10_000_000, "Cr"), (100_000, "L")):
+        if abs(rupees) >= size:
+            return f"\u20b9{rupees / size:.2f} {name}"
+    return f"\u20b9{rupees:,.0f}"
+
+
+def _many(count: int, one: str) -> str:
+    return f"{count} {one}{'' if count == 1 else 's'}"
+
+
+def _executive_lines(headline: dict[str, Any]) -> list[dict[str, str]]:
+    """The reference's four sentences: money, what is late to buy, approvals, tender risk.
+    Each is read off the headline, and is left out when its figure is missing."""
+    out: list[str] = []
+    capex, committed = headline.get("approved_capex_paise"), headline.get("committed_paise")
+    if capex:
+        text = f"{_many(headline['projects'], 'project')} with approved CAPEX of {_short(capex)}"
+        if committed is not None:
+            text += f"; {_short(committed)} ({round(committed * 100 / capex)}%) is committed"
+        if "achieved_saving_paise" in headline:
+            text += (
+                f" and savings against tender stand at {_short(headline['achieved_saving_paise'])}"
+            )
+        out.append(text + ".")
+    late, exposure = headline.get("overdue_to_procure"), headline.get("ld_exposure_paise")
+    if late:
+        text = f"{_many(late, 'item')} {'has' if late == 1 else 'have'} passed the RFQ-by date"
+        text += " without a requisition"
+        if exposure:
+            text += (
+                f" \u2013 up to {_short(exposure)} of liquidated-damage exposure if not raised now"
+            )
+        out.append(text + ".")
+    elif late == 0:
+        out.append("Procurement is on schedule \u2013 no item has passed its RFQ-by date.")
+    chain = headline.get("order_approvals")
+    waiting = chain["open"] if chain else None
+    if chain and waiting:
+        text = f"{_many(waiting, 'approval')} worth {_short(chain['open_value_paise'])}"
+        text += f" {'is' if waiting == 1 else 'are'} in the chain"
+        turns = chain["waiting_on"]
+        if turns:
+            longest = max(turns, key=lambda role: turns[role])
+            text += f"; the longest queue is at {longest.replace('_', ' ').title()}"
+        out.append(text + ".")
+    elif waiting == 0:
+        out.append("No approvals are waiting.")
+    high = headline.get("tender_conditions_high_risk")
+    if high:
+        out.append(f"{_many(high, 'high-risk tender condition')} being tracked.")
+    elif high == 0:
+        out.append("No high-risk tender conditions flagged.")
+    return [{"text": line, "method": METHOD} for line in out]
 
 
 def _summary_lines(

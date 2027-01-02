@@ -85,6 +85,12 @@ def test_gstr2b_reconciliation_statuses_counts_and_automatic_holds(acx: Acx) -> 
     assert (s["itc_eligible_paise"], s["itc_eligible_invoices"]) == (18_000_00, 1)
     assert (s["itc_at_risk_paise"], s["itc_at_risk_invoices"]) == (36_000_00, 2)
     assert (s["vendors_to_chase"], s["payments_on_gst_hold"]) == (1, 2)
+    elsewhere = acx.client.get(
+        f"{API}/summary",
+        params={"project_id": "00000000-0000-0000-0000-000000000001"},
+        headers=accounts,
+    )
+    assert elsewhere.json()["invoices"] == 0, "another project has no invoice"
     assert s["by_hsn"]["7216"] == {
         "invoices": 3,
         "taxable_paise": 300_000_00,

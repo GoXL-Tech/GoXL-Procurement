@@ -20,7 +20,9 @@ export function withBoq(route, draw) {
   return loaded(async () => {
     const all = await get('costing/projects');
     if (!all.length) return h('p.notice.info', null, 'No project has been made from a BOQ yet. ', can('costing.create') ? link('Add your BOQ', '#/boq') : 'The Super Admin adds one from “Add your BOQ”.');
-    const now = all.find((p) => p.id === route.params.get('project')) ?? all[0];
+    const asked = route.params.get('project');
+    const now = asked ? all.find((p) => p.id === asked) : all[0];
+    if (!now) return h('p.notice.info', null, 'This project was not made from a BOQ. Choose “All projects” or another one in the top bar.');
     return [filters(route, [['project', 'Project', all.map((p) => [p.id, `${p.code} · ${p.name}`]), now.id]]), loaded(() => draw(now))];
   });
 }

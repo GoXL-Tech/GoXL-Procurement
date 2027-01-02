@@ -127,8 +127,9 @@ def put_settings(body: SettingsIn, ctx: SettingsCtx) -> dict[str, Any]:
 def negotiations(
     ctx: ViewCtx,
     status: Literal["shortlist_pending", "open", "finalised", "cancelled"] | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    return service.listing(ctx.db, ctx.principal, status=status)
+    return service.listing(ctx.db, ctx.principal, status=status, project_id=project_id)
 
 
 @router.get("/rfqs/{rfq_id}/suggestion")

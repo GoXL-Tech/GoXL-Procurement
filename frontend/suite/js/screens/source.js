@@ -3,7 +3,7 @@ import { can, has, isRole } from '../me.js';
 import { pick, vendorOptions, vendors as allVendors } from '../lookups.js';
 import { absent, act, badge, boxes, card, details, dialog, filters, filled, go, h, link, maybe, muted, page, table, tabs } from '../ui.js';
 import { date, human, money, number, short, value } from '../format.js';
-import { aiCard, back, choose, opt, reason } from './common.js';
+import { aiCard, back, choose, opt, reason, within } from './common.js';
 import { PAL, chart } from '../charts.js';
 import { VENDOR } from '../gate.js';
 
@@ -93,10 +93,10 @@ const VIA = [['portal', 'Vendor portal'], ['email', 'E-mail'], ['both', 'Both']]
 export async function rfq(route) {
   if (route.id) return oneRfq(route.id);
   const maker = can('rfq.create');
-  return page('RFQ Management', 'From an approved requisition to quotations from vendors.', null, boxes(await get('rfq/counts')), tabs(route, [
+  return page('RFQ Management', 'From an approved requisition to quotations from vendors.', null, boxes(await get('rfq/counts', { project_id: route.params.get('project_id') })), tabs(route, [
     ['list', 'RFQs', async () => [filters(route, [['project_id', 'Project', pick.projects], ['status', 'Status', ['draft', 'pending_release', 'open', 'closed', 'cancelled']]]),
       card(null, await table(await get('rfq', { project_id: route.params.get('project_id'), status: route.params.get('status') }), ['number', 'description', ['project_id', 'Project'], ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], 'required_by', ['quotation_deadline', 'Quote by'], ['in_negotiation', 'In negotiation'], 'status'], { open: (r) => `#/rfq/${r.id}` }))]],
-    ['queue', 'Waiting for an RFQ', async () => card('Approved requisitions without an RFQ', await table(await get('rfq/queue'), ['number', 'description', ['project_id', 'Project'], ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], 'required_by', 'priority', ['estimated_value_paise', 'Estimate']], {
+    ['queue', 'Waiting for an RFQ', async () => card('Approved requisitions without an RFQ', await table(await get('rfq/queue', { project_id: route.params.get('project_id') }), ['number', 'description', ['project_id', 'Project'], ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], 'required_by', 'priority', ['estimated_value_paise', 'Estimate']], {
       empty: 'Every approved requisition has its RFQ.',
       acts: (r) => maker && [act('Make an RFQ', { primary: true, title: `RFQ for ${r.description}`, fields: [
         { name: 'vendor_org_ids', label: 'Vendors to ask', type: 'many', required: true, options: async () => (await get(`rfq/suggested-vendors/${r.id}`)).map((v) => [v.vendor_org_id, `${v.name} · ${v.city ?? '—'} · ${v.why}`]) },
@@ -124,7 +124,7 @@ async function oneRfq(id) {
 
 export async function comparison(route) {
   if (!route.id) {
-    const rows = await get('quotations/rfqs');
+    const rows = within(await get('quotations/rfqs'), route);
     return page('AI Quotation Comparison', 'Pick an RFQ to rank its quotations by landed rate.', null, card(null, await table(rows, ['number', 'description', ['project_id', 'Project'], ['quotation_deadline', 'Quote by'], ['quotes', 'Quotations', 'num'], 'status'], { open: (r) => `#/comparison/${r.id}`, empty: 'No RFQ has been released yet.' })));
   }
   const c = await get(`quotations/rfqs/${route.id}/comparison`);
@@ -210,7 +210,8 @@ export async function market(route) {
     }],
     ['compare', 'Our rates', async () => {
       const b = await get('market-rates/benchmarks');
-      return [boxes([['Materials compared', String(b.rows.length)], ['Above the market', String(b.above_market)]]), card(null, await table(b.rows, [['item_code', 'Code'], 'description', ['project_code', 'Project'], ['internal_standard_rate_paise', 'Our standard'], ['last_purchase_rate_paise', 'Last bought at'], 'last_purchase_on', ['vendor_quoted_rate_paise', 'Latest quote'], ['vs_market_bp', 'Against market'], ['vs_market', 'Result'], ['movement_12m_bp', 'Index in 12 months']],
+      const rows = within(b.rows, route);
+      return [boxes([['Materials compared', String(rows.length)], ['Above the market', String(rows.filter((r) => r.vs_market === 'above_market').length)]]), card(null, await table(rows, [['item_code', 'Code'], 'description', ['project_code', 'Project'], ['internal_standard_rate_paise', 'Our standard'], ['last_purchase_rate_paise', 'Last bought at'], 'last_purchase_on', ['vendor_quoted_rate_paise', 'Latest quote'], ['vs_market_bp', 'Against market'], ['vs_market', 'Result'], ['movement_12m_bp', 'Index in 12 months']],
         { acts: (r) => [act('Why', { run: () => get(`market-rates/benchmarks/${r.project_line_id}`), after: async (x) => dialog({ title: r.description, body: h('div', null, await details(x)) }) })] })), absent(b.not_available)];
     }],
     ['links', 'Links to the index', async () => { const links = await get('market-rates/links'); return card('Which index line stands for which material', await table(links, Object.keys(links[0] ?? { item_code: 1 }).filter((k) => !/(^|_)id$/.test(k)), { empty: 'No material is linked yet.', acts: (r) => manage && [act('Remove', { ask: 'Remove this link?', danger: true, run: () => del(`market-rates/links/${r.item_id}`) })] }),
@@ -223,8 +224,8 @@ export async function market(route) {
 export async function negotiation(route) {
   if (route.id === 'start') return startNegotiation(route.part);
   if (route.id) return oneNegotiation(route.id);
-  const [d, s] = await Promise.all([get('negotiations', { status: route.params.get('status') }), get('negotiations/settings')]);
-  const ready = can('negotiation.propose') && can('rfq.view', 'rfq.view_all') ? (await get('rfq', { status: 'open' })).filter((r) => !r.in_negotiation) : [];
+  const [d, s] = await Promise.all([get('negotiations', { status: route.params.get('status'), project_id: route.params.get('project_id') }), get('negotiations/settings')]);
+  const ready = can('negotiation.propose') && can('rfq.view', 'rfq.view_all') ? (await get('rfq', { status: 'open', project_id: route.params.get('project_id') })).filter((r) => !r.in_negotiation) : [];
   return page('Negotiation & Auction', 'Rounds of better prices from the shortlisted vendors.', [
     ready.length > 0 && act('Start one', { primary: true, fields: [{ name: 'rfq', label: 'RFQ', type: 'select', required: true, options: ready.map((r) => [r.id, `${r.number} · ${r.description}`]) }], run: async (v) => v.rfq, after: (id) => go(`#/negotiation/start/${id}`), submit: 'Continue' }),
     can('negotiation.settings') && act('Auction rules', { fields: [{ name: 'min_drop_bp', label: 'Smallest drop (%)', type: 'pct', required: true, value: s.min_drop_bp }, { name: 'extend_minutes', label: 'Extend by (minutes)', type: 'number', required: true, value: s.extend_minutes }, { name: 'extend_window_minutes', label: 'When a bid comes this late (minutes)', type: 'number', required: true, value: s.extend_window_minutes }, { name: 'vendor_sees', label: 'In an auction, a vendor sees', type: 'select', required: true, value: s.vendor_sees, options: [['rank', 'Only its own rank'], ['rank_and_lowest', 'Its own rank and the lowest rate (not whose)'], ['nothing', 'Nothing but its own rates']] }, { name: 'max_rounds', label: 'Most rounds in one negotiation (0 = no limit)', type: 'number', required: true, value: s.max_rounds }, { name: 'simple_skips_approvals', label: 'On the Simple rules, skip the two shortlist approvals', type: 'check', value: s.simple_skips_approvals }, { name: 'target_visible_to', label: 'Who sees the internal target', type: 'select', required: true, value: s.target_visible_to, options: [['propose_or_run', 'People who propose or run negotiations'], ['run_only', 'Only people who run negotiations'], ['all_viewers', 'Everyone who can see negotiations']] }, { name: 'confirm_drop_bp', label: 'Ask the vendor to confirm a drop bigger than (%, 0 = never ask)', type: 'pct', required: true, value: s.confirm_drop_bp }, { name: 'tie_rule', label: 'At the same rate', type: 'select', required: true, value: s.tie_rule, options: [['first_reached', 'The vendor that reached it first ranks higher'], ['shared', 'Both share the rank']] }], run: (v) => put('negotiations/settings', v), submit: 'Save' })],

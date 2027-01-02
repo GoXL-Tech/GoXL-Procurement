@@ -3,7 +3,7 @@
 import { get, post, session } from './api.js';
 import { demo, gate } from './gate.js';
 import { icon } from './icons.js';
-import { called, can, has, isRole, me, models, readMe, view } from './me.js';
+import { called, can, codes, has, isRole, me, models, readMe, view } from './me.js';
 import { badge, closeDialogs, h, load, onChanged, page, report, toast } from './ui.js';
 import { forget, projects } from './lookups.js';
 import { buildMenu, edge, sideMenu } from './sidemenu.js';
@@ -117,8 +117,9 @@ const ICONS = { home: 'spark', schedule: 'trend', costing: 'wallet', rules: 'gea
   ledger: 'wallet', gst: 'shield', inventory: 'box', reports: 'bar', history: 'trend', notifications: 'bell', assistant: 'spark', company: 'users', setup: 'gear', teams: 'users', workflow: 'check',
   config: 'gear', access: 'shield', activity: 'clock', recovery: 'shield', portal: 'grid', rfqs: 'send', bids: 'swap', myorders: 'receipt', work: 'file', myinvoices: 'wallet', mymoney: 'bar', companies: 'users', profile: 'users',
   papers: 'file', platform: 'users', wpi: 'trend' };
-/** The screens the project in the top bar narrows. */
-const BY_PROJECT = new Set(['home', 'schedule', 'costing', 'revisions', 'clientbill', 'dashboard', 'departments', 'tender', 'planner', 'setup', 'teams', 'requisitions', 'rfq', 'orders', 'services', 'payables', 'gst', 'inventory', 'reports', 'receiving']);
+/** One record's page belongs to its own project, so choosing another project in the top bar
+ * leaves it for the list. These three are not about one project: they stay. */
+const STAYS = new Set(['ledger', 'market', 'vendors']);
 
 const everything = () => ({ vendor: VENDOR, platform: PLATFORM }[me.access.org_kind] ?? BUYER);
 const allowed = ([, , , licence, permissions, codes]) => (licence === 'demo' ? demo.logins.length > 0 : licence === 'recovery' ? Boolean(me.recovery) : !licence || me.access.org_kind !== 'buyer' || has(licence))
@@ -133,9 +134,10 @@ function readRoute() {
   const [screen, ...rest] = path.split('/').filter(Boolean).map(decodeURIComponent);
   const params = new URLSearchParams(search);
   const narrowed = new URLSearchParams(search);          // what the screens read; links keep the address as it is
-  if (view.project && !rest[0] && BY_PROJECT.has(screen)) {
-    for (const name of ['project', 'project_id']) if (!narrowed.has(name)) narrowed.set(name, view.project);
-  }
+  // The project in the top bar narrows every screen; one named in the address is then chosen there.
+  const named = params.get('project_id') ?? params.get('project');
+  if (codes.has(named)) view.project = named;
+  if (view.project) for (const name of ['project', 'project_id']) narrowed.set(name, view.project);
   const link = (changes = {}, to = [screen, ...rest]) => {
     const next = new URLSearchParams(changes.fresh ? {} : params);
     for (const [k, v] of Object.entries(changes)) {
@@ -197,12 +199,14 @@ async function counts() {
 }
 
 function projectChooser(all) {
-  const select = h('select.proj', { id: 'projSel', 'aria-label': 'Project', hidden: true, onchange: () => {
+  const select = h('select.proj', { id: 'projSel', 'aria-label': 'Project', onchange: () => {
     view.project = select.value || null;
-    const [path, search = ''] = location.hash.split('?');
+    const [whole, search = ''] = location.hash.split('?');
+    const [, screen, id] = whole.split('/');
     const params = new URLSearchParams(search);
-    params.delete('project'); params.delete('project_id');
-    rename();
+    params.delete('project'); params.delete('project_id'); params.delete('after');
+    const list = screen === 'budget' && id && view.project ? `#/budget/${view.project}` : `#/${screen}`;
+    const path = id && !STAYS.has(screen) ? list : whole;
     const next = `${path}${params.size ? `?${params}` : ''}`;
     if (next === location.hash) draw(); else location.hash = next;
   } }, h('option', { value: '' }, 'All projects'));
@@ -250,7 +254,7 @@ function frame(all) {
         popup(h('button.avatar', { type: 'button', 'aria-label': 'Who is signed in' }, initials(me.access.full_name)),
           (panel) => panel.replaceChildren(h('div.who', null, h('b', null, me.access.full_name ?? ''), h('small', null, me.access.org_name ?? ''), h('p', { style: 'margin:8px 0 0' }, roles && badge(roles, 'note'))))))),
     h('main', { id: 'main', tabIndex: -1 }),
-    menu().some(([, items]) => items.some(([id]) => id === 'assistant')) && h('a', { id: 'ask', href: '#/assistant' }, icon('spark'), h('span', null, 'Ask AI')), edge());
+    ...(menu().some(([, items]) => items.some(([id]) => id === 'assistant')) ? [h('a', { id: 'ask', href: '#/assistant' }, icon('spark'), h('span', null, 'Ask AI'))] : []), edge());
   counts();
   if (buyer) tour.offer(open);
 }
@@ -271,11 +275,11 @@ function draw() {
     if (a.dataset.id === route.screen) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   document.getElementById('side').sort();
-  place(item && route.screen);
+  place(item && route.screen, codes.get(view.project));
   document.querySelector('#top .crumb span').textContent = item ? called(item[0], item[1]) : '';
   document.getElementById('ask')?.toggleAttribute('hidden', route.screen === 'assistant');
   const chooser = document.querySelector('#top .proj');
-  if (chooser) { chooser.hidden = !BY_PROJECT.has(route.screen) || Boolean(route.id); chooser.value = route.params.get('project_id') ?? route.params.get('project') ?? view.project ?? ''; }
+  if (chooser) { chooser.value = view.project ?? ''; rename(); }
   document.title = `${item ? called(item[0], item[1]) : 'GoXL Procurement'} · GoXL Procurement`;
   main.className = '';
   if (!item) {
@@ -290,9 +294,9 @@ async function start() {
   await readMe();
   session.userId = me.access.user_id;
   const all = me.access.org_kind === 'buyer' ? await projects().catch(() => []) : [];
-  models.clear();
-  all.forEach((p) => models.set(p.id, p.business_model));
-  view.project = all.find((p) => p.code === demo.project)?.id ?? null;
+  models.clear(); codes.clear();
+  all.forEach((p) => { models.set(p.id, p.business_model); codes.set(p.id, p.code); });
+  view.project = null;
   frame(all);
   draw();
 }

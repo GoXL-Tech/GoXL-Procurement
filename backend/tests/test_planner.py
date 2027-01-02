@@ -121,6 +121,21 @@ def test_a_material_that_is_not_on_the_project_cannot_be_planned(planning: Plann
     assert "not on this project" in refused.json()["detail"]
 
 
+def test_a_planned_material_may_name_the_department_that_buys_it(planning: Planning) -> None:
+    civil = planning.setup.departments()[0]["id"]
+
+    mine = planning.add(department_id=civil)
+
+    assert mine.status_code == 201, mine.text
+    assert mine.json()["department_id"] == civil
+    assert planning.row()["department_id"] == civil
+
+
+def test_a_department_of_no_such_project_cannot_plan_a_material(planning: Planning) -> None:
+    assert planning.add(department_id=str(uuid.uuid4())).status_code in (404, 409, 422)
+    assert planning.plan().json()["items"] == []
+
+
 def test_one_material_has_one_row(planning: Planning) -> None:
     """Two rows for the same material would double every count on the screen."""
     assert planning.add().status_code == 201

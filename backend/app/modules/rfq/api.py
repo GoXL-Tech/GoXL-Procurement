@@ -104,15 +104,15 @@ class Reason(BaseModel):
 
 
 @router.get("/counts", dependencies=[Licensed])
-def counts(ctx: ViewerCtx) -> dict[str, int]:
+def counts(ctx: ViewerCtx, project_id: uuid.UUID | None = None) -> dict[str, int]:
     """The four count boxes: awaiting RFQ, open, pending release, closed."""
-    return service.counts(ctx.db, ctx.principal)
+    return service.counts(ctx.db, ctx.principal, project_id=project_id)
 
 
 @router.get("/queue", dependencies=[Licensed])
-def requisition_queue(ctx: ViewerCtx) -> list[dict[str, Any]]:
+def requisition_queue(ctx: ViewerCtx, project_id: uuid.UUID | None = None) -> list[dict[str, Any]]:
     """The "Requisition queue" tab: approved requisitions with no live RFQ yet."""
-    return service.queue(ctx.db, ctx.principal)
+    return service.queue(ctx.db, ctx.principal, project_id=project_id)
 
 
 @router.get("/suggested-vendors/{requisition_id}", dependencies=[Licensed])

@@ -748,7 +748,7 @@ def listing(
     ]
 
 
-def counts(db: Session, actor: Principal) -> dict[str, Any]:
+def counts(db: Session, actor: Principal, *, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """The screen's count boxes: live orders and their value, how many are waiting for the
     vendor to acknowledge, and how many are past their delivery date.
 
@@ -757,6 +757,9 @@ def counts(db: Session, actor: Principal) -> dict[str, Any]:
     _buyer_or_refuse(actor)
     where, params = _scope(db, actor)
     params["statuses"] = list(OPEN_STATUSES)
+    if project_id is not None:
+        where += " AND project_id = :only"
+        params["only"] = project_id
     sql = (
         "SELECT count(*) FILTER (WHERE status = ANY(:statuses)) AS live,"  # noqa: S608
         " coalesce(sum(total_paise) FILTER (WHERE status = ANY(:statuses)), 0) AS value,"

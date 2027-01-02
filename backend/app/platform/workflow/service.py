@@ -733,7 +733,9 @@ def list_requests(
     return [dict(r) for r in rows]
 
 
-def summary(db: Session, principal: Principal) -> dict[str, int]:
+def summary(
+    db: Session, principal: Principal, project_id: uuid.UUID | None = None
+) -> dict[str, int]:
     """The four count boxes of the Approval Workflow screen (screen 17)."""
     row = (
         db.execute(
@@ -742,14 +744,24 @@ def summary(db: Session, principal: Principal) -> dict[str, int]:
                 " AS in_progress, count(*) FILTER (WHERE status = 'approved') AS approved,"
                 " coalesce(sum(amount_paise) FILTER (WHERE status IN ('pending',"
                 " 'clarification')), 0) AS value_in_approval_paise FROM approval_requests"
-                " WHERE CAST(:all AS boolean) OR raised_by = :u"
+                " WHERE (CAST(:all AS boolean) OR raised_by = :u)"
+                " AND (CAST(:p AS uuid) IS NULL OR project_id = :p)"
             ),
-            {"all": VIEW_ALL in principal.permissions, "u": principal.user_id},
+            {
+                "all": VIEW_ALL in principal.permissions,
+                "u": principal.user_id,
+                "p": project_id,
+            },
         )
         .mappings()
         .one()
     )
-    return {**{k: int(v) for k, v in row.items()}, "waiting_for_me": len(inbox(db, principal))}
+    mine = [
+        r
+        for r in inbox(db, principal)
+        if project_id is None or str(r["project_id"]) == str(project_id)
+    ]
+    return {**{k: int(v) for k, v in row.items()}, "waiting_for_me": len(mine)}
 
 
 def _still_to_sign(db: Session, principal: Principal) -> dict[uuid.UUID, list[Any]]:

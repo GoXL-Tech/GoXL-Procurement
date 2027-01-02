@@ -137,6 +137,7 @@ def list_items(
     status: Status | None = None,
     limit: Annotated[int, Query(ge=1, le=service.MAX_LIMIT)] = service.DEFAULT_LIMIT,
     after_code: Annotated[str | None, Query(max_length=40)] = None,
+    project_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """The catalogue, by service code, with `total` for the count the screen shows.
 
@@ -151,6 +152,7 @@ def list_items(
         status=status,
         limit=limit,
         after_code=after_code,
+        project_id=project_id,
     )
 
 

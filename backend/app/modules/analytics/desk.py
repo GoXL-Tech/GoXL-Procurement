@@ -24,6 +24,7 @@ Ask = Callable[..., Any]
 
 ROWS = 6  # what one list shows; its own screen has the rest
 BOARD_ROWS = 40
+OVERDUE_EACH = 3  # of one project, in the CEO's list
 NEEDED_SOON_DAYS = 15
 ARRIVING_SOON_DAYS = 10
 SERVICE_PLACED = ("released", "acknowledged", "in_progress", "completed", "closed")
@@ -449,6 +450,105 @@ class Desk:
                 if (left := Decimal(line["quantity"]) - Decimal(got.get(line["line_ref"], "0"))) > 0
             ],
         }
+
+    # -- by department ------------------------------------------------------------------
+
+    def open_by_department(self) -> Counter[str]:
+        """Requisitions whose material has not fully arrived."""
+        of = {r["id"]: r["department_id"] for r in self.requisitions or ()}
+        return Counter(of[i] for i, s in self.stages.items() if s != "delivered" and of[i])
+
+    def committed_by_department(self) -> dict[str, int] | None:
+        """Orders placed, before GST, for the department whose requisition each answers."""
+        if self.orders is None or self.requisitions is None:
+            return None
+        of = {r["id"]: r["department_id"] for r in self.requisitions}
+        by_rfq = {r["id"]: r["requisition_id"] for r in self.rfqs or ()}
+        by_order = {po: req for req, po in self._called_off.items() if po}
+        out: dict[str, int] = {}
+        for o in self.orders:
+            dept = of.get(by_rfq.get(o["rfq_id"] or "") or by_order.get(o["id"], ""))
+            if dept and o["status"] in LIVE_ORDER:
+                out[dept] = out.get(dept, 0) + int(o["landed_value_paise"])
+        return out
+
+    # -- what the CEO is told about -------------------------------------------------------
+
+    def attention(
+        self,
+        overdue: Rows,
+        invoices: Rows | None,
+        minimum: int = 1,
+        names: dict[str, str] | None = None,
+    ) -> Rows:
+        """High: planned materials past their RFQ date (three a project) and late orders.
+        Medium: lowest quotes above the CAPEX rate and bills that fail the three-way match."""
+        out: Rows = []
+        shown: Counter[str] = Counter()
+        for i in sorted(overdue, key=lambda i: int(i["days_to_release"])):
+            shown[i["project_id"]] += 1
+            if shown[i["project_id"]] <= OVERDUE_EACH:
+                out.append(
+                    {
+                        "severity": "high",
+                        "kind": "overdue_item",
+                        "name": i["item_code"],
+                        "about": i["description"],
+                        "days": -int(i["days_to_release"]),
+                        "project_id": i["project_id"],
+                        "project": self.codes.get(i["project_id"]),
+                        "department": (names or {}).get(i["department_id"]),
+                    }
+                )
+        panels = self.order_panels()
+        out += [
+            {
+                "severity": "high",
+                "kind": "late_order",
+                "id": o["id"],
+                "name": o["number"],
+                "about": o["vendor"],
+                "days": o["days_late"],
+            }
+            for o in (panels["late_orders"]["rows"] if panels else ())
+        ]
+        for rfq in self._openable_rfqs or ():
+            if rfq["status"] not in ("open", "closed") or rfq["id"] in self.awarded:
+                continue
+            if self.quotes[rfq["id"]] < minimum:
+                continue
+            found = self.ask("comparison", self.db, self.actor, uuid.UUID(rfq["id"]))
+            capex = (found or {}).get("references", {}).get("capex_rate_paise")
+            first = next((q for q in (found or {}).get("quotes", ()) if q["rank"] == 1), None)
+            if capex and first and int(first["landed_rate_paise"]) > capex:
+                over = int(first["landed_rate_paise"]) - capex
+                out.append(
+                    {
+                        "severity": "medium",
+                        "kind": "above_capex",
+                        "id": rfq["id"],
+                        "name": rfq["number"],
+                        "about": rfq["description"],
+                        "above_bp": round(over * 10_000 / capex),
+                    }
+                )
+        for bill in invoices or ():
+            if bill["status"] not in ("mismatch", "submitted"):
+                continue
+            if bill["status"] == "submitted":
+                checked = self.ask("invoice_match", self.db, uuid.UUID(str(bill["id"])))
+                if checked is None or checked["pass"]:
+                    continue
+            out.append(
+                {
+                    "severity": "medium",
+                    "kind": "invoice_mismatch",
+                    "id": bill["id"],
+                    "name": bill["invoice_no"],
+                    "about": bill["vendor_name"],
+                }
+            )
+        return out
 
     def received_value(self) -> dict[str, int]:
         """What has been accepted at site, at the order's own rate, per project."""

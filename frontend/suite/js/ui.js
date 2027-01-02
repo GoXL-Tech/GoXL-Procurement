@@ -204,7 +204,7 @@ export function absent(list) {
 export function filters(route, list) {
   return h('form.filters', { onsubmit: (e) => e.preventDefault() }, list.filter(Boolean).map(([name, text, kind, usual]) => {
     const change = (e) => {
-      if (/^project(_id)?$/.test(name)) view.project = null;
+      if (/^project(_id)?$/.test(name)) view.project = e.target.value || null;
       location.hash = route.link({ [name]: e.target.value }).slice(1);
     };
     const now = route.params.get(name) ?? '';
