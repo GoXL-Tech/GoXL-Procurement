@@ -8,7 +8,13 @@ suite('reconcile', async (t) => {
   await page.getByRole('button', { name: 'Not now' }).click({ timeout: 2000 }).catch(() => {});
   const text = () => page.innerText('#main');
   const row = (name) => page.locator('#main tr', { hasText: name });
-  const save = async () => { await page.getByRole('button', { name: 'Save', exact: true }).click(); await page.getByText('Saved.', { exact: true }).waitFor(); await t.settle(page); };
+  const save = async () => {                       // the message of an earlier save may still be there
+    const kept = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/reconciliation/') && r.ok());
+    const drawn = kept.then(() => page.waitForResponse((r) => r.request().method() === 'GET' && r.url().includes('/reconciliation/projects/')));
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await drawn;
+    await t.settle(page);
+  };
   await t.go(page, `#/reconcile?project=${seed.boqProject}`);
   t.check('each material has its need', /Binding wire/.test(await text()) && /No progress yet/.test(await text()), await text());
   t.check('the page is live, not a preview', !/not connected yet/.test(await text()) && await page.locator('#side a[data-id=reconcile] em').count() === 0);
