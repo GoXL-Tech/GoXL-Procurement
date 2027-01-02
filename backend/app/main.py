@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Sequence
 from decimal import Decimal
+from functools import partial
 from importlib import import_module
 from typing import Any
 
@@ -173,9 +174,13 @@ def wire_negotiation_alerts(registry: ModuleRegistry) -> None:
 
 
 def committed_reader(
-    registry: ModuleRegistry,
-) -> Callable[[Session, Principal], dict[str, Any] | None]:
-    """What a company has committed: its purchase orders and its service orders together.
+    registry: ModuleRegistry, *, goods_only: bool = False
+) -> Callable[..., dict[str, Any] | None]:
+    """What a company has committed, ex-GST as a budget is: its purchase orders, its service
+    orders, and what each project had bought before this system was used.
+
+    With `goods_only`, service orders are left out while the company has purchase orders: the
+    Dashboard shows contracted work in a section of its own.
 
     An award for work becomes a service order and no purchase order, so nothing is counted
     twice. Each module is asked only when the company has it; None when it has neither,
@@ -186,22 +191,24 @@ def committed_reader(
     def committed(
         db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
     ) -> dict[str, Any] | None:
-        parts = []
+        parts: list[dict[str, Any]] = []
         if "purchase_orders" in registry.modules:
             from app.modules.purchase_orders import public as orders
 
             if is_available(db, actor.org_id, orders.CAPABILITY):
                 parts.append(orders.committed(db, actor, project_id=project_id))
-        if "service_orders" in registry.modules:
+        if "service_orders" in registry.modules and not (goods_only and parts):
             from app.modules.service_orders import public as services
 
             if is_available(db, actor.org_id, services.CAPABILITY):
                 everything = "purchase_orders.view_all" in actor.permissions
-                parts.append(
-                    services.committed(db, actor, everything=everything, project_id=project_id)
-                )
+                found = services.committed(db, actor, everything=everything, project_id=project_id)
+                for r in (*found["projects"], *found["by_month"]):
+                    r["committed_paise"] = r["committed_ex_gst_paise"]
+                parts.append(found)
         if not parts:
             return None
+        parts.append(_opening_part(registry, db, actor, project_id))
         out: dict[str, Any] = {}
         for name, key in (("projects", "project_id"), ("by_month", "month")):
             rows: dict[str, dict[str, Any]] = {}
@@ -211,10 +218,44 @@ def committed_reader(
                     row["orders"] += r["orders"]
                     row["committed_paise"] += r["committed_paise"]
             out[name] = [rows[k] for k in sorted(rows)]
-        out["total_committed_paise"] = sum(p["total_committed_paise"] for p in parts)
+        out["total_committed_paise"] = sum(p["committed_paise"] for p in out["projects"])
         return out
 
     return committed
+
+
+def _opening_part(
+    registry: ModuleRegistry, db: Session, actor: Principal, project_id: uuid.UUID | None
+) -> dict[str, Any]:
+    """The opening figures of the projects this person sees, in the shape of `committed`."""
+    found = opening_figures(registry, db, actor)
+    kept = {p: o for p, o in found.items() if project_id is None or p == str(project_id)}
+    return {
+        "projects": [
+            {"project_id": p, "orders": o["orders"], "committed_paise": o["committed_paise"]}
+            for p, o in kept.items()
+        ],
+        "by_month": [{"orders": 0, **m} for o in kept.values() for m in o["by_month"]],
+    }
+
+
+def opening_figures(
+    registry: ModuleRegistry, db: Session, actor: Principal
+) -> dict[str, dict[str, Any]]:
+    from app.platform.entitlements.public import is_available
+    from app.platform.projects.public import listing
+
+    if "capex" not in registry.modules:
+        return {}
+    from app.modules.capex import public as capex
+
+    if not is_available(db, actor.org_id, capex.CAPABILITY):
+        return {}
+    figures = capex.openings(db)
+    if not figures:
+        return {}
+    seen = {str(p.id) for p in listing(db, actor)}
+    return {p: o for p, o in figures.items() if p in seen}
 
 
 def wire_reference_rates(registry: ModuleRegistry) -> None:
@@ -346,9 +387,14 @@ def wire_analytics(registry: ModuleRegistry) -> None:
         register("po_counts", orders.counts)
         register("po_listing", orders.listing)
 
-    # Named for the screens' "committed" figure: purchase orders and service orders.
+    # The screens' "committed" figure. Contracted work has its own section there.
     if orders is not None or "service_orders" in registry.modules:
-        register("po_committed", committed_reader(registry))
+        register("po_committed", committed_reader(registry, goods_only=True))
+    register("openings", partial(opening_figures, registry))
+
+    bulk_orders = public_of("bulk_orders")
+    if bulk_orders is not None:
+        register("called_off", bulk_orders.called_off)
 
     vendors = public_of("vendors")
     if vendors is not None:
@@ -394,11 +440,12 @@ def wire_analytics(registry: ModuleRegistry) -> None:
         register("order_lines", orders.po_lines)
     materials = public_of("materials")
     if materials is not None:
-        register("item_categories", materials.item_categories)
+        register("items", materials.item_briefs)
 
     invoices = public_of("invoices")
     if invoices is not None:
         gated("invoices", invoices, invoices.listing, "invoices.view", "invoices.verify")
+        register("invoice_match", invoices.match)
 
     payables = public_of("payables")
     if payables is not None:
@@ -712,11 +759,20 @@ def wire_bulk_orders(registry: ModuleRegistry) -> None:
     from app.modules.bulk_orders.public import CAPABILITY as BULK
     from app.modules.bulk_orders.public import (
         register_invoices,
+        register_requisitions,
         register_sites,
         site_in_use,
         utilisation,
     )
     from app.platform.entitlements.public import is_available
+
+    if "rfq" in registry.modules:
+        from app.modules.rfq import public as rfq
+
+        def waiting(db: Session, actor: Principal) -> list[dict[str, Any]]:
+            return rfq.queue(db, actor) if is_available(db, actor.org_id, rfq.CAPABILITY) else []
+
+        register_requisitions(waiting)
 
     if "inventory" in registry.modules:
         from app.modules.inventory.public import CAPABILITY as INVENTORY
@@ -1172,6 +1228,7 @@ def wire_rfq(registry: ModuleRegistry) -> None:
             return bulk.prepare(db, actor, fields)
 
         rfq.register_bulk_desk(desk)
+        rfq.register_call_offs(lambda db, ids: set(bulk.called_off(db, ids)))
 
 
 def wire_purchase_orders(registry: ModuleRegistry) -> None:

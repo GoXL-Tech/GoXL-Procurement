@@ -19,6 +19,7 @@ Flow (journey PDF screens 4, 12, 17; approval-matrix.md section 6):
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from dataclasses import replace
 from typing import Any
 
@@ -730,13 +731,30 @@ def summary(db: Session, principal: Principal) -> dict[str, int]:
     return {**{k: int(v) for k, v in row.items()}, "waiting_for_me": len(inbox(db, principal))}
 
 
+def _still_to_sign(db: Session, principal: Principal) -> dict[uuid.UUID, list[Any]]:
+    """The unsigned steps for this person's designations, by request."""
+    steps: dict[uuid.UUID, list[Any]] = {}
+    for step in db.execute(
+        text(
+            "SELECT s.request_id, s.step_no, s.role, s.project_scoped FROM approval_steps s"
+            " JOIN approval_requests r ON r.id = s.request_id AND r.round = s.round"
+            " WHERE r.status IN ('pending', 'clarification') AND s.role = ANY(:roles)"
+            " AND s.status IN ('pending', 'waiting')"
+        ),
+        {"roles": list(user_roles(db, principal.user_id))},
+    ):
+        steps.setdefault(step.request_id, []).append(step)
+    return steps
+
+
 def approvals_summary(
     db: Session, principal: Principal, *, project_id: uuid.UUID | None = None
 ) -> dict[str, Any]:
     """O-11: the approvals still open, counted and valued, scoped as the inbox is.
 
     With `workflow.view_all`, the whole company. Otherwise the open requests this person
-    may see: the ones they raised, acted on, or can act on now. Open = pending or waiting
+    may see: the ones they raised, acted on, can act on now, or will be asked to sign at a
+    later step. Open = pending or waiting
     for clarification; `on_hold` counts open ones with a hold (GST and the like, which
     block approval). `waiting_for_me` is the person's own inbox. `waiting_on` counts the
     open ones by the designation whose turn it is; it names nobody. Amounts in paise.
@@ -767,10 +785,17 @@ def approvals_summary(
     if project_id is not None:
         rows = [r for r in rows if r.project_id == project_id]
     everything = VIEW_ALL in principal.permissions
-    seen = [r for r in rows if everything or _visible(db, principal, r)]
+    later = {} if everything else _still_to_sign(db, principal)
+    seen = [
+        r
+        for r in rows
+        if everything
+        or _visible(db, principal, r)
+        or any(_holds(db, principal, principal.user_id, r, s) for s in later.get(r.id, ()))
+    ]
     out = dict(empty)
     out["scope"] = "company" if everything else "mine"
-    by_ladder: dict[str, dict[str, int]] = {}
+    by_ladder: dict[str, dict[str, Any]] = {}
     for r in seen:
         amount = int(r.amount_paise or 0)
         out["open"] += 1
@@ -779,23 +804,33 @@ def approvals_summary(
         out[f"{r.status}_value_paise"] += amount
         if r.hold_reason:
             out["on_hold"] += 1
-        lad = by_ladder.setdefault(r.ladder, {"open": 0, "open_value_paise": 0})
+        lad = by_ladder.setdefault(
+            r.ladder, {"open": 0, "open_value_paise": 0, "waiting_on": {}, "waiting_for_me": 0}
+        )
         lad["open"] += 1
         lad["open_value_paise"] += amount
     out["by_ladder"] = by_ladder
     turns = db.execute(
         text(
-            "SELECT s.role, count(*) AS n FROM approval_steps s JOIN approval_requests r"
+            "SELECT r.ladder, s.role, count(*) AS n FROM approval_steps s JOIN approval_requests r"
             " ON r.id = s.request_id AND r.round = s.round"
-            " WHERE s.request_id = ANY(:ids) AND s.status = 'pending' GROUP BY s.role"
+            " WHERE s.request_id = ANY(:ids) AND s.status = 'pending'"
+            " GROUP BY r.ladder, s.role"
         ),
         {"ids": [r.id for r in seen]},
     ).all()
-    out["waiting_on"] = {t.role: int(t.n) for t in turns}
+    waiting_on: Counter[str] = Counter()
+    for t in turns:
+        waiting_on[t.role] += int(t.n)
+        by_ladder[t.ladder]["waiting_on"][t.role] = int(t.n)
+    out["waiting_on"] = dict(waiting_on)
     out["oldest_open_at"] = seen[0].created_at.isoformat() if seen else None
     mine = waiting_for(db, principal, project_id=project_id)
     out["waiting_for_me"] = mine["count"]
     out["waiting_for_me_value_paise"] = mine["value_paise"]
+    for ladder, count in mine["by_ladder"].items():
+        if ladder in by_ladder:
+            by_ladder[ladder]["waiting_for_me"] = count
     return out
 
 
@@ -809,4 +844,5 @@ def waiting_for(
         "count": len(items),
         "value_paise": sum(int(i["amount_paise"] or 0) for i in items),
         "oldest_at": items[0]["created_at"].isoformat() if items else None,
+        "by_ladder": dict(Counter(i["ladder"] for i in items)),
     }

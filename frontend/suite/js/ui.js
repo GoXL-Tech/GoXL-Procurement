@@ -94,9 +94,9 @@ const toneFor = (name, text) => {
   return /sav|paid|approved|committed|on time|verified|received|completed|ready/i.test(name) ? 'em' : '';
 };
 
-/** One figure. more: { note, icon, tone, href } */
+/** One figure. more: { note, icon, tone, href, up: the note is good news } */
 export const kpi = (name, text, more = {}) => h(`${more.href ? 'a' : 'div'}.kpi${(more.tone ?? toneFor(name, text)) ? `.${more.tone ?? toneFor(name, text)}` : ''}`,
-  { href: more.href }, h('span.lb', null, icon(more.icon ?? iconFor(name)), name), h('b', null, text), more.note && h('small', null, more.note));
+  { href: more.href }, h('span.lb', null, icon(more.icon ?? iconFor(name)), name), h('b', null, text), more.note && h(`small${more.up ? '.up' : ''}`, null, more.note));
 
 /** Boxes of figures: { key: value } from the back end, or [label, text, more] rows. */
 export function boxes(figures, only) {
@@ -125,10 +125,11 @@ const cell = (col, row, names) => {
   return show(col[0], row[col[0]], names);
 };
 const heading = (col) => (typeof col[1] === 'function' ? col[0] : col[1] ?? label(col[0]));
+const right = (c) => c[2] === 'num' || RIGHT.test(c[0]);
 const RIGHT = /(_paise|_bp|_pct|qty|quantity|count|days|rank|score)$/;
 
 /** Columns are 'field', ['field', 'Heading'] or ['Heading', (row, names) => content].
- * options: open(row) -> address, acts(row) -> buttons, empty, names. */
+ * A third entry 'num' puts it on the right. options: open(row) -> address, acts(row) -> buttons, empty, names. */
 export async function table(rows, columns, options = {}) {
   if (!rows.length) return h('p.empty', null, options.empty ?? 'Nothing here yet.');
   const cols = columns.filter(Boolean).map((c) => (Array.isArray(c) ? c : [c]));
@@ -136,13 +137,13 @@ export async function table(rows, columns, options = {}) {
   const acts = options.acts && rows.map((r) => [options.acts(r)].flat(4).filter(Boolean));
   const wide = acts?.some((a) => a.length);
   return h('div.scroll', null, h('table', null,
-    h('thead', null, h('tr', null, cols.map((c) => h(`th${RIGHT.test(c[0]) ? '.num' : ''}`, { scope: 'col' }, heading(c))),
+    h('thead', null, h('tr', null, cols.map((c) => h(`th${right(c) ? '.num' : ''}`, { scope: 'col' }, heading(c))),
       wide && h('th', { scope: 'col' }, h('span.sr', null, 'Actions')))),
     h('tbody', null, rows.map((row, i) => h('tr', null,
       cols.map((c, n) => {
         const inside = cell(c, row, names);
         const to = n === 0 && options.open?.(row);
-        return h(`td${RIGHT.test(c[0]) ? '.num' : ''}`, { 'data-label': heading(c) },
+        return h(`td${right(c) ? '.num' : ''}`, { 'data-label': heading(c) },
           to ? h('a', { href: to }, inside) : inside);
       }),
       wide && h('td.acts', null, acts[i]))))));

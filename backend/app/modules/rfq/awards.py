@@ -27,6 +27,23 @@ def register_awards(reader: AwardReader | None) -> None:
     _reader = reader
 
 
+# Bulk Orders depends on nothing here and is optional too: a requisition answered by a
+# call-off from a bulk order is bought, and needs no RFQ.
+CallOffReader = Callable[[Session, list[uuid.UUID]], set[uuid.UUID]]
+_call_offs: CallOffReader | None = None
+
+
+def register_call_offs(reader: CallOffReader | None) -> None:
+    global _call_offs
+    _call_offs = reader
+
+
+def called_off(db: Session, requisition_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    if _call_offs is None or not requisition_ids:
+        return set()
+    return _call_offs(db, requisition_ids)
+
+
 def awarded(db: Session, rfq_ids: list[uuid.UUID]) -> set[uuid.UUID]:
     if _reader is None or not rfq_ids:
         return set()

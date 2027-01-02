@@ -24,6 +24,7 @@ owns_tables:
   - ra_bills
   - ra_bill_lines
   - service_order_standards
+  - service_order_equipment
 api_prefix: /service-orders
 events_published:
   - service_orders.quantity_ordered

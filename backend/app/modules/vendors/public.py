@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.vendors import bank
 from app.modules.vendors.bank import PaymentAccount
+from app.modules.vendors.opening import opening_records, with_opening
 from app.modules.vendors.score import BANDS as SCORE_BANDS
 from app.modules.vendors.score import WEIGHTS as SCORE_WEIGHTS
 from app.modules.vendors.score import band as score_band
@@ -37,11 +38,13 @@ __all__ = [
     "eligible_vendors",
     "gstin_status",
     "is_eligible",
+    "opening_records",
     "own_letterhead",
     "party_refs",
     "payment_account",
     "score_band",
     "score_card",
+    "with_opening",
 ]
 
 CAPABILITY = "vendors.management"

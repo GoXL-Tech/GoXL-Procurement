@@ -32,6 +32,7 @@ owns_tables:
   - vendor_documents
   - vendor_document_reviews
   - vendor_bank_account_checks
+  - vendor_opening_records
   - vendor_tax_checks
   - vendor_alert_settings
 api_prefix: /vendors

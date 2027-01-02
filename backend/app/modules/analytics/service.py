@@ -153,6 +153,7 @@ def _money(
         "capex_total": sum(int(p["capex_budget_paise"]) for p in plans.values()),
         "tender_total": sum(int(p["tender_value_paise"]) for p in plans.values()),
         "planned_saving_total": sum(int(p["planned_saving_paise"]) for p in plans.values()),
+        "openings": _call("openings", db, actor) or {},
         "committed_total": int(committed.get("total_committed_paise", 0)) if committed else None,
         "has_plans": bool(plans),
         "has_committed": bool(committed),
@@ -162,13 +163,13 @@ def _money(
 def _rfq_counts(
     db: Session, actor: Principal, rows: list[dict[str, Any]] | None = None
 ) -> dict[str, Any] | None:
-    """An RFQ stays `open` after its award, so one with an award that stands is not counted
-    as open here: it is no longer collecting quotations."""
+    """An RFQ stays `open` after its award and while its rates are negotiated; neither is
+    counted as open here: it is no longer collecting quotations."""
     rfqs = _call("rfqs", db, actor) if rows is None else rows
     if rfqs is None:
         return None
     rfqs = list(rfqs)
-    open_rfqs = [r for r in rfqs if r.get("status") == "open"]
+    open_rfqs = [r for r in rfqs if r.get("status") == "open" and not r.get("in_negotiation")]
     awards = _call("award_statuses", db, [uuid.UUID(str(r["id"])) for r in open_rfqs]) or {}
     open_rfqs = [r for r in open_rfqs if str(r["id"]) not in awards]
     ready: int | None = None
@@ -190,13 +191,12 @@ def _rfq_counts(
 
 def _po_counts(orders: list[dict[str, Any]]) -> dict[str, int]:
     """The same four counts `purchase_orders` gives, for the orders of a narrowed screen."""
-    today = dt.date.today()
     live = [o for o in orders if o["status"] in ("issued", "acknowledged")]
     return {
         "live": len(live),
         "live_value_paise": sum(int(o["total_paise"]) for o in live),
         "awaiting_acknowledgement": sum(1 for o in live if o["status"] == "issued"),
-        "overdue": sum(1 for o in live if dt.date.fromisoformat(str(o["delivery_due"])) < today),
+        "overdue": sum(1 for o in live if o["overdue"]),
     }
 
 
@@ -229,8 +229,7 @@ def _po_summary(
         )
         late: dict[str, int] = {}
         for order in rows:
-            due = order.get("delivery_due")
-            if due and dt.date.fromisoformat(str(due)) < today:
+            if order.get("overdue"):
                 late[str(order["project_id"])] = late.get(str(order["project_id"]), 0) + 1
         out["late_by_project"] = late
     return out
@@ -407,16 +406,32 @@ def _plan(
     }
 
 
-def _savings(performance: dict[str, Any] | None) -> dict[str, Any] | None:
-    if performance is None or performance["kpis"]["savings_vs_tender_paise"] is None:
+def _savings(
+    performance: dict[str, Any] | None,
+    openings: dict[str, dict[str, Any]],
+    projects: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Saved against tender rates by the orders here and by those before this system."""
+    if performance is None:
         return None
+    live = performance["kpis"]["savings_vs_tender_paise"]
+    by_project = {
+        row["project"]: int(row["live_paise"])
+        for row in performance["savings_by_project"]
+        if row["live_paise"] is not None
+    }
+    before = {
+        p["code"]: int(openings[str(p["id"])]["saving_paise"])
+        for p in projects
+        if str(p["id"]) in openings
+    }
+    if live is None and not before:
+        return None
+    for code, saving in before.items():
+        by_project[code] = by_project.get(code, 0) + saving
     return {
-        "achieved_paise": performance["kpis"]["savings_vs_tender_paise"],
-        "by_project": {
-            row["project"]: row["live_paise"]
-            for row in performance["savings_by_project"]
-            if row["live_paise"] is not None
-        },
+        "achieved_paise": int(live or 0) + sum(before.values()),
+        "by_project": by_project,
     }
 
 
@@ -533,6 +548,10 @@ class _Asked:
     def orders(self) -> dict[str, Any] | None:
         return _po_summary(self.db, self.actor, self.desk.orders, narrowed=self.narrowed)
 
+    def invoices(self) -> list[dict[str, Any]] | None:
+        found = _call("invoices", self.db, self.actor, **_only(self.project_id))
+        return self.desk.invoices_of_category(found)
+
     def rfqs(self) -> dict[str, Any] | None:
         if self.desk.rfqs is None:
             return None
@@ -553,6 +572,11 @@ class _Asked:
         )
         return found
 
+    def savings(
+        self, money: dict[str, Any], performance: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        return _savings(performance, money["openings"], self.projects)
+
     def spend(self) -> dict[str, Any] | None:
         return _spend(self.db, self.actor, len(self.projects), self.project_id)
 
@@ -571,6 +595,7 @@ class _Asked:
                 "committed_paise": found["committed_total"],
                 "share_of_capex_bp": _share_bp(found["committed_total"] or 0, found["capex_total"]),
                 "by_month": found["by_month"],
+                "orders": sum(int(p["orders"]) for p in found["committed"].values()),
             }
         return found
 
@@ -587,7 +612,8 @@ class _Asked:
         received = self.desk.received_value() if self.category is None else {}
         for row in rows:
             ordered = row["committed_paise"] is not None
-            row["received_paise"] = received.get(row["project_id"], 0) if ordered else None
+            before = money["openings"].get(row["project_id"], {}).get("received_paise", 0)
+            row["received_paise"] = received.get(row["project_id"], 0) + before if ordered else None
         self.panels["by_project"] = rows
 
     def service_board(self) -> list[dict[str, Any]] | None:
@@ -607,6 +633,8 @@ class _Asked:
         if self.category is not None:
             ids = {r["id"] for r in self.desk.rfqs or ()}
         found = _call("charts", self.db, self.actor, rfq_ids=ids, **_only(self.project_id))
+        for row in (found or {}).get("price_distribution", ()):
+            row["item_code"] = self.desk.item_code(row.pop("item_id"))
         self.add(**(found or {}))
 
 
@@ -664,7 +692,7 @@ def _management(a: _Asked) -> tuple[str, ...]:
             "planned_saving_paise": money["planned_saving_total"],
         }
     pos, rfqs, performance = a.orders(), a.rfqs(), a.performance()
-    spend, savings = a.spend(), _savings(performance)
+    spend, savings = a.spend(), a.savings(money, performance)
     a.add(
         rfqs=rfqs,
         purchase_orders=pos,
@@ -673,6 +701,7 @@ def _management(a: _Asked) -> tuple[str, ...]:
         vendor_performance=_vendors_perform(performance),
         procurement_plan=a.plan(),
         past_purchases=a.of_company("past_purchases") or None,
+        invoices=_invoices(a.invoices(), len(a.projects)),
         payables=_payables(a.db, a.actor, a.project_id),
         stock=a.stock(),
     )
@@ -692,7 +721,7 @@ def _management(a: _Asked) -> tuple[str, ...]:
 
 def _procurement(a: _Asked) -> tuple[str, ...]:
     a.approvals()
-    a.money()
+    money = a.money()
     rfqs = a.rfqs()
     negotiated = {r["id"] for r in a.desk.rfqs or ()} if a.narrowed else None
     a.add(
@@ -701,7 +730,7 @@ def _procurement(a: _Asked) -> tuple[str, ...]:
         purchase_orders=a.orders(),
         requisitions=_requisition_summary(a.db, a.actor, a.project_id),
         negotiations=_negotiations(a.db, a.actor, negotiated),
-        savings=_savings(a.performance()),
+        savings=a.savings(money, a.performance()),
         procurement_plan=a.plan(),
     )
     a.buying(rfqs)
@@ -744,8 +773,7 @@ def _finance(a: _Asked) -> tuple[str, ...]:
     a.approvals()
     money = a.money()
     pos, spend = a.orders(), a.spend()
-    found = _call("invoices", a.db, a.actor, **_only(a.project_id))
-    bills = a.desk.invoices_of_category(found)
+    bills = a.invoices()
     a.add(
         purchase_orders=pos,
         spend=spend,
@@ -825,7 +853,10 @@ def ceo_summary(db: Session, actor: Principal) -> dict[str, Any]:
     approvals = _approvals(db, actor)
     risk = _risk(db, projects)
     performance = _call("performance", db, actor)
-    spend, savings = _spend(db, actor, len(projects)), _savings(performance)
+    spend, savings = (
+        _spend(db, actor, len(projects)),
+        _savings(performance, money["openings"], projects),
+    )
     figures: dict[str, Any] = {}
     served = _served(
         _add(

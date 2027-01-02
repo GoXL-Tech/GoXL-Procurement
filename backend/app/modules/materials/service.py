@@ -346,15 +346,15 @@ def _item_view(row: Any) -> dict[str, Any]:
     }
 
 
-def item_categories(db: Session) -> dict[str, str]:
-    """Item id -> the name of its category, for the company's own catalogue."""
+def item_briefs(db: Session) -> dict[str, dict[str, str | None]]:
+    """Item id -> its code, HSN code and category name, for the company's own catalogue."""
     rows = db.execute(
         text(
-            "SELECT i.id, c.name FROM material_items i"
+            "SELECT i.id, i.item_code, i.hsn_code, c.name FROM material_items i"
             " JOIN material_categories c ON c.id = i.category_id"
         )
     ).all()
-    return {str(r.id): r.name for r in rows}
+    return {str(r.id): {"code": r.item_code, "hsn": r.hsn_code, "category": r.name} for r in rows}
 
 
 def get_item(db: Session, item_id: uuid.UUID) -> dict[str, Any]:

@@ -17,7 +17,7 @@ from app.core.errors import Forbidden, NotAvailable
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
 from app.modules.payables.public import InvalidPayment
-from app.modules.service_orders import finance, service, standards
+from app.modules.service_orders import equipment, finance, service, standards
 from app.modules.vendors.public import companies_of_vendor
 from app.platform.entitlements.public import requires
 
@@ -183,6 +183,29 @@ def cancel(order_id: uuid.UUID, body: ReasonIn, ctx: CreateCtx) -> dict[str, Any
 @router.post("/service-orders/{order_id}/complete")
 def complete(order_id: uuid.UUID, ctx: CreateCtx) -> dict[str, Any]:
     return _run(service.mark_completed, ctx.db, ctx.principal, order_id)
+
+
+class EquipmentIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    name: Annotated[str, Field(min_length=2, max_length=120)]
+    spec: Annotated[str | None, Field(max_length=200)] = None
+    owner: Literal["contractor", "company"] = "contractor"
+    qty: Annotated[int, Field(ge=1, le=1000)] = 1
+    registration: Annotated[str | None, Field(max_length=40)] = None
+    rate_paise: Annotated[int | None, Field(ge=0, le=10**13)] = None
+    rate_unit: Annotated[str | None, Field(max_length=30)] = None
+    from_date: date | None = None
+    to_date: date | None = None
+
+
+@router.post("/service-orders/{order_id}/equipment", status_code=201)
+def add_equipment(order_id: uuid.UUID, body: EquipmentIn, ctx: CreateCtx) -> dict[str, Any]:
+    return equipment.add(ctx.db, ctx.principal, order_id, body.model_dump())
+
+
+@router.delete("/service-orders/{order_id}/equipment/{equipment_id}", status_code=204)
+def remove_equipment(order_id: uuid.UUID, equipment_id: uuid.UUID, ctx: CreateCtx) -> None:
+    equipment.remove(ctx.db, ctx.principal, order_id, equipment_id)
 
 
 @router.post("/service-orders/{order_id}/ra-bills", status_code=201)

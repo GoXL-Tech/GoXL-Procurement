@@ -36,6 +36,8 @@ READERS = (
     "quote_counts",  # quotations: live quotes per RFQ
     "po_counts",  # purchase_orders: live, awaiting acknowledgement, overdue
     "po_committed",  # purchase_orders: committed value per project and month
+    "openings",  # capex: what each project had bought before this system was used
+    "called_off",  # bulk_orders: requisitions answered by a call-off, with its order
     "po_listing",  # purchase_orders: orders, for per-project and due-date counts
     "departments",  # platform: a project's departments and their CAPEX shares
     "vendors",  # vendors: this company's vendors and their relationship status
@@ -45,6 +47,7 @@ READERS = (
     # Each of these also needs the owning screen's own permission (`wire_analytics`): most
     # are company-wide there, and the dashboard permission alone must not open them.
     "invoices",  # invoices: purchase invoices with their status
+    "invoice_match",  # invoices: one invoice against its order and receipts, as of now
     "payables",  # payables: unpaid, overdue and accrued bills
     "service_orders",  # service_orders: work orders, billed and waiting
     "stock",  # inventory: stock and asset totals
@@ -61,7 +64,7 @@ READERS = (
     "award_statuses",  # quotations: awards waiting for approval or approved
     "order_list",  # purchase_orders: the ones this person may open
     "order_lines",  # purchase_orders: what each order asks for
-    "item_categories",  # materials: the category of each material
+    "items",  # materials: code, HSN and category of each material
 )
 
 _registered: dict[str, Callable[..., Any]] = {}

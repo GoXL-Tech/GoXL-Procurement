@@ -35,7 +35,13 @@ from app.modules.reporting.live import every_line
 from app.modules.requisitions.public import listing as requisition_listing
 from app.modules.rfq.public import listing as rfq_listing
 from app.modules.vendors.public import SCORE_BANDS as BANDS
-from app.modules.vendors.public import party_refs, score_band, score_card
+from app.modules.vendors.public import (
+    opening_records,
+    party_refs,
+    score_band,
+    score_card,
+    with_opening,
+)
 from app.platform.projects.public import listing as project_listing
 from app.platform.projects.public import sees_every_project
 
@@ -192,8 +198,10 @@ class Book:
                     )
             today = _today()
             out = {}
-            for vid in set(orders) | set(ratios):
+            before = opening_records(self.db)
+            for vid in set(orders) | set(ratios) | set(before):
                 c = score_card(orders.get(vid, []), self.deliveries, ratios.get(vid), today)
+                c = with_opening(c, before.get(vid))
                 if c["orders"] or ratios.get(vid):
                     out[vid] = c
             return out

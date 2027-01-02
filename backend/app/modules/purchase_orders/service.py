@@ -164,7 +164,10 @@ def _view(
         "closed_at": row.closed_at.isoformat() if row.closed_at else None,
         "closed_by": str(row.closed_by) if row.closed_by else None,
         "close_reason": row.close_reason,
-        "overdue": row.status in OPEN_STATUSES and row.delivery_due < dt.date.today(),
+        # An order that has arrived in full is not late, even before anyone closes it.
+        "overdue": row.status in OPEN_STATUSES
+        and row.delivery_due < dt.date.today()
+        and (received or {}).get("status") != "full",
         # Receive Material, when the company has it, says what has been accepted.
         "received": received if receipts_known else None,
         # Null on an order raised from an award: it is not a call-off, which is a fact,
@@ -758,16 +761,18 @@ def counts(db: Session, actor: Principal) -> dict[str, Any]:
         "SELECT count(*) FILTER (WHERE status = ANY(:statuses)) AS live,"  # noqa: S608
         " coalesce(sum(total_paise) FILTER (WHERE status = ANY(:statuses)), 0) AS value,"
         " count(*) FILTER (WHERE status = 'issued') AS awaiting_acknowledgement,"
-        " count(*) FILTER (WHERE status = ANY(:statuses)"
-        "   AND delivery_due < current_date) AS overdue"
+        " array_agg(id) FILTER (WHERE status = ANY(:statuses)"
+        "   AND delivery_due < current_date) AS past_due"
         f" FROM purchase_orders WHERE true{where}"
     )
     row = db.execute(text(sql), params).one()
+    past_due = list(row.past_due or [])
+    arrived = (receipt_status(db, actor, past_due) or {}) if past_due else {}
     return {
         "live": int(row.live),
         "live_value_paise": int(row.value),
         "awaiting_acknowledgement": int(row.awaiting_acknowledgement),
-        "overdue": int(row.overdue),
+        "overdue": sum(1 for i in past_due if arrived.get(str(i)) != "full"),
     }
 
 
@@ -785,6 +790,9 @@ def committed(
     a delivered and closed order is money committed, and a budget that forgot it would
     read as unspent.
 
+    The value is the goods with freight and other charges, **ex-GST**: a CAPEX budget is
+    made from tender rates, which carry no GST either.
+
     It is **not** money spent. What was actually received and invoiced is goods receipts
     and invoices, neither of which exists; a caller that needs "actual" must say so is
     missing rather than show this figure in its place.
@@ -801,7 +809,7 @@ def committed(
     rows = db.execute(
         text(
             "SELECT project_id, count(*) AS orders,"  # noqa: S608
-            " coalesce(sum(total_paise), 0) AS committed"
+            " coalesce(sum(landed_value_paise), 0) AS committed"
             f" FROM purchase_orders WHERE status = ANY(:statuses){where}"
             " GROUP BY project_id"
         ),
@@ -810,7 +818,7 @@ def committed(
     months = db.execute(
         text(
             "SELECT to_char(date_trunc('month', issued_at), 'YYYY-MM') AS month,"  # noqa: S608
-            " count(*) AS orders, coalesce(sum(total_paise), 0) AS committed"
+            " count(*) AS orders, coalesce(sum(landed_value_paise), 0) AS committed"
             f" FROM purchase_orders WHERE status = ANY(:statuses){where}"
             " GROUP BY 1 ORDER BY 1"
         ),
