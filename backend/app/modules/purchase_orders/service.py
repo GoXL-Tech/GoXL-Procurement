@@ -34,7 +34,7 @@ from app.core.events import publish
 from app.core.money import to_paise
 from app.core.principal import OrgKind, Principal
 from app.modules.materials.public import approved_left, record_price, record_quantity
-from app.modules.purchase_orders import ports
+from app.modules.purchase_orders import ports, terms
 from app.modules.requisitions.public import for_order as requisition_for_order
 from app.modules.rfq.public import for_order as rfq_for_order
 from app.modules.vendors.public import party_refs
@@ -42,12 +42,15 @@ from app.platform.access.public import SUPER_ADMIN, user_roles
 from app.platform.audit.public import record
 from app.platform.organisations.public import business_model
 from app.platform.projects.public import projects_of, sees_every_project
+from app.platform.workflow import public as workflow
 
 MODULE = "purchase_orders"
 CAPABILITY = "purchase_orders.core"
 VIEW_ALL = "purchase_orders.view_all"
 CANCEL = "purchase_orders.cancel"
 CLOSE = "purchase_orders.close"
+RECORD = "purchase_orders.record"
+TERMS = "purchase_orders.terms"
 OPEN_STATUSES = ("issued", "acknowledged")
 
 _COLUMNS = (
@@ -56,7 +59,8 @@ _COLUMNS = (
     " credit_days, delivery_days, delivery_due, basic_value_paise, landed_value_paise,"
     " gst_amount_paise, total_paise, awarded_by, issued_at, acknowledged_at,"
     " acknowledged_by, dispatched_on, dispatch_reference, cancelled_at, cancelled_by,"
-    " cancel_reason, closed_at, closed_by, close_reason, call_off_id, source_reference"
+    " cancel_reason, closed_at, closed_by, close_reason, call_off_id, source_reference,"
+    " terms, dispatch_vehicle, acknowledged_for_vendor, dispatch_for_vendor"
 )
 
 # Figures Aarya's goods receipt will fill in. Returned as None and named, never as 0,
@@ -159,6 +163,10 @@ def _view(
         "acknowledged_at": row.acknowledged_at.isoformat() if row.acknowledged_at else None,
         "dispatched_on": row.dispatched_on.isoformat() if row.dispatched_on else None,
         "dispatch_reference": row.dispatch_reference,
+        "dispatch_vehicle": row.dispatch_vehicle,
+        # Recorded by the company, for a vendor who told it outside the portal.
+        "acknowledged_for_vendor": row.acknowledged_for_vendor,
+        "dispatch_for_vendor": row.dispatch_for_vendor,
         "cancelled_at": row.cancelled_at.isoformat() if row.cancelled_at else None,
         "cancel_reason": row.cancel_reason,
         "closed_at": row.closed_at.isoformat() if row.closed_at else None,
@@ -449,6 +457,7 @@ def issue_from_approval(db: Session, *, org_id: uuid.UUID, approval_id: uuid.UUI
             "by": award["decided_by"],
         },
     )
+    terms.keep_on(db, po_id)
     db.execute(
         text(
             "INSERT INTO purchase_order_lines (id, org_id, po_id, line_ref, item_kind,"
@@ -603,6 +612,7 @@ def issue_from_call_off(db: Session, *, org_id: uuid.UUID, call_off: dict[str, A
             "by": call_off["released_by"],
         },
     )
+    terms.keep_on(db, po_id)
     db.execute(
         text(
             "INSERT INTO purchase_order_lines (id, org_id, po_id, line_ref, item_kind,"
@@ -742,13 +752,114 @@ def listing(
     )
     rows = db.execute(text(sql), params).all()
     received = _receipts_for(db, actor, [r.id for r in rows])
-    return [
-        _view(row, received=(received or {}).get(str(row.id)), receipts_known=received is not None)
-        for row in rows
+    lines: dict[str, list[Any]] = {}
+    for line in db.execute(
+        text(
+            "SELECT po_id, line_ref, description, uom, quantity FROM purchase_order_lines"
+            " WHERE po_id = ANY(:ids) ORDER BY line_ref"
+        ),
+        {"ids": [r.id for r in rows]},
+    ):
+        lines.setdefault(str(line.po_id), []).append(line)
+    return [_listed(row, lines.get(str(row.id), []), received) for row in rows]
+
+
+def record_for_vendor(
+    db: Session,
+    actor: Principal,
+    po_id: uuid.UUID,
+    *,
+    dispatched_on: dt.date | None = None,
+    reference: str | None = None,
+    vehicle: str | None = None,
+    note: str | None = None,
+) -> dict[str, Any]:
+    """The company writes down what a vendor told it outside the portal: that it accepts the
+    order, or, with a date, that the goods are on their way. The order says who recorded it."""
+    row = _po_or_refuse(db, actor, po_id)
+    if RECORD not in actor.permissions:
+        raise Forbidden()
+    row = _row(db, po_id, lock=True)
+    if dispatched_on is None:
+        if row.status != "issued":
+            raise Conflict(f"a purchase order that is {row.status} cannot be acknowledged")
+    else:
+        if row.status != "acknowledged":
+            raise Conflict("record that the vendor accepts the order first")
+        if row.dispatched_on is not None:
+            raise Conflict("the dispatch has already been recorded")
+        if dispatched_on > dt.date.today():
+            raise Conflict("a dispatch date cannot be in the future")
+        if not (reference or vehicle or "").strip():
+            raise Conflict("give the LR or docket number, or the vehicle number")
+    changed = (
+        "status = 'acknowledged', acknowledged_at = now(), acknowledged_by = :by,"
+        " acknowledged_for_vendor = true"
+        if dispatched_on is None
+        else "dispatched_on = :on, dispatch_reference = :ref, dispatch_vehicle = :vehicle,"
+        " dispatch_recorded_at = now(), dispatch_for_vendor = true"
+    )
+    db.execute(
+        text(
+            f"UPDATE purchase_orders SET {changed}, updated_at = now() WHERE id = :p"  # noqa: S608
+        ),
+        {
+            "p": po_id,
+            "by": actor.user_id,
+            "on": dispatched_on,
+            "ref": (reference or "").strip() or None,
+            "vehicle": (vehicle or "").strip() or None,
+        },
+    )
+    what = "accepted" if dispatched_on is None else "dispatched"
+    record(
+        db,
+        org_id=actor.org_id,
+        action=f"purchase_orders.{what}_for_vendor",
+        actor_user_id=actor.user_id,
+        subject_type="purchase_order",
+        subject_id=str(po_id),
+        data={
+            "ref": row.number,
+            "note": f"Recorded for the vendor: {what}" + (f". {note.strip()}" if note else ""),
+        },
+    )
+    return get(db, actor, po_id)
+
+
+def _listed(
+    row: Any, lines: list[Any], received: dict[str, dict[str, Any]] | None
+) -> dict[str, Any]:
+    """A row of the list: also what was ordered, how much of it has come and how late it is."""
+    mine = (received or {}).get(str(row.id))
+    out = _view(row, received=mine, receipts_known=received is not None)
+    out["items"] = [
+        {"description": x.description, "quantity": str(x.quantity), "uom": x.uom} for x in lines
     ]
+    # Each line counts the same: bags and kilograms cannot be added together.
+    shares = [
+        min(Decimal(1), Decimal(mine["by_line"][x.line_ref]) / x.quantity) for x in lines if mine
+    ]
+    out["received_pct"] = (
+        int(sum(shares) * 100 / len(shares)) if shares else (0 if received is not None else None)
+    )
+    out["days_late"] = (dt.date.today() - row.delivery_due).days if out["overdue"] else None
+    return out
 
 
-def counts(db: Session, actor: Principal) -> dict[str, Any]:
+def made_from(db: Session, rfq_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
+    """The live order of each of these RFQs: its number and status, never its price."""
+    rows = db.execute(
+        text(
+            "SELECT rfq_id, id, number, status, delivery_due FROM purchase_orders"
+            " WHERE rfq_id = ANY(CAST(:ids AS uuid[])) AND status <> 'cancelled'"
+        ),
+        {"ids": [str(i) for i in rfq_ids]},
+    )
+    return [dict(r) for r in rows.mappings()]
+
+
+def counts(db: Session, actor: Principal, *, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """The screen's count boxes: live orders and their value, how many are waiting for the
     vendor to acknowledge, and how many are past their delivery date.
 
@@ -757,6 +868,9 @@ def counts(db: Session, actor: Principal) -> dict[str, Any]:
     _buyer_or_refuse(actor)
     where, params = _scope(db, actor)
     params["statuses"] = list(OPEN_STATUSES)
+    if project_id is not None:
+        where += " AND project_id = :only"
+        params["only"] = project_id
     sql = (
         "SELECT count(*) FILTER (WHERE status = ANY(:statuses)) AS live,"  # noqa: S608
         " coalesce(sum(total_paise) FILTER (WHERE status = ANY(:statuses)), 0) AS value,"
@@ -841,6 +955,58 @@ def committed(
     }
 
 
+def bought(
+    db: Session, actor: Principal, project_id: uuid.UUID | None = None
+) -> list[dict[str, Any]]:
+    """Every line of the orders in force: its value ex-GST, its rate, and what of it has been
+    accepted at site (None when nobody records receipts). Newest order first. Freight and
+    other charges belong to an order, not to a line, and are not in these values."""
+    _buyer_or_refuse(actor)
+    where, params = _scope(db, actor)
+    params["statuses"] = list(COMMITTED_STATUSES)
+    if project_id is not None:
+        where += " AND project_id = :only"
+        params["only"] = project_id
+    orders = {
+        r.id: r
+        for r in db.execute(
+            text(
+                "SELECT id, project_id, issued_at FROM purchase_orders"  # noqa: S608
+                f" WHERE status = ANY(:statuses){where}"
+            ),
+            params,
+        )
+    }
+    if not orders:
+        return []
+    received = _receipts_for(db, actor, list(orders))
+    rows = db.execute(
+        text(
+            "SELECT po_id, line_ref, project_line_id, quantity, basic_rate_paise,"
+            " basic_value_paise FROM purchase_order_lines WHERE po_id = ANY(:ids)"
+        ),
+        {"ids": list(orders)},
+    ).all()
+    rows = sorted(rows, key=lambda r: orders[r.po_id].issued_at, reverse=True)
+    out = []
+    for r in rows:
+        came = None
+        if received is not None:
+            by_line = received.get(str(r.po_id), {}).get("by_line", {})
+            came = Decimal(str(by_line.get(r.line_ref, 0)))
+        out.append(
+            {
+                "project_id": str(orders[r.po_id].project_id),
+                "project_line_id": str(r.project_line_id) if r.project_line_id else None,
+                "quantity": r.quantity,
+                "rate_paise": r.basic_rate_paise,
+                "value_paise": r.basic_value_paise,
+                "received_paise": None if came is None else to_paise(came * r.basic_rate_paise),
+            }
+        )
+    return out
+
+
 def get(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any]:
     row = _po_or_refuse(db, actor, po_id)
     received = _receipts_for(db, actor, [po_id])
@@ -862,7 +1028,12 @@ def print_view(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any
     order is what was ordered and agreed, and what has arrived since belongs on the screen
     and on the goods receipt, not on the order the vendor was sent.
     """
+    from app.modules.quotations.public import approval_request_of
+
     row = _po_or_refuse(db, actor, po_id)
+    request_id = approval_request_of(db, row.approval_id) if row.approval_id else None
+    vendor_id = uuid.UUID(str(row.vendor_org_id))
+    vendor = party_refs(db, actor.org_id, [vendor_id]).get(vendor_id)
     # A call-off order has no RFQ and no approval of its own: it names the call-off and
     # the bulk order it draws on, which is the whole of its provenance.
     rfq = rfq_for_order(db, uuid.UUID(str(row.rfq_id))) if row.rfq_id else None
@@ -871,7 +1042,12 @@ def print_view(db: Session, actor: Principal, po_id: uuid.UUID) -> dict[str, Any
         "rfq_number": rfq["number"] if rfq else None,
         "required_by": rfq["required_by"].isoformat() if rfq else row.delivery_due.isoformat(),
         # The approval chain itself belongs to the engine; the screen links to it by id.
-        "approval_id": str(row.approval_id) if row.approval_id else None,
+        "approval_id": str(request_id) if request_id else None,
+        "approved_by": workflow.signatures(db, request_id) if request_id else [],
+        "vendor": {"name": vendor.name, "gstin": vendor.gstin, "city": vendor.city}
+        if vendor
+        else None,
+        "terms": row.terms,
         "source_reference": row.source_reference,
     }
 
@@ -1102,8 +1278,13 @@ def for_vendor(db: Session, actor: Principal) -> list[dict[str, Any]]:
         row = dict(line)
         row["quantity"] = str(row["quantity"])
         lines.setdefault(str(row.pop("po_id")), []).append(row)
+    extras = {
+        str(r.id): r for r in db.execute(text("SELECT * FROM purchase_order_extras_for_vendor()"))
+    }
     for order in orders:
         order["lines"] = lines.get(str(order["id"]), [])
+        order["terms"] = extras[str(order["id"])].terms
+        order["dispatch_vehicle"] = extras[str(order["id"])].dispatch_vehicle
     return orders
 
 
@@ -1143,6 +1324,7 @@ def record_dispatch(
     *,
     dispatched_on: dt.date,
     reference: str,
+    vehicle: str | None = None,
 ) -> dict[str, Any]:
     """Contract X4: the vendor's dispatch details - the date and the LR or docket number.
 
@@ -1161,4 +1343,9 @@ def record_dispatch(
     )
     if not moved:
         raise Conflict(f"a purchase order that is {order['status']} cannot be dispatched")
+    if vehicle and vehicle.strip():
+        db.execute(
+            text("SELECT purchase_order_record_vehicle(:p, :v)"),
+            {"p": po_id, "v": vehicle.strip()},
+        )
     return vendor_view(db, actor, po_id)

@@ -119,6 +119,10 @@ input[type=checkbox]{width:auto;min-height:0}[aria-invalid=true]{border-color:va
 .field small,fieldset small{display:block;color:var(--mut);margin-top:3px;font-size:11.5px}.field small.bad{color:var(--red)}.field small.bad:empty{display:none}
 .wide{grid-column:1/-1}.field.check{display:flex;gap:8px;align-items:center}.field.check>span{margin:0;order:1;font-size:12.5px;color:var(--tx)}
 fieldset{border:1px solid var(--line);border-radius:8px;margin:0;padding:10px 12px;min-width:0}legend{padding:0 4px;margin:0}
+.lineHead{grid-column:1/-1}
+.pick{display:flex;gap:8px;align-items:center;white-space:nowrap}
+.pick input{width:18px;height:18px;min-height:0;margin:0;flex:none}
+.scroll+.scroll{margin-top:14px}
 .line{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;align-items:end;padding:8px 0;border-bottom:1px dashed var(--line)}
 .formActs{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.formError{color:#8e2a2a;background:var(--red-l);border:1px solid #f2b9b9;padding:9px 12px;border-radius:9px;margin:12px 0 0}
 dialog{border:0;border-radius:14px;padding:0 20px 14px;width:min(720px,94vw);max-height:90vh;overflow:auto;color:inherit;box-shadow:0 24px 60px rgba(9,25,44,.35);animation:pop .15s}dialog::backdrop{background:rgba(9,25,44,.5)}
@@ -199,15 +203,18 @@ main:has(>.notice.preview){padding-bottom:0}
 }
 @media(max-width:900px){.choices{grid-template-columns:minmax(0,1fr)}.choices .bd{flex-wrap:wrap}}
 @media(max-width:700px){.filters.line1 .phone{display:block}.filters.line1 .say{display:none}#top .proj,#top .swap{display:none}}
-@media print{#side,#top,#ask,#edgeTab,#tourOffer,#preview,#toasts,.pagehead .acts,.tabs,.filters{display:none!important}main{margin:0;padding:0}.card,.kpi{box-shadow:none;break-inside:avoid}}
+/* an order as a document */
+.doc{background:#fff;border:1px solid var(--line);border-radius:10px;padding:32px;max-width:900px;margin:0 auto;font-size:13.5px}.doc h1{font-size:22px;margin:0 0 6px}.doc h2{font-size:18px;margin:0 0 4px}.doc h3{font-size:13px;margin:16px 0 6px}.doc p{margin:2px 0}.doc header,.docTwo,.doc footer{display:flex;justify-content:space-between;gap:32px;flex-wrap:wrap}.doc header{border-bottom:2px solid var(--tx);padding-bottom:14px;margin-bottom:12px}.docNo{text-align:right}.docTwo{margin-bottom:14px}.docTwo>div{max-width:48%}.docTwo h3{margin-top:0}.docTwo dl{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:0}.docTwo dt{color:var(--mut)}.docTwo dd{margin:0}.docSum{width:auto;margin:10px 0 10px auto}.docSum tr:last-child *{font-weight:700;border-top:1px solid var(--tx)}.doc ol{margin:0;padding-left:18px}.doc li{margin:5px 0;white-space:pre-wrap}.doc footer{margin-top:64px}.doc footer div{border-top:1px solid var(--tx);padding-top:6px;min-width:220px}
+@media print{.doc{border:0;padding:0;max-width:none}.pagehead{display:none!important}#side,#top,#ask,#edgeTab,#tourOffer,#preview,#toasts,.pagehead .acts,.tabs,.filters{display:none!important}main{margin:0;padding:0}.card,.kpi{box-shadow:none;break-inside:avoid}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 /* AI cards, rank badges and the assistant's small parts */
 .aihd{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.btn.ai{background:var(--vio);border-color:var(--vio);color:#fff}.btn.ai:hover{filter:brightness(1.08);background:var(--vio)}
 .rank{display:inline-grid;place-items:center;min-width:30px;height:24px;padding:0 7px;border-radius:7px;background:#e3ebf5;color:var(--navy);font-weight:700;font-size:12px}.rank.first{background:var(--em-d);color:#fff}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.as-hero .chips{justify-content:center}.chips .btn{white-space:normal;text-align:left;min-height:32px;padding:6px 12px;border-radius:18px}
 .msg small{display:block;color:var(--mut);margin-top:8px}.found{margin-top:10px}.as-do{display:grid;gap:6px;margin:0 4px 12px}.as-do .btn{white-space:normal;text-align:left;padding:7px 10px}.as-past{display:flex;align-items:center}.as-past .as-q{flex:1}.as-past .icon-btn{width:28px;height:28px;border:0;background:none;flex:none}
+.more{margin:26px 0 12px;font-size:16px}
 /* Add your BOQ, costs and rules */
-.steps{display:flex;gap:18px;flex-wrap:wrap;list-style:none;margin:0 0 16px;padding:0;color:var(--mut);font-size:13px;font-weight:600}.steps li{display:flex;align-items:center;gap:7px}.steps span{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;border:1px solid var(--line);background:#fff;font-size:12px}.steps .on{color:var(--tx)}.steps .on span{background:var(--em);border-color:var(--em);color:#fff}.steps .done span{background:var(--em-l,#e6f6ef);border-color:var(--em);color:#0b6b4b}
+.steps{display:flex;gap:18px;flex-wrap:wrap;list-style:none;margin:0 0 16px;padding:0;color:var(--mut);font-size:13px;font-weight:600}.steps li{display:flex;align-items:center;gap:7px}.steps span{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;border:1px solid var(--line);background:#fff;font-size:12px}.steps small{display:block;font-weight:400;font-size:12px}.steps .on{color:var(--tx)}.steps .on span{background:var(--em);border-color:var(--em);color:#fff}.steps .done span{background:var(--em-l,#e6f6ef);border-color:var(--em);color:#0b6b4b}
 .drop{display:flex;flex-direction:column;align-items:center;gap:5px;width:100%;padding:34px 16px;border:2px dashed #b9c5d3;border-radius:12px;background:#fafbfd;color:var(--mut);font:inherit;font-size:12.8px;cursor:pointer}.drop b{color:var(--tx);font-size:14.5px}.drop:hover,.drop.over{border-color:var(--em);background:#f2fbf7}.drop:disabled{cursor:progress;opacity:.8}
 small.warn{display:block;color:#8a5200;margin-top:3px}.list{margin:0;padding-left:18px;display:grid;gap:5px}.uses{font-size:12px;color:var(--mut)}.uses summary{cursor:pointer}.uses ul{margin:4px 0 0;padding-left:16px}.ux-rule{margin-bottom:0}
 /* Project schedule and client billing */

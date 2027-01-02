@@ -26,6 +26,7 @@
     gst_vendors(db, actor)                        GST compliance and credit at risk per vendor
                                                   (the caller has checked `payables.view` /
                                                   `payables.gst.view`)
+    by_code(db, actor)                            tax and value per HSN / SAC (same check)
     hold_reason(db, module, subject_type, subject_id) -> str | None
                                                   GST hold blocks payment approval (BR-504)
 
@@ -44,7 +45,7 @@ from app.modules.payables.bills import (
 )
 from app.modules.payables.bills import pending as pending_bills
 from app.modules.payables.bills import summary as bills_summary
-from app.modules.payables.gst import GstInvoice, hold_reason, register_gst_invoice_source
+from app.modules.payables.gst import GstInvoice, by_code, hold_reason, register_gst_invoice_source
 from app.modules.payables.gst_proofs import vendor_compliance as gst_vendors
 from app.modules.payables.service import (
     CAPABILITY,
@@ -65,6 +66,7 @@ __all__ = [
     "PendingBill",
     "add_site_purchase_bill",
     "bills_summary",
+    "by_code",
     "gst_vendors",
     "hold_reason",
     "pay_bill",

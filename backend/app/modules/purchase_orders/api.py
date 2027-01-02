@@ -21,7 +21,7 @@ from app.modules.purchase_orders import events as _events  # noqa: F401
 # Importing `events` here is what registers the relay handler - and with it BR-401: the
 # module registry imports `api` at start-up, and nothing else would pull `events` in.
 from app.modules.purchase_orders import reminders as _reminders  # noqa: F401 - registers the source
-from app.modules.purchase_orders import service
+from app.modules.purchase_orders import service, terms
 from app.platform.entitlements.public import requires
 
 router = APIRouter(prefix="/purchase-orders", tags=["purchase orders"])
@@ -73,15 +73,40 @@ class DispatchIn(BaseModel):
 
     dispatched_on: dt.date
     reference: str = Field(min_length=1, max_length=100)
+    vehicle: str | None = Field(default=None, max_length=40)
+
+
+class ForVendorIn(BaseModel):
+    """Without a dispatch date it is the vendor's acceptance that is recorded."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dispatched_on: dt.date | None = None
+    reference: str | None = Field(default=None, max_length=100)
+    vehicle: str | None = Field(default=None, max_length=40)
+    note: str | None = Field(default=None, max_length=500)
+
+
+Clause = Annotated[str | None, Field(max_length=2000)]
+
+
+class TermsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    warranty: Clause = None
+    late_delivery: Clause = None
+    inspection: Clause = None
+    delivery: Clause = None
+    other: Clause = None
 
 
 # -- the buyer's side -------------------------------------------------------------------------
 
 
 @router.get("/counts", dependencies=[Licensed])
-def counts(ctx: ViewerDep) -> dict[str, Any]:
+def counts(ctx: ViewerDep, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """Live orders and their value, awaiting acknowledgement, overdue."""
-    return service.counts(ctx.db, ctx.principal)
+    return service.counts(ctx.db, ctx.principal, project_id=project_id)
 
 
 @router.get("", dependencies=[Licensed])
@@ -96,6 +121,17 @@ def listing(
     )
 
 
+@router.get("/terms", dependencies=[Licensed])
+def standard_terms(ctx: ViewerDep) -> dict[str, str]:
+    """The terms printed on every new order."""
+    return terms.standard(ctx.db)
+
+
+@router.put("/terms", dependencies=[Depends(requires(service.CAPABILITY, service.TERMS))])
+def put_standard_terms(body: TermsIn, ctx: BuyerDep) -> dict[str, str]:
+    return terms.put(ctx.db, ctx.principal, body.model_dump())
+
+
 @router.get("/{po_id}", dependencies=[Licensed])
 def get(po_id: uuid.UUID, ctx: ViewerDep) -> dict[str, Any]:
     return service.get(ctx.db, ctx.principal, po_id)
@@ -105,6 +141,12 @@ def get(po_id: uuid.UUID, ctx: ViewerDep) -> dict[str, Any]:
 def document(po_id: uuid.UUID, ctx: ViewerDep) -> dict[str, Any]:
     """Everything a printed or saved purchase order needs; the front end renders it."""
     return service.print_view(ctx.db, ctx.principal, po_id)
+
+
+@router.post("/{po_id}/for-vendor", dependencies=[Licensed])
+def record_for_vendor(po_id: uuid.UUID, body: ForVendorIn, ctx: BuyerDep) -> dict[str, Any]:
+    """Record a vendor's acceptance or dispatch that came by telephone or on paper."""
+    return service.record_for_vendor(ctx.db, ctx.principal, po_id, **body.model_dump())
 
 
 @router.post("/{po_id}/cancel", dependencies=[Licensed])
@@ -143,6 +185,4 @@ def acknowledge(po_id: uuid.UUID, ctx: VendorDep) -> dict[str, Any]:
 
 @router.post("/vendor/{po_id}/dispatch")
 def dispatch(po_id: uuid.UUID, body: DispatchIn, ctx: VendorDep) -> dict[str, Any]:
-    return service.record_dispatch(
-        ctx.db, ctx.principal, po_id, dispatched_on=body.dispatched_on, reference=body.reference
-    )
+    return service.record_dispatch(ctx.db, ctx.principal, po_id, **body.model_dump())

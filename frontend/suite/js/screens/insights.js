@@ -1,5 +1,5 @@
 import { del, download, get, post, save, upload } from '../api.js';
-import { can, me } from '../me.js';
+import { can, codes, me } from '../me.js';
 import { pick } from '../lookups.js';
 import { PAL, chart } from '../charts.js';
 import { icon } from '../icons.js';
@@ -120,9 +120,9 @@ export function history(route) {
     importer('Import past purchases', { send: (v, confirm) => upload('reporting/history/import', { ...v, confirm }) })],
   tabs(route, [
     ['analysis', 'Analysis', async () => {
-      const a = await get('reporting/history/analysis', Object.fromEntries(['year', 'category', 'project'].map((k) => [k, route.params.get(k)])));
+      const a = await get('reporting/history/analysis', { year: route.params.get('year'), category: route.params.get('category'), project: codes.get(route.params.get('project_id')) ?? null });
       const side = a.side_chart;
-      return [filters(route, [['year', 'Year', a.years.map((y) => [String(y), String(y)])], ['category', 'Category', a.categories.map((c) => [c, c])], ['project', 'Project', async () => (await pick.projects()).map(([, name]) => [name.split(' · ')[0], name])]]),
+      return [filters(route, [['year', 'Year', a.years.map((y) => [String(y), String(y)])], ['category', 'Category', a.categories.map((c) => [c, c])], ['project', 'Project', pick.projects]]),
         boxes([
           ['Total purchase value', short(a.kpis.total_value_paise), { icon: 'wallet', note: many(a.kpis.purchase_lines, 'purchase line') }],
           ['Quantity bought', a.kpis.qty === null ? '—' : `${number(a.kpis.qty)} ${a.kpis.uom}`, { icon: 'box', note: a.kpis.qty === null ? 'choose a category' : 'in this selection' }],
@@ -144,7 +144,7 @@ export function history(route) {
         card('By category', await table(f.by_category, ['category', 'uom', ['Last 12 months', (c) => number(c.last12_qty)], ['Forecast', (c) => number(c.forecast_qty)], ['forecast_avg_price_paise', 'Price'], ['forecast_amount_paise', 'Value'], ['live_boq_balance', 'Left in BOQ'], 'plan_check']))];
     }],
     ['files', 'Imported files', async () => { const rows = await get('reporting/history/imports'); return card('Imported files', await anyTable(rows, undefined, { acts: (b) => imports && !b.removed_at && [act('Remove', { danger: true, fields: [reason()], run: (v) => post(`reporting/history/imports/${b.id}/remove`, v) })] })); }],
-    ['lines', 'Imported lines', async () => card('Latest 200 lines', await anyTable(await get('reporting/history/lines', { limit: 200 })))],
+    ['lines', 'Imported lines', async () => card('Latest 200 lines', await anyTable(await get('reporting/history/lines', { limit: 200, project: codes.get(route.params.get('project_id')) ?? null })))],
   ]));
 }
 
@@ -159,9 +159,11 @@ export async function notifications() {
 /* ---------- Procurement Assistant ---------- */
 
 async function answerOf(a, byAi) {
-  return h('div.found', null, byAi && h('p.muted', null, h('b', null, a.question.text)), a.rows?.length > 0 && await table(a.rows, a.columns.map((c) => [c.key, c.label])),
-    a.total_rows > (a.rows?.length ?? 0) && muted(`Showing ${a.rows.length} of ${a.total_rows}.`), !byAi && a.notes?.map((n) => muted(n)), !byAi && absent(a.not_available));
+  return h('div.found', null, byAi && h('p.muted', null, h('b', null, a.question.text)), !byAi && Object.keys(a.figures ?? {}).length > 0 && h('p', null, Object.entries(a.figures).filter(([, v]) => v !== null && typeof v !== 'object').map(([k, v], i) => [i > 0 && ' · ', `${label(k)}: `, h('b', null, /_paise$/.test(k) ? money(v) : String(v))])), a.rows?.length > 0 && await table(a.rows, a.columns.map((c) => [c.key, c.label])),
+    a.total_rows > (a.rows?.length ?? 0) && muted(`Showing ${a.rows.length} of ${a.total_rows}.`), SCREEN[a.question.id] && link('Open the screen', `#/${SCREEN[a.question.id]}`), !byAi && a.notes?.map((n) => muted(n)), !byAi && absent(a.not_available));
 }
+/** The screen that holds the records behind each answer. */
+const SCREEN = { pending_procurement: 'requisitions', urgent: 'requisitions', over_capex: 'comparison', lowest_landed: 'comparison', no_quotations: 'rfq', late_deliveries: 'orders', unacknowledged_orders: 'orders', savings: 'reports', market_rates: 'market', approvals: 'approvals', committed: 'budget', bulk_orders: 'bulk', bills: 'payables', invoices: 'orders', actual_spend: 'reports', gst: 'gst', stock: 'inventory', expected_deliveries: 'receiving', service_orders: 'services', negotiations: 'negotiation', to_procure: 'planner', forecast: 'history', vendor_performance: 'vendors', past_purchases: 'history', assets: 'inventory', due_this_week: 'payables', hsn_codes: 'gst', project_summary: 'budget' };
 async function reply(r, ask, tasks) {
   const byAi = r.label === 'ai';
   const found = [r.answer, ...(r.more_answers ?? [])].filter(Boolean);
@@ -187,7 +189,7 @@ function inputsOf(action) {
     return { ...f, type: /reason|remarks|justification|message|terms/.test(name) ? 'area' : kinds.some((k) => k.type === 'integer') ? 'number' : 'text' };
   });
 }
-export async function assistant() {
+export async function assistant(route) {
   const q = await get('assistant/questions');
   const free = q.free_text.available;
   let conversation = null;
@@ -197,7 +199,7 @@ export async function assistant() {
   const say = (...nodes) => { log.querySelector('.as-hero')?.remove(); log.append(...nodes); nodes.at(-1).scrollIntoView({ block: 'nearest' }); };
   const mine = (text) => h('div.as-row.u', null, h('div.msg', null, text));
   const project = h('select', { 'aria-label': 'Only for one project' }, h('option', { value: '' }, 'All projects'));
-  pick.projects().then((all) => project.append(...all.map(([v, t]) => new Option(t, v))), () => {});
+  pick.projects().then((all) => { project.append(...all.map(([v, t]) => new Option(t, v))); project.value = route.params.get('project_id') ?? ''; }, () => {});
   const task = (a) => act(a.text, { ask: a.effect, fields: inputsOf(a), submit: 'Show me', run: (v) => post(`assistant/actions/${a.id}/prepare`, filled(v)), after: (p) => say(proposal(p)) });
   let busy = false;
   async function ask(what, text) {

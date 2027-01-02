@@ -826,3 +826,55 @@ def test_a_reason_nobody_asked_for_is_still_kept(stocked: Setup) -> None:
 
     assert created.status_code == 201
     assert created.json()["stock_justification"] == "site needs it by Friday"
+
+
+def test_someone_limited_to_a_department_sees_only_it_and_their_own(setup: Setup) -> None:
+    client = setup.world.client
+    client.put(
+        f"/api/v1/projects/{setup.project_id}/departments",
+        json={
+            "departments": [
+                {"name": "Civil", "capex_share_bp": 6000},
+                {"name": "Electrical", "capex_share_bp": 4000},
+            ]
+        },
+        headers=setup.headers,
+    )
+    of = {d["name"]: d["id"] for d in setup.departments()}
+    mine = setup.requisition(department_id=of["Civil"]).json()["id"]
+
+    def raised(department: str) -> str:
+        body = {
+            "project_id": setup.project_id,
+            "kind": "material",
+            "item_id": setup.item_id,
+            "quantity": "5",
+            "required_by": SOON,
+            "department_id": of[department],
+        }
+        made = setup.post("/api/v1/requisitions", body)
+        assert made.status_code == 201, made.text
+        return str(made.json()["id"])
+
+    civil, electrical = raised("Civil"), raised("Electrical")
+
+    def seen() -> set[str]:
+        rows = client.get("/api/v1/requisitions", headers=setup.raiser).json()
+        return {r["id"] for r in rows}
+
+    assert seen() == {mine, civil, electrical}
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO user_scopes (org_id, user_id, scope_type, scope_id)"
+                " VALUES (:o, :u, 'department', :d)"
+            ),
+            {"o": setup.org.id, "u": setup.raiser_id, "d": of["Electrical"]},
+        )
+
+    assert seen() == {mine, electrical}
+    hidden = client.get(f"/api/v1/requisitions/{civil}", headers=setup.raiser)
+    assert hidden.status_code == 404
+    assert client.get(f"/api/v1/requisitions/{mine}", headers=setup.raiser).status_code == 200
+    assert setup.requisition(department_id=of["Civil"], quantity="1").status_code == 409
+    assert setup.requisition(department_id=of["Electrical"], quantity="1").status_code == 201

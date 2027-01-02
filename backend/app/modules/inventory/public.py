@@ -9,6 +9,7 @@
     stock_overview(db, principal)       the Overview tab: stock and asset totals (same check)
     stock_items(db, principal, ...)     stock lines of the stores this person may see (the
                                         caller has checked `inventory.view`)
+    assets(db, principal, ...)          the asset register with book values (same check)
     receive(db, *, org_id, store_id, item_code, description, uom, qty, rate_paise,
             source_module, source_event_id, ...)
                                         stock in from a goods receipt or site purchase, once
@@ -16,6 +17,8 @@
     visible_store_ids(db, principal)    the stores this person may act for (None: every
                                         store); store roles only their own (BR-404)
     store_limited(db, principal)        is this person limited to their own stores?
+    create_store(db, actor, ...)        a store or site of a project (the caller has checked
+                                        `inventory.stores.manage`); kinds_for(model) its kinds
     register_demand_source(fn)          where the over-procurement check reads open
                                         requisitions (Receive Material registers it)
     register_site_guard(fn)             BR-007: who may refuse switching a site off
@@ -28,12 +31,13 @@ from __future__ import annotations
 
 from app.modules.inventory.access import store_limited, visible_store_ids
 from app.modules.inventory.api import CAPABILITY
+from app.modules.inventory.assets import list_assets as assets
 from app.modules.inventory.demand import DemandSource, register_demand_source
 from app.modules.inventory.overview import summary as stock_overview
 from app.modules.inventory.ports import Availability, StoreInfo, availability, stores_of
 from app.modules.inventory.stock import list_items as stock_items
 from app.modules.inventory.stock import receive
-from app.modules.inventory.stores import SiteGuard, register_site_guard
+from app.modules.inventory.stores import SiteGuard, create_store, kinds_for, register_site_guard
 
 __all__ = [
     "CAPABILITY",
@@ -41,7 +45,10 @@ __all__ = [
     "DemandSource",
     "SiteGuard",
     "StoreInfo",
+    "assets",
     "availability",
+    "create_store",
+    "kinds_for",
     "receive",
     "register_demand_source",
     "register_site_guard",

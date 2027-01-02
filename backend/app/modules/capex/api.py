@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.errors import Conflict, Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.capex import boq, opening, service, tender
+from app.modules.capex import boq, control, opening, service, tender
 from app.platform.ai_gateway.public import InvalidRequest
 from app.platform.documents.public import InvalidDocument, list_for_subject, store
 from app.platform.entitlements.public import requires
@@ -99,7 +99,7 @@ class LineIn(BaseModel):
     driver_qty: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=3)
     factor: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=4)
     waste_bp: int = Field(default=0, ge=0, le=10000)
-    line_type: LineType = "material"
+    line_type: LineType | None = None
     category: str | None = Field(default=None, max_length=100)
     item_code: str | None = Field(default=None, max_length=40)
     department: str | None = Field(default=None, max_length=100)
@@ -117,6 +117,22 @@ class DepartmentIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     capex_share_bp: int = Field(ge=0, le=10000)
     head_user_id: uuid.UUID | None = None
+
+
+class PersonIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: uuid.UUID
+    project_role: str = Field(min_length=1, max_length=60)
+
+
+class CreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    team: list[PersonIn] = Field(default_factory=list, max_length=50)
+    sites: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
+        default_factory=list, max_length=20
+    )
 
 
 class DepartmentsIn(BaseModel):
@@ -186,6 +202,13 @@ def add_line(draft_id: uuid.UUID, body: LineIn, ctx: ManagerCtx) -> dict[str, An
     return service.add_line(ctx.db, ctx.principal, draft_id, body.model_dump())
 
 
+@router.put("/drafts/{draft_id}/lines/{line_id}", dependencies=[Licensed])
+def change_line(
+    draft_id: uuid.UUID, line_id: uuid.UUID, body: LineIn, ctx: ManagerCtx
+) -> dict[str, Any]:
+    return service.change_line(ctx.db, ctx.principal, draft_id, line_id, body.model_dump())
+
+
 @router.delete("/drafts/{draft_id}/lines/{line_id}", status_code=204, dependencies=[Licensed])
 def remove_line(draft_id: uuid.UUID, line_id: uuid.UUID, ctx: ManagerCtx) -> None:
     service.remove_line(ctx.db, draft_id, line_id)
@@ -207,9 +230,19 @@ def put_departments(draft_id: uuid.UUID, body: DepartmentsIn, ctx: ManagerCtx) -
 
 
 @router.post("/drafts/{draft_id}/create", status_code=201, dependencies=[Licensed])
-def create_project_and_plan(draft_id: uuid.UUID, ctx: ManagerCtx) -> dict[str, Any]:
-    """The project, its departments, its CAPEX plan and every allocation, in one act."""
-    return service.create_everything(ctx.db, ctx.principal, draft_id)
+def create_project_and_plan(
+    draft_id: uuid.UUID, ctx: ManagerCtx, body: CreateIn | None = None
+) -> dict[str, Any]:
+    """The project, its departments, its CAPEX plan and every allocation, in one act; also
+    its team and its stores where they are given."""
+    extra = body or CreateIn()
+    return service.create_everything(
+        ctx.db,
+        ctx.principal,
+        draft_id,
+        team=[person.model_dump() for person in extra.team],
+        sites=extra.sites,
+    )
 
 
 # -- the plan afterwards ----------------------------------------------------------------------
@@ -220,6 +253,18 @@ def list_plans(ctx: ViewerCtx) -> list[dict[str, Any]]:
     """Every project's plan, for the Projects & Budget table, with what has been
     committed against each (Purchase Orders), or null figures where nobody records it."""
     return service.plans(ctx.db, ctx.principal)
+
+
+@router.get("/control", dependencies=[Licensed])
+def budget_control(ctx: ViewerCtx) -> list[dict[str, Any]]:
+    """Every project from tender to what is left, one row each."""
+    return control.control(ctx.db, ctx.principal)
+
+
+@router.get("/projects/{project_id}/control", dependencies=[Licensed])
+def project_control(project_id: uuid.UUID, ctx: ViewerCtx) -> dict[str, Any]:
+    """The same for one project, with every material of it against its budget."""
+    return control.one_project(ctx.db, ctx.principal, project_id)
 
 
 @router.get("/projects/{project_id}/plan", dependencies=[Licensed])
@@ -347,6 +392,14 @@ async def add_tender_document(
     except InvalidDocument as exc:
         raise Conflict(str(exc)) from exc
     return tender.register(ctx.db, ctx.principal, project_id, meta.id, purpose)
+
+
+@router.get("/projects/{project_id}/tender/documents/{document_id}/link", dependencies=[Licensed])
+def open_tender_document(
+    project_id: uuid.UUID, document_id: uuid.UUID, ctx: TenderViewerCtx
+) -> dict[str, Any]:
+    require_visible(ctx.db, ctx.principal, project_id)
+    return {"url": tender.link(ctx.db, ctx.principal, project_id, document_id)}
 
 
 @router.post(

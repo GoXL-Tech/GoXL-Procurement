@@ -419,12 +419,12 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     from app.platform.entitlements.public import available_capabilities
 
     def gated(name: str, module: Any, read: Callable[..., Any], *permissions: str) -> None:
-        def reader(db: Session, actor: Principal, **narrowed: Any) -> Any:
+        def reader(db: Session, actor: Principal, *of: Any, **narrowed: Any) -> Any:
             if not actor.permissions.intersection(permissions):
                 raise NotAvailable()
             if module.CAPABILITY not in available_capabilities(db, actor.org_id):
                 raise NotAvailable()
-            return read(db, actor, **narrowed)
+            return read(db, actor, *of, **narrowed)
 
         register(name, reader)
 
@@ -436,6 +436,8 @@ def wire_analytics(registry: ModuleRegistry) -> None:
         gated("rfq_list", rfq, rfq.listing, "rfq.view", "rfq.view_all")
         register("rfq_vendors", rfq.vendors_of)
     if quotations is not None:
+        see_all = ("quotations.view", "quotations.view_all")
+        gated("comparison", quotations, quotations.comparison, *see_all)
         register("quoted_vendors", quotations.quoted_vendors)
         register("award_statuses", quotations.award_statuses)
     if orders is not None:
@@ -495,11 +497,13 @@ def wire_analytics(registry: ModuleRegistry) -> None:
         def plan(
             db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
         ) -> list[dict[str, Any]]:
-            return [
-                planner.plan(db, actor, p.id)["counts"]
-                for p in project_listing(db, actor)
-                if project_id is None or p.id == project_id
-            ]
+            out = []
+            for p in project_listing(db, actor):
+                if project_id is None or p.id == project_id:
+                    found = planner.plan(db, actor, p.id)
+                    late = [i for i in found["items"] if i["status"] == "overdue"]
+                    out.append({**found["counts"], "project_id": str(p.id), "overdue": late})
+            return out
 
         gated("plan", planner, plan, "planner.view")
 
@@ -1017,6 +1021,12 @@ def wire_assistant(registry: ModuleRegistry) -> None:
             capability=capex.CAPABILITY,
             permissions={"capex.view", "capex.manage"},
         )
+        register(
+            "project_money",
+            capex.control,
+            capability=capex.CAPABILITY,
+            permissions={"capex.view"},
+        )
 
     market = public_of("market_rates")
     if market is not None:
@@ -1045,6 +1055,7 @@ def wire_assistant(registry: ModuleRegistry) -> None:
         for name, read, permission in (
             ("bills", payables.pending_bills, "payables.view"),
             ("gst_vendors", payables.gst_vendors, "payables.gst.view"),
+            ("hsn_codes", payables.by_code, "payables.gst.view"),
         ):
             register(name, read, capability=payables.CAPABILITY, permissions={permission})
 
@@ -1062,6 +1073,13 @@ def wire_assistant(registry: ModuleRegistry) -> None:
         register(
             "stock",
             inventory.stock_items,
+            capability=inventory.CAPABILITY,
+            permissions={"inventory.view"},
+        )
+
+        register(
+            "assets",
+            inventory.assets,
             capability=inventory.CAPABILITY,
             permissions={"inventory.view"},
         )
@@ -1113,6 +1131,7 @@ def wire_assistant(registry: ModuleRegistry) -> None:
             ("forecast", reporting.purchase_forecast, "reporting.view"),
             ("vendor_scores", reporting.vendor_performance, "reporting.reports.view"),
             ("savings_achieved", achieved, "reporting.reports.view"),
+            ("purchases", reporting.purchases, "reporting.view"),
         ):
             register(name, read, capability=reporting.CAPABILITY, permissions={permission})
 
@@ -1219,6 +1238,116 @@ def wire_capex(registry: ModuleRegistry) -> None:
         return None if figures is None else {r["project_id"]: r for r in figures["projects"]}
 
     register_committed(committed)
+    _wire_project_money(registry)
+    _wire_project_sites(registry)
+
+
+def _wire_project_money(registry: ModuleRegistry) -> None:
+    """What was asked for, ordered and received, per project and per material, for the
+    budget control of Projects & Budget. Each part only where the company has the module
+    and, for requisitions, the person may see them."""
+    from app.modules.capex.public import register_buying
+    from app.platform.entitlements.public import is_available
+
+    def module(name: str, db: Session, actor: Principal) -> Any:
+        if name not in registry.modules:
+            return None
+        found = import_module(f"app.modules.{name}.public")
+        return found if is_available(db, actor.org_id, found.CAPABILITY) else None
+
+    def open_requisitions(
+        db: Session, actor: Principal, project_id: uuid.UUID | None
+    ) -> list[dict[str, Any]] | None:
+        """Asked for and not ordered yet."""
+        requisitions = module("requisitions", db, actor)
+        if requisitions is None or not actor.permissions & {
+            "requisitions.view",
+            "requisitions.view_all",
+        }:
+            return None
+        rows = requisitions.with_stage(
+            db, actor, requisitions.listing(db, actor, project_id=project_id)
+        )
+        return [
+            r
+            for r in rows
+            if r["status"] in ("pending_approval", "clarification")
+            or (r["status"] == "approved" and (r["stage"] or {}).get("what") in (None, *SOURCING))
+        ]
+
+    def buying(
+        db: Session, actor: Principal, project_id: uuid.UUID | None
+    ) -> dict[str, Any] | None:
+        orders = module("purchase_orders", db, actor)
+        asked = open_requisitions(db, actor, project_id)
+        if orders is None and asked is None:
+            return None
+        bought = [] if orders is None else orders.bought(db, actor, project_id)
+        received_known = orders is not None and module("receiving", db, actor) is not None
+        projects: dict[str, dict[str, int]] = {}
+
+        def add(project: str, key: str, value: int | None) -> None:
+            entry = projects.setdefault(project, {})
+            entry[key] = entry.get(key, 0) + (value or 0)
+
+        for r in asked or []:
+            add(r["project_id"], "asked_paise", r["estimated_value_paise"])
+            if r["status"] == "approved" and (r["stage"] or {}).get("what") in SOURCING:
+                add(r["project_id"], "at_rfq_paise", r["estimated_value_paise"])
+        for line in bought:
+            add(line["project_id"], "received_paise", line["received_paise"])
+        materials = module("materials", db, actor)
+        items = []
+        if project_id is not None and materials is not None:
+            before = materials.openings(db)
+            for m in materials.project_items(db, actor, project_id):
+                mine = [x for x in bought if x["project_line_id"] == m["id"]]
+                earlier = before.get(m["id"], {"qty": Decimal(0), "value_paise": 0})
+                wanted = (r for r in asked or [] if r["item_id"] == m["item_id"])
+                items.append(
+                    {
+                        **m,
+                        "ordered_qty": str(sum((x["quantity"] for x in mine), earlier["qty"])),
+                        "committed_paise": earlier["value_paise"]
+                        + sum(x["value_paise"] for x in mine),
+                        "last_rate": mine[0]["rate_paise"] if mine else None,
+                        "asked_qty": str(sum((Decimal(r["quantity"]) for r in wanted), Decimal(0))),
+                    }
+                )
+        return {
+            "asked_known": asked is not None,
+            "received_known": received_known,
+            "projects": projects,
+            "items": items,
+        }
+
+    register_buying(buying)
+
+
+SOURCING = ("rfq", "award")  # the steps of a requisition before anything is ordered
+
+
+def _wire_project_sites(registry: ModuleRegistry) -> None:
+    """Project setup makes the stores of the new project, where the company has Inventory."""
+    if "inventory" not in registry.modules:
+        return
+    from app.core.errors import Conflict, Forbidden
+    from app.modules.capex.public import register_sites
+    from app.modules.inventory.public import CAPABILITY, create_store, kinds_for
+    from app.platform.entitlements.public import is_available
+
+    def sites(
+        db: Session, actor: Principal, project_id: uuid.UUID, model: str, names: list[str]
+    ) -> None:
+        if not is_available(db, actor.org_id, CAPABILITY):
+            raise Conflict("this company does not have Inventory, so a site cannot be made here")
+        if "inventory.stores.manage" not in actor.permissions:
+            raise Forbidden()
+        for name in names:
+            kind = kinds_for(model)[0]
+            create_store(db, actor, project_id=project_id, name=name, kind=kind)
+
+    register_sites(sites)
 
 
 def wire_requisitions(registry: ModuleRegistry) -> None:
@@ -1248,6 +1377,98 @@ def wire_requisitions(registry: ModuleRegistry) -> None:
     register_stock(on_hand)
 
 
+def wire_requisition_progress(registry: ModuleRegistry) -> None:
+    """Tell a requisition what became of it: its RFQ, award and order, or the call-off that
+    answered it. Each of those modules is optional; the journey ends where they do."""
+    if not {"requisitions", "rfq"} <= registry.modules.keys():
+        return
+    from app.modules.requisitions.public import register_progress
+    from app.modules.rfq.public import CAPABILITY as RFQ
+    from app.modules.rfq.public import made_for
+    from app.platform.entitlements.public import is_available
+
+    def steps(
+        db: Session, actor: Principal, ids: list[uuid.UUID]
+    ) -> dict[str, list[dict[str, Any]]]:
+        out: dict[str, list[dict[str, Any]]] = {}
+        if "bulk_orders" in registry.modules:
+            from app.modules.bulk_orders.public import called_off
+
+            for requisition_id, po_id in called_off(db, ids).items():
+                out[str(requisition_id)] = [
+                    {
+                        "what": "call_off",
+                        "id": str(po_id) if po_id else None,
+                        "number": None,
+                        "status": "ordered",
+                        "due": None,
+                    }
+                ]
+        if "service_orders" in registry.modules:
+            from app.modules.service_orders.public import answered
+
+            for key, direct in answered(db, ids).items():
+                out[key] = [
+                    {
+                        "what": "service_order",
+                        "id": str(direct["id"]),
+                        "number": direct["order_no"],
+                        "status": direct["status"],
+                        "due": direct["end_date"],
+                    }
+                ]
+        if not is_available(db, actor.org_id, RFQ):
+            return out
+        rfqs = made_for(db, ids)
+        rfq_ids = [r["id"] for r in rfqs]
+        awards: dict[str, str] = {}
+        orders: dict[str, dict[str, Any]] = {}
+        if "quotations" in registry.modules:
+            from app.modules.quotations.public import award_statuses
+
+            awards = award_statuses(db, rfq_ids)
+        if "purchase_orders" in registry.modules:
+            from app.modules.purchase_orders.public import made_from
+
+            orders = {str(o["rfq_id"]): o for o in made_from(db, rfq_ids)}
+        for r in rfqs:
+            key = str(r["id"])
+            row = out.setdefault(str(r["requisition_id"]), [])
+            row.append(
+                {
+                    "what": "rfq",
+                    "id": key,
+                    "number": r["number"],
+                    "status": r["status"],
+                    "due": r["quotation_deadline"],
+                }
+            )
+            if key in awards:
+                row.append(
+                    {
+                        "what": "award",
+                        "id": key,
+                        "number": r["number"],
+                        "status": awards[key],
+                        "due": None,
+                    }
+                )
+            if key in orders:
+                order = orders[key]
+                row.append(
+                    {
+                        "what": "order",
+                        "id": str(order["id"]),
+                        "number": order["number"],
+                        "status": order["status"],
+                        "due": order["delivery_due"],
+                    }
+                )
+        return out
+
+    register_progress(steps)
+
+
 def wire_rfq(registry: ModuleRegistry) -> None:
     """Tell RFQ Management what the modules that depend on it know, which it may not import
     back: which RFQs have an award that still stands, so a requisition that is already bought
@@ -1259,9 +1480,10 @@ def wire_rfq(registry: ModuleRegistry) -> None:
     from app.platform.entitlements.public import is_available
 
     if "quotations" in registry.modules:
-        from app.modules.quotations.public import quoted_vendors, standing_awards
+        from app.modules.quotations.public import award_statuses, quoted_vendors, standing_awards
 
         rfq.register_awards(standing_awards)
+        rfq.register_award_statuses(award_statuses)
         rfq.register_quotes(quoted_vendors)
 
     if "reporting" in registry.modules:
@@ -1283,7 +1505,46 @@ def wire_rfq(registry: ModuleRegistry) -> None:
             return bulk.prepare(db, actor, fields)
 
         rfq.register_bulk_desk(desk)
-        rfq.register_call_offs(lambda db, ids: set(bulk.called_off(db, ids)))
+
+    def otherwise_bought(db: Session, ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Requisitions answered without an RFQ: a call-off, or a direct service order."""
+        found: set[uuid.UUID] = set()
+        if "bulk_orders" in registry.modules:
+            from app.modules.bulk_orders.public import called_off
+
+            found |= set(called_off(db, ids))
+        if "service_orders" in registry.modules:
+            from app.modules.service_orders.public import answered
+
+            found |= {uuid.UUID(key) for key in answered(db, ids)}
+        return found
+
+    rfq.register_call_offs(otherwise_bought)
+
+
+def wire_service_orders(registry: ModuleRegistry) -> None:
+    """Let a direct service order answer an approved service requisition that no vendor has
+    been asked about."""
+    if not {"service_orders", "requisitions"} <= registry.modules.keys():
+        return
+    from app.core.errors import Conflict
+    from app.modules.requisitions import public as requisitions
+    from app.modules.service_orders.public import register_requisitions
+    from app.platform.entitlements.public import is_available
+
+    def read(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, Any] | None:
+        if not is_available(db, actor.org_id, requisitions.CAPABILITY):
+            return None
+        found = requisitions.get(db, actor, requisition_id)
+        if found["kind"] != "service":
+            raise Conflict("only a service requisition can become a service order")
+        if found["status"] != "approved":
+            raise Conflict("the requisition must be approved first")
+        if any(s["what"] == "rfq" and s["status"] != "cancelled" for s in found["steps"]):
+            raise Conflict("vendors have already been asked to quote for this requisition")
+        return found
+
+    register_requisitions(read)
 
 
 def wire_purchase_orders(registry: ModuleRegistry) -> None:
@@ -1502,7 +1763,9 @@ def wire_modules(registry: ModuleRegistry) -> None:
     wire_negotiation(registry)
     wire_capex(registry)
     wire_requisitions(registry)
+    wire_requisition_progress(registry)
     wire_rfq(registry)
+    wire_service_orders(registry)
     wire_purchase_orders(registry)
     wire_receiving(registry)
     wire_reports(registry)

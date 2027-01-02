@@ -562,15 +562,17 @@ register_gst_invoice_source(MODULE, _gst_invoices)
 _ = NotAvailable
 
 
-def _retention_by_vendor(db: Session) -> dict[uuid.UUID, int]:
+def _retention_by_vendor(db: Session, project_id: uuid.UUID | None = None) -> dict[uuid.UUID, int]:
     """Retention deducted on RA bills that are in the Party Ledger (verified by finance),
     on orders whose retention is not yet released, per contractor."""
     rows = db.execute(
         text(
             "SELECT o.vendor_org_id, sum(b.retention_paise) AS held FROM ra_bills b"
             " JOIN service_orders o ON o.id = b.order_id WHERE b.ledger_entry_ids IS NOT NULL"
-            " AND o.retention_released_at IS NULL GROUP BY o.vendor_org_id"
-        )
+            " AND o.retention_released_at IS NULL"
+            " AND (CAST(:p AS uuid) IS NULL OR o.project_id = :p) GROUP BY o.vendor_org_id"
+        ),
+        {"p": project_id},
     ).all()
     return {r.vendor_org_id: int(r.held) for r in rows if r.held}
 

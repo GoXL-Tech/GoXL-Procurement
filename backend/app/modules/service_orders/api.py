@@ -62,9 +62,11 @@ class OrderFields(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     terms: Text = None
+    work_type: Literal["labour_only", "with_material"] | None = None
 
 
 class OrderIn(OrderFields):
+    requisition_id: uuid.UUID | None = None
     vendor_org_id: uuid.UUID
     title: Annotated[str, Field(min_length=2, max_length=200)]
     lines: Annotated[list[LineIn], Field(min_length=1, max_length=service.MAX_LINES)]
@@ -103,8 +105,8 @@ def _clean(model: BaseModel) -> dict[str, Any]:
 
 
 @router.get("/service-orders/summary")
-def summary(ctx: ViewCtx) -> dict[str, int]:
-    return service.summary(ctx.db)
+def summary(ctx: ViewCtx, project_id: uuid.UUID | None = None) -> dict[str, int]:
+    return service.summary(ctx.db, project_id)
 
 
 @router.get("/service-orders")
@@ -157,6 +159,12 @@ def order(order_id: uuid.UUID, ctx: ViewCtx) -> dict[str, Any]:
     for bill_id in waiting:  # follow the payment approval
         finance.sync_finance(ctx.db, ctx.principal, bill_id)
     return service.order_view(ctx.db, order_id) if waiting else view
+
+
+@router.get("/service-orders/{order_id}/document")
+def document(order_id: uuid.UUID, ctx: ViewCtx) -> dict[str, Any]:
+    """The order to print: no bills, with the vendor's registration and the approvals."""
+    return service.document(ctx.db, ctx.principal, order_id)
 
 
 @router.patch("/service-orders/{order_id}")

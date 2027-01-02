@@ -16,6 +16,7 @@ export const isPreview = (screen) => Object.hasOwn(PAGES, screen ?? '');
 
 let frame = null;
 let working = false;
+let project = 'ALL';
 const waiting = new Map();
 const say = (what) => frame.contentWindow.postMessage(what, '*');     // a sandboxed frame has no origin to name
 
@@ -26,14 +27,14 @@ async function fill(page) {
   const html = await answer.text();
   if (frame !== mine || !me.access) return;
   const role = me.access.roles.map((r) => ROLES[r.code]).find(Boolean) ?? 'proc_officer';
-  say({ html, page, role, name: me.access.full_name, pages: Object.values(PAGES) });
+  say({ html, page, role, name: me.access.full_name, project, pages: Object.values(PAGES) });
 }
 
 window.addEventListener('message', (e) => {
   if (!frame || e.source !== frame.contentWindow) return;
   const { ready, shown, open, escape, key, found } = e.data ?? {};
   if (ready) fill(PAGES[frame.dataset.at]).catch((err) => { frame.hidden = true; frame.before(h('p.notice', { role: 'alert' }, err.message)); });
-  if (shown) { working = true; frame.parentElement.classList.remove('busy'); if (PAGES[frame.dataset.at] !== shown) say({ page: PAGES[frame.dataset.at] }); }
+  if (shown) { working = true; frame.parentElement.classList.remove('busy'); if (PAGES[frame.dataset.at] !== shown) say({ page: PAGES[frame.dataset.at], project }); }
   if (open && /^[a-z-]+$/.test(open)) {
     const to = Object.keys(PAGES).find((k) => PAGES[k] === open) ?? LIVE[open] ?? open;
     frame.dataset.at = isPreview(to) ? to : '';
@@ -60,12 +61,14 @@ export function inPreview(css) {
 }
 
 /** Shows the frame on its own screens and hides it, with what was typed, on all others. */
-export function place(screen) {
+export function place(screen, code = 'ALL') {
   const box = document.getElementById('preview');
   if (!isPreview(screen)) { if (box) box.hidden = true; return; }
+  const moved = code !== project;
+  project = code;
   if (box) {
     box.hidden = false;
-    if (frame.dataset.at !== screen) { frame.dataset.at = screen; if (working) say({ page: PAGES[screen] }); }
+    if (moved || frame.dataset.at !== screen) { frame.dataset.at = screen; if (working) say({ page: PAGES[screen], project }); }
     return;
   }
   working = false;

@@ -32,6 +32,21 @@ def purchases_by_year(db: Session, actor: Principal) -> list[dict[str, Any]]:
     ]
 
 
+def purchases(db: Session, actor: Principal) -> list[dict[str, Any]]:
+    """Every purchase on record, imported or made here. Needs `reporting.view`."""
+    return [
+        {
+            "date": x.purchase_date,
+            "category": x.category,
+            "description": x.description,
+            "vendor": x.vendor,
+            "project": x.project,
+            "amount_paise": x.amount_paise,
+        }
+        for x in live.every_line(db)
+    ]
+
+
 def management_figures(
     db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
 ) -> dict[str, Any]:

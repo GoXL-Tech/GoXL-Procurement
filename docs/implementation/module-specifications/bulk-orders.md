@@ -45,3 +45,10 @@ purchase order at the bulk rate. The vendor bills only what was called off.
 | The automatic requisition per call-off | The prototype raises an already-approved requisition for each call-off. Needs Ayush's `requisitions` to accept one from the call-off event; whether it is wanted at all is a question (a call-off is already approved by the bulk order). |
 | Real invoiced / paid figures | Unblocked 26 Dec: call-off POs now exist, so an invoice has something to be against. |
 | ~~Expiry notice~~ | **Built 30 Dec 2026** (`reminders.py`): within 30 days of valid-till with quantity left, to the Procurement Managers and Engineers-in-charge; urgent in the last 7 days. |
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **Rates from several vendors** are written down before the order is placed, so that the choice
+  can be explained later.
+- **Before ordering** (`GET /before-ordering`): the value above which the order needs an
+  approval, and the project's own rate, which the saving is measured against.

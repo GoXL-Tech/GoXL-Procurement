@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 
 from app.core.events import publish
 from app.modules.purchase_orders import service
+from app.modules.quotations.public import awards_approved_by
 from app.platform.identity.public import user_status
 from app.platform.notifications.public import notify
 from app.platform.relay.public import Event, on
@@ -60,7 +61,12 @@ def approval_decided(db: Session, event: Event) -> None:
     request_id = payload.get("request_id")
     if not isinstance(request_id, str):
         return
-    approval_id = uuid.UUID(request_id)
+    # Several awards may have been approved as one; each becomes an order of its own.
+    for approval_id in awards_approved_by(db, uuid.UUID(request_id)):
+        _issue(db, event, approval_id)
+
+
+def _issue(db: Session, event: Event, approval_id: uuid.UUID) -> None:
     try:
         service.issue_from_approval(db, org_id=event.org_id, approval_id=approval_id)
     except service.NotIssued as exc:

@@ -114,6 +114,12 @@ def test_vendor_invoice_matches_then_payment_approval_and_utr(acx: Acx, bill: Bi
     }
     summary = acx.client.get(f"{INV}/summary", headers=bill.accounts).json()
     assert (summary["to_action"], summary["mismatch"]) == (1, 0)
+    elsewhere = acx.client.get(
+        f"{INV}/summary",
+        params={"project_id": "00000000-0000-0000-0000-000000000001"},
+        headers=bill.accounts,
+    )
+    assert elsewhere.json()["to_action"] == 0, "another project has no invoice"
 
     # Not payable before verification and approval.
     early = bill.act(inv["id"], "pay", paid_on=TODAY, mode="neft")

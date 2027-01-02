@@ -506,13 +506,15 @@ def statements(db: Session) -> list[dict[str, Any]]:
     return [statement(db, i) for i in ids]
 
 
-def counts(db: Session) -> dict[str, int]:
+def counts(db: Session, project_id: uuid.UUID | None = None) -> dict[str, int]:
     row = db.execute(
         text(
             "SELECT count(*) FILTER (WHERE status = 'released' AND bank_match = 'matched')"
             " AS matched, count(*) FILTER (WHERE status = 'released'"
             " AND bank_match = 'unmatched') AS unmatched FROM payables_payments"
-        )
+            " WHERE CAST(:p AS uuid) IS NULL OR project_id = :p"
+        ),
+        {"p": project_id},
     ).one()
     lines_left = int(
         db.scalar(text("SELECT count(*) FROM bank_statement_lines WHERE status = 'unmatched'")) or 0

@@ -375,6 +375,12 @@ def test_visibility_inside_and_across_companies(acx: Acx) -> None:
 
     s = acx.client.get(f"{API}/approvals/summary", headers=b.admin).json()
     assert s["in_progress"] >= 1 and s["value_in_approval_paise"] >= 8 * LAKH * 100
+    elsewhere = acx.client.get(
+        f"{API}/approvals/summary",
+        params={"project_id": "00000000-0000-0000-0000-000000000001"},
+        headers=b.admin,
+    ).json()
+    assert elsewhere["in_progress"] == 0 and elsewhere["value_in_approval_paise"] == 0
 
 
 # -- Approval Workflow Setup -------------------------------------------------------------------

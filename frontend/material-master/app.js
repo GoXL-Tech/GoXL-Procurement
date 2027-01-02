@@ -1037,6 +1037,8 @@ async function start() {
   $('signOut').hidden = false;
   $('whoami').textContent = `signed in · ${session.org_kind} company`;
   show('catalogue');
+  // The suite names the project chosen in its top bar: then that project's own materials open.
+  if (location.hash.length > 1) { state.projectId = location.hash.slice(1); openView('project'); }
   await loadItems({ categories: true });
 }
 

@@ -359,6 +359,7 @@ def count_items(
     search: str | None = None,
     category_id: uuid.UUID | None = None,
     status: str | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> int:
     """How many services match, for the count the screen shows."""
     total = db.scalar(
@@ -368,8 +369,10 @@ def count_items(
             " AND (CAST(:category AS uuid) IS NULL OR category_id = CAST(:category AS uuid))"
             " AND (CAST(:pattern AS varchar) IS NULL OR service_code ILIKE :pattern"
             "      OR title ILIKE :pattern OR coalesce(scope_of_work, '') ILIKE :pattern)"
+            " AND (CAST(:project AS uuid) IS NULL OR id IN (SELECT item_id"
+            " FROM service_project_lines WHERE project_id = :project))"
         ),
-        {"status": status, "category": category_id, "pattern": search},
+        {"status": status, "category": category_id, "pattern": search, "project": project_id},
     )
     return int(total or 0)
 
@@ -383,6 +386,7 @@ def list_items(
     status: str | None = None,
     limit: int = DEFAULT_LIMIT,
     after_code: str | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """The catalogue, by service code. `search` matches the code, the title or the scope of
     work, whatever the letter case."""
@@ -399,6 +403,8 @@ def list_items(
                 " AND (CAST(:category AS uuid) IS NULL OR category_id = CAST(:category AS uuid))"
                 " AND (CAST(:pattern AS varchar) IS NULL OR service_code ILIKE :pattern"
                 "      OR title ILIKE :pattern OR coalesce(scope_of_work, '') ILIKE :pattern)"
+                " AND (CAST(:project AS uuid) IS NULL OR id IN (SELECT item_id"
+                " FROM service_project_lines WHERE project_id = :project))"
                 " AND (CAST(:after AS varchar) IS NULL OR service_code > CAST(:after AS varchar))"
                 " ORDER BY service_code LIMIT :limit"
             ),
@@ -407,6 +413,7 @@ def list_items(
                 "category": category_id,
                 "pattern": pattern,
                 "after": after_code,
+                "project": project_id,
                 "limit": size + 1,
             },
         )
@@ -418,7 +425,9 @@ def list_items(
     return {
         "items": items,
         "next": {"after_code": items[-1]["service_code"]} if more and items else None,
-        "total": count_items(db, search=pattern, category_id=category_id, status=status),
+        "total": count_items(
+            db, search=pattern, category_id=category_id, status=status, project_id=project_id
+        ),
     }
 
 

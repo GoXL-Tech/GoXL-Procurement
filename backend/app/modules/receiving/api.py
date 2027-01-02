@@ -47,10 +47,10 @@ def _guard(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 
 @router.get("/summary")
-def summary(ctx: Ctx) -> dict[str, Any]:
+def summary(ctx: Ctx, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """The count boxes: deliveries, overdue, challans awaiting GRN, GRNs (material and
     service), site purchases and, for the in-charge, what awaits confirmation."""
-    return queue.summary(ctx.db, ctx.principal)
+    return queue.summary(ctx.db, ctx.principal, project_id)
 
 
 @router.get("/deliveries")

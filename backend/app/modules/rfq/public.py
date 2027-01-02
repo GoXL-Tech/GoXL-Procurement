@@ -13,6 +13,7 @@ must be able to ask which RFQs a vendor was invited to.
     remind(db, actor, rfq_id)         mark an open RFQ as reminded in its vendors' portals
                                       (the caller has checked `rfq.create` / `rfq.release`)
     queue(db, actor)                  approved requisitions still waiting for an RFQ
+    made_for(db, req_ids)             the latest RFQ of each of these requisitions
     rfqs_of_requisition(db, req_id)   every RFQ made for one requisition
     register_awards(reader)           wiring: who says which RFQs have a standing award
     register_bulk_desk(desk)          wiring: who checks a bulk RFQ's contract
@@ -28,7 +29,7 @@ must be able to ask which RFQs a vendor was invited to.
 
 from __future__ import annotations
 
-from app.modules.rfq.awards import register_awards, register_call_offs
+from app.modules.rfq.awards import register_award_statuses, register_awards, register_call_offs
 from app.modules.rfq.bulk import register_bulk_desk
 from app.modules.rfq.negotiation import hold_award_or_negotiation, in_negotiation, register_stage
 from app.modules.rfq.quotes import register_quotes
@@ -38,6 +39,7 @@ from app.modules.rfq.service import (
     for_order,
     get,
     listing,
+    made_for,
     queue,
     remind,
     rfqs_of_requisition,
@@ -53,7 +55,9 @@ __all__ = [
     "in_negotiation",
     "invitations_for_vendor",
     "listing",
+    "made_for",
     "queue",
+    "register_award_statuses",
     "register_awards",
     "register_bulk_desk",
     "register_call_offs",

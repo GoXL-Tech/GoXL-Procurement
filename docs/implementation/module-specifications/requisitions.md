@@ -97,3 +97,12 @@ function.
 | R-1 | Does an approved requisition expire if no RFQ follows? | No rule; it stays approved. |
 | R-2 | May a rejected requisition be re-raised, or must it be a new one? | A new one; the engine's own resubmit covers clarification. |
 | R-3 | Should the approved-quantity check count requisitions already approved but not yet ordered? | No — only what is ordered is committed. Worth confirming with the founder. |
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **Several items on one form** (`POST /package`): each line is its own requisition under one
+  shared reference, and the package is approved once. Everything after that follows the package.
+- **How far it has come**: every requisition carries its stage, from asked for to delivered,
+  read from RFQ, Quotations, Purchase Orders and Receiving through ports.
+- **Before asking** (`GET /before-asking`): quantity left on the project and stock held, shown
+  while the form is filled. `GET /small-items` offers store items asked for before.

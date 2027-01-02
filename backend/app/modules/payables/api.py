@@ -61,6 +61,11 @@ class UtrIn(BaseModel):
     utr: Annotated[str, Field(min_length=1, max_length=40)]
 
 
+class PaidFromIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    paid_from: Annotated[str, Field(min_length=1, max_length=80)]
+
+
 class ReasonIn(BaseModel):
     model_config = {"extra": "forbid"}
     reason: Annotated[str, Field(min_length=1, max_length=500)]
@@ -83,22 +88,22 @@ def _run(fn: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
 
 
 @router.get("/payables/summary")
-def summary(ctx: ViewCtx) -> dict[str, int]:
+def summary(ctx: ViewCtx, project_id: uuid.UUID | None = None) -> dict[str, int]:
     """Count boxes: total payable, advances, payments recorded, without UTR, waiting."""
-    return service.summary(ctx.db, ctx.principal)
+    return service.summary(ctx.db, ctx.principal, project_id)
 
 
 @router.get("/payables/parties")
-def parties(ctx: ViewCtx) -> list[dict[str, Any]]:
+def parties(ctx: ViewCtx, project_id: uuid.UUID | None = None) -> list[dict[str, Any]]:
     """Party-wise summary."""
-    return service.parties(ctx.db, ctx.principal)
+    return service.parties(ctx.db, ctx.principal, project_id)
 
 
 @router.get("/payables/parties.csv")
-def parties_csv(ctx: ViewCtx) -> Response:
+def parties_csv(ctx: ViewCtx, project_id: uuid.UUID | None = None) -> Response:
     """Party-wise summary export: billed, paid, TDS, advance, balance, retention held."""
     return Response(
-        content=service.parties_csv(ctx.db, ctx.principal),
+        content=service.parties_csv(ctx.db, ctx.principal, project_id),
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": 'attachment; filename="party-summary.csv"',
@@ -168,6 +173,7 @@ def payments(
     vendor_org_id: uuid.UUID | None = None,
     without_utr: bool = False,
     bank_match: Literal["matched", "unmatched"] | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> list[dict[str, Any]]:
     return service.list_payments(
         ctx.db,
@@ -175,6 +181,7 @@ def payments(
         vendor_org_id=vendor_org_id,
         without_utr=without_utr,
         bank_match=bank_match,
+        project_id=project_id,
     )
 
 
@@ -182,6 +189,41 @@ def payments(
 def record_payment(body: PaymentIn, ctx: PayCtx) -> dict[str, Any]:
     """An on-account / advance payment; it goes to the payment approval ladder."""
     return _run(service.record_payment, ctx.db, ctx.principal, **body.model_dump())
+
+
+@router.get("/payables/payments.csv")
+def payments_csv(
+    ctx: ViewCtx,
+    status: str | None = None,
+    vendor_org_id: uuid.UUID | None = None,
+    without_utr: bool = False,
+    bank_match: Literal["matched", "unmatched"] | None = None,
+) -> Response:
+    """The payment register, with the same filters as the list."""
+    body = service.payments_csv(
+        ctx.db,
+        ctx.principal,
+        status=status,
+        vendor_org_id=vendor_org_id,
+        without_utr=without_utr,
+        bank_match=bank_match,
+    )
+    return Response(
+        body,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="payments.csv"'},
+    )
+
+
+@router.get("/payables/own-accounts")
+def own_accounts(ctx: ViewCtx) -> list[str]:
+    """The company's own bank accounts, as named so far."""
+    return service.own_accounts(ctx.db)
+
+
+@router.post("/payables/payments/{payment_id}/paid-from")
+def set_paid_from(payment_id: uuid.UUID, body: PaidFromIn, ctx: PayCtx) -> dict[str, Any]:
+    return _run(service.set_paid_from, ctx.db, ctx.principal, payment_id, body.paid_from)
 
 
 @router.get("/payables/payments/{payment_id}")
@@ -409,10 +451,10 @@ class GstReconcileIn(GstRefIn):
 
 
 @router.get("/payables/gst/summary")
-def gst_summary(ctx: GstViewCtx) -> dict[str, Any]:
+def gst_summary(ctx: GstViewCtx, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """ITC eligible, ITC at risk, vendors to chase, payments on GST hold; vendor GST
     compliance and HSN-wise summary."""
-    return gst.summary(ctx.db, ctx.principal)
+    return gst.summary(ctx.db, ctx.principal, project_id)
 
 
 @router.get("/payables/gst/invoices")
@@ -434,7 +476,7 @@ async def upload_gstr2b(
     file: Annotated[UploadFile, File()],
     period: Annotated[str | None, Form(max_length=7)] = None,
 ) -> dict[str, Any]:
-    """Upload GSTR-2B (Excel / CSV from the GST portal); reconciliation runs at once."""
+    """Upload GSTR-2B (JSON, Excel or CSV from the GST portal); reconciliation runs at once."""
     data = await file.read(MAX_STATEMENT_BYTES + 1)
     if len(data) > MAX_STATEMENT_BYTES:
         raise HTTPException(413, "the file is larger than 5 MB")

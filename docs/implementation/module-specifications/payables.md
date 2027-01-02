@@ -55,7 +55,7 @@ the prototype's GST screen.
 | Area | What it does |
 |---|---|
 | Invoices | Every purchase invoice in the suite: legacy bills (taxable worked out from the amount and the bill's GST rate, default 18 %) service-order RA bills with an invoice number, and purchase invoices against POs (`invoices`, 9 Dec). Modules offer them through `register_gst_invoice_source`. Tax type CGST + SGST or IGST from the company's state. |
-| GSTR-2B | `POST /payables/gst/gstr2b`: the company's GSTR-2B as Excel or CSV (supplier GSTIN, invoice no, date, taxable, IGST / CGST / SGST). Stored in documents; the same file twice is refused; unreadable rows are reported. |
+| GSTR-2B | `POST /payables/gst/gstr2b`: the company's GSTR-2B as Excel, CSV or the GST portal's own JSON (supplier GSTIN, invoice no, date, taxable, IGST / CGST / SGST). Stored in documents; the same file twice is refused; unreadable rows are reported. From a JSON file only the B2B invoices are read, and the month is taken from the file; amended invoices, credit notes, imports and the other sections are named as not read, and ITC availability (`itcavl`) is not used, as with a sheet. |
 | Matching | GSTIN + invoice number, tax within ₹1 → **matched** (GSTR-1 filed, ITC eligible); different tax → **value mismatch**; not there → **not in GSTR-2B**, or **awaiting GSTR-1** before the 11th of the next month, or **GSTIN cancelled / suspended** from the vendor's GSTIN check; **not checked** before any GSTR-2B. |
 | Holds (BR-504) | When the company's "GST hold" rule is on, a problem invoice that is not paid is put on hold automatically and released when it matches. Accounts can also hold / release by hand. A held invoice cannot go for payment approval or be paid; a hold during approval stops the approval. |
 | Manual (BR-505) | `mark-reconciled` with a reason: stays reconciled, releases the hold, kept in the history log. |
@@ -112,3 +112,16 @@ Debit and credit notes.
 | L1 | TDS sections, and TDS / retention on anything other than contractors' RA bills (e.g. TDS on purchase of goods, Section 194Q); retention release rules beyond "after completion" (screen-specifications gap) | As the prototype: TDS and retention % set per service order, deducted on RA bills, retention released after the order is completed and every bill paid. Material invoices have none. |
 | L2 | Can the Super Admin / CEO release payments, or only Accounts? (client question) | Accounts and the Super Admin |
 | G1 | Which GSP (GST data provider) — asked of the founder 10 Dec 2026 (ClearTax, Masters India, IRIS, Cygnet …, usually paid), and its API credentials. | GSTR-2B by upload until the connection is built |
+
+## Added for the approved design v2.5 (2 Jan 2027)
+
+- **Vendors** can be searched by name, code, GSTIN or PAN, with type and the account last paid
+  to. A vendor's page shows its unpaid bills above the ledger. PAN is read out of the GSTIN.
+- **Payments**: missing UTR filter, the register as a file (`GET /payables/payments.csv`), and the
+  company's own account it left from (`POST /payables/payments/{id}/paid-from`, `pay_0009`). Once
+  a payment is matched, the statement's account name is used where nobody typed one.
+- **A different amount in the bank** is flagged where the bank line, matched or carrying the same
+  UTR, does not equal the payment.
+- **Reminders on demand** from an overdue bill or a GST problem, through the Notification Center;
+  the same one goes once a day. E-mail and SMS still wait for a provider.
+- **GST**: search, credit at risk only, and the whole invoice.

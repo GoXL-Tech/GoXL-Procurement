@@ -6,6 +6,7 @@ confirmation" (material GRNs, service GRNs and site receipts) for the engineerin
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -15,16 +16,16 @@ from app.modules.receiving import routing, service, service_grn, site_purchases
 from app.modules.receiving.service import CONFIRM
 
 
-def summary(db: Session, actor: Principal) -> dict[str, Any]:
-    out = service.summary(db, actor)
-    services = service_grn.service_grns(db, actor)
-    sites = site_purchases.site_purchases(db, actor)
+def summary(db: Session, actor: Principal, project_id: uuid.UUID | None = None) -> dict[str, Any]:
+    out = service.summary(db, actor, project_id)
+    services = service.of_project(service_grn.service_grns(db, actor), project_id)
+    sites = service.of_project(site_purchases.site_purchases(db, actor), project_id)
     out["material_grns_recorded"] = out["grns_recorded"]
     out["service_grns_recorded"] = len(services)
     out["grns_recorded"] += len(services)
     out["site_purchases"] = len(sites)
     if CONFIRM in actor.permissions or routing.heads_any(db, actor):
-        out["awaiting_confirmation"] = len(confirmations(db, actor))
+        out["awaiting_confirmation"] = len(service.of_project(confirmations(db, actor), project_id))
     return out
 
 

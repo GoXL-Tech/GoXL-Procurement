@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import Conflict, NotAvailable
 from app.core.events import publish
 from app.core.principal import Principal
-from app.modules.service_orders import equipment, standards
+from app.modules.service_orders import equipment, ports, standards
 from app.modules.services.public import get_item, project_line_id, record_awarded_quantity
 from app.modules.vendors.public import party_refs
 from app.platform.audit.public import record
@@ -112,7 +112,8 @@ ORDER_COLUMNS = (
     " approval_request_id, created_by, created_at, released_by, released_at,"
     " acknowledged_by, acknowledged_at, completed_by, completed_at, updated_at,"
     " retention_paise, retention_request_id, retention_payment_id, retention_released_at,"
-    " closed_at, award_approval_id, source_reference"
+    " closed_at, award_approval_id, source_reference, work_type,"
+    " requisition_id"
 )
 
 
@@ -248,9 +249,11 @@ def create_order(
     *,
     vendor_org_id: uuid.UUID,
     lines: list[dict[str, Any]],
+    requisition_id: uuid.UUID | None = None,
     **fields: Any,
 ) -> dict[str, Any]:
-    """A draft order directly to an approved vendor (an awarded one: `awards.py`)."""
+    """A draft order directly to an approved vendor (an awarded one: `awards.py`), on its
+    own or for an approved service requisition that was not sent out for quotations."""
     ref = party_refs(db, actor.org_id, [vendor_org_id]).get(vendor_org_id)
     if ref is None:
         raise NotAvailable()
@@ -263,6 +266,17 @@ def create_order(
         fields["retention_bp"] = std["retention_bp"]
     _tds(fields)
     _check_terms(fields)
+    asked = ports.requisition(db, actor, requisition_id) if requisition_id else None
+    if asked is not None:
+        fields["project_id"] = uuid.UUID(asked["project_id"])
+        if db.scalar(
+            text(
+                "SELECT 1 FROM service_orders WHERE requisition_id = :r"
+                " AND status NOT IN ('cancelled', 'rejected')"
+            ),
+            {"r": requisition_id},
+        ):
+            raise Conflict("this requisition already has a service order")
     _check_project(db, fields.get("project_id"))
     checked = _check_lines(db, lines)
     order_no = _next_no(db, actor.org_id)
@@ -271,8 +285,9 @@ def create_order(
         text(
             "INSERT INTO service_orders (id, org_id, order_no, vendor_org_id, project_id, site,"
             " title, scope, gst_bp, tds_bp, tds_section, retention_bp, pay_days, start_date,"
-            " end_date, terms, created_by) VALUES (:id, :o, :no, :v, :p, :site, :title, :scope,"
-            " :gst, :tds, :sec, :ret, :days, :sd, :ed, :terms, :u)"
+            " end_date, terms, created_by, work_type, requisition_id, source_reference)"
+            " VALUES (:id, :o, :no, :v, :p, :site, :title, :scope, :gst, :tds, :sec, :ret, :days,"
+            " :sd, :ed, :terms, :u, :wt, :req, :ref)"
         ),
         {
             "id": order_id,
@@ -292,6 +307,9 @@ def create_order(
             "ed": fields.get("end_date"),
             "terms": fields.get("terms"),
             "u": actor.user_id,
+            "wt": fields.get("work_type"),
+            "req": requisition_id,
+            "ref": asked["number"] if asked else None,
         },
     )
     value = _write_lines(db, actor.org_id, order_id, checked)
@@ -325,6 +343,7 @@ EDITABLE = (
     "start_date",
     "end_date",
     "terms",
+    "work_type",
 )
 
 
@@ -932,6 +951,35 @@ def order_view(db: Session, order_id: uuid.UUID) -> dict[str, Any]:
     return out
 
 
+def document(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[str, Any]:
+    """The order as it is printed and signed, with the vendor's registration and who
+    approved it."""
+    order = order_view(db, order_id)
+    vendor = party_refs(db, actor.org_id, [order["vendor_org_id"]]).get(order["vendor_org_id"])
+    request_id = order["approval_request_id"]
+    keep = ("bills", "created_by", "approval_request_id", "retention_request_id")
+    return {
+        "order": {k: v for k, v in order.items() if k not in keep},
+        "vendor": {"name": vendor.name, "gstin": vendor.gstin, "city": vendor.city}
+        if vendor
+        else None,
+        "approved_by": workflow.signatures(db, request_id) if request_id else [],
+    }
+
+
+def answered(db: Session, requisition_ids: list[uuid.UUID]) -> dict[str, dict[str, Any]]:
+    """The live direct order of each of these requisitions."""
+    rows = db.execute(
+        text(
+            "SELECT requisition_id, id, order_no, status, end_date FROM service_orders"
+            " WHERE requisition_id = ANY(CAST(:ids AS uuid[]))"
+            " AND status NOT IN ('cancelled', 'rejected')"
+        ),
+        {"ids": [str(i) for i in requisition_ids]},
+    )
+    return {str(r.requisition_id): dict(r._mapping) for r in rows}
+
+
 def list_orders(
     db: Session,
     *,
@@ -963,6 +1011,10 @@ def list_orders(
                 "vendor_org_id": order.vendor_org_id,
                 "project_id": order.project_id,
                 "site": order.site,
+                "work_type": order.work_type,
+                "start_date": order.start_date,
+                "end_date": order.end_date,
+                "source_reference": order.source_reference,
                 "status": st,
                 "value_paise": order.value_paise,
                 "total_paise": order.value_paise + _pct(order.value_paise, order.gst_bp),
@@ -1030,8 +1082,8 @@ def committed(
     }
 
 
-def summary(db: Session) -> dict[str, int]:
-    orders = list_orders(db)
+def summary(db: Session, project_id: uuid.UUID | None = None) -> dict[str, int]:
+    orders = list_orders(db, project_id=project_id)
     open_ = [o for o in orders if o["status"] in ("released", "acknowledged", "in_progress")]
     return {
         "open_orders": len(open_),

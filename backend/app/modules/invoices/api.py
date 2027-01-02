@@ -155,9 +155,9 @@ def vendor_submit(po_id: uuid.UUID, body: InvoiceIn, ctx: VendorCtx) -> dict[str
 
 
 @router.get("/summary")
-def summary(ctx: Ctx) -> dict[str, Any]:
+def summary(ctx: Ctx, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """The count box "Invoices to action" (with mismatches) and the count per status."""
-    return service.summary(ctx.db, ctx.principal)
+    return service.summary(ctx.db, ctx.principal, project_id)
 
 
 @router.get("")
