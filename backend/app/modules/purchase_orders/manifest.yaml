@@ -16,8 +16,13 @@ permissions:
     description: Cancel a purchase order, with a reason (Procurement Manager)
   - id: purchase_orders.close
     description: Close a purchase order whose goods have all arrived (Project Manager, or Procurement Manager in a manufacturing company)
+  - id: purchase_orders.record
+    description: Record a vendor's acceptance or dispatch that came outside the portal
+  - id: purchase_orders.terms
+    description: Write the standard terms printed on every purchase order (Procurement Manager)
 owns_tables:
   - purchase_orders
+  - purchase_order_terms
   - purchase_order_lines
 api_prefix: /purchase-orders
 events_published:

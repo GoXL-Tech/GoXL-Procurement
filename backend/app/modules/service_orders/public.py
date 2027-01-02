@@ -18,6 +18,9 @@ month, in the shape of `purchase_orders.public.committed`.
 create_from_award(db, org_id, award) -> the service order an approved award makes; see
 `awards.py` (Purchase Orders calls it, joined through `app/main.py`).
 
+answered(db, requisition_ids) -> the live direct order of each service requisition
+register_requisitions(reader) -> wiring: who checks the requisition a direct order answers
+
 orders_for_receipt(db) -> list of acknowledged / in-progress orders with their lines, for
 Receive Material's Service GRN (read in the caller's own company).
 """
@@ -25,11 +28,21 @@ Receive Material's Service GRN (read in the caller's own company).
 from __future__ import annotations
 
 from app.modules.service_orders.awards import create_from_award
+from app.modules.service_orders.ports import register_requisitions
 from app.modules.service_orders.service import (
     CAPABILITY,
+    answered,
     committed,
     list_orders,
     orders_for_receipt,
 )
 
-__all__ = ["CAPABILITY", "committed", "create_from_award", "list_orders", "orders_for_receipt"]
+__all__ = [
+    "CAPABILITY",
+    "answered",
+    "committed",
+    "create_from_award",
+    "list_orders",
+    "orders_for_receipt",
+    "register_requisitions",
+]

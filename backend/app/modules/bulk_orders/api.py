@@ -96,6 +96,14 @@ def orders(ctx: ViewCtx, tab: Literal["active", "all"] = "all") -> list[dict[str
     return service.listing(ctx.db, ctx.principal, tab=tab)
 
 
+@router.get("/bulk-orders/before-ordering")
+def before_ordering(
+    item_id: uuid.UUID, ctx: CreateCtx, reference_project_id: uuid.UUID | None = None
+) -> dict[str, Any]:
+    """The approval limit and the normal rate, while a bulk order is being written."""
+    return service.before_ordering(ctx.db, ctx.principal, item_id, reference_project_id)
+
+
 @router.get("/bulk-orders/call-offs")
 def call_offs(ctx: ViewCtx) -> list[dict[str, Any]]:
     """The "Call-off POs" tab."""

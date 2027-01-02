@@ -189,7 +189,7 @@ const FROM_MASTER = { name: 'from_master', label: 'From the service list', type:
   fills: (id) => { const s = listed.get(id); return s && { description: s.title, uom: s.unit, sac_code: s.sac_code, estimated_rate_paise: fromPaise(s.capex_rate_paise ?? s.tender_rate_paise) }; } };
 const listed = new Map();
 /** What became of an approved requisition, in words. */
-const STAGE = { rfq: { draft: 'RFQ being prepared', pending_release: 'RFQ waiting for release', open: 'Vendors are quoting', closed: 'RFQ closed', cancelled: 'RFQ cancelled' }, award: { pending_approval: 'Award waiting for approval', approved: 'Vendor chosen' }, order: { issued: 'Ordered', acknowledged: 'Order accepted by the vendor', closed: 'Delivered' }, call_off: { ordered: 'Called off from a bulk order' } };
+const STAGE = { rfq: { draft: 'RFQ being prepared', pending_release: 'RFQ waiting for release', open: 'Vendors are quoting', closed: 'RFQ closed', cancelled: 'RFQ cancelled' }, award: { pending_approval: 'Award waiting for approval', approved: 'Vendor chosen' }, order: { issued: 'Ordered', acknowledged: 'Order accepted by the vendor', closed: 'Delivered' }, call_off: { ordered: 'Called off from a bulk order' }, service_order: { draft: 'Service order being written', pending_approval: 'Service order waiting for approval', approved: 'Service order approved', released: 'Ordered', acknowledged: 'Order accepted by the contractor', in_progress: 'Work under way', completed: 'Work completed', closed: 'Work completed' } };
 const stageOf = (s) => STAGE[s.what]?.[s.status] ?? human(s.status);
 const stage = (r) => (r.status !== 'approved' ? '—' : r.stage ? stageOf(r.stage) : 'Waiting for an RFQ');
 const raise = (kind, name, fields) => act(name, { fields: [projectField({ wide: true }), ...fields, ...COMMON(), ...LAST()], submit: 'Save as draft',
@@ -232,10 +232,10 @@ function severalItems() {
 }
 /** From the approval to the order, each step with its link for whoever may open it. */
 function journey(r) {
-  const open = { rfq: can('rfq.view', 'rfq.view_all') && '#/rfq/', award: can('quotations.view', 'quotations.view_all') && '#/comparison/', order: can('purchase_orders.view', 'purchase_orders.view_all') && '#/orders/', call_off: can('purchase_orders.view', 'purchase_orders.view_all') && '#/orders/' };
+  const open = { rfq: can('rfq.view', 'rfq.view_all') && '#/rfq/', award: can('quotations.view', 'quotations.view_all') && '#/comparison/', order: can('purchase_orders.view', 'purchase_orders.view_all') && '#/orders/', call_off: can('purchase_orders.view', 'purchase_orders.view_all') && '#/orders/', service_order: can('service_orders.view') && '#/services/' };
   const name = (s) => (s.id && open[s.what] ? link(s.what === 'award' ? 'Award' : s.number ?? 'Order', open[s.what] + s.id) : s.what === 'award' ? 'Award' : s.number ?? 'Order');
-  const at = r.steps.map((s, i) => [name(s), i < r.steps.length - 1 || s.status === 'closed' ? 'done' : 'now', `${stageOf(s)}${s.due ? `, ${s.what === 'order' ? 'due' : 'quotes by'} ${date(s.due)}` : ''}`]);
-  const ordered = r.steps.some((s) => ['order', 'call_off'].includes(s.what));
+  const at = r.steps.map((s, i) => [name(s), i < r.steps.length - 1 || s.status === 'closed' ? 'done' : 'now', `${stageOf(s)}${s.due ? `, ${s.what === 'rfq' ? 'quotes by' : 'due'} ${date(s.due)}` : ''}`]);
+  const ordered = r.steps.some((s) => ['order', 'call_off', 'service_order'].includes(s.what));
   return track([['Approved', 'done', value('decided_at', r.decided_at)], ...at, !r.steps.length && ['RFQ', 'now', 'Waiting for procurement'], !ordered && ['Order', 'todo']]);
 }
 async function requisition(id) {
@@ -245,7 +245,8 @@ async function requisition(id) {
   return page(r.number, r.description, [back('Requisitions', '#/requisitions'), badge(r.status),
     raiser && r.status === 'draft' && act('Send for approval', { primary: true, run: () => post(`requisitions/${id}/submit`), done: 'Sent for approval.' }),
     raiser && live && act('Withdraw', { danger: true, fields: [reason(false)], run: (v) => post(`requisitions/${id}/withdraw`, v) }),
-    r.status === 'approved' && has('rfq.core') && can('rfq.create') && link('Make an RFQ', '#/rfq?tab=queue', '.btn')],
+    r.status === 'approved' && has('rfq.core') && can('rfq.create') && link('Make an RFQ', '#/rfq?tab=queue', '.btn'),
+    r.status === 'approved' && r.kind === 'service' && !r.steps.some((s) => s.status !== 'cancelled') && has('service_orders.orders') && can('service_orders.create') && link('Order directly from a contractor', `#/services?requisition=${id}`, '.btn')],
   card('Request', await details(r, { skip: ['approval', 'number', 'status', 'package', 'package_id', 'steps'] })),
   r.status === 'approved' && card('What happened next', journey(r)),
   r.package.length > 1 && card('Asked for together', await table(r.package, ['number', 'description', ['Quantity', (p) => `${value('quantity', p.quantity)} ${p.uom}`], ['estimated_value_paise', 'Estimate'], 'status'], { open: (p) => `#/requisitions/${p.id}` }), null, 'sent for approval as one'),

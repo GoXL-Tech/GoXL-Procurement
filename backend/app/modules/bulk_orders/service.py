@@ -612,6 +612,22 @@ def _line_of(db: Session, actor: Principal, project_id: uuid.UUID, item_id: uuid
     return None
 
 
+def before_ordering(
+    db: Session, actor: Principal, item_id: uuid.UUID, reference_project_id: uuid.UUID | None
+) -> dict[str, Any]:
+    """What to know while a bulk order is being written: the value above which it needs an
+    approval, and the project's own rate, which the saving is measured against."""
+    line = None
+    if reference_project_id is not None:
+        if not visible(db, actor, reference_project_id):
+            raise NotAvailable()
+        line = _line_of(db, actor, reference_project_id, item_id)
+    return {
+        "approval_above_paise": workflow.bulk_limit(db, actor.org_id),
+        "normal_rate_paise": line.get("capex_rate_paise") if line else None,
+    }
+
+
 # -- placing ------------------------------------------------------------------------------------
 
 

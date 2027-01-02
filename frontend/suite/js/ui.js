@@ -275,7 +275,7 @@ function field(f) {
     input = h('select', { ...base, multiple: f.type === 'many', size: f.type === 'many' ? 6 : undefined, disabled: true },
       h('option', { value: '' }, 'Loading…'));
     input.fill = async (all) => {
-      const found = typeof f.options === 'function' ? await f.options(all) : f.options;
+      const found = await (typeof f.options === 'function' ? f.options(all) : f.options); // never at once: what depends on it must be listening first
       const rows = found.map((c) => (Array.isArray(c) ? new Option(c[1], c[0]) : new Option(human(c), c)));
       const chosen = f.type === 'many' ? new Set([...(f.start ? f.start(rows.map((o) => o.value)) : start)].map(String)) : null;
       input.replaceChildren(...(f.type === 'many' ? [] : [new Option(found.length ? (f.required ? 'Choose…' : 'None') : 'Nothing to choose from', '')]), ...rows);
@@ -355,7 +355,15 @@ function lines(f) {
       !f.fixed && h('button.link', { type: 'button', onclick: () => { rows.splice(rows.indexOf(row), 1); row.node.remove(); } }, 'Remove'));
     rows.push(row);
     body.append(row.node);
-    cells.forEach((c) => c.input?.fill?.({}));
+    // A drop-down that depends on another one of the same line is read again when that changes.
+    f.fields.forEach((c, i) => {
+      if (!cells[i].input?.fill) return;
+      const parent = c.depends && cells[f.fields.findIndex((x) => x.name === c.depends)].input;
+      const fill = () => cells[i].input.fill(parent ? { [c.depends]: parent.value || null } : {}).catch(console.error);
+      if (!parent) { fill(); return; }
+      parent.addEventListener('change', fill);
+      parent.addEventListener('filled', fill);
+    });
   };
   (f.value?.length ? f.value : f.start === 0 ? [] : [{}]).forEach(add);
   return {
@@ -393,8 +401,15 @@ export function form({ fields, run, submit = 'Save', danger, cancel }) {
   // A line of text that follows what is chosen, such as the stock of the material.
   for (const p of parts.filter((x) => x.note)) {
     let last = 0;
-    const tell = async () => { const turn = last += 1; const text = await Promise.resolve(p.f.tell(values())).catch(() => null); if (turn === last) p.note.textContent = text ?? ''; };
+    const tell = async () => {
+      const now = Object.fromEntries(parts.filter((x) => x.input).map((x) => { try { return [x.name, x.read()]; } catch { return [x.name, null]; } }));
+      parts.forEach((x) => x.wrong?.());
+      const turn = last += 1;
+      const text = await Promise.resolve(p.f.tell(now)).catch(() => null);
+      if (turn === last) p.note.textContent = text ?? '';
+    };
     node.addEventListener('change', tell);
+    tell();
   }
   node.addEventListener('submit', async (e) => {
     e.preventDefault();

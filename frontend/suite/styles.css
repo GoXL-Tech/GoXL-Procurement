@@ -203,7 +203,9 @@ main:has(>.notice.preview){padding-bottom:0}
 }
 @media(max-width:900px){.choices{grid-template-columns:minmax(0,1fr)}.choices .bd{flex-wrap:wrap}}
 @media(max-width:700px){.filters.line1 .phone{display:block}.filters.line1 .say{display:none}#top .proj,#top .swap{display:none}}
-@media print{#side,#top,#ask,#edgeTab,#tourOffer,#preview,#toasts,.pagehead .acts,.tabs,.filters{display:none!important}main{margin:0;padding:0}.card,.kpi{box-shadow:none;break-inside:avoid}}
+/* an order as a document */
+.doc{background:#fff;border:1px solid var(--line);border-radius:10px;padding:32px;max-width:900px;margin:0 auto;font-size:13.5px}.doc h1{font-size:22px;margin:0 0 6px}.doc h2{font-size:18px;margin:0 0 4px}.doc h3{font-size:13px;margin:16px 0 6px}.doc p{margin:2px 0}.doc header,.docTwo,.doc footer{display:flex;justify-content:space-between;gap:32px;flex-wrap:wrap}.doc header{border-bottom:2px solid var(--tx);padding-bottom:14px;margin-bottom:12px}.docNo{text-align:right}.docTwo{margin-bottom:14px}.docTwo>div{max-width:48%}.docTwo h3{margin-top:0}.docTwo dl{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:0}.docTwo dt{color:var(--mut)}.docTwo dd{margin:0}.docSum{width:auto;margin:10px 0 10px auto}.docSum tr:last-child *{font-weight:700;border-top:1px solid var(--tx)}.doc ol{margin:0;padding-left:18px}.doc li{margin:5px 0;white-space:pre-wrap}.doc footer{margin-top:64px}.doc footer div{border-top:1px solid var(--tx);padding-top:6px;min-width:220px}
+@media print{.doc{border:0;padding:0;max-width:none}.pagehead{display:none!important}#side,#top,#ask,#edgeTab,#tourOffer,#preview,#toasts,.pagehead .acts,.tabs,.filters{display:none!important}main{margin:0;padding:0}.card,.kpi{box-shadow:none;break-inside:avoid}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 /* AI cards, rank badges and the assistant's small parts */
 .aihd{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.btn.ai{background:var(--vio);border-color:var(--vio);color:#fff}.btn.ai:hover{filter:brightness(1.08);background:var(--vio)}

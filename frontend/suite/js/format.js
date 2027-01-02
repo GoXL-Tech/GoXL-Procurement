@@ -124,4 +124,10 @@ export function toQty(text) {
   if (!/^\d+(\.\d{1,4})?$/.test(s)) throw new Error('Type a number, such as 120 or 12.5.');
   return s;
 }
+const ONES = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+const below = (n) => [n > 99 && `${ONES[Math.floor(n / 100)]} hundred`, n % 100 < 20 ? ONES[n % 100] : `${TENS[Math.floor((n % 100) / 10)]} ${ONES[n % 10]}`.trim()].filter(Boolean).join(' ');
+const whole = (n) => [[1e7, 'crore'], [1e5, 'lakh'], [1e3, 'thousand']].reduce((said, [size, name]) => { const part = Math.floor(n / size); n %= size; return part ? [...said, `${part > 999 ? whole(part) : below(part)} ${name}`] : said; }, []).concat(below(n) || []).join(' ');
+/** An amount as a cheque or an order writes it: rupees in lakh and crore. */
+export const inWords = (paise) => { const r = Math.floor(paise / 100); const p = Math.round(paise % 100); return `Rupees ${whole(r) || 'zero'}${p ? ` and ${below(p)} paise` : ''} only`; };
 export const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });

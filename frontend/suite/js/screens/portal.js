@@ -4,7 +4,7 @@ import { vendorOptions } from '../lookups.js';
 import { absent, act, anyTable, badge, boxes, card, changed, details, filled, filters, h, link, muted, page, table, tabs } from '../ui.js';
 import { human, money, number, today, value } from '../format.js';
 import { back, opt, reason } from './common.js';
-import { billBody, billFields, billInvoice, invoiceFields } from './buy.js';
+import { TERMS, billBody, billFields, billInvoice, invoiceFields } from './buy.js';
 import { VENDOR } from '../gate.js';
 
 const qtyOf = (r) => `${number(r.quantity)} ${r.uom ?? ''}`;
@@ -78,8 +78,8 @@ async function order(id) {
   const p = await get(`portal/purchase-orders/${id}`);
   const bill = p.can_invoice ? await get(`invoices/me/orders/${id}`) : null;
   return page(p.number, p.company_name, [back('Orders', '#/myorders'), badge(p.status), p.can_acknowledge && act('Accept the order', { primary: true, run: () => post(`purchase-orders/vendor/${id}/acknowledge`), done: 'Accepted.' }),
-    p.can_dispatch && act('Record dispatch', { primary: true, fields: [{ name: 'dispatched_on', type: 'date', required: true, value: today() }, { name: 'reference', label: 'LR or vehicle number', required: true }], run: (v) => post(`purchase-orders/vendor/${id}/dispatch`, v), done: 'The company can see it is on the way.' }), bill && act('Send an invoice', { primary: true, fields: invoiceFields(bill), run: (v) => post(`invoices/me/orders/${id}`, filled(v)), done: 'Invoice sent.' })],
-  card('Order', await details(p, { skip: ['lines', 'status', 'number', 'can_invoice', 'can_acknowledge', 'can_dispatch'] })), card('Lines', await table(p.lines, [['line_ref', 'Line'], 'description', ['Quantity', qtyOf], ['basic_rate_paise', 'Rate'], ['basic_value_paise', 'Value'], ['received_quantity', 'Received'], ['invoiced_quantity', 'Invoiced'], ['to_invoice_quantity', 'To invoice']])));
+    p.can_dispatch && act('Record dispatch', { primary: true, fields: [{ name: 'dispatched_on', type: 'date', required: true, value: today() }, { name: 'reference', label: 'LR or docket number', required: true }, { name: 'vehicle', label: 'Vehicle number' }], run: (v) => post(`purchase-orders/vendor/${id}/dispatch`, filled(v)), done: 'The company can see it is on the way.' }), bill && act('Send an invoice', { primary: true, fields: invoiceFields(bill), run: (v) => post(`invoices/me/orders/${id}`, filled(v)), done: 'Invoice sent.' })],
+  card('Order', await details(p, { skip: ['lines', 'status', 'number', 'can_invoice', 'can_acknowledge', 'can_dispatch', 'terms'] })), TERMS.some(([k]) => p.terms?.[k]) && card('Terms of this order', h('ol', null, TERMS.filter(([k]) => p.terms[k]).map(([k, name]) => h('li', null, h('b', null, `${name}. `), p.terms[k])))), card('Lines', await table(p.lines, [['line_ref', 'Line'], 'description', ['Quantity', qtyOf], ['basic_rate_paise', 'Rate'], ['basic_value_paise', 'Value'], ['received_quantity', 'Received'], ['invoiced_quantity', 'Invoiced'], ['to_invoice_quantity', 'To invoice']])));
 }
 
 export async function work(route) {

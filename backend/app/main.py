@@ -1274,6 +1274,19 @@ def wire_requisition_progress(registry: ModuleRegistry) -> None:
                         "due": None,
                     }
                 ]
+        if "service_orders" in registry.modules:
+            from app.modules.service_orders.public import answered
+
+            for key, direct in answered(db, ids).items():
+                out[key] = [
+                    {
+                        "what": "service_order",
+                        "id": str(direct["id"]),
+                        "number": direct["order_no"],
+                        "status": direct["status"],
+                        "due": direct["end_date"],
+                    }
+                ]
         if not is_available(db, actor.org_id, RFQ):
             return out
         rfqs = made_for(db, ids)
@@ -1362,7 +1375,46 @@ def wire_rfq(registry: ModuleRegistry) -> None:
             return bulk.prepare(db, actor, fields)
 
         rfq.register_bulk_desk(desk)
-        rfq.register_call_offs(lambda db, ids: set(bulk.called_off(db, ids)))
+
+    def otherwise_bought(db: Session, ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Requisitions answered without an RFQ: a call-off, or a direct service order."""
+        found: set[uuid.UUID] = set()
+        if "bulk_orders" in registry.modules:
+            from app.modules.bulk_orders.public import called_off
+
+            found |= set(called_off(db, ids))
+        if "service_orders" in registry.modules:
+            from app.modules.service_orders.public import answered
+
+            found |= {uuid.UUID(key) for key in answered(db, ids)}
+        return found
+
+    rfq.register_call_offs(otherwise_bought)
+
+
+def wire_service_orders(registry: ModuleRegistry) -> None:
+    """Let a direct service order answer an approved service requisition that no vendor has
+    been asked about."""
+    if not {"service_orders", "requisitions"} <= registry.modules.keys():
+        return
+    from app.core.errors import Conflict
+    from app.modules.requisitions import public as requisitions
+    from app.modules.service_orders.public import register_requisitions
+    from app.platform.entitlements.public import is_available
+
+    def read(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, Any] | None:
+        if not is_available(db, actor.org_id, requisitions.CAPABILITY):
+            return None
+        found = requisitions.get(db, actor, requisition_id)
+        if found["kind"] != "service":
+            raise Conflict("only a service requisition can become a service order")
+        if found["status"] != "approved":
+            raise Conflict("the requisition must be approved first")
+        if any(s["what"] == "rfq" and s["status"] != "cancelled" for s in found["steps"]):
+            raise Conflict("vendors have already been asked to quote for this requisition")
+        return found
+
+    register_requisitions(read)
 
 
 def wire_purchase_orders(registry: ModuleRegistry) -> None:
@@ -1583,6 +1635,7 @@ def wire_modules(registry: ModuleRegistry) -> None:
     wire_requisitions(registry)
     wire_requisition_progress(registry)
     wire_rfq(registry)
+    wire_service_orders(registry)
     wire_purchase_orders(registry)
     wire_receiving(registry)
     wire_reports(registry)
