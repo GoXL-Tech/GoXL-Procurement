@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.core.money import to_paise
 from app.core.principal import Principal
-from app.modules.materials import service
+from app.modules.materials import ledger, service
 from app.platform.audit.public import record
 
 PENDING, ACCEPTED, DISMISSED = "pending", "accepted", "dismissed"
@@ -290,3 +290,95 @@ def _decide(
         data={"project_id": str(row.project_id), "item_id": str(item_id) if item_id else None},
     )
     return _view(row)
+
+
+def accept_all(db: Session, actor: Principal, project_id: uuid.UUID) -> dict[str, int]:
+    """A person adds every waiting line that already carries a suggested code, in one go: as
+    the Master's material with that code when there is one by now, otherwise as a new one.
+    Lines that need a decision (no code, another unit, figures set by hand) stay."""
+    service.ensure_project(db, actor, project_id)
+    rows = db.execute(
+        text(
+            "SELECT id, item_code FROM material_boq_proposals WHERE org_id = app_current_org()"
+            " AND project_id = :p AND status = 'pending' AND item_code IS NOT NULL"
+            " AND reason = :why ORDER BY item_code, id"
+        ),
+        {"p": project_id, "why": UNKNOWN_CODE},
+    ).all()
+    for row in rows:
+        known = _item_with_code(db, row.item_code)
+        if known is not None:
+            accept(db, actor, row.id, item_id=known.id)
+        else:
+            accept(db, actor, row.id, new_code=row.item_code)
+    return {"added": len(rows)}
+
+
+def revise(
+    db: Session, actor: Principal, project_id: uuid.UUID, boq_id: str, lines: list[dict[str, Any]]
+) -> None:
+    """The BOQ changed after it arrived (an approved revision, another cost or rule). Each
+    line carries its new full quantity and rate. A waiting line is updated; one already on the
+    project follows, but never below what is ordered; figures somebody set by hand stay."""
+    for line in lines:
+        code, quantity = line["item_code"], Decimal(line["quantity"])
+        proposal = db.execute(
+            text(
+                "UPDATE material_boq_proposals"
+                " SET quantity = CASE WHEN :q > 0 THEN :q ELSE quantity END,"
+                " tender_rate_paise = :t, capex_rate_paise = :c"
+                " WHERE id = (SELECT id FROM material_boq_proposals"
+                " WHERE org_id = app_current_org()"
+                " AND project_id = :p AND item_code = :code"
+                " ORDER BY status = 'pending' DESC, created_at DESC, id LIMIT 1)"
+                " RETURNING id, status, item_id"
+            ),
+            {
+                "q": quantity,
+                "t": line["tender_rate_paise"],
+                "c": line["capex_rate_paise"],
+                "p": project_id,
+                "code": code,
+            },
+        ).one_or_none()
+        if proposal is not None and proposal.status != ACCEPTED:
+            if proposal.status == PENDING and quantity == 0:
+                _decide(db, actor, proposal.id, DISMISSED, None)
+            continue
+        item_id = proposal.item_id if proposal is not None else None
+        if item_id is None and (known := _item_with_code(db, code)) is not None:
+            item_id = known.id
+        current = _line(db, project_id, item_id) if item_id is not None else None
+        if current is None:
+            if quantity > 0:
+                receive(db, actor, project_id, boq_id, [line])
+            continue
+        if item_id is None or current.source != "boq":
+            continue
+        # Several BOQ lines may have been accepted as this one material: they count together.
+        parts = [
+            (r.quantity, r.capex_rate_paise)
+            for r in db.execute(
+                text(
+                    "SELECT quantity, capex_rate_paise FROM material_boq_proposals"
+                    " WHERE org_id = app_current_org() AND project_id = :p AND item_id = :i"
+                    " AND status = 'accepted' AND id <> coalesce(:me, id)"
+                ),
+                {"p": project_id, "i": item_id, "me": proposal.id if proposal else None},
+            )
+        ] + [(quantity, line["capex_rate_paise"])]
+        rate = _average(parts)
+        ordered = Decimal(ledger.quantities(db, current.id)["net_ordered"])
+        service.set_project_line(
+            db,
+            actor,
+            project_id=project_id,
+            item_id=item_id,
+            tender_rate_paise=rate,
+            capex_rate_paise=rate,
+            benchmark_rate_paise=current.benchmark_rate_paise,
+            approved_qty=str(max(sum((q for q, _ in parts), Decimal(0)), ordered)),
+            source="boq",
+            source_ref=f"boq:{boq_id}",
+            known_project=True,
+        )

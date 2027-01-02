@@ -222,6 +222,50 @@ def test_vendor_cannot_reach_buyer_administration(acx: Acx) -> None:
 # -- deny by default, overrides, defaults, inheritance -----------------------------------
 
 
+# Each role's everyday rights, written out again here from role-screen-access.md and the
+# approved design's role table, so that a migration cannot widen a role unnoticed.
+_CEO, _PM, _PO, _PRJ = "ceo", "procurement_manager", "procurement_officer", "project_manager"
+_EIC, _EH, _EO = "engineer_in_charge", "engineering_head", "engineering_officer"
+_DH, _AF, _SM, _SI = "department_head", "accounts_finance", "store_manager", "store_in_charge"
+_ALL = (_CEO, _PM, _PO, _PRJ, _EIC, _EH, _EO, _DH, _AF, _SM, _SI)
+_SITE = (_PRJ, _EIC, _EH, _EO, _DH)
+_WHOLE = (_CEO, _PM, _PO, _EH, _EO, _AF)  # who sees every project
+EVERYDAY = {
+    "projects.view": _ALL,
+    "projects.view_all": _WHOLE,
+    "materials.view": (_PM, _PO, *_SITE, _SM),
+    "services.view": (_PM, _PO, *_SITE),
+    "requisitions.view": (_CEO, _PM, _PO, *_SITE, _AF, _SM),
+    "requisitions.view_all": _WHOLE,
+    "requisitions.raise": (*_SITE, _SM),
+    "rfq.view": (_CEO, _PM, _PO, _AF),
+    "rfq.view_all": (_CEO, _PM, _PO, _AF),
+    "rfq.create": (_PM, _PO),
+    "rfq.release": (_PM,),
+    "quotations.view": (_PM, _PO, _EIC, _EH),
+    "quotations.view_all": (_PM, _PO, _EH),
+    "quotations.award": (_PM,),
+    "purchase_orders.view": _ALL,
+    "purchase_orders.view_all": _WHOLE,
+    "purchase_orders.cancel": (_PM,),
+    "costing.view": (_PM, _PRJ, _EH, _CEO, _AF),
+    "costing.manage": (_PM, _PRJ, _EH),
+    "costing.rules.view": (_PM, _PRJ, _EH, _PO, _EIC, _SM, _SI),
+    "costing.rules.decide": (_PM, _PRJ, _EH),
+    "costing.revisions.view": (_PM, _PRJ, _EH, _EIC, _CEO),
+    "costing.revisions.raise": (_PM, _PRJ, _EH, _EIC),
+    "costing.revisions.approve": (_PM, _PRJ, _EH, _CEO),
+    "client_billing.view": (_PM, _PRJ, _EIC, _CEO, _AF),
+    "client_billing.manage": (_PM, _PRJ, _EIC, _AF),
+    "schedule.view": (_PRJ, _EH, _PM, _PO, _EIC, _EO, _CEO),
+    "schedule.manage": (_PRJ, _EH, _PM),
+}
+
+
+def everyday(role: str) -> set[str]:
+    return {p for p, roles in EVERYDAY.items() if role in roles}
+
+
 def test_deny_by_default(acx: Acx) -> None:
     b = acx.buyer()
     with owner_engine().connect() as conn:
@@ -231,7 +275,7 @@ def test_deny_by_default(acx: Acx) -> None:
                 text("SELECT role_code, permission_id FROM role_default_permissions")
             )
         }
-    assert defaults == {
+    assert defaults == {(role, p) for p, roles in EVERYDAY.items() for role in roles} | {
         ("platform_administrator", "organisations.manage"),
         ("platform_administrator", "entitlements.manage"),
         ("platform_administrator", "market_rates.publish"),
@@ -405,7 +449,7 @@ def test_deny_by_default(acx: Acx) -> None:
                 "engineering_officer",
                 "department_head",
             )
-            for p in ("capex.tender.view", "capex.tender.review")
+            for p in ("capex.tender.view",)
         },
         # Dashboard and CEO Summary (acc_0017, role-screen-access.md screen table). The CEO
         # has no Dashboard tick; the Super Admin needs no row.
@@ -488,7 +532,6 @@ def test_deny_by_default(acx: Acx) -> None:
         "ceo": [
             "analytics.ceo_summary.view",
             "bulk_orders.view",
-            "capex.tender.review",
             "capex.tender.view",
             "inventory.view",
             "invoices.view",
@@ -505,7 +548,6 @@ def test_deny_by_default(acx: Acx) -> None:
             "analytics.dashboard.view",
             "bulk_orders.release",
             "bulk_orders.view",
-            "capex.tender.review",
             "capex.tender.view",
             "invoices.view",
             "planner.manage",
@@ -516,7 +558,6 @@ def test_deny_by_default(acx: Acx) -> None:
             "analytics.dashboard.view",
             "bulk_orders.release",
             "bulk_orders.view",
-            "capex.tender.review",
             "capex.tender.view",
             "inventory.stock.move",
             "inventory.view",
@@ -534,7 +575,6 @@ def test_deny_by_default(acx: Acx) -> None:
             "analytics.dashboard.view",
             "bulk_orders.release",
             "bulk_orders.view",
-            "capex.tender.review",
             "capex.tender.view",
             "inventory.view",
             "invoices.view",
@@ -553,7 +593,6 @@ def test_deny_by_default(acx: Acx) -> None:
         "engineering_officer": [
             "analytics.dashboard.view",
             "bulk_orders.view",
-            "capex.tender.review",
             "capex.tender.view",
             "invoices.view",
             "planner.manage",
@@ -566,7 +605,6 @@ def test_deny_by_default(acx: Acx) -> None:
             "bulk_orders.create",
             "bulk_orders.release",
             "bulk_orders.view",
-            "capex.tender.review",
             "capex.tender.view",
             "inventory.view",
             "invoices.view",
@@ -619,7 +657,6 @@ def test_deny_by_default(acx: Acx) -> None:
             "analytics.dashboard.view",
             "bulk_orders.release",
             "bulk_orders.view",
-            "capex.tender.review",
             "capex.tender.view",
             "inventory.assets.manage",
             "inventory.stock.move",
@@ -656,16 +693,16 @@ def test_deny_by_default(acx: Acx) -> None:
     }
     for role in roles:
         if role["code"] != "super_admin":
-            assert role["default_permissions"] == documented.get(role["code"], []), role["code"]
+            own = everyday(role["code"]) | set(documented.get(role["code"], []))
+            assert role["default_permissions"] == sorted(own), role["code"]
     everyone, _ = acx.member(b, *(r["code"] for r in roles if r["code"] != "super_admin"))
-    assert acx.perms(b, everyone) == [
+    assert set(acx.perms(b, everyone)) == EVERYDAY.keys() | {
         "analytics.ceo_summary.view",
         "analytics.dashboard.view",
         "bulk_orders.allocate",
         "bulk_orders.create",
         "bulk_orders.release",
         "bulk_orders.view",
-        "capex.tender.review",
         "capex.tender.view",
         "inventory.assets.manage",
         "inventory.stock.move",
@@ -701,7 +738,7 @@ def test_deny_by_default(acx: Acx) -> None:
         "vendors.bank.view",
         "vendors.relationship.check",
         "vendors.view",
-    ]
+    }
     assert acx.client.get("/api/v1/access/roles", headers=h).status_code == 403
 
 
@@ -720,6 +757,40 @@ def test_overrides_grant_and_deny_wins(acx: Acx) -> None:
     assert acx.client.get("/api/v1/access/roles", headers=h2).status_code == 403
 
 
+PROCUREMENT_MANAGER = everyday(_PM) | {
+    "analytics.dashboard.view",
+    "bulk_orders.allocate",
+    "bulk_orders.create",
+    "bulk_orders.release",
+    "bulk_orders.view",
+    "capex.tender.view",
+    "inventory.view",
+    "invoices.view",
+    "market_rates.manage",
+    "market_rates.view",
+    "negotiation.approve_commercial",
+    "negotiation.propose",
+    "negotiation.run",
+    "negotiation.view",
+    "notifications.send",
+    "payables.gst.view",
+    "payables.view",
+    "planner.notify",
+    "planner.view",
+    "procurement_assistant.use",
+    "purchase_orders.close",
+    "receiving.record",
+    "receiving.view",
+    "reporting.reports.view",
+    "reporting.view",
+    "service_orders.certify",
+    "service_orders.create",
+    "service_orders.view",
+    "vendors.relationship.check",
+    "vendors.view",
+}
+
+
 def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
     a, b = acx.buyer(), acx.buyer()
     pm_a, _ = acx.member(a, "procurement_manager")
@@ -733,73 +804,8 @@ def test_company_designation_defaults_are_per_organisation(acx: Acx) -> None:
         )
         == 204
     )
-    assert acx.perms(a, pm_a) == [
-        "analytics.dashboard.view",
-        "bulk_orders.allocate",
-        "bulk_orders.create",
-        "bulk_orders.release",
-        "bulk_orders.view",
-        "capex.tender.review",
-        "capex.tender.view",
-        "inventory.view",
-        "invoices.view",
-        "market_rates.manage",
-        "market_rates.view",
-        "negotiation.approve_commercial",
-        "negotiation.propose",
-        "negotiation.run",
-        "negotiation.view",
-        "notifications.send",
-        "organisations.configure",
-        "payables.gst.view",
-        "payables.view",
-        "planner.notify",
-        "planner.view",
-        "procurement_assistant.use",
-        "purchase_orders.close",
-        "receiving.record",
-        "receiving.view",
-        "reporting.reports.view",
-        "reporting.view",
-        "service_orders.certify",
-        "service_orders.create",
-        "service_orders.view",
-        "vendors.relationship.check",
-        "vendors.view",
-    ]
-    assert acx.perms(b, pm_b) == [
-        "analytics.dashboard.view",
-        "bulk_orders.allocate",
-        "bulk_orders.create",
-        "bulk_orders.release",
-        "bulk_orders.view",
-        "capex.tender.review",
-        "capex.tender.view",
-        "inventory.view",
-        "invoices.view",
-        "market_rates.manage",
-        "market_rates.view",
-        "negotiation.approve_commercial",
-        "negotiation.propose",
-        "negotiation.run",
-        "negotiation.view",
-        "notifications.send",
-        "payables.gst.view",
-        "payables.view",
-        "planner.notify",
-        "planner.view",
-        "procurement_assistant.use",
-        "purchase_orders.close",
-        "receiving.record",
-        "receiving.view",
-        "reporting.reports.view",
-        "reporting.view",
-        "service_orders.certify",
-        "service_orders.create",
-        "service_orders.view",
-        "vendors.relationship.check",
-        "vendors.view",
-    ]
+    assert set(acx.perms(a, pm_a)) == PROCUREMENT_MANAGER | {"organisations.configure"}
+    assert set(acx.perms(b, pm_b)) == PROCUREMENT_MANAGER
 
 
 def test_inheritance_only_when_configured(acx: Acx) -> None:
@@ -811,7 +817,7 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "roles/procurement_manager/permissions",
         {"grant": ["organisations.configure"]},
     )
-    own = [
+    own = everyday(_SM) | {
         "inventory.assets.manage",
         "inventory.stock.move",
         "inventory.view",
@@ -819,55 +825,20 @@ def test_inheritance_only_when_configured(acx: Acx) -> None:
         "procurement_assistant.use",
         "receiving.record",
         "receiving.view",
-    ]
-    assert acx.perms(b, store) == own
+    }
+    assert set(acx.perms(b, store)) == own
     assert (
         put(acx, b.admin, "roles/store_manager/inherits", {"inherits": ["procurement_manager"]})
         == 204
     )
-    assert acx.perms(b, store) == [
-        "analytics.dashboard.view",
-        "bulk_orders.allocate",
-        "bulk_orders.create",
-        "bulk_orders.release",
-        "bulk_orders.view",
-        "capex.tender.review",
-        "capex.tender.view",
-        "inventory.assets.manage",
-        "inventory.stock.move",
-        "inventory.view",
-        "invoices.view",
-        "market_rates.manage",
-        "market_rates.view",
-        "negotiation.approve_commercial",
-        "negotiation.propose",
-        "negotiation.run",
-        "negotiation.view",
-        "notifications.send",
-        "organisations.configure",
-        "payables.gst.view",
-        "payables.view",
-        "planner.notify",
-        "planner.view",
-        "procurement_assistant.use",
-        "purchase_orders.close",
-        "receiving.record",
-        "receiving.view",
-        "reporting.reports.view",
-        "reporting.view",
-        "service_orders.certify",
-        "service_orders.create",
-        "service_orders.view",
-        "vendors.relationship.check",
-        "vendors.view",
-    ]
+    assert set(acx.perms(b, store)) == own | PROCUREMENT_MANAGER | {"organisations.configure"}
     assert (
         put(acx, b.admin, "roles/procurement_manager/inherits", {"inherits": ["store_manager"]})
         == 409
     )
     assert put(acx, b.admin, "roles/ceo/inherits", {"inherits": ["super_admin"]}) == 403
     assert put(acx, b.admin, "roles/store_manager/inherits", {"inherits": []}) == 204
-    assert acx.perms(b, store) == own
+    assert set(acx.perms(b, store)) == own
 
 
 # -- scopes -----------------------------------------------------------------------------------
@@ -915,8 +886,11 @@ def test_nobody_changes_their_own_access(acx: Acx) -> None:
 
 
 STORE_IN_CHARGE = [
+    "costing.rules.view",
     "inventory.view",
     "procurement_assistant.use",
+    "projects.view",
+    "purchase_orders.view",
     "receiving.record",
     "receiving.view",
 ]
@@ -1033,13 +1007,9 @@ def test_every_permission_change_is_audited_with_before_and_after(acx: Acx) -> N
         "organisations.configure": "grant",
         "access.manage": "deny",
     }
-    assert events["access.role_defaults_changed"]["after"] == [
-        "inventory.view",
-        "organisations.configure",
-        "procurement_assistant.use",
-        "receiving.record",
-        "receiving.view",
-    ]
+    assert events["access.role_defaults_changed"]["after"] == sorted(
+        ["organisations.configure", *STORE_IN_CHARGE]
+    )
     assert events["access.inheritance_changed"]["after"] == ["store_in_charge"]
     assert events["access.scopes_changed"]["after"] == [["site", "None"]]
     with pytest.raises(DBAPIError):
@@ -1057,13 +1027,7 @@ def test_explanation_shows_sources(acx: Acx) -> None:
     e = acx.client.get(f"/api/v1/access/users/{user}/permissions", headers=b.admin).json()
     assert e["roles"] == ["store_in_charge"]
     assert e["from_roles"] == {
-        "store_in_charge": [
-            "inventory.view",
-            "organisations.configure",
-            "procurement_assistant.use",
-            "receiving.record",
-            "receiving.view",
-        ]
+        "store_in_charge": sorted(["organisations.configure", *STORE_IN_CHARGE])
     }
     assert e["denied_overrides"] == ["organisations.configure"]
     assert e["effective"] == STORE_IN_CHARGE

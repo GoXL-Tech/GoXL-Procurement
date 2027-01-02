@@ -12,6 +12,7 @@
     quotes_for_vendor(db)            vendor context: this vendor's own quotes
     submit(db, actor, rfq_id, ...)   vendor context: place the one quote
     register_reference_rates(fn)     the port the composition root wires
+    register_purchase_checks(fn)     a company rule a purchase would break
     register_negotiated(reader)      wiring: who says what a negotiation settled (BR-313)
 
 Purchase orders (Y11) uses `approved_award`: it is woken by `workflow.approval_decided` on
@@ -37,6 +38,7 @@ from app.modules.quotations.service import (
     quoted_vendors,
     quotes_for_vendor,
     reference_rates_available,
+    register_purchase_checks,
     register_reference_rates,
     standing_awards,
     submit,
@@ -56,6 +58,7 @@ __all__ = [
     "quotes_for_vendor",
     "reference_rates_available",
     "register_negotiated",
+    "register_purchase_checks",
     "register_reference_rates",
     "standing_awards",
     "submit",

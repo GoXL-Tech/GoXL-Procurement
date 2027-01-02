@@ -264,7 +264,7 @@ def test_logins_are_shown_only_on_a_demonstration(world: World) -> None:
             logins = client.get(f"{API}/demo/logins").json()["logins"]
     finally:
         set_registry(before)
-    assert len(logins) == 12
+    assert len(logins) == 55
     assert all(p["identifier"].endswith(".example") and p["password"] for p in logins)
 
 

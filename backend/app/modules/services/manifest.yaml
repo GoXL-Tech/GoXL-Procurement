@@ -25,6 +25,7 @@ events_published:
   - services.project_line_changed
 events_consumed:
   - capex.boq_confirmed
+  - costing.items_changed
 document_purposes:
   - id: service_import
     types: [xlsx, csv]

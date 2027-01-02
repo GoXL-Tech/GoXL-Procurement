@@ -298,7 +298,12 @@ def test_bulk_orders_show_a_site_team_its_own_sites(acx: Acx) -> None:
     # An engineer-in-charge holds both permissions by default: no override needed here.
     mine = ask(acx, desk.engineer, question_id="bulk_orders")["reply"]["answer"]
     assert [(r["project_id"], r["called_off"]) for r in mine["rows"]] == [(desk.p1, "500.000")]
-    assert "projects" in {n["id"] for n in mine["not_available"]}, "a missing name is explained"
+    assert "projects" not in {n["id"] for n in mine["not_available"]}
+    # Without the right to open projects the figures stay and the missing name is explained.
+    me = acx.client.get("/api/v1/me/access", headers=desk.engineer).json()["user_id"]
+    assert put(acx, desk.b.admin, f"users/{me}/overrides", {"deny": ["projects.view"]}) == 204
+    bare = ask(acx, desk.engineer, question_id="bulk_orders")["reply"]["answer"]
+    assert "projects" in {n["id"] for n in bare["not_available"]}, "a missing name is explained"
 
 
 def test_service_orders_and_what_was_billed(acx: Acx) -> None:
@@ -472,6 +477,8 @@ def test_the_super_admin_decides_what_it_can_do_for_each_person(acx: Acx, ordere
         ]
 
     role = "roles/store_in_charge/permissions"
+    assert outcomes() == ["answered", "answered"]  # seeing orders comes with the role
+    assert put(acx, ready.h, role, {"revoke": ["purchase_orders.view"]}) == 204
     assert outcomes() == ["not_open", "not_open"]
     assert put(acx, ready.h, role, {"grant": ["purchase_orders.view"]}) == 204
     assert outcomes() == ["answered", "answered"]
