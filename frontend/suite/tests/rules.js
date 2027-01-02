@@ -138,6 +138,32 @@ suite('rules', async (t) => {
   await other.waitForSelector('[name=identifier]');
   t.check('when the session ends the figures go and sign-in comes', /session has ended/.test(await other.innerText('body')) && !(await other.locator('table').count()));
 
+  // -- the GSTR-2B file, as the GST portal's own JSON
+  const accounts = await t.as(seed.accounts_finance);
+  await t.go(accounts, '#/gst');
+  const sendFile = async (content) => {
+    await accounts.getByRole('button', { name: 'Upload GSTR-2B' }).click();
+    await accounts.setInputFiles('dialog [name=file]', { name: '2b.json', mimeType: 'application/json', buffer: Buffer.from(content) });
+    await accounts.click('dialog button[type=submit]');
+  };
+  const gstin = await accounts.evaluate(async () => (await (await import('/suite/js/api.js')).get('payables/gst/vendors'))[0].vendor_gstin);
+  const b2b = [{ ctin: gstin, inv: [{ inum: 'INV-1', dt: '05-11-2026', txval: 100, igst: 18, cgst: 0, sgst: 0 }, { inum: '<b>x</b>', txval: 1, igst: 'abc' }] }];
+  await sendFile(JSON.stringify({ data: { docdata: { b2b } } }).slice(0, -9));
+  await accounts.waitForSelector('dialog .formError:not([hidden])');
+  t.check('a damaged GSTR-2B file is refused in plain words', /damaged or incomplete/.test(await accounts.innerText('dialog .formError')));
+  await t.shot(accounts, 'gstr2b-refused.png');
+  accounts.once('dialog', (d) => d.accept());
+  await accounts.click('dialog button:has-text("Cancel")');
+  await sendFile(JSON.stringify({ data: { rtnprd: '112026', docdata: { b2b, cdnr: [{}] } } }));
+  await accounts.waitForSelector('dialog li');
+  const left = await accounts.innerText('dialog');
+  t.check('a GSTR-2B JSON file is read, and what was left out is named', /igst is not a number/.test(left) && /credit and debit notes/.test(left) && !(await accounts.locator('dialog li b').count()), left);
+  await t.shot(accounts, 'gstr2b-read.png');
+  await accounts.click('dialog button:has-text("Close")');
+  await t.settle(accounts);
+  t.check('its invoice is compared with ours', /mismatch/i.test(await accounts.innerText('#main table')), await accounts.innerText('#main'));
+  await t.shot(accounts, 'gstr2b-result.png');
+
   // -- a phone
   const phone = await t.as(seed.officer, { viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true });
   for (const at of ['#/home', '#/dashboard', '#/requisitions', '#/vendors', '#/rfq', '#/orders', '#/approvals', '#/services']) {
