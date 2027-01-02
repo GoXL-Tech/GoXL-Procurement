@@ -23,8 +23,8 @@ const every = async (path) => {               // the catalogues are paged by cod
   return all;
 };
 
-/** The names of the projects a person works on; every other field is at `projects/{id}`. */
-export const projects = () => once('projects', () => get('projects/mine'));
+/** The names of the projects a person works on, by their code; every other field is at `projects/{id}`. */
+export const projects = () => once('projects', () => get('projects/mine').then((all) => [...all].sort((a, b) => a.code.localeCompare(b.code))));
 export const materials = () => once('materials', () => every('materials/items'));
 export const services = () => once('services', () => every('services/items'));
 export const stores = () => once('stores', () => get('inventory/stores'));

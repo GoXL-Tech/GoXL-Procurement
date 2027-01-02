@@ -408,13 +408,17 @@ class Desk:
     def queue_rows(self) -> Rows:
         return self.waiting_for_rfq or []
 
+    @cached_property
+    def _still_coming(self) -> Rows:
+        """An order that has fully arrived waits for its bill, not for a delivery."""
+        live = [o for o in self.orders or () if o["status"] in OPEN_ORDER]
+        coming = [o for o in live if o["received"] is None or o["received"]["status"] != "full"]
+        return sorted(coming, key=lambda o: str(o["delivery_due"]))
+
     def order_panels(self) -> dict[str, Any]:
         if self._openable_orders is None or self.orders is None:
             return {}
-        live = [o for o in self.orders if o["status"] in OPEN_ORDER]
-        # An order that has fully arrived waits for its bill, not for a delivery.
-        coming = [o for o in live if o["received"] is None or o["received"]["status"] != "full"]
-        coming.sort(key=lambda o: str(o["delivery_due"]))
+        coming = self._still_coming
         late = [o for o in coming if _date(o["delivery_due"]) < self.today]
         soon = self.today + dt.timedelta(days=ARRIVING_SOON_DAYS)
         return {
@@ -458,16 +462,35 @@ class Desk:
         of = {r["id"]: r["department_id"] for r in self.requisitions or ()}
         return Counter(of[i] for i, s in self.stages.items() if s != "delivered" and of[i])
 
+    @cached_property
+    def request_of_order(self) -> dict[str, dict[str, Any]]:
+        """Purchase order -> the requisition it answers, through its RFQ or its call-off."""
+        known = {r["id"]: r for r in self.requisitions or ()}
+        by_rfq = {r["id"]: r["requisition_id"] for r in self.rfqs or ()}
+        by_order = {po: req for req, po in self._called_off.items() if po}
+        found = (
+            (o["id"], known.get(by_rfq.get(o["rfq_id"] or "") or by_order.get(o["id"], "")))
+            for o in self.orders or ()
+        )
+        return {po: request for po, request in found if request is not None}
+
+    def coming(self, wanted: Callable[[dict[str, Any]], bool]) -> Rows | None:
+        """Orders still to arrive whose requisition is one of these, the earliest first."""
+        if self._openable_orders is None:
+            return None
+        of = self.request_of_order
+        rows = [o for o in self._still_coming if o["id"] in of and wanted(of[o["id"]])]
+        return [
+            {**self._delivery(o), "items": [i["description"] for i in o["items"]]} for o in rows
+        ]
+
     def committed_by_department(self) -> dict[str, int] | None:
         """Orders placed, before GST, for the department whose requisition each answers."""
         if self.orders is None or self.requisitions is None:
             return None
-        of = {r["id"]: r["department_id"] for r in self.requisitions}
-        by_rfq = {r["id"]: r["requisition_id"] for r in self.rfqs or ()}
-        by_order = {po: req for req, po in self._called_off.items() if po}
         out: dict[str, int] = {}
         for o in self.orders:
-            dept = of.get(by_rfq.get(o["rfq_id"] or "") or by_order.get(o["id"], ""))
+            dept = self.request_of_order.get(o["id"], {}).get("department_id")
             if dept and o["status"] in LIVE_ORDER:
                 out[dept] = out.get(dept, 0) + int(o["landed_value_paise"])
         return out

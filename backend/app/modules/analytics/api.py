@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Query
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.analytics import bell, service
+from app.modules.analytics import bell, places, service
 from app.platform.ai_gateway import public as ai
 from app.platform.entitlements.public import requires
 
@@ -84,6 +84,28 @@ def notifications_bell(
     """What waits for this person now, for the bell in the top bar. Anybody in the company has
     it; each line needs the permission of its own screen."""
     return bell.bell(ctx.db, ctx.principal, project_id=project_id)
+
+
+def _project_reader(ctx: Annotated[RequestContext, Depends(_buyer)]) -> RequestContext:
+    if not {"projects.view", "projects.view_all"} & set(ctx.principal.permissions):
+        raise Forbidden()
+    return ctx
+
+
+ProjectCtx = Annotated[RequestContext, Depends(_project_reader)]
+
+
+@router.get("/departments", dependencies=[Licensed])
+def department_views(ctx: ProjectCtx, project_id: uuid.UUID) -> dict[str, Any]:
+    """Department Views: each department's requisitions, deliveries and budget, and the
+    project's stores. Whoever is kept to certain departments sees only those."""
+    return places.departments(ctx.db, ctx.principal, project_id)
+
+
+@router.get("/departments/stores/{store_id}", dependencies=[Licensed])
+def store_view(store_id: uuid.UUID, ctx: ProjectCtx, project_id: uuid.UUID) -> dict[str, Any]:
+    """One store of Department Views: stock, deliveries, receipts and what was asked for."""
+    return dict(places.store(ctx.db, ctx.principal, project_id, store_id))
 
 
 @router.get("/ceo-summary", dependencies=[Licensed])

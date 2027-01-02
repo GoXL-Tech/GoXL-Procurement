@@ -89,6 +89,7 @@ class StatusIn(BaseModel):
 class DepartmentIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    id: uuid.UUID | None = None  # of a department that is there already, also when renamed
     name: str = Field(min_length=1, max_length=100)
     head_user_id: uuid.UUID | None = None
     capex_share_bp: int = Field(ge=0, le=service.FULL_SHARE_BP)

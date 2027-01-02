@@ -432,6 +432,8 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     if requisitions is not None:
         see_all = ("requisitions.view", "requisitions.view_all")
         gated("requisition_list", requisitions, requisitions.listing, *see_all)
+        # Whoever keeps a store sees what is asked for it. `places` leaves the prices out.
+        gated("store_requests", requisitions, requisitions.listing, *see_all, "inventory.view")
     if rfq is not None:
         gated("rfq_list", rfq, rfq.listing, "rfq.view", "rfq.view_all")
         register("rfq_vendors", rfq.vendors_of)
@@ -469,6 +471,15 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     inventory = public_of("inventory")
     if inventory is not None:
         gated("stock", inventory, inventory.stock_overview, "inventory.view")
+        gated("stock_lines", inventory, inventory.stock_items, "inventory.view")
+        # Which stores a project has, and who runs them, is no secret to its people.
+        see = ("projects.view", "projects.view_all")
+        gated("store_list", inventory, inventory.list_stores, *see)
+
+    receiving = public_of("receiving")
+    if receiving is not None:
+        receivers = ("receiving.view", "receiving.record", "receiving.confirm")
+        gated("store_receipts", receiving, receiving.at_store, *receivers)
 
     negotiation = public_of("negotiation")
     if negotiation is not None:
@@ -476,15 +487,15 @@ def wire_analytics(registry: ModuleRegistry) -> None:
 
     reporting = public_of("reporting")
     if reporting is not None:
-        see = "reporting.reports.view"
-        gated("performance", reporting, reporting.management_figures, see)
-        gated("savings", reporting, savings_only(reporting), see, "quotations.award")
+        reports = "reporting.reports.view"
+        gated("performance", reporting, reporting.management_figures, reports)
+        gated("savings", reporting, savings_only(reporting), reports, "quotations.award")
         # Each chart checks its own screen's permission.
         gated(
             "charts",
             reporting,
             reporting.dashboard_charts,
-            see,
+            reports,
             "quotations.view",
             "quotations.view_all",
             "vendors.view",
@@ -1375,8 +1386,8 @@ def wire_requisitions(registry: ModuleRegistry) -> None:
     if "requisitions" not in registry.modules or "inventory" not in registry.modules:
         return
     from app.modules.inventory.public import CAPABILITY as INVENTORY
-    from app.modules.inventory.public import availability
-    from app.modules.requisitions.public import OnHand, register_stock
+    from app.modules.inventory.public import availability, stores_of
+    from app.modules.requisitions.public import OnHand, register_stock, register_stores
     from app.platform.entitlements.public import is_available
 
     def on_hand(
@@ -1388,7 +1399,14 @@ def wire_requisitions(registry: ModuleRegistry) -> None:
         spare = sum((qty for _, _, qty in held.elsewhere), Decimal(0))
         return OnHand(own_qty=held.own_qty, spare_elsewhere=spare, uom=held.uom)
 
+    def stores(db: Session, actor: Principal, project_id: uuid.UUID) -> dict[uuid.UUID, str]:
+        if not is_available(db, actor.org_id, INVENTORY):
+            return {}
+        # Asking for a store is not looking into it: any open store of the project will do.
+        return {s.id: s.name for s in stores_of(db, project_id) if s.active}
+
     register_stock(on_hand)
+    register_stores(stores)
 
 
 def wire_requisition_progress(registry: ModuleRegistry) -> None:

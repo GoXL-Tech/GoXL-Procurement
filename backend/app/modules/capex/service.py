@@ -689,6 +689,14 @@ def _confirmed_line(row: dict[str, Any], saving_bp: int) -> dict[str, Any]:
     }
 
 
+def allocated(db: Session, project_id: uuid.UUID, budget_paise: int) -> dict[uuid.UUID, int]:
+    """What each department may spend: the budget by the shares as they are **now**, so a
+    share changed after the setup counts at once. The parts add up to the budget."""
+    rows = sorted(project_departments(db, project_id), key=lambda d: (-d.capex_share_bp, d.name))
+    amounts = split(budget_paise, [d.capex_share_bp for d in rows])
+    return {d.id: amount for d, amount in zip(rows, amounts, strict=True)}
+
+
 def plan(db: Session, project_id: uuid.UUID, actor: Principal | None = None) -> dict[str, Any]:
     """A project's CAPEX plan with every department's allocation — what Projects & Budget
     and Department Views need in rupees."""
@@ -701,13 +709,7 @@ def plan(db: Session, project_id: uuid.UUID, actor: Principal | None = None) -> 
     ).one_or_none()
     if row is None:
         raise NotAvailable()
-    allocations = db.execute(
-        text(
-            "SELECT department_id, share_bp, amount_paise FROM capex_allocations"
-            " WHERE plan_id = :plan ORDER BY share_bp DESC"
-        ),
-        {"plan": row.id},
-    ).all()
+    shares = {d.id: d.capex_share_bp for d in project_departments(db, project_id)}
     out = {
         "project_id": str(row.project_id),
         "tender_value_paise": row.tender_value_paise,
@@ -717,11 +719,11 @@ def plan(db: Session, project_id: uuid.UUID, actor: Principal | None = None) -> 
         "created_at": row.created_at.isoformat(),
         "allocations": [
             {
-                "department_id": str(a.department_id),
-                "share_bp": a.share_bp,
-                "amount_paise": a.amount_paise,
+                "department_id": str(dept),
+                "share_bp": shares[dept],
+                "amount_paise": amount,
             }
-            for a in allocations
+            for dept, amount in allocated(db, project_id, row.capex_budget_paise).items()
         ],
     }
     if actor is None:

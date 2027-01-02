@@ -9,6 +9,7 @@ import { forget, projects } from './lookups.js';
 import { buildMenu, edge, sideMenu } from './sidemenu.js';
 import { tour } from './tour.js';
 import { dashboard } from './screens/dashboard.js';
+import { departments } from './screens/departments.js';
 import { home } from './screens/home.js';
 import { isPreview, place, preview } from './screens/preview.js';
 import * as overview from './screens/overview.js';
@@ -42,7 +43,7 @@ const BUYER = [
     ['schedule', 'Project Schedule', site.schedule, 'schedule.planning', ['schedule.view']],
     ['ceo', 'CEO Summary', overview.ceo, 'analytics.dashboard', ['analytics.ceo_summary.view']],
     ['dashboard', 'Dashboard', dashboard, 'analytics.dashboard', ['analytics.dashboard.view']],
-    ['departments', 'Department Views', overview.departments, null, ['projects.view', 'projects.view_all']],
+    ['departments', 'Department Views', departments, null, ['projects.view', 'projects.view_all']],
   ]],
   ['Plan & Request', [
     ['tender', 'Tender & Project Plan', plan.tender, 'capex.setup', ['capex.tender.view']],

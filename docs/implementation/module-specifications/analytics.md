@@ -58,6 +58,9 @@ typo would otherwise show as a permanently absent panel nobody could explain.
 | `negotiations` | `negotiation` | rounds and what they saved |
 | `performance`, `past_purchases` | `reporting` | savings against tender rates, vendor delivery and scores; what was bought each year |
 | `plan` | `planner` | planned materials past the date to send their RFQ |
+| `store_list`, `stock_lines` | `inventory` | the stores this person may see and who runs each (`projects.view`); what they hold (`inventory.view`) |
+| `store_receipts` | `receiving` | one store's goods receipts, with the name of the challan's copy |
+| `store_requests` | `requisitions` | the requisitions, also for whoever keeps a store (`inventory.view`); the store page shows no price |
 
 **The rows from `invoices` down need more than the dashboard permission** (30 Dec 2026).
 Those figures are company-wide or commercial on their own screens, and any reader may ask
@@ -229,3 +232,19 @@ chosen for the demonstration, and to become a company setting later):
 
 Own reminders are the person's unread ones of the last 7 days, at most 10. The final design also
 counts records of the other demonstration companies; ours never does.
+
+## Department Views (2 Jan 2027)
+
+`GET /analytics/departments?project_id=` and `GET /analytics/departments/stores/{id}?project_id=`
+(`places.py`), for anybody of the company with `projects.view`. They keep nothing of their own.
+
+- **Open** is a requisition sent for approval and not yet delivered. By type and by store it is
+  one not yet ordered, as in the prototype.
+- **Awaiting approval** counts the request's own approval and that of its award.
+- **Committed** is the landed value of the live orders that answer the department's requisitions,
+  through their RFQ or call-off. An order raised without a requisition belongs to no department.
+- **Allocation** is the CAPEX budget by the shares as they are now, here and in the CAPEX plan.
+- **A store's** requisitions are those with its `store_id`; older ones are matched by name.
+  Its deliveries are the orders that answer those requisitions.
+- A department head, and whoever is limited to departments, sees only those. Store people see
+  only their own stores. A part the person may not open is `null`, never zero.

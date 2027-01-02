@@ -35,6 +35,21 @@ class OnHand:
     uom: str | None
 
 
+# The open stores of a project, which a request may be for: id -> name.
+StoreReader = Callable[[Session, Principal, uuid.UUID], dict[uuid.UUID, str]]
+
+_stores: StoreReader | None = None
+
+
+def register_stores(reader: StoreReader | None) -> None:
+    global _stores
+    _stores = reader
+
+
+def stores_for(db: Session, actor: Principal, project_id: uuid.UUID) -> dict[uuid.UUID, str]:
+    return _stores(db, actor, project_id) if _stores is not None else {}
+
+
 StockReader = Callable[[Session, Principal, str, uuid.UUID], OnHand | None]
 
 _reader: StockReader | None = None

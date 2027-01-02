@@ -20,6 +20,7 @@ from datetime import date
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import Conflict, Forbidden, NotAvailable
@@ -406,8 +407,12 @@ def total_share_bp(db: Session, project_id: uuid.UUID) -> int:
 def set_departments(
     db: Session, actor: Principal, project_id: uuid.UUID, rows: list[dict[str, Any]]
 ) -> list[DepartmentInfo]:
-    """Replace a project's departments in one go, as the setup wizard does. Shares must
-    total exactly 100% (or the project must have no departments at all yet)."""
+    """Write a project's departments in one go, as the setup wizard does. Shares must
+    total exactly 100% (or the project must have no departments at all yet).
+
+    A department that stays keeps its id, because requisitions and budgets point at it: the
+    row names it by `id`, or, without one, by its name. One that is left out is removed,
+    unless something was already asked for in its name."""
     if get(db, project_id) is None:
         raise NotAvailable()
     names = [str(r.get("name", "")).strip() for r in rows]
@@ -424,15 +429,41 @@ def set_departments(
         head = row.get("head_user_id")
         if head is not None:
             _require_colleague(db, head)
-    db.execute(text("DELETE FROM project_departments WHERE project_id = :p"), {"p": project_id})
-    for row, name, share in zip(rows, names, shares, strict=True):
+    before = {d.id: d for d in departments(db, project_id)}
+    by_name = {d.name: d.id for d in before.values()}
+    given = [r.get("id") for r in rows]
+    if any(i is not None and i not in before for i in given) or len(
+        {i for i in given if i is not None}
+    ) != sum(i is not None for i in given):
+        raise Conflict("one of these departments is not of this project; open the page again")
+    ids = []
+    for i, name in zip(given, names, strict=True):
+        same = by_name.get(name)
+        ids.append(i or (same if same not in given else None) or uuid.uuid4())
+    for gone in before.keys() - set(ids):
+        try:
+            with db.begin_nested():
+                db.execute(text("DELETE FROM project_departments WHERE id = :d"), {"d": gone})
+        except IntegrityError as exc:
+            raise Conflict(
+                f"{before[gone].name} has requisitions, so it cannot be removed; rename it or"
+                " give it a share of 0%"
+            ) from exc
+    # Two departments may swap names, which are unique within the project.
+    db.execute(
+        text("UPDATE project_departments SET name = CAST(id AS text) WHERE project_id = :p"),
+        {"p": project_id},
+    )
+    for made, row, name, share in zip(ids, rows, names, shares, strict=True):
         db.execute(
             text(
                 "INSERT INTO project_departments (id, org_id, project_id, name, head_user_id,"
                 " capex_share_bp) VALUES (:id, :org, :p, :name, :head, :share)"
+                " ON CONFLICT (id) DO UPDATE SET name = excluded.name,"
+                " head_user_id = excluded.head_user_id, capex_share_bp = excluded.capex_share_bp"
             ),
             {
-                "id": uuid.uuid4(),
+                "id": made,
                 "org": actor.org_id,
                 "p": project_id,
                 "name": name,

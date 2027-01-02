@@ -18,10 +18,10 @@ const STAGES = { order_released: 'Order released', order_closed: 'Closed', await
 const TONES = { order_released: 'good', delivered: 'good', po_issued: 'note', final_approval: 'wait', pending_approval: 'wait', awaiting_release: 'wait', awaiting_approval: 'wait', submitted: 'blue', negotiation: 'ai', compare: 'note', order_closed: 'note', rfq_issued: 'ai', quotes_received: 'wait', collecting_quotes: 'blue' };
 const NONE = new Map();                      // these rows carry their own names
 const mark = (tone, text) => h(`span.badge${tone && `.${tone}`}`, null, text);
-const stage = (s, text) => mark(TONES[s] ?? 'note', text ?? STAGES[s] ?? human(s));
-const urgency = (p) => mark(p === 'critical' ? 'bad' : p === 'urgent' ? 'wait' : '', human(p));
+export const stage = (s, text) => mark(TONES[s] ?? 'note', text ?? STAGES[s] ?? human(s));
+export const urgency = (p) => mark(p === 'critical' ? 'bad' : p === 'urgent' ? 'wait' : '', human(p));
 /** The number on top and what it is about below, as in every list of the prototype. */
-const two = (top, under, href) => h('div', null, href ? link(top, href) : h('b', null, top), h('small', null, under));
+export const two = (top, under, href) => h('div', null, href ? link(top, href) : h('b', null, top), h('small', null, under));
 const more = (href) => h('a.btn', { href }, 'Open');
 
 /* ---------- boxes ---------- */

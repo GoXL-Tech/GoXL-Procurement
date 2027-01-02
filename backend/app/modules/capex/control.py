@@ -20,7 +20,7 @@ from app.core.money import to_paise
 from app.core.principal import Principal
 from app.modules.capex import money, ports
 from app.modules.capex.opening import openings
-from app.modules.capex.service import plans
+from app.modules.capex.service import allocated, plans
 from app.platform.projects.public import departments, listing, require_visible
 
 
@@ -113,18 +113,15 @@ def _item(line: dict[str, Any]) -> dict[str, Any]:
 def _departments(db: Session, project_id: uuid.UUID) -> list[dict[str, Any]]:
     """Each department's share of the budget beside what the BOQ gives it to buy."""
     plan = db.execute(
-        text("SELECT id, draft_id, target_saving_bp FROM capex_plans WHERE project_id = :p"),
+        text(
+            "SELECT draft_id, target_saving_bp, capex_budget_paise FROM capex_plans"
+            " WHERE project_id = :p"
+        ),
         {"p": project_id},
     ).one_or_none()
     if plan is None:
         return []
-    given = {
-        str(r.department_id): r.amount_paise
-        for r in db.execute(
-            text("SELECT department_id, amount_paise FROM capex_allocations WHERE plan_id = :p"),
-            {"p": plan.id},
-        )
-    }
+    given = allocated(db, project_id, plan.capex_budget_paise)
     asked: dict[str, int] = defaultdict(int)
     for r in db.execute(
         text(
@@ -137,7 +134,7 @@ def _departments(db: Session, project_id: uuid.UUID) -> list[dict[str, Any]]:
     rows = [
         {
             "name": d.name,
-            "allocation_paise": given.get(str(d.id), 0),
+            "allocation_paise": given[d.id],
             "boq_paise": asked.pop(d.name.lower(), 0),
         }
         for d in departments(db, project_id)

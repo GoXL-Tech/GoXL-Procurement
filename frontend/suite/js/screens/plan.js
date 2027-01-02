@@ -5,7 +5,7 @@ import { PAL, chart } from '../charts.js';
 import { absent, act, anyTable, badge, boxes, card, details, dialog, filled, filters, go, h, link, maybe, muted, page, report, table, tabs, toast, track } from '../ui.js';
 import { date, human, number, short, value } from '../format.js';
 import { MODELS, PRIORITY, back, departmentField, forProject, overTime, projectField, reason } from './common.js';
-import { departmentFields } from './overview.js';
+import { departmentFields } from './departments.js';
 import { approvalTrail } from './buy.js';
 
 /* ---------- Tender & AI Extraction ---------- */
@@ -230,8 +230,11 @@ async function showImport(i) {
 
 const KINDS = [['material', 'Material'], ['service', 'Service'], ['small_store', 'Small store item']];
 const STATUS = ['draft', 'pending_approval', 'clarification', 'approved', 'rejected', 'withdrawn'];
-const COMMON = () => [{ name: 'quantity', type: 'qty', required: true }, { name: 'required_by', type: 'date', required: true },
-  { name: 'priority', type: 'select', required: true, value: 'normal', options: PRIORITY }, departmentField(), { name: 'location' }];
+const storesOf = async (project) => (project ? (await get('requisitions/stores', { project_id: project })).map((s) => [s.id, s.name]) : []);
+const STORE = (project) => ({ name: 'store_id', label: 'For which store', type: 'select', depends: project ? undefined : 'project_id', options: (v) => storesOf(project ?? v.project_id) });
+const PLACE = { name: 'location', label: 'Delivery place', help: 'Only if it does not go to a store.' };
+const COMMON = (department) => [{ name: 'quantity', type: 'qty', required: true }, { name: 'required_by', type: 'date', required: true },
+  { name: 'priority', type: 'select', required: true, value: 'normal', options: PRIORITY }, departmentField({ value: department }), STORE(), PLACE];
 const LAST = () => [{ name: 'specification', type: 'area' }, { name: 'remarks', type: 'area' }];
 const fromPaise = (p) => (p === null || p === undefined ? null : String(p / 100));
 /** Small items asked for before, offered while one is typed. */
@@ -250,7 +253,7 @@ const listed = new Map();
 const STAGE = { rfq: { draft: 'RFQ being prepared', pending_release: 'RFQ waiting for release', open: 'Vendors are quoting', closed: 'RFQ closed', cancelled: 'RFQ cancelled' }, award: { pending_approval: 'Award waiting for approval', approved: 'Vendor chosen' }, order: { issued: 'Ordered', acknowledged: 'Order accepted by the vendor', closed: 'Delivered' }, call_off: { ordered: 'Called off from a bulk order' }, service_order: { draft: 'Service order being written', pending_approval: 'Service order waiting for approval', approved: 'Service order approved', released: 'Ordered', acknowledged: 'Order accepted by the contractor', in_progress: 'Work under way', completed: 'Work completed', closed: 'Work completed' } };
 const stageOf = (s) => STAGE[s.what]?.[s.status] ?? human(s.status);
 const stage = (r) => (r.status !== 'approved' ? '—' : r.stage ? stageOf(r.stage) : 'Waiting for an RFQ');
-const raise = (kind, name, fields) => act(name, { fields: [projectField({ wide: true }), ...fields, ...COMMON(), ...LAST()], submit: 'Save as draft',
+const raise = (kind, name, fields, f) => act(name, { fields: [projectField({ wide: true, value: f.project_id }), ...fields, ...COMMON(f.department_id), ...LAST()], submit: 'Save as draft',
   run: ({ from_master, ...v }) => post('requisitions', { kind, ...v }), after: (r) => go(`#/requisitions/${r.id}`), primary: kind === 'material' });
 
 export async function requisitions(route) {
@@ -263,10 +266,10 @@ export async function requisitions(route) {
   return page('Requisitions', 'What the sites need, and where each request stands.', raiser && [
     raise('material', 'Request a material', [{ name: 'item_id', label: 'Material', type: 'select', required: true, wide: true, depends: 'project_id', help: 'From the project’s approved items.',
       options: async (v) => (v.project_id ? (await projectLines(v.project_id)).map((l) => [l.item_id, `${l.item_code} · ${l.description} (${l.uom})`]) : []) },
-    { name: 'stock', type: 'note', tell: inStore }, { name: 'stock_justification', label: 'Why buy, if stores already have it', type: 'area' }]),
-    raise('service', 'Request a service', [has('services.core') && FROM_MASTER, { name: 'description', required: true, wide: true }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }, { name: 'sac_code', label: 'SAC code' }, { name: 'scope', type: 'area' }]),
-    raise('small_store', 'Small item', [{ name: 'description', required: true, wide: true, suggest: earlier, help: 'Items asked for before are offered as you type.' }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }]),
-    severalItems(),
+    { name: 'stock', type: 'note', tell: inStore }, { name: 'stock_justification', label: 'Why buy, if stores already have it', type: 'area' }], f),
+    raise('service', 'Request a service', [has('services.core') && FROM_MASTER, { name: 'description', required: true, wide: true }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }, { name: 'sac_code', label: 'SAC code' }, { name: 'scope', type: 'area' }], f),
+    raise('small_store', 'Small item', [{ name: 'description', required: true, wide: true, suggest: earlier, help: 'Items asked for before are offered as you type.' }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }], f),
+    severalItems(f),
     act('Upload many', { ask: 'One sheet for one project. Every row is checked; if any is wrong, none is saved.', fields: [projectField(), { name: 'file', type: 'file', required: true, accept: '.csv,.xlsx' }], run: (v) => upload('requisitions/bulk', v), done: 'Saved as drafts.' }),
     h('button.btn', { type: 'button', onclick: () => get('requisitions/template').then((t) => save('goxl-requisitions.csv', `${t.columns.join(',')}\n`), report) }, 'Sheet template')],
   boxes([['Raised', String(sum('raised'))], ['Waiting for approval', String(sum('awaiting_approval'))], ['Approved', String(sum('approved'))], ['Rejected', String(sum('rejected'))], ['Approved value', short(sum('approved_value_paise'))]]),
@@ -275,17 +278,17 @@ export async function requisitions(route) {
     { open: (r) => `#/requisitions/${r.id}`, empty: 'No requisition matches.' })));
 }
 /** Items needed for the same work on one form, approved together. The project comes first: what can be asked for depends on it. */
-function severalItems() {
+function severalItems(f) {
   const lines = {
     material: async (project) => { const options = (await projectLines(project)).map((l) => [l.item_id, `${l.item_code} · ${l.description} (${l.uom})`]); return [{ name: 'item_id', label: 'Material', type: 'select', required: true, options }]; },
     service: () => [{ name: 'description', required: true, suggest: earlier }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }],
   };
   lines.small_store = lines.service;
-  return act('Request several items', { ask: 'All of them go for approval together, as one request.', submit: 'Next', fields: [projectField({ wide: true }), { name: 'kind', label: 'What is needed', type: 'select', required: true, value: 'material', options: KINDS }],
+  return act('Request several items', { ask: 'All of them go for approval together, as one request.', submit: 'Next', fields: [projectField({ wide: true, value: f.project_id }), { name: 'kind', label: 'What is needed', type: 'select', required: true, value: 'material', options: KINDS }],
     run: async (v) => ({ ...v, fields: await lines[v.kind](v.project_id) }),
     after: ({ project_id, kind, fields }) => dialog({ title: 'Request several items', wide: true, submit: 'Save as draft',
       fields: [{ name: 'lines', label: 'Items', type: 'lines', required: true, value: [{}, {}], more: 'Add an item', fields: [...fields, { name: 'quantity', type: 'qty', required: true }, { name: 'remarks' }] },
-        { name: 'required_by', type: 'date', required: true }, { name: 'priority', type: 'select', required: true, value: 'normal', options: PRIORITY }, { name: 'department_id', label: 'Department', type: 'select', options: () => pick.departments(project_id) }, { name: 'location' }],
+        { name: 'required_by', type: 'date', required: true }, { name: 'priority', type: 'select', required: true, value: 'normal', options: PRIORITY }, { name: 'department_id', label: 'Department', type: 'select', value: f.department_id, options: () => pick.departments(project_id) }, STORE(project_id), PLACE],
       run: (v) => post('requisitions/package', { project_id, ...filled(v), lines: v.lines.map((l) => ({ kind, ...filled(l) })) }), after: (made) => go(`#/requisitions/${made[0].id}`) }) });
 }
 /** From the approval to the order, each step with its link for whoever may open it. */
