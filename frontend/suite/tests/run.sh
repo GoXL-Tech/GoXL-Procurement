@@ -36,7 +36,7 @@ uv run --quiet python -m app.cli sync-registry >/dev/null
 PYTHONPATH=. uv run --quiet python -W ignore "$here/seed.py" "$SEED"
 
 suites=("$@")
-[ $# -gt 0 ] || suites=(rules walk journey)
+[ $# -gt 0 ] || suites=(rules walk journey preview)
 for suite in "${suites[@]}"; do
   node "$here/$suite.js" >"$work/$suite" 2>&1 & kids+=($!)
 done

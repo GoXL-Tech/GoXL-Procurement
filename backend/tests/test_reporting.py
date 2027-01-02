@@ -33,7 +33,7 @@ HEAD = "Date,Description,Category,Qty,UoM,Rate,Amount,Vendor,Project\n"
 # (a later January date failed every run in the first days of the year, as a future date).
 FILE = (
     HEAD
-    + f"{CY - 1}-01-10,OPC 53 cement,Cement,1000,Bag,350,,Acme Cement,EPC-1\n"
+    + f"{CY - 1}-01-01,OPC 53 cement,Cement,1000,Bag,350,,Acme Cement,EPC-1\n"
     + f"{CY}-01-01,OPC 53 cement,Cement,1000,Bag,385,,Acme Cement,EPC-1\n"
     + f'{CY}-01-01,TMT bars 12mm,,10,MT,"60,000",,Steel Co,EPC-2\n'
     + "someday,Broken row,,1,Nos,1,,,\n"

@@ -572,6 +572,13 @@ class _Asked:
         )
         return found
 
+    def saved(self) -> dict[str, Any] | None:
+        """The saving alone, which whoever awards quotations may see without the reports."""
+        found: dict[str, Any] | None = _call(
+            "savings", self.db, self.actor, **_only(self.project_id)
+        )
+        return found
+
     def savings(
         self, money: dict[str, Any], performance: dict[str, Any] | None
     ) -> dict[str, Any] | None:
@@ -730,7 +737,7 @@ def _procurement(a: _Asked) -> tuple[str, ...]:
         purchase_orders=a.orders(),
         requisitions=_requisition_summary(a.db, a.actor, a.project_id),
         negotiations=_negotiations(a.db, a.actor, negotiated),
-        savings=a.savings(money, a.performance()),
+        savings=a.savings(money, a.saved()),
         procurement_plan=a.plan(),
     )
     a.buying(rfqs)
@@ -836,6 +843,56 @@ def _project_rows(
             }
         )
     return rows
+
+
+# -- the start page ---------------------------------------------------------------------
+
+
+def start(db: Session, actor: Principal, *, project_id: uuid.UUID | None = None) -> dict[str, Any]:
+    """The way from a requisition to a paid bill: what is open at each step, and what waits
+    for this person. A step this person may not open is left out."""
+    projects = _projects(db, actor)
+    if project_id is not None:
+        projects = [p for p in projects if str(p["id"]) == str(project_id)]
+        if not projects:
+            raise NotAvailable()
+    asked = _Asked(db, actor, projects, project_id, None)
+    desk, steps = asked.desk, {}
+
+    def step(name: str, count: int, waiting: int = 0) -> None:
+        steps[name] = {"open": count, "waiting": waiting}
+
+    approvals = _approvals(db, actor, project_id) or {"by_ladder": {}}
+    # A Super Admin may decide in anybody's place, so for them every open one waits.
+    admin = SUPER_ADMIN in user_roles(db, actor.user_id)
+    turn = "open" if admin else "waiting_for_me"
+    mine = {k: int(v.get(turn, 0)) for k, v in approvals["by_ladder"].items()}
+    panels = desk.requisition_panels()
+    if panels:
+        step("requisitions", panels["open_requisitions"]["count"], mine.get("requisition", 0))
+    board = desk.rfq_panels((asked.rfqs() or {}).get("min_quotations"))
+    if board:
+        buys = actor.permissions.intersection({"rfq.create", "quotations.award"})
+        counts = board["rfq_board"]
+        step(
+            "rfq",
+            counts["material_open"] + counts["service_open"],
+            counts["material_waiting"] if buys else 0,
+        )
+        ready = board["to_compare"]["count"]
+        step("comparison", ready, ready if buys else 0)
+    order = approvals["by_ladder"].get("order", {})
+    step("approvals", int(order.get("open", 0)), mine.get("order", 0))
+    bills = _invoices(asked.invoices(), len(asked.projects))
+    if desk.order_panels():
+        placed = asked.orders() or {}
+        wanting = int(placed.get("awaiting_acknowledgement", 0))
+        if bills is not None:
+            wanting += bills["to_verify"]["count"] + bills["failed_match"]["count"]
+        step("orders", int(placed.get("live", 0)), wanting)
+    if bills is not None:
+        step("payables", sum(box["count"] for box in bills.values()))
+    return {"method": METHOD, "steps": steps}
 
 
 # -- the CEO summary --------------------------------------------------------------------

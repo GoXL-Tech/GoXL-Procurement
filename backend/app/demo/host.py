@@ -28,7 +28,7 @@ from app.main import create_app
 
 BACKEND = Path(__file__).resolve().parents[2]
 SCREENS = Path(os.environ.get("GOXL_SCREENS_DIR") or BACKEND.parent / "frontend")
-FOLDERS = ("suite", "material-master", "notification-center")
+FOLDERS = ("suite", "material-master", "notification-center", "prototype")
 HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "SAMEORIGIN",

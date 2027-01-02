@@ -16,15 +16,26 @@ suite('rules', async (t) => {
   await t.settle(page);
   t.check('nothing is kept in the browser', await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length) === 0);
 
+  t.check('Start here is the first page', /^#\/home/.test(await page.evaluate(() => location.hash)) && /From BOQ to payment/.test(await page.innerText('#main')));
+  t.check('a real company is shown no preview screens', !/Our Rules|Brand & Theme/.test(await page.textContent('#side')));
+  await page.mouse.move(700, 400);
+  await page.mouse.move(5, 300);
+  t.check('the menu comes when the mouse is at the left edge', await page.evaluate(() => document.getElementById('side').classList.contains('open')));
+  await page.fill('#side .find', 'vendor man');
+  t.check('and finds a screen', await page.locator('#side .nav a:visible').count() === 1);
+  await page.press('#side .find', 'Enter');
+  await t.settle(page);
+  t.check('which Enter opens', /^#\/vendors/.test(await page.evaluate(() => location.hash)));
+
   // -- the menu is the person's own
   const store = await t.as(seed.store_manager);
-  const menu = await store.innerText('#side');
+  const menu = await store.textContent('#side');
   t.check('a store manager gets the stores', /Inventory/.test(menu) && /Receive Material/.test(menu), menu);
   t.check('and not the money or the settings', !/Payables|Users & Access|CEO Summary/.test(menu), menu);
   await t.go(store, '#/payables');
   t.check('typing the address does not open it', /Not available/.test(await store.innerText('#main')));
   const vendor = await t.as(seed.vendorA);
-  t.check('a vendor sees only the vendor side', !/Requisitions|Vendors|Approvals/.test(await vendor.innerText('#side')), await vendor.innerText('#side'));
+  t.check('a vendor sees only the vendor side', !/Requisitions|Vendors|Approvals/.test(await vendor.textContent('#side')), await vendor.textContent('#side'));
 
   // -- text is only text
   const evil = '<img src=x onerror="window.hacked=1"><b>bold</b>';
@@ -88,7 +99,7 @@ suite('rules', async (t) => {
 
   // -- a phone
   const phone = await t.as(seed.officer, { viewport: { width: 375, height: 760 }, isMobile: true, hasTouch: true });
-  for (const at of ['#/dashboard', '#/requisitions', '#/vendors', '#/rfq', '#/orders', '#/approvals', '#/services']) {
+  for (const at of ['#/home', '#/dashboard', '#/requisitions', '#/vendors', '#/rfq', '#/orders', '#/approvals', '#/services']) {
     await t.go(phone, at);
     t.check(`${at} fits a phone`, await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), await phone.evaluate(() => document.documentElement.scrollWidth));
   }
