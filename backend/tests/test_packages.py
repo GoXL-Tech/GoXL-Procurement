@@ -6,6 +6,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from app.core.sheets import read_workbook
 from app.modules.quotations.service import _shared
 from app.platform.relay.public import drain
 from tests.access_harness import Acx
@@ -170,3 +171,77 @@ def test_an_amount_is_shared_by_value_and_adds_up() -> None:
         parts = _shared(total, [Decimal(1), Decimal(1), Decimal(1), Decimal(7)])
         assert sum(parts) == total and min(parts) >= 0
     assert _shared(10, [Decimal(0), Decimal(0)]) == [5, 5]
+
+
+# -- what the screens around a purchase ask for -----------------------------------------------
+
+
+def test_a_requisition_shows_how_far_it_has_come(acx: Acx) -> None:
+    b = Bought(acx)
+    mine = b.call("GET", "requisitions", b.r.raiser, ok=200)
+    assert mine[0]["stage"]["what"] == "order" and mine[0]["stage"]["status"] == "issued"
+    steps = b.call("GET", f"requisitions/{mine[0]['id']}", b.r.raiser, ok=200)["steps"]
+    assert [(s["what"], s["status"]) for s in steps] == [
+        ("rfq", "open"),
+        ("award", "approved"),
+        ("order", "issued"),
+    ]
+    assert not any("paise" in key for s in steps for key in s)
+
+
+def test_requisitions_are_found_and_the_urgent_come_first(acx: Acx) -> None:
+    t = Together(acx)
+    body = {"project_id": t.r.project_id, "required_by": SOON, "kind": "small_store"}
+    for name, priority in (("Gloves 50% cotton", "critical"), ("Tape", "normal")):
+        line = {"description": name, "uom": "nos", "quantity": "5", "priority": priority}
+        line["estimated_rate_paise"] = 1000  # type: ignore[assignment]
+        t.call("POST", "requisitions", t.r.raiser, json={**body, **line}, ok=201)
+    found = t.call("GET", "requisitions", params={"search": "50%"}, ok=200)
+    assert [r["description"] for r in found] == ["Gloves 50% cotton"]
+    assert t.call("GET", "requisitions", params={"search": "5_%"}, ok=200) == []
+    first = t.call("GET", "requisitions", params={"urgent_first": True}, ok=200)[0]
+    assert first["priority"] == "critical"
+    small = t.call("GET", "requisitions/small-items", ok=200)
+    assert [s["description"] for s in small] == ["Gloves 50% cotton", "Tape"]
+
+    path = f"requisitions/before-asking?project_id={t.r.project_id}&item_id={t.r.item_id}"
+    told = t.call("GET", path, t.r.raiser, ok=200)
+    assert float(told["left"]) == 6000 and float(told["on_hand"]) == 0
+
+
+def test_a_vendor_is_asked_about_its_quote_and_answers_once(acx: Acx) -> None:
+    t = Together(acx)
+    _, sand, steel = (r["id"] for r in t.sent(t.approved(cement="100", sand="50", steel="10")))
+    listed = {r["id"]: r for r in t.call("GET", "rfq", ok=200)}
+    assert (listed[sand]["vendors_asked"], listed[sand]["vendors_quoted"]) == (2, 0)
+    quoted = t.quote(t.a, {sand: 150_000, steel: 5_900_000}).json()[0]["id"]
+    seen = t.call("GET", f"rfq/{sand}", ok=200)["vendors"]
+    assert {v["vendor_org_id"]: v["quoted"] for v in seen} == {
+        str(t.a.org_id): True,
+        str(t.b.org_id): False,
+    }
+
+    path = f"quotations/rfqs/{sand}/questions"
+    asked = t.call("POST", path, json={"quotation_id": quoted, "question": "Is it washed?"}, ok=201)
+    drain()
+    assert any("asks about your quotation" in x for x in t.titles(t.a.h))
+    assert t.call("GET", "quotations/questions/mine", t.b.h, ok=200) == []
+    answer = f"quotations/questions/{asked['id']}/answer"
+    assert t.call("POST", answer, t.b.h, json={"answer": "No"}).status_code == 404
+    t.call("POST", answer, t.a.h, json={"answer": "Yes, twice"}, ok=200)
+    assert t.call("POST", answer, t.a.h, json={"answer": "No"}).status_code == 409
+    drain()
+    statement = t.call("GET", f"quotations/rfqs/{sand}/comparison", ok=200)
+    assert [q["answer"] for q in statement["questions"]] == ["Yes, twice"]
+    assert any("answered your question" in x for x in t.titles())
+
+    # Only who has not quoted is reminded.
+    t.call("POST", f"rfq/{sand}/remind", ok=200)
+    drain()
+    waiting = "is waiting for your quotation"
+    assert any(waiting in x for x in t.titles(t.b.h))
+    assert not any(waiting in x for x in t.titles(t.a.h))
+
+    sheet = t.call("GET", f"quotations/rfqs/{sand}/comparison.xlsx")
+    sheets = dict(read_workbook(sheet.content))
+    assert sheets["All items"][0][4] and len(sheets) == 4

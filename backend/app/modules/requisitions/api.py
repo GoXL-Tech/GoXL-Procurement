@@ -121,15 +121,37 @@ def list_requisitions(
     department_id: Annotated[uuid.UUID | None, Query()] = None,
     status: Annotated[Status | None, Query()] = None,
     mine: Annotated[bool, Query()] = False,
+    kind: Annotated[Kind | None, Query()] = None,
+    priority: Annotated[Priority | None, Query()] = None,
+    search: Annotated[str | None, Query(max_length=100)] = None,
+    urgent_first: Annotated[bool, Query()] = False,
 ) -> list[dict[str, Any]]:
-    return service.listing(
+    """`stage` is how far an approved requisition has come since: its RFQ, award or order."""
+    rows = service.listing(
         ctx.db,
         ctx.principal,
         project_id=project_id,
         department_id=department_id,
         status=status,
         mine=mine,
+        kind=kind,
+        priority=priority,
+        search=search,
+        urgent_first=urgent_first,
     )
+    return service.with_stage(ctx.db, ctx.principal, rows)
+
+
+@router.get("/small-items", dependencies=[Depends(requires(service.CAPABILITY))])
+def small_items(ctx: ViewerCtx) -> list[dict[str, Any]]:
+    """Small items asked for before, to choose from."""
+    return service.small_items(ctx.db, ctx.principal)
+
+
+@router.get("/before-asking", dependencies=[Depends(requires(service.CAPABILITY))])
+def before_asking(project_id: uuid.UUID, item_id: uuid.UUID, ctx: ViewerCtx) -> dict[str, Any]:
+    """The approved quantity left and the stock held, while a material is being asked for."""
+    return service.before_asking(ctx.db, ctx.principal, project_id, item_id)
 
 
 @router.get("/summary", dependencies=[Depends(requires(service.CAPABILITY))])

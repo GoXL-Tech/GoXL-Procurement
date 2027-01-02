@@ -2,6 +2,7 @@
 
     CAPABILITY                             the licence this module needs
     listing(db, actor, ...)                the Purchase orders tab (All / Open / Closed)
+    made_from(db, rfq_ids)                 the live order of each of these RFQs, no prices
     counts(db, actor)                      the screen's count boxes
     committed(db, actor)                   X12: committed value per project and month
     get(db, actor, po_id)                  one order with its lines
@@ -45,6 +46,7 @@ from app.modules.purchase_orders.service import (
     for_vendor,
     get,
     listing,
+    made_from,
     po_lines,
     print_view,
     record_dispatch,
@@ -60,6 +62,7 @@ __all__ = [
     "for_vendor",
     "get",
     "listing",
+    "made_from",
     "po_lines",
     "print_view",
     "record_dispatch",

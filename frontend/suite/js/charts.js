@@ -30,6 +30,8 @@ export function chart({ kind = 'bar', labels, sets, money = false, tall = false,
         ? { borderColor: s.color ?? RING[n], backgroundColor: `${s.color ?? RING[n]}1f`, borderWidth: 2.2, tension: 0.3, pointRadius: labels.length > 30 ? 0 : 3, fill: s.fill ?? sets.length === 1, borderDash: s.dash ? [6, 5] : undefined, spanGaps: true }
         : { backgroundColor: ring ? s.color ?? labels.map((_, i) => RING[i % RING.length]) : s.color ?? RING[n], borderRadius: ring ? 0 : 5, maxBarThickness: bare ? undefined : 54, stack: s.stack }),
       ...band(s),
+      // A level to compare the bars with.
+      ...(s.level ? { type: 'line', borderColor: s.color, backgroundColor: s.color, borderDash: [6, 5], borderWidth: 2, pointRadius: 0, fill: false, order: -1 } : null),
     })),
   };
   const figures = { beginAtZero: kind !== 'line' && min === undefined, min, max, title: { display: Boolean(axis), text: axis }, grid: LINES, border: { display: false }, ticks: { callback: (v) => (!bare && (Number.isInteger(v) || money || format) ? say(v).replace('.00 ', ' ') : plain(v)), maxTicksLimit: bare ? 11 : 6, precision: money || bare ? undefined : 0 } };

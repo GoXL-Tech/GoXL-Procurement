@@ -1,8 +1,8 @@
 import { del, get, patch, post, put, save, upload } from '../api.js';
 import { called, can, has } from '../me.js';
 import { lines as projectLines, pick } from '../lookups.js';
-import { absent, act, anyTable, badge, boxes, card, details, dialog, filled, filters, go, h, link, maybe, muted, page, report, table, tabs } from '../ui.js';
-import { human, short, value } from '../format.js';
+import { absent, act, anyTable, badge, boxes, card, details, dialog, filled, filters, go, h, link, maybe, muted, page, report, table, tabs, track } from '../ui.js';
+import { date, human, number, short, value } from '../format.js';
 import { MODELS, PRIORITY, back, departmentField, forProject, projectField, reason } from './common.js';
 import { departmentFields } from './overview.js';
 import { approvalTrail } from './buy.js';
@@ -174,36 +174,53 @@ const KINDS = [['material', 'Material'], ['service', 'Service'], ['small_store',
 const STATUS = ['draft', 'pending_approval', 'clarification', 'approved', 'rejected', 'withdrawn'];
 const COMMON = () => [{ name: 'quantity', type: 'qty', required: true }, { name: 'required_by', type: 'date', required: true },
   { name: 'priority', type: 'select', required: true, value: 'normal', options: PRIORITY }, departmentField(), { name: 'location' }];
-const LAST = () => [{ name: 'remarks', type: 'area' }];
+const LAST = () => [{ name: 'specification', type: 'area' }, { name: 'remarks', type: 'area' }];
+const fromPaise = (p) => (p === null || p === undefined ? null : String(p / 100));
+/** Small items asked for before, offered while one is typed. */
+const earlier = async () => (await get('requisitions/small-items')).map((s) => [s.description, { uom: s.uom, estimated_rate_paise: fromPaise(s.estimated_rate_paise) }]);
+/** What stores hold of the chosen material, and how much may still be asked for. */
+const inStore = async (v) => {
+  if (!v.project_id || !v.item_id) return null;
+  const s = await get('requisitions/before-asking', { project_id: v.project_id, item_id: v.item_id });
+  return [s.left !== null && `${number(s.left)} ${s.uom} of the approved quantity is left to ask for`, s.on_hand !== null && `${number(s.on_hand)} ${s.uom} in this project’s stores`, s.spare_elsewhere !== null && Number(s.spare_elsewhere) > 0 && `${number(s.spare_elsewhere)} ${s.uom} spare in other projects’ stores: a transfer may be cheaper`].filter(Boolean).join('. ');
+};
+const FROM_MASTER = { name: 'from_master', label: 'From the service list', type: 'select', wide: true, depends: 'project_id', help: 'Fills in the rest. Leave it empty for work that is not on the list.',
+  options: async (v) => { const found = v.project_id ? (await maybe(`services/projects/${v.project_id}/items`)) ?? [] : []; listed.clear(); for (const s of found) listed.set(s.item_id, s); return found.map((s) => [s.item_id, `${s.service_code} · ${s.title} (${s.unit})`]); },
+  fills: (id) => { const s = listed.get(id); return s && { description: s.title, uom: s.unit, sac_code: s.sac_code, estimated_rate_paise: fromPaise(s.capex_rate_paise ?? s.tender_rate_paise) }; } };
+const listed = new Map();
+/** What became of an approved requisition, in words. */
+const STAGE = { rfq: { draft: 'RFQ being prepared', pending_release: 'RFQ waiting for release', open: 'Vendors are quoting', closed: 'RFQ closed', cancelled: 'RFQ cancelled' }, award: { pending_approval: 'Award waiting for approval', approved: 'Vendor chosen' }, order: { issued: 'Ordered', acknowledged: 'Order accepted by the vendor', closed: 'Delivered' }, call_off: { ordered: 'Called off from a bulk order' } };
+const stageOf = (s) => STAGE[s.what]?.[s.status] ?? human(s.status);
+const stage = (r) => (r.status !== 'approved' ? '—' : r.stage ? stageOf(r.stage) : 'Waiting for an RFQ');
 const raise = (kind, name, fields) => act(name, { fields: [projectField({ wide: true }), ...fields, ...COMMON(), ...LAST()], submit: 'Save as draft',
-  run: (v) => post('requisitions', { kind, ...v }), after: (r) => go(`#/requisitions/${r.id}`), primary: kind === 'material' });
+  run: ({ from_master, ...v }) => post('requisitions', { kind, ...v }), after: (r) => go(`#/requisitions/${r.id}`), primary: kind === 'material' });
 
 export async function requisitions(route) {
   const raiser = can('requisitions.raise');
   if (route.id) return requisition(route.id);
-  const f = Object.fromEntries(['project_id', 'department_id', 'status'].map((k) => [k, route.params.get(k)]));
+  const f = Object.fromEntries(['project_id', 'department_id', 'status', 'kind', 'priority', 'search'].map((k) => [k, route.params.get(k)]));
   const mine = route.params.get('mine') === 'true';
-  const [rows, sums] = await Promise.all([get('requisitions', { ...f, mine }), get('requisitions/summary', { project_id: f.project_id })]);
+  const [rows, sums] = await Promise.all([get('requisitions', { ...f, mine, urgent_first: true }), get('requisitions/summary', { project_id: f.project_id })]);
   const sum = (k) => sums.projects.reduce((s, p) => s + p[k], 0);
   return page('Requisitions', 'What the sites need, and where each request stands.', raiser && [
     raise('material', 'Request a material', [{ name: 'item_id', label: 'Material', type: 'select', required: true, wide: true, depends: 'project_id', help: 'From the project’s approved items.',
       options: async (v) => (v.project_id ? (await projectLines(v.project_id)).map((l) => [l.item_id, `${l.item_code} · ${l.description} (${l.uom})`]) : []) },
-    { name: 'stock_justification', label: 'Why buy, if stores already have it', type: 'area' }]),
-    raise('service', 'Request a service', [{ name: 'description', required: true, wide: true }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }, { name: 'sac_code', label: 'SAC code' }, { name: 'scope', type: 'area' }]),
-    raise('small_store', 'Small item', [{ name: 'description', required: true, wide: true }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }]),
+    { name: 'stock', type: 'note', tell: inStore }, { name: 'stock_justification', label: 'Why buy, if stores already have it', type: 'area' }]),
+    raise('service', 'Request a service', [has('services.core') && FROM_MASTER, { name: 'description', required: true, wide: true }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }, { name: 'sac_code', label: 'SAC code' }, { name: 'scope', type: 'area' }]),
+    raise('small_store', 'Small item', [{ name: 'description', required: true, wide: true, suggest: earlier, help: 'Items asked for before are offered as you type.' }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }]),
     severalItems(),
     act('Upload many', { ask: 'One sheet for one project. Every row is checked; if any is wrong, none is saved.', fields: [projectField(), { name: 'file', type: 'file', required: true, accept: '.csv,.xlsx' }], run: (v) => upload('requisitions/bulk', v), done: 'Saved as drafts.' }),
     h('button.btn', { type: 'button', onclick: () => get('requisitions/template').then((t) => save('goxl-requisitions.csv', `${t.columns.join(',')}\n`), report) }, 'Sheet template')],
   boxes([['Raised', String(sum('raised'))], ['Waiting for approval', String(sum('awaiting_approval'))], ['Approved', String(sum('approved'))], ['Rejected', String(sum('rejected'))], ['Approved value', short(sum('approved_value_paise'))]]),
-  filters(route, [['project_id', 'Project', pick.projects], ['department_id', 'Department', () => pick.departments(f.project_id)], ['status', 'Status', STATUS], ['mine', 'Raised by', [['true', 'Me']]]]),
-  card(null, await table(rows, ['number', 'description', ['project_id', 'Project'], ['department_id', 'Department'], ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], 'required_by', 'priority', ['estimated_value_paise', 'Estimate'], 'status', ['raised_by', 'Raised by']],
+  filters(route, [['project_id', 'Project', pick.projects], ['department_id', 'Department', () => pick.departments(f.project_id)], ['status', 'Status', STATUS], ['kind', 'Kind', KINDS], ['priority', 'Priority', PRIORITY], ['search', 'Find', 'text'], ['mine', 'Raised by', [['true', 'Me']]]]),
+  card(null, await table(rows, ['number', 'description', ['project_id', 'Project'], ['department_id', 'Department'], ['Quantity', (r) => `${value('quantity', r.quantity)} ${r.uom}`], 'required_by', 'priority', ['estimated_value_paise', 'Estimate'], 'status', ['Now', stage], ['raised_by', 'Raised by']],
     { open: (r) => `#/requisitions/${r.id}`, empty: 'No requisition matches.' })));
 }
 /** Items needed for the same work on one form, approved together. The project comes first: what can be asked for depends on it. */
 function severalItems() {
   const lines = {
     material: async (project) => { const options = (await projectLines(project)).map((l) => [l.item_id, `${l.item_code} · ${l.description} (${l.uom})`]); return [{ name: 'item_id', label: 'Material', type: 'select', required: true, options }]; },
-    service: () => [{ name: 'description', required: true }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }],
+    service: () => [{ name: 'description', required: true, suggest: earlier }, { name: 'uom', required: true }, { name: 'estimated_rate_paise', label: 'Estimated rate (₹)', type: 'money' }],
   };
   lines.small_store = lines.service;
   return act('Request several items', { ask: 'All of them go for approval together, as one request.', submit: 'Next', fields: [projectField({ wide: true }), { name: 'kind', label: 'What is needed', type: 'select', required: true, value: 'material', options: KINDS }],
@@ -213,6 +230,14 @@ function severalItems() {
         { name: 'required_by', type: 'date', required: true }, { name: 'priority', type: 'select', required: true, value: 'normal', options: PRIORITY }, { name: 'department_id', label: 'Department', type: 'select', options: () => pick.departments(project_id) }, { name: 'location' }],
       run: (v) => post('requisitions/package', { project_id, ...filled(v), lines: v.lines.map((l) => ({ kind, ...filled(l) })) }), after: (made) => go(`#/requisitions/${made[0].id}`) }) });
 }
+/** From the approval to the order, each step with its link for whoever may open it. */
+function journey(r) {
+  const open = { rfq: can('rfq.view', 'rfq.view_all') && '#/rfq/', award: can('quotations.view', 'quotations.view_all') && '#/comparison/', order: can('purchase_orders.view', 'purchase_orders.view_all') && '#/orders/', call_off: can('purchase_orders.view', 'purchase_orders.view_all') && '#/orders/' };
+  const name = (s) => (s.id && open[s.what] ? link(s.what === 'award' ? 'Award' : s.number ?? 'Order', open[s.what] + s.id) : s.what === 'award' ? 'Award' : s.number ?? 'Order');
+  const at = r.steps.map((s, i) => [name(s), i < r.steps.length - 1 || s.status === 'closed' ? 'done' : 'now', `${stageOf(s)}${s.due ? `, ${s.what === 'order' ? 'due' : 'quotes by'} ${date(s.due)}` : ''}`]);
+  const ordered = r.steps.some((s) => ['order', 'call_off'].includes(s.what));
+  return track([['Approved', 'done', value('decided_at', r.decided_at)], ...at, !r.steps.length && ['RFQ', 'now', 'Waiting for procurement'], !ordered && ['Order', 'todo']]);
+}
 async function requisition(id) {
   const [r, papers] = await Promise.all([get(`requisitions/${id}`), get(`requisitions/${id}/documents`)]);
   const raiser = can('requisitions.raise');
@@ -221,7 +246,8 @@ async function requisition(id) {
     raiser && r.status === 'draft' && act('Send for approval', { primary: true, run: () => post(`requisitions/${id}/submit`), done: 'Sent for approval.' }),
     raiser && live && act('Withdraw', { danger: true, fields: [reason(false)], run: (v) => post(`requisitions/${id}/withdraw`, v) }),
     r.status === 'approved' && has('rfq.core') && can('rfq.create') && link('Make an RFQ', '#/rfq?tab=queue', '.btn')],
-  card('Request', await details(r, { skip: ['approval', 'number', 'status', 'package', 'package_id'] })),
+  card('Request', await details(r, { skip: ['approval', 'number', 'status', 'package', 'package_id', 'steps'] })),
+  r.status === 'approved' && card('What happened next', journey(r)),
   r.package.length > 1 && card('Asked for together', await table(r.package, ['number', 'description', ['Quantity', (p) => `${value('quantity', p.quantity)} ${p.uom}`], ['estimated_value_paise', 'Estimate'], 'status'], { open: (p) => `#/requisitions/${p.id}` }), null, 'sent for approval as one'),
   card('Drawings and papers', await table(papers, [['filename', 'File'], 'purpose', ['uploaded_at', 'Added']], { empty: 'No file attached.' }),
     raiser && live && act('Attach a file', { fields: [{ name: 'purpose', type: 'select', required: true, options: ['drawing', 'specification', 'other'] }, { name: 'file', type: 'file', required: true }], run: (v) => upload(`requisitions/${id}/documents`, v) })),

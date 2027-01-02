@@ -22,5 +22,6 @@ owns_tables:
 api_prefix: /rfq
 events_published:
   - rfq.released
+  - rfq.reminded
   - rfq.closed
 docs: docs/implementation/module-specifications/rfq.md

@@ -1247,6 +1247,85 @@ def wire_requisitions(registry: ModuleRegistry) -> None:
     register_stock(on_hand)
 
 
+def wire_requisition_progress(registry: ModuleRegistry) -> None:
+    """Tell a requisition what became of it: its RFQ, award and order, or the call-off that
+    answered it. Each of those modules is optional; the journey ends where they do."""
+    if not {"requisitions", "rfq"} <= registry.modules.keys():
+        return
+    from app.modules.requisitions.public import register_progress
+    from app.modules.rfq.public import CAPABILITY as RFQ
+    from app.modules.rfq.public import made_for
+    from app.platform.entitlements.public import is_available
+
+    def steps(
+        db: Session, actor: Principal, ids: list[uuid.UUID]
+    ) -> dict[str, list[dict[str, Any]]]:
+        out: dict[str, list[dict[str, Any]]] = {}
+        if "bulk_orders" in registry.modules:
+            from app.modules.bulk_orders.public import called_off
+
+            for requisition_id, po_id in called_off(db, ids).items():
+                out[str(requisition_id)] = [
+                    {
+                        "what": "call_off",
+                        "id": str(po_id) if po_id else None,
+                        "number": None,
+                        "status": "ordered",
+                        "due": None,
+                    }
+                ]
+        if not is_available(db, actor.org_id, RFQ):
+            return out
+        rfqs = made_for(db, ids)
+        rfq_ids = [r["id"] for r in rfqs]
+        awards: dict[str, str] = {}
+        orders: dict[str, dict[str, Any]] = {}
+        if "quotations" in registry.modules:
+            from app.modules.quotations.public import award_statuses
+
+            awards = award_statuses(db, rfq_ids)
+        if "purchase_orders" in registry.modules:
+            from app.modules.purchase_orders.public import made_from
+
+            orders = {str(o["rfq_id"]): o for o in made_from(db, rfq_ids)}
+        for r in rfqs:
+            key = str(r["id"])
+            row = out.setdefault(str(r["requisition_id"]), [])
+            row.append(
+                {
+                    "what": "rfq",
+                    "id": key,
+                    "number": r["number"],
+                    "status": r["status"],
+                    "due": r["quotation_deadline"],
+                }
+            )
+            if key in awards:
+                row.append(
+                    {
+                        "what": "award",
+                        "id": key,
+                        "number": r["number"],
+                        "status": awards[key],
+                        "due": None,
+                    }
+                )
+            if key in orders:
+                order = orders[key]
+                row.append(
+                    {
+                        "what": "order",
+                        "id": str(order["id"]),
+                        "number": order["number"],
+                        "status": order["status"],
+                        "due": order["delivery_due"],
+                    }
+                )
+        return out
+
+    register_progress(steps)
+
+
 def wire_rfq(registry: ModuleRegistry) -> None:
     """Tell RFQ Management what the modules that depend on it know, which it may not import
     back: which RFQs have an award that still stands, so a requisition that is already bought
@@ -1258,9 +1337,10 @@ def wire_rfq(registry: ModuleRegistry) -> None:
     from app.platform.entitlements.public import is_available
 
     if "quotations" in registry.modules:
-        from app.modules.quotations.public import quoted_vendors, standing_awards
+        from app.modules.quotations.public import award_statuses, quoted_vendors, standing_awards
 
         rfq.register_awards(standing_awards)
+        rfq.register_award_statuses(award_statuses)
         rfq.register_quotes(quoted_vendors)
 
     if "reporting" in registry.modules:
@@ -1501,6 +1581,7 @@ def wire_modules(registry: ModuleRegistry) -> None:
     wire_negotiation(registry)
     wire_capex(registry)
     wire_requisitions(registry)
+    wire_requisition_progress(registry)
     wire_rfq(registry)
     wire_purchase_orders(registry)
     wire_receiving(registry)

@@ -10,6 +10,7 @@ RFQ management is the next consumer: a requisition may go to RFQ once it is appr
     approved_for_rfq(db, actor)    approved requisitions not yet sent to RFQ
     create(db, actor, ...)         raise a draft, as this person (the caller has checked
                                    `requisitions.raise`); submitting it stays their own act
+    register_progress(reader)      wiring: who says what became of it (RFQ, award, order)
     register_stock(reader)         wiring: who tells this module what is already in stock
 """
 
@@ -21,6 +22,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.principal import Principal
+from app.modules.requisitions.progress import register_progress
 from app.modules.requisitions.service import (
     CAPABILITY,
     approved_left_for,
@@ -41,6 +43,7 @@ __all__ = [
     "for_order",
     "get",
     "listing",
+    "register_progress",
     "register_stock",
     "summary",
 ]

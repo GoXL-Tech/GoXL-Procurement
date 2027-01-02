@@ -143,7 +143,8 @@ def list_rfqs(
     project_id: Annotated[uuid.UUID | None, Query()] = None,
     status: Annotated[Status | None, Query()] = None,
 ) -> list[dict[str, Any]]:
-    return service.listing(ctx.db, ctx.principal, project_id=project_id, status=status)
+    rows = service.listing(ctx.db, ctx.principal, project_id=project_id, status=status)
+    return service.with_answers(ctx.db, rows)
 
 
 @router.post("", status_code=201, dependencies=[Licensed])

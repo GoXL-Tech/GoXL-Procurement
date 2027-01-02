@@ -32,7 +32,7 @@ from app.core.principal import Principal
 from app.modules.requisitions.public import approved_left_for
 from app.modules.requisitions.public import get as get_requisition
 from app.modules.requisitions.public import listing as requisition_listing
-from app.modules.rfq import awards, bulk, negotiation, scores
+from app.modules.rfq import awards, bulk, negotiation, quotes, scores
 from app.modules.vendors.public import VendorRef, eligible_vendors, is_eligible
 from app.platform.audit.public import record
 from app.platform.projects.public import projects_of, require_visible, sees_every_project
@@ -174,6 +174,9 @@ def get(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
     _require_may_see(db, actor, row.project_id)
     out = _view(row, vendors_of(db, rfq_id), in_negotiation=negotiation.in_negotiation(db, rfq_id))
     keep = ("id", "number", "requisition_id", "description", "uom", "quantity", "status")
+    answered = {str(v) for _, v in quotes.quoted(db, [rfq_id])}
+    for vendor in out["vendors"]:
+        vendor["quoted"] = vendor["vendor_org_id"] in answered
     out["package"] = [
         {k: v for k, v in _view(r).items() if k in keep}
         for r in (_together(db, row) if row.package_id else [])
@@ -212,6 +215,48 @@ def listing(
         _view(r, in_negotiation=negotiation.in_negotiation(db, uuid.UUID(str(r.id))))
         for r in db.execute(text(sql), params).all()
     ]
+
+
+def with_answers(db: Session, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each RFQ of a list with how many vendors were asked, how many have quoted, and where
+    its award stands."""
+    ids = [uuid.UUID(r["id"]) for r in rows]
+    asked = {
+        str(r.rfq_id): int(r.n)
+        for r in db.execute(
+            text(
+                "SELECT rfq_id, count(*) AS n FROM rfq_vendors"
+                " WHERE rfq_id = ANY(CAST(:ids AS uuid[])) GROUP BY rfq_id"
+            ),
+            {"ids": [str(i) for i in ids]},
+        )
+    }
+    answered: dict[str, int] = {}
+    for rfq_id, _ in quotes.quoted(db, ids):
+        answered[str(rfq_id)] = answered.get(str(rfq_id), 0) + 1
+    awarded = awards.statuses(db, ids)
+    return [
+        {
+            **r,
+            "vendors_asked": asked.get(r["id"], 0),
+            "vendors_quoted": answered.get(r["id"], 0),
+            "award_status": awarded.get(r["id"]),
+        }
+        for r in rows
+    ]
+
+
+def made_for(db: Session, requisition_ids: list[uuid.UUID]) -> list[dict[str, Any]]:
+    """The latest RFQ of each of these requisitions, without who was asked or the terms."""
+    rows = db.execute(
+        text(
+            "SELECT DISTINCT ON (requisition_id) requisition_id, id, number, status,"
+            " quotation_deadline FROM rfqs WHERE requisition_id = ANY(CAST(:ids AS uuid[]))"
+            " ORDER BY requisition_id, created_at DESC"
+        ),
+        {"ids": [str(i) for i in requisition_ids]},
+    )
+    return [dict(r) for r in rows.mappings()]
 
 
 def queue(db: Session, actor: Principal) -> list[dict[str, Any]]:
@@ -695,6 +740,23 @@ def remind(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
         subject_type="rfq",
         subject_id=str(rfq_id),
         data={"ref": row.number, "note": "Reminder sent to the invited vendors"},
+    )
+    answered = {str(v) for _, v in quotes.quoted(db, [rfq_id])}
+    publish(
+        db,
+        org_id=actor.org_id,
+        module=MODULE,
+        event_type="rfq.reminded",
+        version=1,
+        payload={
+            "rfq_id": str(rfq_id),
+            # Who has quoted already has nothing to be reminded of.
+            "vendor_org_ids": [
+                v["vendor_org_id"]
+                for v in vendors_of(db, rfq_id)
+                if v["vendor_org_id"] not in answered
+            ],
+        },
     )
     return _view(_row(db, rfq_id), vendors_of(db, rfq_id))
 
