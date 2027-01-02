@@ -173,6 +173,23 @@ def in_scope(db: Session, principal: Principal, scope_type: str, scope_id: uuid.
     )
 
 
+def limited_to(db: Session, principal: Principal, scope_type: str) -> set[uuid.UUID] | None:
+    """The only departments (or stores, ...) this person was limited to. None: no limit set.
+
+    Unlike `in_scope`, silence is not a refusal: a limit narrows what a role already sees."""
+    if scope_type not in SCOPE_TYPES:
+        raise ValueError(f"unknown scope type {scope_type!r}")
+    if SUPER_ADMIN in user_roles(db, principal.user_id):
+        return None
+    ids = set(
+        db.scalars(
+            text("SELECT scope_id FROM user_scopes WHERE user_id = :u AND scope_type = :t"),
+            {"u": principal.user_id, "t": scope_type},
+        )
+    )
+    return None if not ids or None in ids else ids
+
+
 def role_holders(
     db: Session, role: str, *, scope_type: str | None = None, scope_id: uuid.UUID | None = None
 ) -> list[uuid.UUID]:

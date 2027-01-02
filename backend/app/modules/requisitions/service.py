@@ -40,6 +40,7 @@ from app.core.events import publish
 from app.core.principal import Principal
 from app.modules.materials.public import approved_left, get_item, project_items, quantities
 from app.modules.requisitions.stock import OnHand, on_hand
+from app.platform.access.public import limited_to
 from app.platform.audit.public import record
 from app.platform.organisations.public import stock_guard
 from app.platform.projects.public import (
@@ -178,9 +179,23 @@ def _require_may_see(db: Session, actor: Principal, project_id: uuid.UUID) -> No
         raise NotFound()
 
 
+def _department_limit(
+    db: Session, actor: Principal, where: list[str], params: dict[str, Any]
+) -> None:
+    """Someone limited to certain departments sees only their requisitions, and their own."""
+    only = limited_to(db, actor, "department")
+    if only is not None:
+        where.append("(department_id = ANY(CAST(:depts AS uuid[])) OR raised_by = :self)")
+        params["depts"] = [str(d) for d in only]
+        params["self"] = actor.user_id
+
+
 def get(db: Session, actor: Principal, requisition_id: uuid.UUID) -> dict[str, Any]:
     row = _row(db, requisition_id)
     _require_may_see(db, actor, row.project_id)
+    only = limited_to(db, actor, "department")
+    if only is not None and row.department_id not in only and row.raised_by != actor.user_id:
+        raise NotFound()
     view = _view(row)
     view["approval"] = live_approval(db, requisition_id)
     return view
@@ -225,6 +240,7 @@ def listing(
     if project_id is not None:
         where.append("project_id = :p")
         params["p"] = project_id
+    _department_limit(db, actor, where, params)
     if department_id is not None:
         where.append("department_id = :dept")
         params["dept"] = department_id
@@ -263,6 +279,7 @@ def summary(
     if project_id is not None:
         where.append("project_id = :p")
         params["p"] = project_id
+    _department_limit(db, actor, where, params)
     clause = " AND ".join(where)
     totals = (
         "count(*) AS raised,"
@@ -397,6 +414,9 @@ def create(
         raise Conflict("quantity must be more than zero")
     project = require_visible(db, actor, project_id)
     _check_department(db, project_id, department_id)
+    only = limited_to(db, actor, "department")
+    if only is not None and department_id not in only:
+        raise Conflict("choose one of your own departments")
 
     project_line_id: uuid.UUID | None = None
     item_code: str | None = None

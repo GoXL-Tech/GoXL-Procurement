@@ -68,10 +68,16 @@ class Settings(BaseSettings):
     ai_fixtures: bool = False
 
     # File storage (app.platform.documents). "local" keeps files on this server's disk, for
-    # development and test only; production needs an object store (S3-compatible adapter,
-    # not built yet) and refuses "local".
+    # development and test only, and production refuses it. "s3" is any S3-compatible store:
+    # leave the endpoint empty for AWS itself, and the two keys empty where the server has a
+    # role of its own.
     storage_backend: str = "local"
     storage_local_dir: str = ".storage"
+    storage_s3_bucket: str = ""
+    storage_s3_region: str = ""
+    storage_s3_endpoint: str = ""
+    storage_s3_access_key_id: str = ""
+    storage_s3_secret_access_key: SecretStr = SecretStr("")
     document_link_ttl_seconds: int = 300
 
     session_ttl_hours: int = 12
@@ -121,7 +127,9 @@ def validate_for_environment(settings: Settings) -> None:
             "GOXL_TAX_IDENTITY_PROVIDER is 'simulated'; use 'none' (manual review) or a provider"
         )
     if settings.storage_backend == "local":
-        problems.append("GOXL_STORAGE_BACKEND is 'local'; production needs an object store")
+        problems.append("GOXL_STORAGE_BACKEND is 'local'; production needs an object store ('s3')")
+    if settings.storage_backend == "s3" and not settings.storage_s3_bucket:
+        problems.append("GOXL_STORAGE_BACKEND is 's3'; set GOXL_STORAGE_S3_BUCKET")
     if settings.ai_provider == "simulated":
         problems.append(
             "GOXL_AI_PROVIDER is 'simulated'; use 'none' (manual entry) or an approved provider"
