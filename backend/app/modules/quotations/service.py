@@ -104,6 +104,47 @@ def reference_rates_available() -> bool:
     return _reference_rates is not None
 
 
+class PurchaseChecks(Protocol):
+    """What buying this from this vendor at this rate would break in the company's own rules
+    (`breaks`), and what to remember when buying it (`notes`)."""
+
+    def __call__(
+        self, db: Session, actor: Principal, *, rfq: dict[str, Any], vendor: str, rate_paise: int
+    ) -> dict[str, list[str]]: ...
+
+
+_purchase_checks: PurchaseChecks | None = None
+
+
+def register_purchase_checks(fn: PurchaseChecks) -> None:
+    global _purchase_checks
+    _purchase_checks = fn
+
+
+def _exceptions(
+    db: Session,
+    actor: Principal,
+    rfq: dict[str, Any],
+    vendor: str,
+    rate_paise: int,
+    references: dict[str, int | None],
+) -> dict[str, list[str]]:
+    """Why an award at this rate needs a written reason: above the project's limit, or against
+    a rule of the company. The approvers see both."""
+    found: dict[str, list[str]] = {"breaks": [], "notes": []}
+    limit = references["capex_rate_paise"]
+    if limit is not None and rate_paise > limit:
+        over = (rate_paise - limit) * 100 / limit if limit else 100
+        found["breaks"].append(
+            f"{over:.1f}% above the most the project can pay and keep its margin"
+        )
+    if _purchase_checks is not None:
+        more = _purchase_checks(db, actor, rfq=rfq, vendor=vendor, rate_paise=rate_paise)
+        found["breaks"] += more["breaks"]
+        found["notes"] += more["notes"]
+    return found
+
+
 def _references(db: Session, actor: Principal, rfq: dict[str, Any]) -> dict[str, int | None]:
     if _reference_rates is None:
         return {"tender_rate_paise": None, "capex_rate_paise": None, "market_rate_paise": None}
@@ -343,8 +384,14 @@ def comparison(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, An
 
     tender = references["tender_rate_paise"]
     capex = references["capex_rate_paise"]
+    vendors = {uuid.UUID(str(r["vendor_org_id"])) for r in rows}
+    parties = party_refs(db, actor.org_id, list(vendors))
     for row in rows:
         rate = int(row["landed_rate_paise"])
+        party = parties.get(uuid.UUID(str(row["vendor_org_id"])))
+        row["exceptions"] = _exceptions(
+            db, actor, rfq, party.name if party else "", rate, references
+        )
         above = []
         if tender is not None and rate > tender:
             above.append("tender")
@@ -438,7 +485,7 @@ def _award_row(db: Session, rfq_id: uuid.UUID) -> dict[str, Any] | None:
         db.execute(
             text(
                 "SELECT id, rfq_id, quotation_id, awarded_rank, quotes_compared, reason,"
-                " below_min_quotes_reason, status, approval_id, decided_by, decided_at,"
+                " below_min_quotes_reason, exception, status, approval_id, decided_by, decided_at,"
                 " settled_at FROM quotation_awards WHERE rfq_id = :r"
             ),
             {"r": rfq_id},
@@ -457,6 +504,7 @@ def award(
     *,
     reason: str | None = None,
     below_min_quotes_reason: str | None = None,
+    exception_reason: str | None = None,
 ) -> dict[str, Any]:
     """Choose the vendor and send the award for approval.
 
@@ -511,6 +559,18 @@ def award(
         )
     if chosen["rank"] != 1 and rules.non_l1_reason_required and not (reason or "").strip():
         raise Conflict("awarding anyone other than L1 needs a reason")
+    breaks = _exceptions(
+        db,
+        actor,
+        rfq,
+        vendor.name,
+        int(chosen["landed_rate_paise"]),
+        _references(db, actor, rfq),
+    )["breaks"]
+    why = (exception_reason or "").strip()
+    if breaks and not why:
+        raise Conflict(f"this award needs a written reason: {'; '.join(breaks)}")
+    warning = f"{'. '.join(breaks)}. Reason given: {why}" if breaks else None
 
     try:
         request = start(
@@ -523,6 +583,7 @@ def award(
             amount_paise=int(chosen["landed_value_paise"]),
             project_id=uuid.UUID(str(rfq["project_id"])),
             title=f"{rfq['number']} — {rfq['description']}",
+            warning=warning,
         )
     except InvalidRequest as exc:
         raise Conflict(str(exc)) from exc
@@ -534,14 +595,15 @@ def award(
     db.execute(
         text(
             "INSERT INTO quotation_awards (id, org_id, rfq_id, quotation_id, awarded_rank,"
-            " quotes_compared, reason, below_min_quotes_reason, status, approval_id,"
+            " quotes_compared, reason, below_min_quotes_reason, exception, status, approval_id,"
             " decided_by, settled_at)"
-            " VALUES (:id, :org, :rfq, :q, :rank, :compared, :reason, :below, :status, :a,"
+            " VALUES (:id, :org, :rfq, :q, :rank, :compared, :reason, :below, :exc, :status, :a,"
             " :by, CASE WHEN :decided THEN now() ELSE NULL END)"
             " ON CONFLICT (rfq_id) DO UPDATE SET quotation_id = EXCLUDED.quotation_id,"
             " awarded_rank = EXCLUDED.awarded_rank, quotes_compared = EXCLUDED.quotes_compared,"
             " reason = EXCLUDED.reason,"
             " below_min_quotes_reason = EXCLUDED.below_min_quotes_reason,"
+            " exception = EXCLUDED.exception,"
             " status = EXCLUDED.status, approval_id = EXCLUDED.approval_id,"
             " decided_by = EXCLUDED.decided_by, decided_at = now(),"
             " settled_at = EXCLUDED.settled_at"
@@ -555,6 +617,7 @@ def award(
             "compared": len(live),
             "reason": reason,
             "below": below_min_quotes_reason,
+            "exc": warning,
             "status": status,
             "a": request_id,
             "by": actor.user_id,

@@ -49,6 +49,7 @@ OPTIONAL_PACKAGES: tuple[str, ...] = (
     "app.modules.services",
     "app.modules.requisitions",
     "app.modules.capex",
+    "app.modules.costing",
     "app.modules.rfq",
     "app.modules.quotations",
     "app.modules.purchase_orders",
@@ -1353,6 +1354,30 @@ def build_registry(extra_packages: Sequence[str] = ()) -> ModuleRegistry:
     return ModuleRegistry.from_packages([*PLATFORM_PACKAGES, *OPTIONAL_PACKAGES, *extra_packages])
 
 
+def wire_purchase_rules(registry: ModuleRegistry) -> None:
+    """Check an award against what the company has agreed in Our Rules."""
+    if not {"costing", "quotations"} <= set(registry.modules):
+        return
+    from app.modules.costing.public import RULES, check_purchase
+    from app.modules.quotations.public import register_purchase_checks
+    from app.platform.entitlements.public import is_available
+
+    def checks(
+        db: Session, actor: Principal, *, rfq: dict[str, Any], vendor: str, rate_paise: int
+    ) -> dict[str, list[str]]:
+        if not is_available(db, actor.org_id, RULES):
+            return {"breaks": [], "notes": []}
+        return check_purchase(
+            db,
+            description=str(rfq["description"]),
+            unit=str(rfq["uom"]),
+            rate_paise=rate_paise,
+            vendor_name=vendor,
+        )
+
+    register_purchase_checks(checks)
+
+
 def wire_modules(registry: ModuleRegistry) -> None:
     """Join the installed modules through their ports. Every process that runs module code
     needs this, not only the API: a timed job run by the scheduler without it would find
@@ -1375,6 +1400,7 @@ def wire_modules(registry: ModuleRegistry) -> None:
     wire_market_rates(registry)
     wire_vendor_portal(registry)
     wire_bulk_orders(registry)
+    wire_purchase_rules(registry)
 
 
 def create_app(

@@ -22,3 +22,13 @@ def boq_confirmed(db: Session, event: Event) -> None:
         user_id=uuid.UUID(payload["confirmed_by"]), org_id=event.org_id, org_kind=OrgKind.BUYER
     )
     boq.receive(db, actor, uuid.UUID(payload["project_id"]), payload["draft_id"], lines)
+
+
+@on("costing.items_changed", version=1, consumer="materials", capability=CAPABILITY)
+def boq_items_changed(db: Session, event: Event) -> None:
+    payload = event.payload
+    lines = [x for x in payload["lines"] if x["line_type"] == "material"]
+    actor = Principal(
+        user_id=uuid.UUID(payload["changed_by"]), org_id=event.org_id, org_kind=OrgKind.BUYER
+    )
+    boq.revise(db, actor, uuid.UUID(payload["project_id"]), payload["boq_id"], lines)

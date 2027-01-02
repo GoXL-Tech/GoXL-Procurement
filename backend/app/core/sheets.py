@@ -26,6 +26,7 @@ MAX_COLUMNS = 40
 MAX_UNPACKED_BYTES = 40 * 1024 * 1024
 DOCTYPE = re.compile(rb"<!(?:DOCTYPE|ENTITY)", re.IGNORECASE)
 SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+LINK_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 CELL_REF = re.compile(r"^([A-Z]+)")
 
 
@@ -83,12 +84,15 @@ def _rows_to_table(rows: list[list[str]]) -> list[dict[str, str]]:
     return table
 
 
-def _read_csv(data: bytes) -> list[list[str]]:
+def _read_csv(data: bytes, *, max_rows: int | None = None) -> list[list[str]]:
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise InvalidSheet("the file must be saved as UTF-8 text") from exc
-    return [list(row) for row in csv.reader(io.StringIO(text))]
+    rows = [list(row) for row in csv.reader(io.StringIO(text))]
+    if max_rows is not None and len(rows) > max_rows:
+        raise InvalidSheet("the file has too many rows to read at once")
+    return rows
 
 
 def _column_index(reference: str) -> int:
@@ -145,6 +149,72 @@ def _read_xlsx(data: bytes) -> list[list[str]]:
         if len(rows) > MAX_ROWS + 1:
             raise InvalidSheet(f"at most {MAX_ROWS} rows in one sheet")
     return rows
+
+
+def read_workbook(data: bytes, *, max_rows: int = 20_000) -> list[tuple[str, list[list[str]]]]:
+    """Every sheet of a file as (name, rows), blank rows kept so that a row's number is the
+    one the person sees. A CSV file is one sheet."""
+    if not data:
+        raise InvalidSheet("the file is empty")
+    if data[:2] != b"PK":
+        return [("Sheet", _read_csv(data, max_rows=max_rows))]
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+        names = archive.namelist()
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in names:
+            strings = _parse_xml(_unpack(archive, "xl/sharedStrings.xml"))
+            shared = ["".join(t.text or "" for t in si.iter(f"{SHEET_NS}t")) for si in strings]
+        book = _parse_xml(_unpack(archive, "xl/workbook.xml"))
+        links = {
+            link.get("Id", ""): link.get("Target", "")
+            for link in _parse_xml(_unpack(archive, "xl/_rels/workbook.xml.rels"))
+        }
+        out = []
+        left = max_rows
+        for sheet in book.iter(f"{SHEET_NS}sheet"):
+            target = links.get(sheet.get(f"{LINK_NS}id", ""), "").lstrip("/")
+            path = target if target.startswith("xl/") else f"xl/{target}"
+            if path not in names or "worksheets" not in path:
+                continue  # a chart sheet has no rows
+            rows = _sheet_rows(_parse_xml(_unpack(archive, path)), shared, left)
+            left -= len(rows)
+            out.append((sheet.get("name", "Sheet").strip(), rows))
+    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError) as exc:
+        raise InvalidSheet("the file is not a readable Excel workbook") from exc
+    return out
+
+
+def _sheet_rows(sheet: ElementTree.Element, shared: list[str], limit: int) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for row in sheet.iter(f"{SHEET_NS}row"):
+        number = row.get("r", "")
+        cells: dict[int, str] = {}
+        for cell in row.iter(f"{SHEET_NS}c"):
+            value = _cell_text(cell, shared)
+            if value:
+                cells[_column_index(cell.get("r", ""))] = value
+        if not cells:
+            continue
+        at = int(number) if number.isdigit() else len(rows) + 1
+        if max(at, len(rows)) > limit:
+            raise InvalidSheet("the workbook has too many rows to read at once")
+        rows += [[] for _ in range(at - len(rows) - 1)]
+        rows.append([cells.get(i, "") for i in range(min(max(cells) + 1, 200))])
+    return rows
+
+
+def _cell_text(cell: ElementTree.Element, shared: list[str]) -> str:
+    kind = cell.get("t")
+    if kind == "inlineStr":
+        return "".join(t.text or "" for t in cell.iter(f"{SHEET_NS}t"))
+    raw = cell.find(f"{SHEET_NS}v")
+    value = raw.text or "" if raw is not None else ""
+    if kind == "e":
+        return ""  # #REF! and the like: nothing that can be read
+    if kind == "s" and value.isdigit() and int(value) < len(shared):
+        return shared[int(value)]
+    return value
 
 
 def read_xlsx_rows(data: bytes) -> list[list[str]]:

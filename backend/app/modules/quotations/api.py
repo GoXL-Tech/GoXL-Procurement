@@ -73,6 +73,7 @@ class AwardIn(BaseModel):
     quotation_id: uuid.UUID
     reason: str | None = Field(default=None, max_length=1000)
     below_min_quotes_reason: str | None = Field(default=None, max_length=1000)
+    exception_reason: str | None = Field(default=None, max_length=1000)
 
 
 # -- the vendor's side ------------------------------------------------------------------------
@@ -127,4 +128,5 @@ def award(rfq_id: uuid.UUID, body: AwardIn, ctx: BuyerDep) -> dict[str, Any]:
         body.quotation_id,
         reason=body.reason,
         below_min_quotes_reason=body.below_min_quotes_reason,
+        exception_reason=body.exception_reason,
     )

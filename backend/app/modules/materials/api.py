@@ -264,6 +264,12 @@ def boq_proposals(
     return _guard(lambda: boq.listing(ctx.db, ctx.principal, project_id, wanted))
 
 
+@router.post("/materials/boq-proposals/accept-all")
+def accept_all_boq_proposals(project_id: uuid.UUID, ctx: Manage) -> dict[str, Any]:
+    """Add every waiting line that carries a suggested code, with that code."""
+    return _guard(lambda: boq.accept_all(ctx.db, ctx.principal, project_id))
+
+
 @router.post("/materials/boq-proposals/{proposal_id}/accept")
 def accept_boq_proposal(proposal_id: uuid.UUID, body: ProposalIn, ctx: Manage) -> dict[str, Any]:
     return _guard(

@@ -48,6 +48,7 @@ ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "SIM117"]
+"app/modules/costing/**" = ["RUF001", "RUF002"]  # the words of a BOQ keep their own signs
 "app/migrations/**" = ["E501"]
 "app/**/migrations/**" = ["E501", "S608"]  # SQL built only from module constants
 

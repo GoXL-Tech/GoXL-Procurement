@@ -46,9 +46,9 @@ class InvalidRequest(ValueError):
 # -- helpers ---------------------------------------------------------------------------------
 
 REQUEST_COLUMNS = (
-    "id, org_id, ladder, owner_module, subject_type, subject_id, title, amount_paise, project_id,"
-    " raised_by, policy_id, round, status, current_step, hold_reason, created_at, updated_at,"
-    " decided_at"
+    "id, org_id, ladder, owner_module, subject_type, subject_id, title, warning, amount_paise,"
+    " project_id, raised_by, policy_id, round, status, current_step, hold_reason, created_at,"
+    " updated_at, decided_at"
 )
 
 
@@ -269,6 +269,7 @@ def start(
     amount_paise: int,
     project_id: uuid.UUID | None = None,
     title: str | None = None,
+    warning: str | None = None,
 ) -> dict[str, Any]:
     """Start approval of one record. `actor` is the person who raised the record."""
     _require_buyer(actor)
@@ -286,7 +287,8 @@ def start(
                 text(
                     "INSERT INTO approval_requests (id, org_id, ladder, owner_module,"
                     " subject_type, subject_id, title, amount_paise, project_id, raised_by,"
-                    " policy_id) VALUES (:id, :o, :l, :m, :t, :s, :title, :a, :p, :u, :pol)"
+                    " policy_id, warning) VALUES (:id, :o, :l, :m, :t, :s, :title, :a, :p, :u,"
+                    " :pol, :warning)"
                 ),
                 {
                     "id": request_id,
@@ -300,6 +302,7 @@ def start(
                     "p": project_id,
                     "u": actor.user_id,
                     "pol": policy_id,
+                    "warning": (warning or "").strip()[:2000] or None,
                 },
             )
     except IntegrityError as exc:
