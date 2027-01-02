@@ -90,6 +90,7 @@ const BUYER = [
     ['config', 'Organisation Setup & Rules', admin.config, null, ['organisations.configure', 'access.manage']],
     ['access', 'Users & Access Control', admin.access, null, ['access.manage']],
     ['activity', 'Activity Log', admin.activity, null, ['history.view']],
+    ['recovery', 'Super Admin Recovery', admin.recovery, 'recovery'],
   ]],
 ];
 const VENDOR = [['Vendor Portal', [
@@ -114,13 +115,13 @@ const PLATFORM = [['GoXL Platform', [
 const ICONS = { home: 'spark', schedule: 'trend', costing: 'wallet', rules: 'gear', reconcile: 'scale', revisions: 'file', clientbill: 'receipt', brand: 'store', ceo: 'bar', dashboard: 'grid', departments: 'users', tender: 'file', planner: 'spark', budget: 'wallet', materials: 'box', svcmaster: 'gear', requisitions: 'file',
   vendors: 'users', rfq: 'send', comparison: 'scale', market: 'trend', negotiation: 'swap', approvals: 'check', bulk: 'box', orders: 'receipt', receiving: 'truck', services: 'file', payables: 'wallet',
   ledger: 'wallet', gst: 'shield', inventory: 'box', reports: 'bar', history: 'trend', notifications: 'bell', assistant: 'spark', company: 'users', setup: 'gear', teams: 'users', workflow: 'check',
-  config: 'gear', access: 'shield', activity: 'clock', portal: 'grid', rfqs: 'send', bids: 'swap', myorders: 'receipt', work: 'file', myinvoices: 'wallet', mymoney: 'bar', companies: 'users', profile: 'users',
+  config: 'gear', access: 'shield', activity: 'clock', recovery: 'shield', portal: 'grid', rfqs: 'send', bids: 'swap', myorders: 'receipt', work: 'file', myinvoices: 'wallet', mymoney: 'bar', companies: 'users', profile: 'users',
   papers: 'file', platform: 'users', wpi: 'trend' };
 /** The screens the project in the top bar narrows. */
 const BY_PROJECT = new Set(['home', 'schedule', 'costing', 'revisions', 'clientbill', 'dashboard', 'departments', 'tender', 'planner', 'setup', 'teams', 'requisitions', 'rfq', 'orders', 'services', 'payables', 'gst', 'inventory', 'reports', 'receiving']);
 
 const everything = () => ({ vendor: VENDOR, platform: PLATFORM }[me.access.org_kind] ?? BUYER);
-const allowed = ([, , , licence, permissions, codes]) => (licence === 'demo' ? demo.logins.length > 0 : !licence || me.access.org_kind !== 'buyer' || has(licence))
+const allowed = ([, , , licence, permissions, codes]) => (licence === 'demo' ? demo.logins.length > 0 : licence === 'recovery' ? Boolean(me.recovery) : !licence || me.access.org_kind !== 'buyer' || has(licence))
   && (!permissions || can(...permissions)) && (!codes || codes.some(isRole));
 /** The audit log is a tab of Analytics & Reports; only the Super Admin keeps its own line for it. */
 const twice = ([screen]) => screen === 'activity' && !isRole('super_admin') && has('reporting.insights') && can('reporting.reports.view');
@@ -259,7 +260,8 @@ function draw() {
   const items = menu().flatMap(([, list]) => list);
   const route = readRoute();
   if (!route.screen) {
-    const first = items.find(([id]) => id === 'home') ?? items.find(([id]) => id === 'dashboard') ?? items[0];
+    // The person GoXL named to take over as Super Admin came to do that.
+    const first = items.find(([id]) => id === 'recovery') ?? items.find(([id]) => id === 'home') ?? items.find(([id]) => id === 'dashboard') ?? items[0];
     if (first) { location.replace(`#/${first[0]}`); return; }
   }
   const item = [...items, ...(open('boq') ? [BOQ] : [])].find(([id]) => id === route.screen);
@@ -297,6 +299,7 @@ async function start() {
 function clear(why) {
   me.access = null;
   me.capabilities = new Set();
+  me.recovery = null;
   session.userId = null;
   view.project = null;
   forget();
