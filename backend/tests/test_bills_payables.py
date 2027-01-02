@@ -201,12 +201,17 @@ def scan(b: Buyer, today: dt.date) -> list[Any]:
 def test_payment_reminders_go_to_accounts_and_procurement(acx: Acx) -> None:
     b, v, _, accounts = setup(acx)
     bill(acx, accounts, v, "LATE", invoice=-30, due=-2)
+    bill(acx, accounts, v, "VERY", invoice=-70, due=-31)
     bill(acx, accounts, v, "SOON", invoice=-25, due=3)
     bill(acx, accounts, v, "FAR", invoice=-1, due=40)
     events = {e.reference: e for e in scan(b, TODAY)}
-    assert set(events) == {"LATE", "SOON"}
-    assert (events["LATE"].kind, events["LATE"].priority) == ("bill_overdue", "high")
-    assert events["SOON"].kind == "bill_due"
+    assert set(events) == {"LATE", "VERY", "SOON"}
+    assert (events["LATE"].kind, events["LATE"].priority) == ("bill_overdue", "medium")
+    # Only a bill more than 30 days late is high priority.
+    assert (events["VERY"].kind, events["VERY"].priority) == ("bill_overdue", "high")
+    assert (events["SOON"].kind, events["SOON"].priority) == ("bill_due", "low")
+    assert events["LATE"].title.startswith("Overdue bill LATE - ₹")
+    assert events["LATE"].link_path.startswith("/payables/")
     assert {r.id for r in events["LATE"].recipients} == {"accounts_finance", "procurement_manager"}
     # "Send payment reminders" on the screen = the Notification Center's send, bill kinds only.
     r = acx.client.post(

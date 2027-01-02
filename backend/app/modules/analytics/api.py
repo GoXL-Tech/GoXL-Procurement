@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Query
 from app.core.errors import Forbidden
 from app.core.http import ContextDep, RequestContext
 from app.core.principal import OrgKind
-from app.modules.analytics import service
+from app.modules.analytics import bell, service
 from app.platform.ai_gateway import public as ai
 from app.platform.entitlements.public import requires
 
@@ -74,6 +74,16 @@ def start(
     """The first page after signing in. Anybody in the company has it: each step needs the
     permission of its own screen, and a step without it is left out."""
     return service.start(ctx.db, ctx.principal, project_id=project_id)
+
+
+@router.get("/bell", dependencies=[Licensed])
+def notifications_bell(
+    ctx: Annotated[RequestContext, Depends(_buyer)],
+    project_id: Annotated[uuid.UUID | None, Query()] = None,
+) -> dict[str, Any]:
+    """What waits for this person now, for the bell in the top bar. Anybody in the company has
+    it; each line needs the permission of its own screen."""
+    return bell.bell(ctx.db, ctx.principal, project_id=project_id)
 
 
 @router.get("/ceo-summary", dependencies=[Licensed])

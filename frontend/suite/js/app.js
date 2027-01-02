@@ -20,10 +20,12 @@ import * as site from './screens/site.js';
 import * as stock from './screens/stock.js';
 import * as money from './screens/money.js';
 import * as insights from './screens/insights.js';
+import * as alerts from './screens/notifications.js';
 import * as admin from './screens/admin.js';
 import * as portal from './screens/portal.js';
 
 const root = document.getElementById('app');
+alerts.screensOpen((id) => menu().some(([, items]) => items.some(([known]) => known === id)));
 
 const open = (id) => menu().some(([, items]) => items.some(([known]) => known === id)) || (id === 'boq' && allowed(BOQ));
 /* Screens of the final design without a back end yet, each with the designations that see it. */
@@ -78,7 +80,7 @@ const BUYER = [
   ['Insights', [
     ['reports', 'Analytics & Reports', insights.reports, 'reporting.insights', ['reporting.reports.view']],
     ['history', 'Past Data & Forecast', insights.history, 'reporting.insights', ['reporting.view']],
-    ['notifications', 'Notification Center', insights.notifications],
+    ['notifications', 'Notification Center', alerts.notifications],
     ['assistant', 'AI Procurement Assistant', insights.assistant, 'procurement_assistant.chat', ['procurement_assistant.use']],
   ]],
   ['Super Admin', [
@@ -105,7 +107,7 @@ const VENDOR = [['Vendor Portal', [
   ['companies', 'Companies', portal.companies],
   ['profile', 'Profile & Team', portal.profile],
   ['papers', 'Bank & Documents', portal.papers],
-  ['notifications', 'Notifications', insights.notifications],
+  ['notifications', 'Notifications', alerts.notifications],
 ]]];
 const PLATFORM = [['GoXL Platform', [
   ['platform', 'Companies', admin.platform],
@@ -172,20 +174,25 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.q
 function bell() {
   const button = h('button.icon-btn', { id: 'bell', type: 'button', 'aria-label': 'Notifications' }, icon('bell'), h('span.dot', { hidden: true }));
   return popup(button, (panel) => load(panel, async () => {
-    const { items } = await get('notifications', { limit: 6 });
-    return [h('h4', null, 'Notifications'), items.length ? items.map((n) => h('a.it', { href: '#/notifications' }, icon('bell'), h('div', null, h('b', null, n.title), h('span.muted', null, n.body ?? ''))))
-      : h('p.empty', null, 'You are all caught up.'), h('a.it.foot', { href: '#/notifications' }, 'Open the Notification Center')];
+    const { items, count } = await alerts.waiting(view.project);
+    dot(count);
+    const roles = me.access.roles.map((r) => r.name).join(', ');
+    return [h('h4', null, 'Notifications', roles && h('span.muted', null, ` · ${roles}`)), items.length ? items.slice(0, alerts.SHOWN).map(alerts.alertLine)
+      : h('p.empty', null, 'You are all caught up.'), h('a.it.foot', { href: '#/notifications' }, count > alerts.SHOWN ? `${count - alerts.SHOWN} more · open the Notification Center` : 'Open the Notification Center')];
   }));
+}
+function dot(count) {
+  const node = document.querySelector('#bell .dot');
+  if (node) { node.hidden = !count; node.textContent = Math.min(count ?? 0, 99); }
 }
 
 /** The numbers beside the menu and on the bell. Missing ones are simply not shown. */
 async function counts() {
   const user = me.access?.user_id;
-  const [alerts, board] = await Promise.all([get('notifications/summary').catch(() => null),
+  const [bellNow, board] = await Promise.all([alerts.waiting(view.project).catch(() => null),
     has('analytics.dashboard') && can('analytics.dashboard.view') ? get('analytics/dashboard').catch(() => null) : null]);
   if (!me.access || me.access.user_id !== user) return;
-  const dot = document.querySelector('#bell .dot');
-  if (dot) { dot.hidden = !alerts?.unread; dot.textContent = Math.min(alerts?.unread ?? 0, 99); }
+  dot(bellNow?.count);
   const p = board?.panels ?? {};
   // Who sees the whole company's approvals sees how many are open; anyone else, their own.
   const waiting = (ladder) => { const a = p.approvals?.by_ladder?.[ladder]; return p.approvals?.scope === 'company' ? a?.open : a?.waiting_for_me; };
@@ -201,6 +208,7 @@ async function counts() {
 function projectChooser(all) {
   const select = h('select.proj', { id: 'projSel', 'aria-label': 'Project', onchange: () => {
     view.project = select.value || null;
+    alerts.waiting(view.project).then((now) => dot(now.count), () => {});
     const [whole, search = ''] = location.hash.split('?');
     const [, screen, id] = whole.split('/');
     const params = new URLSearchParams(search);

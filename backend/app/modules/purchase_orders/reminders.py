@@ -74,6 +74,8 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
                     due_date=issued,
                     reference=r.number,
                     channels=("inapp", "email"),
+                    link_path=f"/purchase-orders/{r.id}",
+                    vendor_link_path=f"/portal/purchase-orders/{r.id}",
                 )
             )
     if "delivery" in ctx.kinds:
@@ -116,6 +118,8 @@ def _deliveries(
                 project=codes[r.project_id],
                 reference=r.number,
                 channels=("inapp", "email"),
+                link_path=f"/purchase-orders/{r.id}",
+                vendor_link_path=f"/portal/purchase-orders/{r.id}",
             )
         )
     return out

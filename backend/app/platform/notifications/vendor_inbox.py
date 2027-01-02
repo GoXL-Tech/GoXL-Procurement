@@ -73,6 +73,7 @@ def tell_vendor(
                 kind="action",
                 subject_type=event.kind,
                 subject_id=(event.reference or event.key)[:64],
+                link_path=event.vendor_link_path,
                 dedupe_key=f"{event.key}:{business_day().isoformat()}"[:200],
             )
     except service.InvalidNotification as exc:

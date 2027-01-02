@@ -148,14 +148,6 @@ export function history(route) {
   ]));
 }
 
-/* ---------- Notification Center: the screen already connected, shown here ---------- */
-
-export async function notifications() {
-  document.getElementById('main').className = 'frame';
-  await get('auth/session');   // so that an ended session is noticed here, not inside
-  return h('iframe', { src: '/notification-center/index.html', title: 'Notification Center' });
-}
-
 /* ---------- Procurement Assistant ---------- */
 
 async function answerOf(a, byAi) {

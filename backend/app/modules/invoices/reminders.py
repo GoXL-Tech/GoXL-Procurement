@@ -1,6 +1,7 @@
 """Invoice problem reminders for the Notification Center (prototype `invoice_issue`).
 
-An invoice the three-way match holds as a mismatch: Accounts is told why, and the vendor is
+An invoice the three-way match holds as a mismatch, or one not verified yet that would fail
+it as things stand: Accounts is told why, and the vendor is
 told that it needs attention - never what the company's own checks found, which the vendor's
 screens do not show either. An invoice on GST hold has its own reminder (`gst_risk`).
 """
@@ -12,7 +13,7 @@ from collections.abc import Sequence
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.modules.invoices.service import CAPABILITY
+from app.modules.invoices.service import CAPABILITY, match
 from app.modules.vendors.public import party_refs
 from app.platform.entitlements.public import is_available
 from app.platform.notifications.public import (
@@ -31,8 +32,9 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
         return []
     rows = db.execute(
         text(
-            "SELECT id, invoice_no, po_number, vendor_org_id, match_issues, due_date"
-            " FROM purchase_invoices WHERE status = 'mismatch' ORDER BY submitted_at"
+            "SELECT id, invoice_no, po_number, vendor_org_id, status, match_issues, due_date"
+            " FROM purchase_invoices WHERE status IN ('mismatch', 'submitted')"
+            " ORDER BY submitted_at"
         )
     ).all()
     refs = party_refs(db, ctx.org_id, {r.vendor_org_id for r in rows})
@@ -40,22 +42,27 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
     out = []
     for r in rows:
         ref = refs.get(r.vendor_org_id)
-        issues = "; ".join(r.match_issues or []) or "it does not match the order and receipts"
+        held = r.status == "mismatch"
+        found = r.match_issues if held else match(db, r.id)["issues"]
+        if not held and not found:
+            continue
+        issues = "; ".join(found or []) or "it does not match the order and receipts"
         out.append(
             ReminderEvent(
                 kind="invoice_issue",
                 key=f"invoice_issue:{r.id}",
-                title=f"Invoice {r.invoice_no} is on hold",
+                title=f"Invoice mismatch - {r.invoice_no}",
                 message=f"Invoice {r.invoice_no} from {ref.name if ref else 'the vendor'} on"
-                f" {r.po_number}: {issues}. Correct it with the vendor, or override it with a"
-                " reason.",
+                f" {r.po_number} fails the three-way match: {issues}. Correct it with the vendor,"
+                " or override it with a reason.",
                 recipients=(ACCOUNTS,),
                 priority="high",
                 due_date=r.due_date,
                 reference=r.invoice_no,
+                link_path=f"/invoices/{r.id}",
             )
         )
-        if ref is None or ref.status != "approved":
+        if not held or ref is None or ref.status != "approved":  # first Accounts looks at it
             continue
         out.append(
             ReminderEvent(
@@ -70,6 +77,7 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
                 due_date=r.due_date,
                 reference=r.invoice_no,
                 channels=("inapp", "email"),
+                vendor_link_path="/invoices/me",
             )
         )
     return out

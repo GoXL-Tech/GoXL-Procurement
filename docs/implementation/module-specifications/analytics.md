@@ -207,3 +207,25 @@ register(name, reader)           wiring, called only by app.main.wire_analytics
   risk, conditions a person rated high, overdue bills, low stock.
 - **Project health** is red with three items late to buy or any late order, watch with one or two
   items late, otherwise on track. It is the design's rule, not one the founder has set.
+
+## The bell (2 Jan 2027)
+
+`GET /analytics/bell?project_id=` — what waits for this person now: `{from, count, items}`, each
+item with `kind`, `title`, `about`, `link_path` and `finished`. Nothing is stored; a line leaves
+the moment the work is done. It reads the same readers as the dashboard, so a person without a
+screen's permission, or a company without the module, has no such line, and only the company's
+own records are listed.
+
+Who sees what is **one table**, `SHOWS` in `app/modules/analytics/bell.py` (founder, 2 Jan 2027;
+chosen for the demonstration, and to become a company setting later):
+
+| Designation | Lines |
+|---|---|
+| Super Admin | time to procure, approvals, new requisitions, quotes to compare, orders to acknowledge, invoices, late deliveries, own reminders |
+| Procurement Manager, Procurement Officer | the same without invoices and deliveries |
+| Accounts / Finance | approvals, invoices, own reminders |
+| Engineer-in-charge, department heads | time to procure, approvals, late deliveries, own reminders; a department head only for the departments they head |
+| Everyone else (CEO, Engineering Head, Project Manager, stores …) | their unread messages; one already done is marked "Done" |
+
+Own reminders are the person's unread ones of the last 7 days, at most 10. The final design also
+counts records of the other demonstration companies; ours never does.

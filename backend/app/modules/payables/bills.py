@@ -41,7 +41,9 @@ from app.modules.payables.service import (
     pay_bill,
     project_label,
 )
+from app.modules.vendors.public import CAPABILITY as VENDORS_CAPABILITY
 from app.modules.vendors.public import party_refs
+from app.platform.entitlements.public import is_available
 from app.platform.notifications.public import (
     Recipient,
     ReminderEvent,
@@ -738,6 +740,22 @@ REMINDER_TO = (
 )
 
 
+VERY_LATE_DAYS = 30
+PLACES = {"legacy": "/payables/{}", "invoice": "/invoices/{}", "service": "/service-orders/{}"}
+
+
+def _day(on: date) -> str:
+    return on.strftime("%d %b %Y")
+
+
+def _short(paise: int) -> str:
+    """Rs 48.50 L, as the screens write an amount."""
+    for size, name in ((1_000_000_000, "Cr"), (10_000_000, "L")):
+        if paise >= size:
+            return f"\u20b9{paise / size:.2f} {name}"
+    return f"\u20b9{paise / 100:,.0f}"
+
+
 def _key(b: PendingBill, on: date) -> str:
     kind = "bill_overdue" if b.due_date < on else "bill_due"
     return f"{kind}:{b.kind}:{b.ref}:{on.isoformat()}"
@@ -748,30 +766,47 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
     bills: list[PendingBill] = _legacy_pending(db)
     for source in list(_sources.values()):
         bills.extend(source(db))
+    if not bills:
+        return []
+    # A company without the vendor module still has its bills reminded, without the name.
+    known = is_available(db, ctx.org_id, VENDORS_CAPABILITY)
+    names = party_refs(db, ctx.org_id, {b.vendor_org_id for b in bills}) if known else {}
     projects: dict[uuid.UUID | None, str | None] = {}
     out = []
     for b in bills:
-        days_left = (b.due_date - ctx.today).days
-        if days_left < 0 and "bill_overdue" in ctx.kinds:
-            kind, title, prio = "bill_overdue", f"Bill overdue by {-days_left} days", "high"
-        elif 0 <= days_left <= lead and "bill_due" in ctx.kinds:
-            kind, title, prio = "bill_due", f"Bill due in {days_left} days", "medium"
+        late = (ctx.today - b.due_date).days
+        if late > 0 and "bill_overdue" in ctx.kinds:
+            kind, prio = "bill_overdue", "high" if late > VERY_LATE_DAYS else "medium"
+            title = f"Overdue bill {b.ref} - {_short(b.amount_paise)}"
+        elif 0 <= -late <= lead and "bill_due" in ctx.kinds:
+            kind, prio = "bill_due", "low"
+            title = f"Bill due {_day(b.due_date)} - {b.ref}"
         else:
             continue
         if b.project_id not in projects:
             projects[b.project_id] = project_label(db, [b.project_id])
+        vendor = names[b.vendor_org_id].name if b.vendor_org_id in names else "the vendor"
+        what = f"Bill {b.ref} from {vendor} for {b.description} ({_short(b.amount_paise)})"
+        days = f"{abs(late)} day{'' if abs(late) == 1 else 's'}"
         out.append(
             ReminderEvent(
                 kind=kind,
                 key=_key(b, ctx.today),
-                title=title,
-                message=f"{b.ref} - {b.description} - due {b.due_date.isoformat()}",
+                title=title[:200],
+                message=(
+                    f"{what} was due on {_day(b.due_date)} and is {days} overdue. Please"
+                    " release the payment or record the dispute."
+                    if late > 0
+                    else f"{what} is due on {_day(b.due_date)}"
+                    f" ({'today' if late == 0 else f'in {days}'}). Please schedule the payment."
+                ),
                 recipients=REMINDER_TO,
                 priority=prio,
                 due_date=b.due_date,
                 project=projects[b.project_id],
                 reference=b.ref,
                 channels=("inapp", "email"),
+                link_path=PLACES[b.kind].format(b.record_id) if b.kind in PLACES else "/payables",
             )
         )
     return out

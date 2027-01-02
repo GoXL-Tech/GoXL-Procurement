@@ -407,10 +407,11 @@ def wire_analytics(registry: ModuleRegistry) -> None:
     # registered here all the same, so that every figure on these two screens arrives
     # the same way and an installation without the engine simply shows no box.
     if "workflow" in registry.modules:
-        from app.platform.workflow.public import approvals_summary, waiting_for
+        from app.platform.workflow.public import approvals_summary, waiting_for, waiting_list
 
         register("approvals", approvals_summary)
         register("approvals_mine", waiting_for)
+        register("approvals_listed", waiting_list)
 
     # The figures below are company-wide or commercial on their own screens, so holding the
     # dashboard permission is not enough: each needs its owner's licence and permission too.
@@ -501,7 +502,21 @@ def wire_analytics(registry: ModuleRegistry) -> None:
                 if project_id is None or p.id == project_id:
                     found = planner.plan(db, actor, p.id)
                     late = [i for i in found["items"] if i["status"] == "overdue"]
-                    out.append({**found["counts"], "project_id": str(p.id), "overdue": late})
+                    names = {str(d.id): d.name for d in project_departments(db, p.id)}
+                    # Told to the team, and still without a requisition.
+                    told = [
+                        {**i, "department": names.get(i["department_id"] or "")}
+                        for i in found["items"]
+                        if i["last_nudge"] is not None and not i["requisition_raised"]
+                    ]
+                    out.append(
+                        {
+                            **found["counts"],
+                            "project_id": str(p.id),
+                            "overdue": late,
+                            "told": told,
+                        }
+                    )
             return out
 
         gated("plan", planner, plan, "planner.view")

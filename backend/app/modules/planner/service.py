@@ -594,15 +594,16 @@ def remove(db: Session, actor: Principal, item_id: uuid.UUID) -> None:
 
 
 def _message(row: Any, release_by: dt.date, today: dt.date) -> str:
+    late = (today - release_by).days
     when = (
-        f"the target was {abs((release_by - today).days)} days ago"
-        if release_by < today
-        else f"by {release_by.isoformat()}"
+        f"The RFQ should have gone out {late} day{'' if late == 1 else 's'} ago"
+        if late > 0
+        else f"Release the RFQ by {release_by.strftime('%d %b %Y')}"
     )
     return (
-        f"Time to procure {row.description} ({row.quantity} {row.uom}). Release the RFQ"
-        f" {when}; lead time {row.lead_time_days} days, needed on site"
-        f" {row.needed_on_site.isoformat()}. Please raise a requisition."
+        f"Time to procure {row.description} ({row.quantity.normalize():,f} {row.uom}). {when};"
+        f" lead time {row.lead_time_days} days, needed on site by"
+        f" {row.needed_on_site.strftime('%d %b %Y')}. Please raise a requisition."
     )
 
 

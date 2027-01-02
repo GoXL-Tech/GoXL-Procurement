@@ -320,7 +320,7 @@ def start(
         subject_type="approval_request",
         subject_id=str(request_id),
         data={
-            "ref": _reference(title),
+            "ref": reference(title),
             "note": (title or "").partition(" \u2014 ")[2][:160] or None,
             "ladder": ladder,
             "owner_module": owner_module,
@@ -517,7 +517,7 @@ def _current(db: Session, req: Any) -> Any:
 ACTIONS = ("approve", "reject", "clarify")
 
 
-def _reference(title: str | None) -> str | None:
+def reference(title: str | None) -> str | None:
     """The record a request is about: its title begins with the record's own number."""
     return title.split(" \u2014 ")[0].split(" - ")[0].strip()[:80] if title else None
 
@@ -572,7 +572,7 @@ def act(
         subject_type="approval_request",
         subject_id=str(request_id),
         data={
-            "ref": _reference(req.title),
+            "ref": reference(req.title),
             "note": note,
             "step_no": step.step_no,
             "steps": db.scalar(
@@ -678,9 +678,10 @@ def get(db: Session, principal: Principal, request_id: uuid.UUID) -> dict[str, A
     return view(db, request_id, principal)
 
 
-def inbox(db: Session, principal: Principal) -> list[dict[str, Any]]:
+def inbox(db: Session, principal: Principal, *, everyones: bool = False) -> list[dict[str, Any]]:
     """'Waiting for me': current steps this person may act on. For the Super Admin, also
-    every current step nobody else can act on."""
+    every current step nobody else can act on; with `everyones`, every one they could act on
+    in somebody's place."""
     if principal.org_kind is not OrgKind.BUYER:
         return []
     roles = user_roles(db, principal.user_id)
@@ -701,7 +702,7 @@ def inbox(db: Session, principal: Principal) -> list[dict[str, Any]]:
         allowed, as_sa = can_act(db, principal, row, step)
         if not allowed:
             continue
-        if as_sa:
+        if as_sa and not everyones:
             others = [
                 u
                 for u in _holders(db, step.role, step.project_scoped, row.project_id)
@@ -713,7 +714,7 @@ def inbox(db: Session, principal: Principal) -> list[dict[str, Any]]:
         item.update(
             step_role=step.role,
             you_act_as_super_admin=as_sa,
-            no_other_approver=as_sa and is_sa,
+            no_other_approver=as_sa and is_sa and not everyones,
         )
         out.append(item)
     return out
@@ -911,3 +912,19 @@ def waiting_for(
         "oldest_at": items[0]["created_at"].isoformat() if items else None,
         "by_ladder": dict(Counter(i["ladder"] for i in items)),
     }
+
+
+def waiting_list(db: Session, principal: Principal) -> list[dict[str, Any]]:
+    """The approvals this person may decide now, newest first, for the bell. A Super Admin
+    may decide in anybody's place, so they have them all."""
+    return [
+        {
+            "id": str(i["id"]),
+            "ladder": i["ladder"],
+            "project_id": i["project_id"],
+            "amount_paise": i["amount_paise"],
+            "reference": reference(i["title"]),
+            "about": str(i["title"] or "").partition(" \u2014 ")[2],
+        }
+        for i in reversed(inbox(db, principal, everyones=True))
+    ]

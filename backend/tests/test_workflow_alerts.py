@@ -103,7 +103,7 @@ def test_waiting_approvals_become_reminders_after_the_lead_time(acx: Acx) -> Non
     assert len(two) == 1 and two[0].priority == "medium"
     assert two[0].reference == str(req["id"])
     assert [r.id for r in two[0].recipients] == [str(pm_id)]
-    assert two[0].title == "Approval waiting 2 days"
+    assert two[0].title == "Approval waiting 2 days - Test record"
     assert scan(4)[0].priority == "high"
     assert scan(4)[0].key != two[0].key  # a new reminder each day
 

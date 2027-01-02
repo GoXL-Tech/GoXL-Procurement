@@ -760,7 +760,7 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
                 title=f"GST filing issue - {name}",
                 message=f"Dear {name}, {len(rows)} of your invoices ({refs}) do not reflect"
                 f" in our GSTR-2B ({reasons}). Please file / pay GST and share the ARN so"
-                f" that ITC of Rs {risk / 100:,.2f} can be claimed. Payments are on hold"
+                f" that ITC of {workflow.rupees(risk)} can be claimed. Payments are on hold"
                 " until resolved.",
                 recipients=(
                     Recipient("vendor", str(vendor), name),
@@ -773,6 +773,8 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
                 project=project_label(db, [r["project_id"] for r in rows]),
                 reference=rows[0]["invoice_no"],
                 channels=("email", "inapp"),
+                link_path="/gst",
+                vendor_link_path="/gst/me",
             )
         )
     return out

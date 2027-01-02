@@ -4,6 +4,7 @@
            body="", kind="info", subject_type=None, subject_id=None,
            link_path=None, dedupe_key=None)            -> notification id or None
     notify_many(db, *, recipient_user_ids, ...)        -> list of ids that were created
+    inbox(db, principal, unread_only=..., limit=...)   -> the signed-in person's own alerts
     reminder_rules(db, org_id)                         -> the company's reminder rules
 
 For the Upcoming Events tab, an owning module registers an event source once, at import
@@ -49,6 +50,7 @@ from app.platform.notifications.events import (
     unregister_source,
 )
 from app.platform.notifications.ports import (
+    register_finished_reader,
     register_vendor_directory,
     register_vendor_round_reader,
     unregister_vendor_directory,
@@ -62,7 +64,7 @@ from app.platform.notifications.rules import (
     InvalidRules,
     effective,
 )
-from app.platform.notifications.service import KINDS, InvalidNotification, create
+from app.platform.notifications.service import KINDS, InvalidNotification, create, inbox
 
 __all__ = [
     "CHANNELS",
@@ -74,8 +76,10 @@ __all__ = [
     "Recipient",
     "ReminderEvent",
     "ScanContext",
+    "inbox",
     "notify",
     "notify_many",
+    "register_finished_reader",
     "register_source",
     "register_vendor_directory",
     "register_vendor_round_reader",

@@ -116,6 +116,7 @@ class InAppChannel:
                 kind="action" if event.priority == "high" else "info",
                 subject_type=event.kind,
                 subject_id=(event.reference or event.key)[:64],
+                link_path=event.link_path,
                 dedupe_key=f"{event.key}:{business_day().isoformat()}"[:200],
             )
         except service.InvalidNotification as exc:

@@ -71,6 +71,8 @@ class ReminderEvent:
     project: str | None = None
     reference: str | None = None
     channels: tuple[str, ...] = ("inapp",)  # what the module suggests
+    link_path: str | None = None  # the record it is about, for the people of this company
+    vendor_link_path: str | None = None  # the same record in the vendor's own portal
 
     def __post_init__(self) -> None:
         if self.kind not in rules.EVENTS:
@@ -151,6 +153,7 @@ def _view(event: ReminderEvent, channels: tuple[str, ...]) -> dict[str, Any]:
         "project": event.project,
         "reference": event.reference,
         "channels": list(channels),
+        "link_path": event.link_path,
     }
 
 

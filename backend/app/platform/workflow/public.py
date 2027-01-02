@@ -9,6 +9,8 @@
     for_subject(db, *, owner_module, subject_type, subject_id) -> latest request or None
     approvals_summary(db, actor) -> open approvals counted and valued (by state, by ladder,
                                     on hold), scoped as the inbox is, plus "waiting for me"
+    waiting_list(db, actor)      -> the same ones, each with its record, amount and project;
+                                    for the Super Admin every open one
     waiting_for(db, actor)       -> {"count", "value_paise", "oldest_at"} for one person
     signatures(db, request_id)   -> who approved each step, for a printed document
     bulk_limit(db, org_id)       -> value above which a bulk order needs approval (paise)
@@ -20,6 +22,7 @@ withdrawn) to update its own record; it never reads the engine's tables.
 
 from __future__ import annotations
 
+from app.platform.workflow.alerts import rupees
 from app.platform.workflow.rules import LADDERS, bulk_limit
 from app.platform.workflow.service import (
     InvalidRequest,
@@ -31,6 +34,7 @@ from app.platform.workflow.service import (
     signatures,
     start,
     waiting_for,
+    waiting_list,
     withdraw,
 )
 
@@ -42,9 +46,11 @@ __all__ = [
     "for_subject",
     "release_hold",
     "resubmit",
+    "rupees",
     "set_hold",
     "signatures",
     "start",
     "waiting_for",
+    "waiting_list",
     "withdraw",
 ]

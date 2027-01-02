@@ -29,7 +29,8 @@ suite('walk', async (t) => {
     page.on('response', (r) => { if (process.env.DENIED && r.status() === 403) problems.push(`${place}: 403 ${r.url()}`); });
     const look = async () => {
       try { await t.settle(page); } catch { problems.push(`${place}: still loading`); }
-      const text = await page.innerText('#main');
+      // The invented companies are named org-<id>: that is a name here, not an id shown by mistake.
+      const text = (await page.innerText('#main')).replace(/\borg-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'the company');
       const bad = text.match(BAD);
       if (bad) problems.push(`${place}: ${text.slice(Math.max(0, bad.index - 60), bad.index + 60).replace(/\s+/g, ' ')}`);
       for (const n of await page.locator('#main .notice[role=alert]').allInnerTexts()) problems.push(`${place}: ${n}`);

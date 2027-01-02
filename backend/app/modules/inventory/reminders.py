@@ -72,6 +72,7 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
                 project=code,
                 reference=r.item_code,
                 channels=("inapp",),
+                link_path="/inventory",
             )
         )
     return out

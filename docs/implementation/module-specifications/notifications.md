@@ -21,7 +21,9 @@ endpoints below.
 | Sending | `notifications.public.notify(...)` and `notify_many(...)`, called by other back-end modules inside their own transaction, so an alert exists only if the change that caused it was saved. **There is no endpoint that creates an alert**, so nothing a browser sends can make one. |
 | Repeat-safe | An optional `dedupe_key` makes sending safe to repeat: the second call with the same key for the same person and module stores nothing and returns `None`, so a retried job never alerts a person twice. The same key still reaches each different person. |
 | My inbox | `GET /notifications` — my alerts, newest first, with `unread_only`, `limit` (1–50) and a `next` cursor (`before`, `before_id`) for the following page. The reply also carries my current unread count. |
-| Badge | `GET /notifications/summary` — `{"total", "unread"}` for the bell. |
+| Badge | `GET /notifications/summary` — `{"total", "unread"}`. The suite's bell uses it for vendors and for companies without the dashboard; everyone else has the live to-do list, `GET /analytics/bell` (see `analytics.md`). |
+| Finished (2 Jan 2027) | Each alert carries `finished`: what it asked for has been done since. The module that sent it says so through `register_finished_reader(source_module, read)`; approvals and negotiation shortlists do now. |
+| Links (2 Jan 2027) | A reminder carries `link_path` (and `vendor_link_path` for the vendor's own screen), so an alert opens the record it is about. The suite turns the path into its own address (`frontend/suite/js/screens/notifications.js`), and only when the person has that screen. |
 | Marking read | `POST /notifications/{id}/read` (someone else's alert answers 404; marking twice is allowed and changes nothing) and `POST /notifications/read-all` → `{"marked": n}`. |
 
 ### Who already sends instant alerts (verified on `main`, 7 Dec 2026)

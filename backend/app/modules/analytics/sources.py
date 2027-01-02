@@ -44,6 +44,7 @@ READERS = (
     "sourcing_rules",  # platform: how many quotations this company compares
     "approvals",  # workflow: approvals open, counted and valued, scoped as the inbox is
     "approvals_mine",  # workflow: how many wait for this one person (O-11)
+    "approvals_listed",  # workflow: those waiting for this one person, by record
     # Each of these also needs the owning screen's own permission (`wire_analytics`): most
     # are company-wide there, and the dashboard permission alone must not open them.
     "invoices",  # invoices: purchase invoices with their status
