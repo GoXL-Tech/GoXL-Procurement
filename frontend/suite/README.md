@@ -72,7 +72,7 @@ With the local PostgreSQL running (`make db` in `backend/`):
 frontend/suite/tests/run.sh
 ```
 
-It makes its own throwaway database, fills it with invented companies and runs three suites
+It makes its own throwaway database, fills it with invented companies and runs its suites
 in a real browser, about a minute in all:
 
 - **journey**: one purchase through the screens only, from requisition to payment, by the
@@ -80,6 +80,8 @@ in a real browser, about a minute in all:
 - **walk**: as nine kinds of person, opens every screen, tab, first record and dialog and
   fails on any error, missing name or page wider than the window. Its writes are stopped
   before the back end, so it does not prove that every button's change is accepted.
+- **recovery**: a new Super Admin for a company that lost its own, from the first officer to
+  the code, each on their own screen.
 - **rules**: the list above, permissions in the menu, a session that ends, a phone.
 
 `SHOTS=/some/folder` keeps screenshots.

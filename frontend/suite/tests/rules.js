@@ -17,7 +17,7 @@ suite('rules', async (t) => {
   t.check('nothing is kept in the browser', await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length) === 0);
 
   t.check('Start here is the first page', /^#\/home/.test(await page.evaluate(() => location.hash)) && /From BOQ to payment/.test(await page.innerText('#main')));
-  t.check('a real company is shown no preview screens', !/Our Rules|Brand & Theme/.test(await page.textContent('#side')));
+  t.check('a real company is shown no preview screens', !/Material Reconciliation|Brand & Theme/.test(await page.textContent('#side')));
   await page.mouse.move(700, 400);
   await page.mouse.move(5, 300);
   t.check('the menu comes when the mouse is at the left edge', await page.evaluate(() => document.getElementById('side').classList.contains('open')));
@@ -76,6 +76,36 @@ suite('rules', async (t) => {
   await page.click('dialog button[type=submit]');
   t.check('a third decimal of a rupee is refused, not rounded', await page.locator('dialog [name=amount_paise]').getAttribute('aria-invalid') === 'true');
   await page.evaluate(() => document.querySelectorAll('dialog').forEach((d) => d.close()));
+
+  // -- a long approval chain
+  const CHAIN = ['procurement_officer', 'store_manager', 'procurement_manager', 'project_manager', 'engineering_head', 'accounts_finance', 'ceo'];
+  const boss = await t.as(seed.rulesAdmin);
+  const api = (method, ...given) => boss.evaluate(async ([m, all]) => (await import('/suite/js/api.js'))[m](...all), [method, given]);
+  const saved = async () => (await api('get', 'approvals/rules')).find((r) => r.ladder === 'order').bands;
+  await api('put', 'approvals/rules/order', { project_id: null, bands: [{ up_to_paise: 10000000, steps: ['procurement_manager'] }, { up_to_paise: null, steps: CHAIN }] });
+  const change = async () => {
+    await t.go(boss, '#/workflow');
+    await boss.reload();
+    await boss.waitForSelector('#side a', { state: 'attached' });
+    await t.settle(boss);
+    await boss.locator('.card').filter({ has: boss.getByRole('heading', { name: 'Orders', exact: true }) }).getByRole('button', { name: 'Change' }).click();
+    await boss.waitForFunction(() => { const all = [...document.querySelectorAll('dialog select')]; return all.length && all.every((s) => !s.disabled); });
+  };
+  await change();
+  const long = boss.locator('dialog .line').nth(1);
+  t.check('every approver of a long chain is in the form', JSON.stringify((await long.locator('select').evaluateAll((all) => all.map((s) => s.value))).filter(Boolean)) === JSON.stringify(CHAIN), await long.innerText());
+  await t.shot(boss, 'long-chain.png');
+  await boss.locator('dialog .line').first().locator('[name=up_to_paise]').fill('200000');
+  await boss.click('dialog button[type=submit]');
+  await boss.waitForFunction(() => !document.querySelector('dialog'));
+  let bands = await saved();
+  t.check('changing an amount keeps all of them, in order', bands[0].up_to_paise === 20000000 && JSON.stringify(bands[1].steps) === JSON.stringify(CHAIN), bands);
+  await change();
+  await long.locator('[name=s7]').selectOption('super_admin');
+  await boss.click('dialog button[type=submit]');
+  await boss.waitForFunction(() => !document.querySelector('dialog'));
+  bands = await saved();
+  t.check('and another approver can be added at the end', JSON.stringify(bands[1].steps) === JSON.stringify([...CHAIN, 'super_admin']) && bands[0].steps.length === 1, bands);
 
   // -- another person signs in, in another tab of the same browser
   const other = t.watch(await page.context().newPage());

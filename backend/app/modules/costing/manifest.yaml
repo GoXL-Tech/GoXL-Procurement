@@ -1,0 +1,51 @@
+id: costing
+name: Cost & Margin Control
+version: 0.1.0
+kind: optional
+depends_on: [capex]   # a BOQ becomes a project through the CAPEX module's own door
+capabilities:
+  - id: costing.control
+    name: A project from its BOQ, and what each line may cost to keep the margin
+    default: true
+  - id: costing.rules
+    name: Our Rules - what the team has learnt, applied to costs and purchases
+    default: true
+    requires: [costing.control]
+  - id: costing.revisions
+    name: BOQ revisions and extra items
+    default: true
+    requires: [costing.control]
+permissions:
+  - id: costing.view
+    description: See what each BOQ line costs, its margin and the most that may be paid
+  - id: costing.manage
+    description: Change costs, margins, staff and overheads, base rates and contract terms
+  - id: costing.create
+    description: Upload a BOQ and create a project from it
+  - id: costing.rules.view
+    description: See the company's own rules, write one and take part in the discussion
+  - id: costing.rules.decide
+    description: Agree or pause a rule, and change the standard consumption norms
+  - id: costing.revisions.view
+    description: See BOQ revisions and extra items
+  - id: costing.revisions.raise
+    description: Upload a revised BOQ or add an extra item for approval
+  - id: costing.revisions.approve
+    description: Approve or reject a BOQ revision or an extra item
+owns_tables:
+  - costing_drafts
+  - costing_boqs
+  - costing_lines
+  - costing_items
+  - costing_norms
+  - costing_rules
+  - costing_rule_comments
+  - costing_revisions
+api_prefix: /costing
+events_published:
+  - costing.items_changed
+document_purposes:
+  - id: boq
+    types: [xlsx, pdf, csv, txt]
+    max_mb: 20
+docs: docs/implementation/module-specifications/costing.md

@@ -31,6 +31,7 @@ events_published:
   - materials.project_line_changed
 events_consumed:
   - capex.boq_confirmed
+  - costing.items_changed
 document_purposes:
   - id: material_import
     types: [xlsx, csv]

@@ -162,12 +162,13 @@ async function answerOf(a, byAi) {
   return h('div.found', null, byAi && h('p.muted', null, h('b', null, a.question.text)), a.rows?.length > 0 && await table(a.rows, a.columns.map((c) => [c.key, c.label])),
     a.total_rows > (a.rows?.length ?? 0) && muted(`Showing ${a.rows.length} of ${a.total_rows}.`), !byAi && a.notes?.map((n) => muted(n)), !byAi && absent(a.not_available));
 }
-async function reply(r, ask) {
+async function reply(r, ask, tasks) {
   const byAi = r.label === 'ai';
   const found = [r.answer, ...(r.more_answers ?? [])].filter(Boolean);
   return h('div.as-row', null, h('div.as-av', null, icon('spark')), h('div.msg', null, h('p', null, r.message),
     r.candidates?.length > 0 && h('div.chips', null, r.candidates.map((c) => h('button.btn', { type: 'button', onclick: () => ask({ question_id: c.id }, c.text) }, c.text))),
     await Promise.all(found.map((a) => answerOf(a, byAi))),
+    r.actions?.length > 0 && h('div.chips', null, r.actions.map(tasks)),
     h('small', null, byAi ? `Written by AI from the figures shown${r.answer ? ` (${date(r.answer.as_of)})` : ''}. Check it before you use it.` : r.answer ? `Read from the records at ${date(r.answer.as_of)}. No AI is used in this answer.` : null)));
 }
 /** The back end describes each task's inputs; this turns them into a form. */
@@ -177,7 +178,7 @@ function inputsOf(action) {
     requisition_id: async () => (await get('rfq/queue')).map((r) => [r.id, `${r.number} · ${r.description}`]), rfq_id: async () => (await get('rfq')).map((r) => [r.id, `${r.number} · ${r.description}`]) };
   return Object.entries(properties).map(([name, p]) => {
     const kinds = [p, ...(p.anyOf ?? [])];
-    const f = { name, required: required.includes(name), value: p.default };
+    const f = { name, required: required.includes(name), value: action.filled?.[name] ?? p.default };
     if (choose[name]) return { ...f, type: kinds.some((k) => k.type === 'array') ? 'many' : 'select', options: choose[name] };
     if (p.enum) return { ...f, type: 'select', options: p.enum };
     if (kinds.some((k) => k.format === 'date')) return { ...f, type: 'date' };
@@ -197,6 +198,7 @@ export async function assistant(route) {
   const mine = (text) => h('div.as-row.u', null, h('div.msg', null, text));
   const project = h('select', { 'aria-label': 'Only for one project' }, h('option', { value: '' }, 'All projects'));
   pick.projects().then((all) => { project.append(...all.map(([v, t]) => new Option(t, v))); project.value = route.params.get('project_id') ?? ''; }, () => {});
+  const task = (a) => act(a.text, { ask: a.effect, fields: inputsOf(a), submit: 'Show me', run: (v) => post(`assistant/actions/${a.id}/prepare`, filled(v)), after: (p) => say(proposal(p)) });
   let busy = false;
   async function ask(what, text) {
     if (busy) return;
@@ -206,7 +208,7 @@ export async function assistant(route) {
     try {
       const r = await post('assistant/ask', filled({ ...what, project_id: project.value || null, conversation_id: conversation }));
       conversation = r.message.conversation_id;
-      const said = await reply(r.reply, ask);
+      const said = await reply(r.reply, ask, task);
       wait.replaceWith(said);
       said.scrollIntoView({ block: 'nearest' });
       past.show();
@@ -223,13 +225,13 @@ export async function assistant(route) {
   async function open(c) {
     const d = await get(`assistant/conversations/${c.id}`);
     conversation = c.id;
-    log.replaceChildren(...(d.messages ?? []).flatMap((m) => { const again = h('div.as-row', null, act('Answer again', { run: () => get(`assistant/messages/${m.id}/answer`), after: async (x) => again.replaceWith(await reply(x.reply ?? x, ask)) })); return [mine(m.asked), again]; }));
+    log.replaceChildren(...(d.messages ?? []).flatMap((m) => { const again = h('div.as-row', null, act('Answer again', { run: () => get(`assistant/messages/${m.id}/answer`), after: async (x) => again.replaceWith(await reply(x.reply ?? x, ask, task)) })); return [mine(m.asked), again]; }));
   }
   past.show();
   return page('AI Procurement Assistant', free ? 'Ask in your own words. Every answer comes from your company’s records.' : 'Answers read straight from your company’s records, only what you may see.', h('button.btn', { type: 'button', onclick: () => { conversation = null; log.replaceChildren(hero()); } }, icon('plus'), 'New chat'),
     !free && h('p.notice.info', null, q.free_text.reason),
     h('div.as', null,
-      h('aside.as-side', null, q.actions.length > 0 && [h('h3', null, 'Let it prepare something'), h('div.as-do', null, q.actions.map((a) => act(a.text, { ask: a.effect, fields: inputsOf(a), submit: 'Show me', run: (v) => post(`assistant/actions/${a.id}/prepare`, filled(v)), after: (p) => say(proposal(p)) })))],
+      h('aside.as-side', null, q.actions.length > 0 && [h('h3', null, 'Let it prepare something'), h('div.as-do', null, q.actions.map(task))],
         h('h3', null, 'Questions'), q.questions.map((x) => h('button.as-q', { type: 'button', onclick: () => ask({ question_id: x.id }, x.text) }, x.text)), h('h3', null, 'Earlier'), past),
       h('section.as-main', { 'aria-label': 'Conversation' }, log, h('form.as-in', { onsubmit: (e) => { e.preventDefault(); const text = input.value.trim(); if (!text) return; input.value = ''; ask({ text }, text); } }, input, project, h('button.btn.em', { type: 'submit' }, icon('send'), 'Ask')))));
 }

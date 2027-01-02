@@ -57,13 +57,14 @@ as event handlers are.
 |---|---|---|
 | `market_rates.wpi_download` | daily 06:30 IST | Downloads the official price index and loads it if it is new (`market-rates.md`). |
 | `notifications.vendor_doc_expiry` | daily 09:00 IST | Reminds each licensed company's vendors, in their own inbox, about their expiring certificates (V10), unless the company switched `auto_scan` off (`notifications.md`, Phase 8). |
+| `negotiation.rounds_on_time` | every 5 min | For each licensed company: closes rounds past their deadline and logs them on time, and reminds once the invited vendors that have not bid in a round closing soon (`negotiation.md`). |
 | `notifications.company_reminders` | daily 09:00 IST | Sends each company's due reminders by itself, unless it switched `auto_scan` off (`notifications.md`, Phase 9). |
 
 ## Waiting to plug in
 
 | Job | Owner | What it unlocks |
 |---|---|---|
-| Negotiation deadline reminders | Savitri | A reminder source for rounds closing soon. |
+| ~~Negotiation deadline reminders~~ | Savitri | **Built 2 Jan 2027** as `negotiation.rounds_on_time`. |
 
 `scheduled_runs` is the scheduler's own record: forced row-level security, no policy and
 no grant, so only the operational command (owner role) reads or writes it.

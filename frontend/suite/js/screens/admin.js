@@ -1,5 +1,5 @@
 import { del, download, get, patch, post, put, upload } from '../api.js';
-import { called, can, me } from '../me.js';
+import { called, can, has, me } from '../me.js';
 import { pick, projects, roles as allRoles } from '../lookups.js';
 import { act, anyTable, badge, boxes, card, details, dialog, filled, filters, go, h, importer, link, muted, page, table, tabs } from '../ui.js';
 import { human, money, value } from '../format.js';
@@ -23,7 +23,7 @@ const draftFields = (d = {}) => [{ name: 'code', label: 'Project code', value: d
 export async function setup(route) {
   if (route.id) return draft(route.id);
   const manage = can('capex.manage');
-  return page(called('setup', 'Project & CAPEX Setup'), 'From the tender’s quantities to a project with its budget.', [demo.logins.length > 0 && link('Upload a BOQ (preview)', '#/boq', '.btn'), manage && act('Start a new setup', { primary: true, fields: draftFields(), run: (v) => post('capex/drafts', filled(v)), after: (d) => go(`#/setup/${d.id}`) })],
+  return page(called('setup', 'Project & CAPEX Setup'), 'From the tender’s quantities to a project with its budget.', [has('costing.control') && can('costing.create') && link('Upload a BOQ', '#/boq', '.btn'), manage && act('Start a new setup', { primary: true, fields: draftFields(), run: (v) => post('capex/drafts', filled(v)), after: (d) => go(`#/setup/${d.id}`) })],
     card('Setups', await table(await get('capex/drafts'), [['Code', (d) => d.code ?? 'No code yet'], 'name', 'client', ['contract_value_paise', 'Contract'], ['target_saving_bp', 'Saving'], ['Made', (d) => (d.project_id ? badge('completed', 'Project made') : badge('draft'))]], { open: (d) => `#/setup/${d.id}` })));
 }
 async function draft(id) {
@@ -57,16 +57,25 @@ export const teams = (route) => page('Project Teams', 'Who works on each project
 /* ---------- Approval workflow ---------- */
 
 const LADDERS = [['requisition', 'Requisitions'], ['order', 'Orders'], ['payment', 'Payments']];
+const MOST_STEPS = 12;                        // the back end's own limit for one chain
 const upTo = (b) => (b.up_to_paise === null ? 'Any amount above' : `Up to ${money(b.up_to_paise)}`);
 export async function workflow(route) {
   const project_id = route.params.get('project');
   const [rules, conf, presets] = await Promise.all([get('approvals/rules', { project_id }), get('approvals/settings'), get('approvals/presets')]);
   const names = new Map((await allRoles()).map((r) => [r.code, r.name]));
   const bands = (list) => table(list, [['Amount', (b) => (list.length === 1 && b.up_to_paise === null ? 'Any amount' : upTo(b))], ['Approved by, in this order', (b) => b.steps.map((s) => names.get(s) ?? human(s)).join(' → ')]]);
-  const edit = (ladder, rule) => act('Change', { title: `Who approves ${human(ladder).toLowerCase()}s`, submit: 'Save', fields: [
-    { name: 'bands', label: 'Amounts, smallest first', type: 'lines', required: true, more: 'Add an amount', help: 'Leave the last amount empty: it covers everything above.', value: (rule?.bands ?? []).map((b) => ({ up_to_paise: b.up_to_paise, ...Object.fromEntries([0, 1, 2, 3].map((i) => [`s${i}`, b.steps[i]])) })),
-      fields: [{ name: 'up_to_paise', label: 'Up to (₹)', type: 'money' }, ...[0, 1, 2, 3].map((i) => ({ name: `s${i}`, label: `Step ${i + 1}`, type: 'select', required: i === 0, options: pick.roles }))] }],
-  run: (v) => put(`approvals/rules/${ladder}`, { project_id, bands: v.bands.map((b) => ({ up_to_paise: b.up_to_paise, steps: [b.s0, b.s1, b.s2, b.s3].filter(Boolean) })) }) });
+  const edit = (ladder, rule) => {
+    const now = rule?.bands ?? [];
+    // Every step of the longest chain has its own box, and one more to add to it: a step
+    // without a box would be dropped when the rule is saved.
+    const steps = Array.from({ length: Math.min(MOST_STEPS, Math.max(4, ...now.map((b) => b.steps.length + 1))) }, (_, i) => `s${i}`);
+    // A role already in the chain stays a choice even when the list of roles cannot be read.
+    const choices = async () => { const all = await pick.roles(); return [...all, ...[...new Set(now.flatMap((b) => b.steps))].filter((code) => !all.some(([known]) => known === code)).map((code) => [code, names.get(code) ?? human(code)])]; };
+    return act('Change', { title: `Who approves ${human(ladder).toLowerCase()}s`, submit: 'Save', fields: [
+      { name: 'bands', label: 'Amounts, smallest first', type: 'lines', required: true, more: 'Add an amount', help: 'Leave the last amount empty: it covers everything above.', value: now.map((b) => ({ up_to_paise: b.up_to_paise, ...Object.fromEntries(steps.map((s, i) => [s, b.steps[i]])) })),
+        fields: [{ name: 'up_to_paise', label: 'Up to (₹)', type: 'money' }, ...steps.map((s, i) => ({ name: s, label: `Step ${i + 1}`, type: 'select', required: i === 0, options: choices }))] }],
+    run: (v) => put(`approvals/rules/${ladder}`, { project_id, bands: v.bands.map((b) => ({ up_to_paise: b.up_to_paise, steps: steps.map((s) => b[s]).filter(Boolean) })) }) });
+  };
   return page('Approval Workflow Setup', 'Who approves what, by amount. A change counts for new requests only.', [
     act('Start from a ready set', { fields: [{ name: 'preset', label: 'Set', type: 'select', required: true, options: presets.map((p) => p.preset) }], ask: 'This replaces the company’s three rules.', run: (v) => post(`approvals/presets/${v.preset}`) }),
     act(conf.requisition_approval ? 'Stop approving requisitions' : 'Approve requisitions again', { ask: conf.requisition_approval ? 'New requisitions will be approved at once, without anyone’s approval.' : 'New requisitions will need approval.', run: () => put('approvals/settings', { requisition_approval: !conf.requisition_approval }) })],
@@ -104,8 +113,28 @@ export function access(route) {
     ['users', 'People', async () => { const names = new Map((await allRoles()).map((r) => [r.code, r.name])); return card(null, await table(await get('access/users'), [['full_name', 'Name'], 'email', 'phone', ['Roles', (u) => u.roles.map((r) => names.get(r) ?? human(r)).join(', ') || '—'], ['verified', 'Contact verified'], 'status'], { open: (u) => `#/access/${u.user_id}` })); }],
     ['roles', 'Roles', async () => { const rows = await allRoles(); const every = [...new Set(rows.flatMap((r) => r.default_permissions))].sort(); return card('Roles', await table(rows, ['name', ['Permissions', (r) => String(r.default_permissions.length)]], { acts: (r) => [act('Permissions', { title: `What ${r.name} may do`, submit: 'Save', fields: [{ name: 'chosen', label: 'Permissions', type: 'many', value: r.default_permissions, options: every.map((p) => [p, p.replaceAll('_', ' ')]), help: 'Hold Ctrl or ⌘ to choose several.' }], run: (v) => put(`access/roles/${r.code}/permissions`, { grant: v.chosen.filter((p) => !r.default_permissions.includes(p)), revoke: r.default_permissions.filter((p) => !v.chosen.includes(p)) }) }),
       act('Includes', { title: `Roles that ${r.name} includes`, submit: 'Save', fields: [{ name: 'inherits', label: 'Also has everything of', type: 'many', options: () => rows.filter((x) => x.code !== r.code && x.code !== 'super_admin').map((x) => [x.code, x.name]) }], ask: 'This replaces the roles it includes now.', run: (v) => put(`access/roles/${r.code}/inherits`, v) })] })); }],
-    ['recovery', 'Recovery', async () => card('Super Admin recovery requests', await table(await get('access/recovery-cases'), [['nominee_user_id', 'New Super Admin'], 'status', ['created_at', 'Asked'], ['earliest_completion_at', 'Not before']], { empty: 'None.', acts: (c) => ['open', 'approved'].includes(c.status) && [act('Stop it', { danger: true, fields: [reason(false)], run: (v) => post(`access/recovery-cases/${c.id}/cancel`, v) })] }))],
+    ['recovery', 'Recovery', async () => card('Super Admin recovery requests', await table(await get('access/recovery-cases'), [['nominee_user_id', 'New Super Admin'], 'status', ['opened_at', 'Asked'], ['earliest_completion_at', 'Not before']], { empty: 'None.', acts: (c) => ['open', 'approved'].includes(c.status) && [act('Stop it', { danger: true, fields: [reason(false)], run: (v) => post(`access/recovery-cases/${c.id}/cancel`, v) })] }))],
   ]));
+}
+/* The last step of a recovery, for the person GoXL named. They hold no permission for it:
+ * the back end knows them by the case, and decides everything again. */
+const WHY = { 'recovery invalid': 'That code is not right. Check it and try again.', 'recovery expired': 'That code is too old. Get a new one.', 'recovery no code': 'Get a code first.', 'recovery locked': 'Too many wrong codes. This recovery is locked: ask GoXL to start again.',
+  'recovery rate limited': 'You have asked for three codes in an hour. Wait a little, then ask again.', 'recovery not ready': 'It is too early. Try again after the time shown.', 'recovery closed': 'This recovery was stopped or is already finished.', 'recovery not found': 'This recovery is not open to you.' };
+const plainly = async (call) => { try { return await call; } catch (err) { if (WHY[err.message]) err.message = WHY[err.message]; throw err; } };
+export async function recovery() {
+  const c = await get('access/recovery-cases/mine');
+  const title = 'Super Admin Recovery';
+  if (!c) return page(title, null, null, card(null, muted('There is no recovery waiting for you. It was finished or stopped.')));
+  const at = `access/recovery-cases/${c.id}`;
+  const when = value('earliest_completion_at', c.earliest_completion_at);
+  return page(title, `GoXL has approved you as a Super Admin of ${me.access.org_name ?? 'your company'}.`, null,
+    c.locked ? h('p.notice', { role: 'alert' }, WHY['recovery locked'])
+      : !c.ready ? card('Wait until the time below', [boxes([['You can finish after', when]]), muted('Until then any Super Admin of your company can stop this. Nothing changes before you finish it here.')])
+        : card('Finish it in two steps', [h('p', null, '1. Get a code. It goes to your own verified e-mail or mobile number.'), h('p', null, '2. Enter the code here. You then become a Super Admin.'), c.code_valid_until && muted(`Your last code works until ${value('code_valid_until', c.code_valid_until)}. A new one replaces it.`)],
+          [act('Get a code', { primary: !c.code_valid_until, run: () => plainly(post(`${at}/request-code`)), done: 'Sent. Look in your e-mail or messages.' }),
+            act('Enter the code', { primary: Boolean(c.code_valid_until), submit: 'Become Super Admin', fields: [{ name: 'code', label: 'The 8 digits', required: true, autocomplete: 'one-time-code' }],
+              run: (v) => { if (!/^\d{8}$/.test(v.code)) throw Object.assign(new Error('The code has 8 digits.'), { status: 400 }); return plainly(post(`${at}/accept`, v)); },
+              after: () => { window.location.hash = '#/access'; window.location.reload(); } })]));
 }
 async function person(id) {
   const [users, e, rows] = await Promise.all([get('access/users'), get(`access/users/${id}/permissions`), allRoles()]);
@@ -135,6 +164,24 @@ export async function activity(route) {
 
 /* ---------- GoXL's own people ---------- */
 
+/* Opening and approving a recovery: only for the officers GoXL named, two of them per case. */
+const DOCUMENTS = [['passport', 'Passport'], ['driving_licence', 'Driving licence'], ['voter_id', 'Voter ID'], ['masked_aadhaar', 'Aadhaar, last 4 digits only']];
+async function recoveries(o, users) {
+  const cases = await get(`platform/organisations/${o.id}/recovery-cases`);
+  const live = cases.some((c) => ['open', 'approved'].includes(c.status));
+  const names = new Map(users.map((u) => [u.user_id, u.full_name]));
+  return card('Super Admin recovery', [muted('For a company that can no longer use any Super Admin account. A second officer approves; the person can finish only after the waiting time.'),
+    await table(cases, [['nominee_user_id', 'New Super Admin'], 'status', ['opened_at', 'Opened'], ['earliest_completion_at', 'Not before']], { empty: 'None.', names, acts: (c) => [
+      c.status === 'open' && (c.opened_by === me.access.user_id ? h('small', null, 'Another officer must approve') : act('Approve', { primary: true, ask: `Approve ${names.get(c.nominee_user_id) ?? 'this person'} as a Super Admin of ${o.name}? Every Super Admin is warned and can stop it.`, run: () => post(`platform/recovery-cases/${c.id}/approve`) })),
+      ['open', 'approved'].includes(c.status) && act('Stop it', { danger: true, fields: [reason(false)], run: (v) => post(`platform/recovery-cases/${c.id}/cancel`, v) })] })],
+  !live && o.status === 'active' && act('Open a recovery', { ask: 'Record how you checked who this person is. Never enter a full Aadhaar number.', fields: [
+    { name: 'nominee_user_id', label: 'New Super Admin', type: 'select', required: true, options: users.filter((u) => u.status === 'active' && u.contact_verified).map((u) => [u.user_id, u.full_name]) },
+    { name: 'method', label: 'How you met them', type: 'select', required: true, options: [['in_person', 'In person'], ['video_call', 'Video call']] },
+    { name: 'document_type', label: 'Photo ID seen', type: 'select', required: true, options: DOCUMENTS }, { name: 'document_reference', label: 'Its number', required: true },
+    { name: 'verified_by', label: 'Checked by', required: true, value: me.access.full_name }, { name: 'verified_at', label: 'Checked at', type: 'datetime', required: true },
+    { name: 'authority_evidence', label: 'Proof that they may act for the company', type: 'lines', start: 0, more: 'Add a paper', fields: [{ name: 'type', label: 'Paper', required: true }, { name: 'reference', label: 'Its number', required: true }] }, { name: 'notes', type: 'area' }],
+  run: ({ nominee_user_id, ...v }) => post(`platform/organisations/${o.id}/recovery-cases`, { nominee_user_id, verification: filled({ ...v, verified_at: new Date(v.verified_at).toISOString() }) }) }));
+}
 export async function platform(route) {
   if (route.id) return oneCompany(route.id);
   return page('Companies', 'Every company on GoXL.', null, filters(route, [['status', 'Status', ['pending_activation', 'active', 'suspended']]]), card(null, await table(await get('platform/organisations', { status: route.params.get('status') }), ['name', 'kind', 'gstin', 'city', 'state', 'created_at', 'status'], { open: (o) => `#/platform/${o.id}` })));
@@ -146,6 +193,7 @@ async function oneCompany(id) {
   return page(o.name, human(o.kind), [back('Companies', '#/platform'), badge(o.status), !['active', 'suspended'].includes(o.status) && act('Activate', { primary: true, fields: [{ name: 'initial_super_admin_user_id', label: 'First Super Admin', type: 'select', required: true, options: users.map((u) => [u.user_id, `${u.full_name}${u.contact_verified ? '' : ' (contact not verified)'}`]) }, reason(false)], run: (v) => post(`${at}/activate`, v) }),
     o.status === 'active' && act('Suspend', { danger: true, fields: [reason(false)], run: (v) => post(`${at}/suspend`, v) }), o.status === 'suspended' && act('Reinstate', { fields: [reason(false)], run: (v) => post(`${at}/reinstate`, v) })],
   card('Company', await details(o)), card('People', await table(users, [['full_name', 'Name'], 'email', 'phone', ['contact_verified', 'Contact verified'], 'status'])),
+  o.kind === 'buyer' && can('access.recover_super_admin') && await recoveries(o, users),
   o.kind === 'buyer' && card('Modules it has', licence.capabilities.length ? h('p', null, licence.capabilities.map((c) => human(c)).join(', ')) : muted('None yet.'), [act('Give modules', { fields: [{ name: 'capabilities', label: 'Module ids, with commas', type: 'list', required: true, wide: true }], run: (v) => post(`${at}/entitlements/grant`, v) }), act('Take modules away', { danger: true, fields: [{ name: 'capabilities', label: 'Modules', type: 'many', required: true, options: licence.capabilities.map((c) => [c, human(c)]) }], run: (v) => post(`${at}/entitlements/revoke`, v) })]));
 }
 export async function wpi() {

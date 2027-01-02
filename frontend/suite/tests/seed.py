@@ -11,9 +11,11 @@ import sys
 
 settings = {k: v for k, v in os.environ.items() if k.startswith("GOXL_")}
 from sqlalchemy import text  # noqa: E402
+
 from tests import test_full_procurement as journey  # noqa: E402
 from tests.access_harness import PW, Acx  # noqa: E402
 from tests.conftest import TokenAuthenticator, World  # noqa: E402
+from tests.test_super_admin_policy import officer  # noqa: E402
 
 os.environ.update(settings)  # conftest points at its own database; go back to ours
 from fastapi.testclient import TestClient  # noqa: E402
@@ -21,6 +23,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.db import owner_engine  # noqa: E402
 from app.main import create_app  # noqa: E402
+from app.platform.relay.public import drain  # noqa: E402
 
 get_settings.cache_clear()
 if "/goxl_material_ui_" not in get_settings().database_owner_url:
@@ -61,6 +64,9 @@ with TestClient(create_app()) as client:
         r = client.request(method, f"/api/v1/{path}", headers=headers, **kw)
         assert r.status_code < 300, f"{method} {path}: {r.status_code} {r.text}"
         return r.json() if r.content else None
+
+    # A company of its own, so that changing its rules disturbs no other suite.
+    rules_company = acx.buyer()
 
     # -- names a person can read
     people = {"admin": admin, "pm": n.pm, "officer": n.po, "engineering": n.eh}
@@ -204,8 +210,48 @@ with TestClient(create_app()) as client:
         },
     )
 
+    # -- a project from its BOQ, a rule in discussion and a change that waits
+    boq = (
+        "Item,Description,Unit,Qty,Rate,Amount\n"
+        "1,Providing and laying RCC M25 grade concrete in footings,Cum,100,8000,800000\n"
+        "2,Providing and fixing TMT reinforcement Fe500D,MT,10,90000,900000\n"
+        "3,Earth work excavation in ordinary soil,Cum,500,300,150000\n"
+    )
+    read = call("POST", "costing/drafts/text", json={"text": boq.replace(",", "  ")})
+    read = call("POST", "costing/drafts", files={"file": ("Shed BOQ.csv", boq.encode())})
+    made = call(
+        "POST",
+        f"costing/drafts/{read['id']}/project",
+        json={
+            "code": "BOQ-01",
+            "name": "Storage Shed, Dahej",
+            "business_model": "civil_infrastructure",
+            "duration_months": 6,
+            "start_date": day(5),
+        },
+    )
+    call("POST", "costing/rules", json={"kind": "waste", "words": "concrete", "amount": "3"})
+    call(
+        "POST",
+        f"costing/projects/{made['project_id']}/extras",
+        json={"description": "Extra plinth protection", "unit": "sqm", "quantity": "40"},
+    )
+    # -- its schedule, some work done and the first bill to the client
+    at = f"projects/{made['project_id']}"
+    plan = call("POST", f"schedule/{at}/draft", json={"start_date": day(5), "months": 6})
+    call("PATCH", f"schedule/{at}/activities/{plan['activities'][1]['id']}", json={"percent": 30})
+    words = b"The contractor shall complete the foundation within 45 days of the start. " * 2
+    call("POST", f"schedule/{at}/documents", files={"file": ("Contract R0.txt", words)})
+    first = call("GET", f"client-billing/{at}")["lines"][0]
+    work = {"lines": [{"line_id": first["id"], "done": "40"}]}
+    call("PUT", f"client-billing/{at}/work", json=work)
+    call("POST", f"client-billing/{at}/bills", json={"bill_date": day(0)})
+    drain()
+
     out = {
         "pw": PW,
+        "rulesAdmin": emails[rules_company.admin["Authorization"]],
+        "boqProject": made["project_id"],
         "org": str(org),
         "project": ready.project_id,
         "item": ready.item_id,
@@ -224,5 +270,19 @@ with TestClient(create_app()) as client:
         body = {"user_id": str(uid), "project_role": "project_manager"}
         if role == "store_manager":
             call("POST", f"projects/{ready.project_id}/team", json=body)
+    # A company member who will take over as Super Admin, and the two officers it needs.
+    # In a company of its own, so that it disturbs no other suite.
+    lost = acx.buyer()
+    uid, h = acx.member(lost, "store_manager")
+    out |= {"lostOrg": str(lost.org_id), "lostAdmin": emails[lost.admin["Authorization"]]}
+    out["nominee"] = emails[h["Authorization"]]
+    for who in ("officer1", "officer2"):
+        out[who] = emails[officer(acx)["Authorization"]]
+    with owner_engine().begin() as db:
+        for who, name in (("nominee", "Nisha Verma"), ("officer1", "Gita Nair")):
+            db.execute(
+                text("UPDATE users SET full_name = :n WHERE email = :e"), {"n": name, "e": out[who]}
+            )
+        rename("lost", "organisations", "name", "Sahyadri Constructions", "id", lost.org_id)
     with open(sys.argv[1], "w") as f:
         json.dump(out, f)

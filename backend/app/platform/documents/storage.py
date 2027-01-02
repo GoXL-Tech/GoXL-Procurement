@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.core.config import Settings
 
@@ -58,7 +58,64 @@ class LocalStorage:
         return self._path(key).read_bytes()
 
 
+class S3Storage:
+    """Any S3-compatible store: AWS S3, Cloudflare R2, MinIO, and the rest."""
+
+    backend = "s3"
+
+    def __init__(self, client: Any, bucket: str) -> None:
+        self.client = client
+        self.bucket = bucket
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> S3Storage:
+        import boto3  # type: ignore[import-untyped]  # only an installation that uses it loads it
+        from botocore.config import Config  # type: ignore[import-untyped]
+
+        client = boto3.client(
+            "s3",
+            endpoint_url=settings.storage_s3_endpoint or None,
+            region_name=settings.storage_s3_region or None,
+            aws_access_key_id=settings.storage_s3_access_key_id or None,
+            aws_secret_access_key=settings.storage_s3_secret_access_key.get_secret_value() or None,
+            config=Config(connect_timeout=5, read_timeout=30, retries={"max_attempts": 3}),
+        )
+        return cls(client, settings.storage_s3_bucket)
+
+    def put(self, key: str, data: bytes) -> None:
+        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[import-untyped]
+
+        if not _KEY.match(key):
+            raise StorageError("invalid storage key")
+        try:
+            # If-None-Match makes the store itself refuse to replace a file.
+            self.client.put_object(Bucket=self.bucket, Key=key, Body=data, IfNoneMatch="*")
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in ("PreconditionFailed", "412"):
+                raise StorageError("object already exists") from exc
+            raise StorageError("the file store refused the file") from exc
+        except BotoCoreError as exc:
+            raise StorageError("the file store cannot be reached") from exc
+
+    def get(self, key: str) -> bytes:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        if not _KEY.match(key):
+            raise StorageError("invalid storage key")
+        try:
+            body: bytes = self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] in ("NoSuchKey", "404"):
+                raise FileNotFoundError(key) from exc  # as the local store answers
+            raise StorageError("the file store refused to give the file") from exc
+        except BotoCoreError as exc:
+            raise StorageError("the file store cannot be reached") from exc
+        return body
+
+
 def build_storage(settings: Settings) -> ObjectStorage:
     if settings.storage_backend == "local":
         return LocalStorage(settings.storage_local_dir)
+    if settings.storage_backend == "s3":
+        return S3Storage.from_settings(settings)
     raise StorageError(f"unknown storage backend {settings.storage_backend!r}")

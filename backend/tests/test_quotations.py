@@ -316,7 +316,11 @@ def test_awarding_anyone_else_needs_a_reason(q: Quoting) -> None:
     assert refused.status_code == 409
     assert "L1" in refused.text
 
-    allowed = q.award(q.rank(2), reason="the only vendor that can deliver inside 10 days")
+    quick = "the only vendor that can deliver inside 10 days"
+    # It is also above the most this project may pay, which is a second thing to explain.
+    over = q.award(q.rank(2), reason=quick)
+    assert over.status_code == 409 and "most the project can pay" in over.text, over.text
+    allowed = q.award(q.rank(2), reason=quick, exception_reason="agreed with the client")
     assert allowed.status_code == 201, allowed.text
     assert allowed.json()["awarded_rank"] == 2
 
@@ -340,7 +344,11 @@ def test_the_rank_the_award_was_made_at_is_kept(q: Quoting) -> None:
     """A later quote must not rewrite the record of what was compared."""
     q.order_rule()
     q.quote(q.vendor_a, basic_rate_paise=50_000)
-    awarded = q.award(q.rank(1), below_min_quotes_reason="only one vendor responded").json()
+    awarded = q.award(
+        q.rank(1),
+        below_min_quotes_reason="only one vendor responded",
+        exception_reason="the site cannot wait",
+    ).json()
 
     q.quote(q.vendor_b, basic_rate_paise=40_000)  # cheaper, and far too late
 
@@ -401,7 +409,11 @@ def test_a_rejected_award_can_be_replaced(q: Quoting) -> None:
 
     q.decide(first["approval_id"], "reject", comment="the rate is above the budget")
 
-    again = q.award(q.rank(2), reason="L1 withdrew after the rejection")
+    again = q.award(
+        q.rank(2),
+        reason="L1 withdrew after the rejection",
+        exception_reason="no other vendor is left",
+    )
     assert again.status_code == 201, again.text
     assert again.json()["awarded_rank"] == 2
 

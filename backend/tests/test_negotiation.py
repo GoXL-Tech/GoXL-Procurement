@@ -632,3 +632,228 @@ def test_the_list_costs_the_same_queries_for_one_or_many_negotiations(n: Negotia
     listed = n.get("", n.pm).json()
     assert len(listed["negotiations"]) == 5
     assert queries() == one
+
+
+# -- the company's own auction rules (founder questions, 2 Jan 2027) --------------------------
+
+
+def _rules(n: Negotiating, **rules: Any) -> dict[str, Any]:
+    r = n.acx.client.put(f"{NEG}/settings", json=rules, headers=n.admin)
+    assert r.status_code == 200, r.text
+    return dict(r.json())
+
+
+def _set_status(n: Negotiating, vendor: Any, status: str) -> None:
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE buyer_vendor_relationships SET status = :s"
+                " WHERE org_id = :b AND vendor_org_id = :v"
+            ),
+            {"s": status, "b": n.b.org_id, "v": vendor.org_id},
+        )
+
+
+def test_every_founder_question_has_a_default_a_company_can_change(n: Negotiating) -> None:
+    rules = n.get("/settings").json()
+    assert {k: rules[k] for k in rules if k != "updated_at"} == {
+        "min_drop_bp": 0,
+        "extend_minutes": 0,
+        "extend_window_minutes": 0,
+        "vendor_sees": "rank",
+        "max_rounds": 0,
+        "simple_skips_approvals": True,
+        "target_visible_to": "propose_or_run",
+        "confirm_drop_bp": 2000,
+        "tie_rule": "first_reached",
+    }
+    # One rule changed leaves the others as they were.
+    after = _rules(n, max_rounds=3)
+    assert after["max_rounds"] == 3 and after["confirm_drop_bp"] == 2000
+    bad = n.acx.client.put(f"{NEG}/settings", json={"vendor_sees": "all"}, headers=n.admin)
+    assert bad.status_code == 422
+
+
+def test_the_company_chooses_what_a_vendor_sees_in_an_auction(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    assert n.requests(n.v_b)[0]["lowest_landed_rate_paise"] is None  # default: rank only
+    _rules(n, vendor_sees="rank_and_lowest")
+    mine = n.requests(n.v_b)[0]
+    assert mine["my_rank"] == 2 and mine["lowest_landed_rate_paise"] == 40000  # never whose
+    _rules(n, vendor_sees="nothing")
+    mine = n.requests(n.v_b)[0]
+    assert mine["my_rank"] is None and mine["lowest_landed_rate_paise"] is None
+
+
+def test_the_company_can_limit_the_number_of_rounds(n: Negotiating) -> None:
+    _rules(n, max_rounds=1)
+    nid = n.opened()
+    assert n.round(nid).status_code == 201
+    assert n.post(f"/{nid}/rounds/close", h=n.pm).status_code == 200
+    second = n.round(nid)
+    assert second.status_code == 409 and "at most 1 rounds" in second.json()["detail"]
+
+
+def test_the_company_decides_whether_the_simple_rules_skip_the_approvals(
+    n: Negotiating, acx: Acx
+) -> None:
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO organisation_settings (org_id, business_model)"
+                " VALUES (:o, 'epc') ON CONFLICT (org_id) DO NOTHING"
+            ),
+            {"o": n.b.org_id},
+        )
+    r = acx.client.post(f"{API}/organisation/rule-preset", json={"code": "simple"}, headers=n.admin)
+    assert r.status_code == 200, r.text
+    _rules(n, simple_skips_approvals=False)
+    view = n.get(f"/{n.propose()}").json()
+    assert view["status"] == "shortlist_pending" and view["approvals"]["skipped"] is False
+
+
+def test_the_company_decides_who_sees_the_internal_target(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, target_note="aim for Rs 380").status_code == 201
+    assert n.get(f"/{nid}", h=n.po).json()["rounds"][0]["target_note"] == "aim for Rs 380"
+    _rules(n, target_visible_to="run_only")
+    assert n.get(f"/{nid}", h=n.po).json()["rounds"][0]["target_note"] is None  # proposes only
+    assert n.get(f"/{nid}", h=n.pm).json()["rounds"][0]["target_note"] == "aim for Rs 380"
+    assert "380" not in str(n.requests(n.a))  # never a vendor, whatever the rule
+
+
+def test_the_company_sets_how_big_a_drop_is_asked_about(n: Negotiating) -> None:
+    _rules(n, confirm_drop_bp=1000)
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    assert n.requests(n.a)[0]["confirm_drop_bp"] == 1000
+    asked = n.bid(n.a, 34000)  # 15 % below: now asked about
+    assert asked.status_code == 409 and "confirm the big drop" in asked.json()["detail"]
+    _rules(n, confirm_drop_bp=0)  # never ask
+    assert n.bid(n.a, 1000).status_code == 200
+
+
+def test_the_company_can_let_vendors_at_the_same_rate_share_the_rank(n: Negotiating) -> None:
+    _rules(n, tie_rule="shared")
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    assert n.bid(n.v_b, 39900).status_code == 200  # Rs 399 + Rs 1 freight = Rs 400: a tie
+    assert n.requests(n.a)[0]["my_rank"] == 1 and n.requests(n.v_b)[0]["my_rank"] == 1
+    ranks = {v["vendor_org_id"]: v["rank"] for v in n.get(f"/{nid}").json()["shortlist"]}
+    assert set(ranks.values()) == {1}
+
+
+# -- a vendor the company does not approve now (2 Jan 2027) -----------------------------------
+
+
+def test_the_dashboard_does_not_count_rounds_of_a_company_that_switched_off(
+    n: Negotiating,
+) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    n.acx.world.switch_off(Org(n.b.org_id, OrgKind.BUYER), "negotiation.core")
+    dash = n.acx.client.get(f"{API}/portal/dashboard", headers=n.a.h).json()
+    assert dash["negotiation_requests"] == 0
+    assert not [a for a in dash["action_required"] if a["kind"] == "negotiation_bid"]
+
+
+def test_a_suspended_vendor_cannot_bid_and_is_told_why(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    _set_status(n, n.a, "suspended")
+    r = n.bid(n.a, 39000, rid)
+    assert r.status_code == 409 and "not approved you" in r.json()["detail"]
+    mine = n.requests(n.a)[0]
+    assert mine["open"] is False and mine["closed_reason"] == "not_approved"
+    dash = n.acx.client.get(f"{API}/portal/dashboard", headers=n.a.h).json()
+    assert dash["negotiation_requests"] == 0
+    _set_status(n, n.a, "approved")  # reinstated: it may bid again
+    assert n.bid(n.a, 39000, rid).status_code == 200
+
+
+def test_a_suspended_vendor_is_not_invited_nor_chosen(n: Negotiating) -> None:
+    nid = n.opened()
+    _set_status(n, n.a, "suspended")
+    invite = n.round(nid)
+    assert invite.status_code == 409 and "approves now" in invite.json()["detail"]
+    view = n.get(f"/{nid}").json()
+    status = {v["vendor_org_id"]: v["vendor_status"] for v in view["shortlist"]}
+    assert status[str(n.a.org_id)] == "suspended"
+    chosen = n.post(f"/{nid}/finalise", {"vendor_org_id": str(n.a.org_id)}, n.pm)
+    assert chosen.status_code == 409 and "not approved" in chosen.json()["detail"]
+    assert n.get(f"/{nid}").json()["status"] == "open"  # nothing was closed or finalised
+
+
+# -- on time: the timed job (2 Jan 2027) ------------------------------------------------------
+
+
+def _run_job(n: Negotiating) -> Any:
+    from app.modules.negotiation.jobs import JOB
+    from app.platform.jobs.public import JobEnvelope, run_job
+
+    return run_job(JobEnvelope(name=JOB, org_id=n.b.org_id))
+
+
+def _nearly_over(round_id: str, minutes_left: int) -> None:
+    """A 24-hour round that has only these minutes left."""
+    with owner_engine().begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE negotiation_rounds SET deadline_at = now() + make_interval(mins => :m),"
+                " started_at = now() + make_interval(mins => :m) - interval '24 hours'"
+                " WHERE id = :i"
+            ),
+            {"i": round_id, "m": minutes_left},
+        )
+
+
+def _closed_at(round_id: str) -> Any:
+    with owner_engine().connect() as conn:
+        return conn.execute(
+            text("SELECT closed_at FROM negotiation_rounds WHERE id = :i"), {"i": round_id}
+        ).scalar_one()
+
+
+def test_a_round_past_its_deadline_is_closed_and_logged_by_the_job(n: Negotiating) -> None:
+    from app.platform.jobs.public import scheduled
+
+    assert {
+        "name": "negotiation.rounds_on_time",
+        "when": "every 5 min",
+        "kind": "each_company",
+    } in (scheduled())
+    nid = n.opened()
+    assert n.round(nid).status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    _move_deadline(rid, -60)
+    assert _closed_at(rid) is None and _audit_rows(n.b.org_id, "negotiation.round_expired") == []
+    _run_job(n)  # nobody opened the screen
+    assert _closed_at(rid) is not None
+    [row] = _audit_rows(n.b.org_id, "negotiation.round_expired")
+    assert row.data["round"] == 1
+    _run_job(n)
+    assert len(_audit_rows(n.b.org_id, "negotiation.round_expired")) == 1  # once
+
+
+def test_vendors_that_have_not_bid_are_reminded_once_before_the_round_closes(
+    n: Negotiating,
+) -> None:
+    nid = n.opened()
+    assert n.round(nid).status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    _run_job(n)
+    assert _events(n.b.org_id, "negotiation.round_closing_soon") == []  # 24 hours left
+    assert n.bid(n.a, 39000, rid).status_code == 200
+    _nearly_over(rid, 3 * 60)  # three hours left: not yet
+    _run_job(n)
+    assert _events(n.b.org_id, "negotiation.round_closing_soon") == []
+    _nearly_over(rid, 30)  # half an hour left
+    _run_job(n)
+    _run_job(n)
+    [event] = _events(n.b.org_id, "negotiation.round_closing_soon")
+    assert event["round_id"] == rid and event["vendor_org_ids"] == [str(n.v_b.org_id)]
+    assert "rate" not in str(event).replace("_rate_paise", "") and "target" not in str(event)
+    [row] = _audit_rows(n.b.org_id, "negotiation.round_reminded")
+    assert row.data == {"round": 1, "vendors": 1}

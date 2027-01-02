@@ -99,6 +99,8 @@ one is asked for.
 | `procurement` | requisitions awaiting RFQ, RFQ counts against the company's own minimum, purchase orders, requisition counts and values, negotiations, achieved savings, the plan |
 | `engineering` | requisitions by project and department, awaiting RFQ, deliveries (live, overdue, due within 10 days), stock and assets, the plan |
 
+An RFQ counts as awarded while its award stands, and is then no longer *ready to compare*. An order is late only while goods are still to come: once Receive Material has accepted everything on it, it is not late, even before it is closed.
+
 Every one of the four also carries **approvals**: what is open, what it is worth, and how many wait for the person reading it. `workflow` scopes that exactly as it scopes the inbox, so the same box is right for a Super Admin and for an engineer. Narrowed to a category, it counts only requests about a requisition, an award or an invoice of that category.
 | `finance` | committed and its share of CAPEX, the monthly series, purchase orders, spend, invoices, bills, service orders |
 

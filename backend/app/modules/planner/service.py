@@ -448,6 +448,45 @@ def change(
     return _view(_row(db, item_id))
 
 
+def set_dates(
+    db: Session, actor: Principal, project_id: uuid.UUID, rows: list[dict[str, Any]]
+) -> int:
+    """Take the dates of a frozen schedule. A material on the plan keeps its quantity and
+    gets the new dates; one that is not on it yet is added. A material the project's Master
+    does not have is passed over. Returns how many rows now carry the schedule's dates."""
+    lines = {line["item_code"]: line for line in ports.project_lines(db, actor, project_id) or []}
+    have = {
+        str(r.project_line_id): r
+        for r in db.execute(
+            text(
+                "SELECT id, project_line_id, needed_on_site, lead_time_days"
+                " FROM procurement_plan_items WHERE project_id = :p"
+            ),
+            {"p": project_id},
+        )
+    }
+    told = 0
+    for row in rows:
+        line = lines.get(row["item_code"])
+        if line is None:
+            continue
+        told += 1
+        dates = {k: row[k] for k in ("needed_on_site", "lead_time_days")}
+        old = have.get(str(line["id"]))
+        if old is None:
+            add(
+                db,
+                actor,
+                project_id=project_id,
+                project_line_id=uuid.UUID(str(line["id"])),
+                quantity=row["quantity"],
+                **dates,
+            )
+        elif dates != {k: getattr(old, k) for k in dates}:
+            change(db, actor, old.id, **dates)
+    return told
+
+
 def remove(db: Session, actor: Principal, item_id: uuid.UUID) -> None:
     """Take a material off the plan. The nudges already sent go with it: they were about
     a row that no longer exists, and a log of them without it would read as an open job."""

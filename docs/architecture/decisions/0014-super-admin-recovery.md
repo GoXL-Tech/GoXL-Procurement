@@ -63,3 +63,8 @@ approval would always expire before the 24-hour window ends.
 - Pending (not yet activated) organisations use activation, not recovery.
 - Notifications go through the messaging port; with the simulated provider they are not
   delivered (D07), so recovery cannot be used in production until a provider is chosen.
+- Screens (2 Jan 2027, `frontend/suite`): a recovery officer opens and approves a case on the
+  company's page (Companies); the nominee finds their own approved case with
+  `GET /access/recovery-cases/mine`, which needs no permission and answers only for the
+  caller, and gets and enters the code on "Super Admin Recovery". None of the controls above
+  changed.

@@ -73,6 +73,7 @@ class AwardIn(BaseModel):
     quotation_id: uuid.UUID
     reason: str | None = Field(default=None, max_length=1000)
     below_min_quotes_reason: str | None = Field(default=None, max_length=1000)
+    exception_reason: str | None = Field(default=None, max_length=1000)
 
 
 # -- the vendor's side ------------------------------------------------------------------------
@@ -98,6 +99,13 @@ def my_quotes(ctx: VendorDep) -> list[dict[str, Any]]:
 
 
 # -- the buyer's side -------------------------------------------------------------------------
+
+
+@router.get("/rfqs", dependencies=[Licensed])
+def to_compare(ctx: ViewerDep) -> list[dict[str, Any]]:
+    """The RFQs sent out that this person may compare. It needs no RFQ right of its own:
+    engineers compare the quotes but do not work on the RFQ (role-screen-access.md)."""
+    return service.to_compare(ctx.db, ctx.principal)
 
 
 @router.get("/rfqs/{rfq_id}/comparison", dependencies=[Licensed])
@@ -127,4 +135,5 @@ def award(rfq_id: uuid.UUID, body: AwardIn, ctx: BuyerDep) -> dict[str, Any]:
         body.quotation_id,
         reason=body.reason,
         below_min_quotes_reason=body.below_min_quotes_reason,
+        exception_reason=body.exception_reason,
     )
