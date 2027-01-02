@@ -80,6 +80,8 @@ def test_only_a_super_admin_can_appoint_or_remove_super_admins(acx: Acx) -> None
         "procurement_assistant.use",
         "receiving.record",
         "receiving.view",
+        "reconciliation.record",
+        "reconciliation.view",
     )
     target, _ = acx.member(b)
     assert put(acx, mh, f"users/{target}/roles", {"roles": ["super_admin"]}) == 403

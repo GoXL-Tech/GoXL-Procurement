@@ -897,6 +897,8 @@ STORE_IN_CHARGE = [
     "purchase_orders.view",
     "receiving.record",
     "receiving.view",
+    "reconciliation.record",
+    "reconciliation.view",
 ]
 
 
