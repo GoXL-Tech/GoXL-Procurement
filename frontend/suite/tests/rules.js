@@ -47,8 +47,8 @@ suite('rules', async (t) => {
   const shown = await page.innerText('.pop:not([hidden])');
   t.check('the bell names the designation', /Notifications · Super Admin/.test(shown), shown);
   const count = await page.evaluate(() => Number(document.querySelector('#bell .dot').textContent || 0));
-  const lines = await page.locator('.pop:not([hidden]) .it:not(.foot)').count();
-  t.check('and lists what it counts', lines === Math.min(count, 8), `${lines} of ${count}`);
+  const inBell = await page.locator('.pop:not([hidden]) .it:not(.foot)').count();
+  t.check('and lists what it counts', inBell === Math.min(count, 8), `${inBell} of ${count}`);
   await page.click('.pop:not([hidden]) .foot');
   await t.settle(page);
   t.check('it opens the Notification Center, and closes', await page.locator('.pop:visible').count() === 0 && /Upcoming events/.test(await page.innerText('#main')) && !(await page.locator('#main iframe').count()));
