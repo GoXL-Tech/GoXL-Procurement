@@ -188,6 +188,19 @@ def cancel(order_id: uuid.UUID, body: ReasonIn, ctx: CreateCtx) -> dict[str, Any
     return _run(service.cancel, ctx.db, ctx.principal, order_id, body.reason)
 
 
+class AcceptedIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    # how the contractor said yes, e.g. "confirmed on the phone by Mr Sharma"
+    note: Annotated[str | None, Field(max_length=500)] = None
+
+
+@router.post("/service-orders/{order_id}/accepted-for-vendor")
+def accepted_for_vendor(order_id: uuid.UUID, body: AcceptedIn, ctx: CreateCtx) -> dict[str, Any]:
+    """The contractor accepted outside the portal (telephone, e-mail): the company records it,
+    so the work can be received at site. The order shows who recorded it."""
+    return _run(service.accept_for_vendor, ctx.db, ctx.principal, order_id, body.note)
+
+
 @router.post("/service-orders/{order_id}/complete")
 def complete(order_id: uuid.UUID, ctx: CreateCtx) -> dict[str, Any]:
     return _run(service.mark_completed, ctx.db, ctx.principal, order_id)
@@ -382,7 +395,13 @@ def my_orders(ctx: VendorCtx) -> list[dict[str, Any]]:
     return [{**o, "company_name": names.get(o["company_org_id"])} for o in _my_orders(ctx.db)]
 
 
-VENDOR_HIDDEN = ("approval_request_id", "created_by", "released_by", "completed_by")
+VENDOR_HIDDEN = (
+    "approval_request_id",
+    "created_by",
+    "released_by",
+    "completed_by",
+    "acknowledged_note",
+)
 
 
 @router.get("/service-orders/me/orders/{order_id}")

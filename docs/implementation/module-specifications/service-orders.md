@@ -20,7 +20,7 @@ RA bills for service orders in the Vendor Portal), role-screen-access.md (rights
 | Area | What it does |
 |---|---|
 | Order | `POST /service-orders` (`service_orders.create`): vendor (approved by this company), title, scope, site, optional project, GST / TDS / retention % (basis points), payment days (default 30), dates, terms, and 1–50 lines from the **Service Master** (service code, title, unit and SAC copied from it; switched-off services refused) with quantity (3 decimals) and rate. Numbered `SO-<year>-NNNN` per company. Value = Σ qty × rate. |
-| Flow | draft (changeable, cancellable) → submit → **order approval ladder** (workflow, by value excluding GST) → approved → **release** → the vendor **acknowledges** → in progress (first RA bill) → **completed**. Released lines are fixed. On release, one `service_orders.quantity_ordered.v1` event per line (for the Service Master's "awarded / balance to award"). |
+| Flow | draft (changeable, cancellable) → submit → **order approval ladder** (workflow, by value excluding GST) → approved → **release** → the vendor **acknowledges** (in the portal, or the company records it for a contractor who said yes by telephone or e-mail) → in progress (first RA bill) → **completed**. Released lines are fixed. On release, one `service_orders.quantity_ordered.v1` event per line (for the Service Master's "awarded / balance to award"). |
 | RA bill | Submitted by the vendor in the portal (after acknowledging) or by the company: quantity done per line, never more than the line's balance. Amounts worked out in paise: work value = qty × rate; GST, TDS, retention = % of work value; net = work value + GST − TDS − retention. Numbered `RA-<order>-n`. |
 | Certify | `…/ra-bills/{id}/certify` (`service_orders.certify`: Engineer-in-charge, Project Manager, Engineering Head, Procurement Manager): the measurement is checked; quantities may be corrected (amounts recomputed, bill marked "measurement corrected"). |
 | Approve | `…/ra-bills/{id}/approve` (`service_orders.approve`: Project Manager, Engineering Head). |
@@ -112,3 +112,15 @@ Summary, the assistant and the project and budget reports add the two.
 - **Straight from an approved requisition**, without an RFQ, where the contractor is already
   known. The requisition is then closed to an RFQ.
 - **The order document** (`GET /service-orders/{id}/document`).
+
+## A contractor who says yes outside the portal (2 Jan 2027)
+
+Many contractors accept on the telephone or by e-mail and never open the Vendor Portal. Until
+an order is accepted its work cannot be received at site (Service GRN lists only accepted and
+in-progress orders) nor the order completed. So, as on a purchase order ("Vendor has
+accepted"), a person who may create service orders can press **Contractor has accepted** on a
+released order (`POST /service-orders/{id}/accepted-for-vendor`, optional note of how they
+said yes, `so_0007`). The order becomes acknowledged, marked `acknowledged_for_vendor`, with
+who recorded it and when, and the audit trail has `service_orders.order_accepted_for_vendor`
+with the note. The contractor sees the order accepted (not the company's note) and cannot
+accept it again; an order the contractor already accepted cannot be recorded again.

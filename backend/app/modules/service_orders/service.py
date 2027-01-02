@@ -113,7 +113,7 @@ ORDER_COLUMNS = (
     " acknowledged_by, acknowledged_at, completed_by, completed_at, updated_at,"
     " retention_paise, retention_request_id, retention_payment_id, retention_released_at,"
     " closed_at, award_approval_id, source_reference, work_type,"
-    " requisition_id"
+    " requisition_id, acknowledged_for_vendor, acknowledged_note"
 )
 
 
@@ -593,6 +593,8 @@ def acknowledge(
     """The vendor accepts the released order (runs in the company's context)."""
     order = _order(db, order_id, lock=True)
     if order.status != "released":
+        if order.acknowledged_for_vendor:
+            raise Conflict("the company has already recorded that you accepted this order")
         raise Conflict(f"only a released order can be acknowledged (this one is {order.status})")
     db.execute(
         text(
@@ -602,6 +604,43 @@ def acknowledge(
         {"u": vendor_user, "id": order_id},
     )
     _audit(db, org_id, vendor_user, "order_acknowledged", "service_order", order_id)
+
+
+def accept_for_vendor(
+    db: Session, actor: Principal, order_id: uuid.UUID, note: str | None = None
+) -> dict[str, Any]:
+    """The company writes down that the contractor accepted the released order outside the
+    portal (telephone, e-mail, in person). The order then counts as accepted, so its work
+    can be received at site, and it shows that the company recorded it, who and when."""
+    order = _order(db, order_id, lock=True)
+    if order.status != "released":
+        raise Conflict(
+            "only a released order can be accepted"
+            + (
+                "; the contractor has already accepted it"
+                if order.status in ("acknowledged", "in_progress", "completed", "closed")
+                else f" (this one is {order.status})"
+            )
+        )
+    said = (note or "").strip() or None
+    db.execute(
+        text(
+            "UPDATE service_orders SET status = 'acknowledged', acknowledged_by = :u,"
+            " acknowledged_at = now(), acknowledged_for_vendor = true,"
+            " acknowledged_note = :n, updated_at = now() WHERE id = :id"
+        ),
+        {"u": actor.user_id, "n": said, "id": order_id},
+    )
+    _audit(
+        db,
+        actor.org_id,
+        actor.user_id,
+        "order_accepted_for_vendor",
+        "service_order",
+        order_id,
+        note="Recorded for the contractor: accepted" + (f". {said}" if said else ""),
+    )
+    return order_view(db, order_id)
 
 
 def mark_completed(db: Session, actor: Principal, order_id: uuid.UUID) -> dict[str, Any]:
