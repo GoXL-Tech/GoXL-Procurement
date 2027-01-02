@@ -73,6 +73,8 @@ class BidIn(BaseModel):
     model_config = {"extra": "forbid"}
     basic_rate_paise: Paise
     remarks: Annotated[str | None, Field(max_length=500)] = None
+    # a bid more than 20 % below the current rate is asked about once more
+    confirm_big_drop: bool = False
 
 
 # -- the vendor's side (before /{negotiation_id} so "me" is never read as an id) ------------
@@ -86,13 +88,15 @@ def my_requests(ctx: VendorCtx) -> dict[str, Any]:
 
 @router.post("/me/rounds/{round_id}/bid")
 def bid(round_id: uuid.UUID, body: BidIn, ctx: VendorCtx) -> dict[str, Any]:
-    """ "Submit revised rate": lower than the vendor's current rate."""
+    """ "Submit revised rate": lower than the vendor's current rate. Sending the same bid
+    again (a retry after a lost reply) answers with `already_received` and stores nothing."""
     return service.submit_bid(
         ctx.db,
         ctx.principal,
         round_id,
         basic_rate_paise=body.basic_rate_paise,
         remarks=body.remarks,
+        confirm_big_drop=body.confirm_big_drop,
     )
 
 

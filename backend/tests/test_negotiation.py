@@ -368,3 +368,267 @@ def test_the_analytics_funnel_counts_the_negotiation_stage(n: Negotiating) -> No
     assert (funnel()["negotiation"], funnel()["quotes_received"]) == (1, 0)
     assert n.post(f"/{nid}/finalise", {"vendor_org_id": str(n.a.org_id)}, n.pm).status_code == 200
     assert funnel()["negotiation"] == 0
+
+
+# -- QA fixes (2 Jan 2027): fairness and actions taken at the same moment ---------------------
+
+
+def _together(*calls: Any) -> list[Any]:
+    """Run the calls at the same moment, each on its own thread."""
+    import threading
+
+    gate = threading.Barrier(len(calls))
+    out: list[Any] = [None] * len(calls)
+
+    def run(i: int) -> None:
+        gate.wait()
+        try:
+            out[i] = calls[i]()
+        except Exception as exc:  # a server error surfaces here in the test client
+            out[i] = exc
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(calls))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return [getattr(r, "status_code", repr(r)) for r in out]
+
+
+def _deadline(round_id: str) -> Any:
+    with owner_engine().connect() as conn:
+        return conn.execute(
+            text("SELECT deadline_at FROM negotiation_rounds WHERE id = :i"), {"i": round_id}
+        ).scalar_one()
+
+
+def test_a_last_minute_extension_never_ends_the_auction_earlier(n: Negotiating) -> None:
+    """A 2-minute extension for bids in the last 10 minutes: a bid with 9 minutes left must
+    not cut the auction to 2 minutes. One with 1 minute left still extends it."""
+    settings = {"min_drop_bp": 0, "extend_minutes": 2, "extend_window_minutes": 10}
+    assert n.acx.client.put(f"{NEG}/settings", json=settings, headers=n.admin).status_code == 200
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    _move_deadline(rid, 9 * 60)
+    before = _deadline(rid)
+    assert n.bid(n.a, 39900, rid).status_code == 200
+    assert _deadline(rid) == before  # nine minutes were left; still nine
+    _move_deadline(rid, 60)
+    before = _deadline(rid)
+    assert n.bid(n.a, 39800, rid).status_code == 200
+    assert _deadline(rid) > before  # one minute was left; now about two
+
+
+def test_no_award_while_the_rfq_is_being_negotiated(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    refused = n.q.award(n.q.rank(1))
+    assert refused.status_code == 409 and "negotiat" in refused.json()["detail"]
+    assert n.post(f"/{nid}/finalise", {"vendor_org_id": str(n.a.org_id)}, n.pm).status_code == 200
+    assert n.q.award(n.q.rank(1)).status_code in (200, 201)  # after the result, as BR-313
+
+
+def test_an_award_and_a_proposal_at_the_same_moment_never_both_go_through(
+    n: Negotiating,
+) -> None:
+    body = {"rfq_id": n.q.rfq_id, "vendor_org_ids": n.vendors}
+    first = n.q.rank(1)
+    codes = _together(lambda: n.q.award(first), lambda: n.post("", body, n.po))
+    assert sorted(c if c != 200 else 201 for c in codes) == [201, 409], codes
+
+
+def test_one_person_cannot_give_both_approvals_even_at_the_same_moment(n: Negotiating) -> None:
+    nid = n.propose()
+    codes = _together(
+        lambda: n.post(f"/{nid}/approve-technical", h=n.admin),  # holds both permissions
+        lambda: n.post(f"/{nid}/approve-commercial", h=n.admin),
+    )
+    assert sorted(codes) == [200, 409], codes
+    view = n.get(f"/{nid}").json()
+    assert view["status"] == "shortlist_pending"
+    assert [view["approvals"]["technical_by"], view["approvals"]["commercial_by"]].count(None) == 1
+
+
+def test_two_engineers_approving_at_once_are_not_both_recorded(n: Negotiating) -> None:
+    nid = n.propose()
+    other = n.member("engineering_head")
+    codes = _together(
+        lambda: n.post(f"/{nid}/approve-technical", h=n.eh),
+        lambda: n.post(f"/{nid}/approve-technical", h=other),
+    )
+    assert sorted(codes) == [200, 409], codes
+    with owner_engine().connect() as conn:
+        given = conn.execute(
+            text(
+                "SELECT count(*) FROM audit_events WHERE subject_id = :i"
+                " AND action = 'negotiation.technical_approved'"
+            ),
+            {"i": nid},
+        ).scalar_one()
+    assert given == 1
+
+
+def test_a_vendor_cannot_bid_once_the_company_switches_negotiation_off(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    n.acx.world.switch_off(Org(n.b.org_id, OrgKind.BUYER), "negotiation.core")
+    r = n.bid(n.a, 39000, rid)
+    assert r.status_code == 409 and r.json()["detail"] == "this round is closed"
+    mine = n.acx.client.get(f"{NEG}/me/requests", headers=n.a.h).json()
+    assert mine["awaiting_my_bid"] == 0 and mine["requests"][0]["open"] is False
+    with owner_engine().connect() as conn:
+        bids = conn.execute(
+            text("SELECT count(*) FROM negotiation_bids WHERE round_id = :r"), {"r": rid}
+        ).scalar_one()
+    assert bids == 0
+
+
+# -- QA fixes, smaller problems (2 Jan 2027) -------------------------------------------------
+
+
+def _audit_rows(org_id: Any, action: str) -> list[Any]:
+    with owner_engine().connect() as conn:
+        return list(
+            conn.execute(
+                text(
+                    "SELECT actor_user_id, actor_org_id, data FROM audit_events"
+                    " WHERE org_id = :o AND action = :a ORDER BY id"
+                ),
+                {"o": org_id, "a": action},
+            ).all()
+        )
+
+
+def test_two_rounds_started_at_the_same_moment_give_a_clear_refusal(n: Negotiating) -> None:
+    nid = n.opened()
+    codes = _together(lambda: n.round(nid, "auction"), lambda: n.round(nid, "sealed"))
+    assert sorted(codes) == [201, 409], codes  # never a server error
+
+
+def test_a_big_drop_is_asked_about_once_more(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    slip = n.bid(n.a, 1, rid)  # Rs 0.01 typed for Rs 399
+    assert slip.status_code == 409 and "confirm the big drop" in slip.json()["detail"]
+    assert n.requests(n.a)[0]["my_bids_in_round"] == 0  # nothing was stored
+    assert n.bid(n.a, 34000, rid).status_code == 200  # 15 % below: no question asked
+    sure = n.acx.client.post(
+        f"{NEG}/me/rounds/{rid}/bid",
+        json={"basic_rate_paise": 20000, "confirm_big_drop": True},
+        headers=n.a.h,
+    )
+    assert sure.status_code == 200 and sure.json()["my_current_basic_rate_paise"] == 20000
+
+
+def test_a_retry_of_a_bid_already_taken_is_answered_plainly(n: Negotiating) -> None:
+    """The reply was lost on a bad connection and the vendor sends the same bid again."""
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    first = n.bid(n.a, 39800)
+    assert first.status_code == 200 and first.json()["already_received"] is False
+    again = n.bid(n.a, 39800)
+    assert again.status_code == 200 and again.json()["already_received"] is True
+    assert again.json()["my_bids_in_round"] == 1
+
+
+def test_the_same_bid_clicked_five_times_at_once_is_stored_once(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    codes = _together(*[lambda: n.bid(n.a, 39800, rid) for _ in range(5)])
+    assert codes == [200] * 5, codes
+    assert n.requests(n.a)[0]["my_bids_in_round"] == 1
+
+
+def test_every_bid_extension_and_expiry_is_in_the_audit_trail(n: Negotiating) -> None:
+    settings = {"min_drop_bp": 0, "extend_minutes": 5, "extend_window_minutes": 5}
+    assert n.acx.client.put(f"{NEG}/settings", json=settings, headers=n.admin).status_code == 200
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    _move_deadline(rid, 60)
+    old = _deadline(rid)
+    assert n.bid(n.a, 39800, rid).status_code == 200
+
+    [bid] = _audit_rows(n.b.org_id, "negotiation.bid_submitted")  # the buyer's own trail
+    assert bid.actor_org_id == n.a.org_id and bid.actor_user_id is not None
+    assert bid.data["round"] == 1 and bid.data["basic_rate_paise"] == 39800
+    assert bid.data["landed_rate_paise"] == 39800
+    [extended] = _audit_rows(n.b.org_id, "negotiation.round_extended")
+    assert extended.data["from"].startswith(old.isoformat()[:19])
+    assert extended.data["to"] > extended.data["from"]
+    assert len(_audit_rows(n.a.org_id, "negotiation.bid_submitted")) == 1  # the vendor's
+
+    _move_deadline(rid, -1)  # it runs out by itself
+    n.get(f"/{nid}", n.pm)
+    n.get(f"/{nid}", n.pm)  # looking twice records it once
+    [expired] = _audit_rows(n.b.org_id, "negotiation.round_expired")
+    assert expired.data["round"] == 1
+
+
+def test_no_bid_is_stamped_after_the_round_was_closed(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    rid = n.requests(n.a)[0]["round_id"]
+    for rate in (39500, 39400, 39300):
+        _together(lambda r=rate: n.bid(n.a, r, rid), lambda: n.post(f"/{nid}/rounds/close", h=n.pm))
+        with owner_engine().connect() as conn:
+            late = conn.execute(
+                text(
+                    "SELECT count(*) FROM negotiation_bids b JOIN negotiation_rounds r"
+                    " ON r.id = b.round_id WHERE r.id = :r AND b.submitted_at > r.closed_at"
+                ),
+                {"r": rid},
+            ).scalar_one()
+        assert late == 0
+        if n.get(f"/{nid}", n.pm).json()["can"]["close_round"] is False:
+            break
+
+
+def test_at_the_same_rate_the_vendor_that_reached_it_first_ranks_higher(n: Negotiating) -> None:
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    # A bids Rs 398.00 (landed 398.00); then B bids Rs 397.00 (+ Rs 1 freight = 398.00).
+    assert n.bid(n.a, 39800).status_code == 200
+    assert n.bid(n.v_b, 39700).status_code == 200
+    assert (n.requests(n.a)[0]["my_rank"], n.requests(n.v_b)[0]["my_rank"]) == (1, 2)
+    view = n.get(f"/{nid}", n.pm).json()
+    ranks = {s["vendor_org_id"]: s["rank"] for s in view["shortlist"]}
+    assert (ranks[str(n.a.org_id)], ranks[str(n.v_b.org_id)]) == (1, 2)
+    # A goes lower, B matches it again: A still reached it first.
+    assert n.bid(n.a, 39600).status_code == 200
+    assert n.bid(n.v_b, 39500).status_code == 200
+    assert (n.requests(n.a)[0]["my_rank"], n.requests(n.v_b)[0]["my_rank"]) == (1, 2)
+
+
+def test_the_list_costs_the_same_queries_for_one_or_many_negotiations(n: Negotiating) -> None:
+    from sqlalchemy import event
+
+    from app.core.db import app_engine
+
+    def queries() -> int:
+        count = {"n": 0}
+
+        def hook(*_: Any) -> None:
+            count["n"] += 1
+
+        event.listen(app_engine(), "before_cursor_execute", hook)
+        try:
+            assert n.get("", n.pm).status_code == 200
+        finally:
+            event.remove(app_engine(), "before_cursor_execute", hook)
+        return count["n"]
+
+    nid = n.opened()
+    assert n.round(nid, "auction").status_code == 201
+    one = queries()
+    for _ in range(4):  # a cancelled negotiation may be followed by a new one
+        assert n.post(f"/{nid}/cancel", {"reason": "start again"}, n.pm).status_code == 200
+        nid = n.opened()
+        assert n.round(nid, "sealed").status_code == 201
+    listed = n.get("", n.pm).json()
+    assert len(listed["negotiations"]) == 5
+    assert queries() == one

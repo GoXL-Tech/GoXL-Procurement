@@ -1,7 +1,7 @@
 import { download, get, patch, post, put, upload } from '../api.js';
 import { can } from '../me.js';
 import { vendorOptions } from '../lookups.js';
-import { absent, act, anyTable, badge, boxes, card, details, filled, filters, h, link, muted, page, table, tabs } from '../ui.js';
+import { absent, act, anyTable, badge, boxes, card, changed, details, filled, filters, h, link, muted, page, table, tabs } from '../ui.js';
 import { human, money, number, today, value } from '../format.js';
 import { back, opt, reason } from './common.js';
 import { billBody, billFields, billInvoice, invoiceFields } from './buy.js';
@@ -33,10 +33,26 @@ export async function rfqs(route) {
   ]));
 }
 
+// While a round is open the vendor's rank and deadline can change at any moment (another
+// vendor bids, a late bid extends the deadline), so the page reads them again every
+// 15 seconds - but never while the vendor is typing a bid in the dialog.
+const REFRESH_MS = 15_000;
+let refreshTimer = null;
+
 export async function bids() {
+  clearTimeout(refreshTimer);
   const d = await get('negotiations/me/requests');
-  return page('Negotiations', 'A company asks for a better rate. Your last bid in the round counts.', null, card(null, await table(d.requests, [['company_name', 'Company'], ['rfq_number', 'RFQ'], 'description', ['Quantity', qtyOf], 'kind', ['deadline_at', 'Until'], ['first_basic_rate_paise', 'Your first rate'], ['my_current_basic_rate_paise', 'Your rate now'], ['my_rank', 'Your rank'], ['target_note', 'What they aim for'], ['open', 'Open']], {
-    empty: 'No company is negotiating with you.', acts: (r) => r.open && [act('Bid', { primary: true, title: `Bid for ${r.description}`, fields: [{ name: 'basic_rate_paise', label: 'New rate per unit, before GST (₹)', type: 'money', required: true, help: `Now ${money(r.my_current_basic_rate_paise)}.` }, { name: 'remarks', type: 'area' }], run: (v) => post(`negotiations/me/rounds/${r.round_id}/bid`, filled(v)), done: 'Bid sent.' })] })));
+  const here = location.hash;
+  if (d.requests.some((r) => r.open)) {
+    const again = () => {
+      if (location.hash !== here) return;
+      if (document.querySelector('dialog[open]')) { refreshTimer = setTimeout(again, REFRESH_MS); return; }
+      changed();
+    };
+    refreshTimer = setTimeout(again, REFRESH_MS);
+  }
+  return page('Negotiations', 'A company asks for a better rate. Your last bid in the round counts. While a round is open this page updates itself every 15 seconds.', null, card(null, await table(d.requests, [['company_name', 'Company'], ['rfq_number', 'RFQ'], 'description', ['Quantity', qtyOf], 'kind', ['deadline_at', 'Until'], ['first_basic_rate_paise', 'Your first rate'], ['my_current_basic_rate_paise', 'Your rate now'], ['my_rank', 'Your rank'], ['open', 'Open']], {
+    empty: 'No company is negotiating with you.', acts: (r) => r.open && [act('Bid', { primary: true, title: `Bid for ${r.description}`, fields: [{ name: 'basic_rate_paise', label: 'New rate per unit, before GST (₹)', type: 'money', required: true, help: `Now ${money(r.my_current_basic_rate_paise)}. A bid cannot be taken back.` }, { name: 'confirm_big_drop', label: 'Yes, this is a big drop (more than 20%) and it is right', type: 'check' }, { name: 'remarks', type: 'area' }], run: (v) => post(`negotiations/me/rounds/${r.round_id}/bid`, filled(v)), after: (reply) => changed(reply.already_received ? 'That bid was already received. Nothing was sent twice.' : 'Bid sent.') })] })));
 }
 
 /* ---------- Orders ---------- */
