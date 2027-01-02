@@ -1,0 +1,8 @@
+id: branding
+name: Brand & Theme
+version: 0.1.0
+kind: platform
+depends_on: [organisations, audit, identity, access]
+owns_tables: [organisation_brands]
+api_prefix: /branding
+docs: docs/implementation/module-specifications/branding.md

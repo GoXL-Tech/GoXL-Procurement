@@ -37,6 +37,7 @@ PLATFORM_PACKAGES: tuple[str, ...] = (
     "app.platform.relay",
     "app.platform.projects",
     "app.platform.project_teams",
+    "app.platform.branding",
     "app.platform.ai_gateway",
 )
 

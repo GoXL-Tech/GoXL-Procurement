@@ -278,11 +278,16 @@ with TestClient(create_app()) as client:
     out["nominee"] = emails[h["Authorization"]]
     for who in ("officer1", "officer2"):
         out[who] = emails[officer(acx)["Authorization"]]
+    # And one whose look is changed.
+    own = acx.buyer()
+    out["brandAdmin"] = emails[own.admin["Authorization"]]
+    out["brandStore"] = emails[acx.member(own, "store_manager")[1]["Authorization"]]
     with owner_engine().begin() as db:
         for who, name in (("nominee", "Nisha Verma"), ("officer1", "Gita Nair")):
             db.execute(
                 text("UPDATE users SET full_name = :n WHERE email = :e"), {"n": name, "e": out[who]}
             )
         rename("lost", "organisations", "name", "Sahyadri Constructions", "id", lost.org_id)
+        rename("brand", "organisations", "name", "Example Builders", "id", own.org_id)
     with open(sys.argv[1], "w") as f:
         json.dump(out, f)
