@@ -7,7 +7,9 @@ import datetime as dt
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from app.core.db import tenant_session
+from sqlalchemy import text
+
+from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind
 from app.modules.payables.bills import _reminders
 from app.platform.notifications.public import ScanContext
@@ -215,6 +217,39 @@ def test_payment_reminders_go_to_accounts_and_procurement(acx: Acx) -> None:
     assert r.status_code == 200, r.text
     inbox = acx.client.get("/api/v1/notifications", headers=accounts).json()["items"]
     assert any("overdue" in i["title"].lower() for i in inbox)
+
+
+def test_payment_reminders_name_the_project(acx: Acx) -> None:
+    b, v, _, accounts = setup(acx)
+    with owner_engine().begin() as db:
+        project = db.scalar(
+            text(
+                "INSERT INTO projects (id, org_id, code, name, business_model, status)"
+                " VALUES (gen_random_uuid(), :o, 'PRJ-07', 'Dahej Utilities', 'epc', 'active')"
+                " RETURNING id"
+            ),
+            {"o": b.org_id},
+        )
+    r = bill(acx, accounts, v, "LATE", invoice=-30, due=-2, project_id=str(project))
+    assert r.status_code == 201, r.text
+    bill(acx, accounts, v, "NONE", invoice=-30, due=-2)  # a bill of no project
+    events = {e.reference: e.project for e in scan(b, TODAY)}
+    assert events == {"LATE": "PRJ-07 · Dahej Utilities", "NONE": None}
+    shown = acx.client.get("/api/v1/notifications/events", headers=b.admin).text
+    assert "Dahej Utilities" in shown and str(project) not in shown
+
+    send = acx.client.post(
+        "/api/v1/notifications/events/send", json={"kinds": ["bill_overdue"]}, headers=accounts
+    )
+    assert send.status_code == 200, send.text
+    inbox = acx.client.get("/api/v1/notifications", headers=accounts).json()["items"]
+    late = next(i for i in inbox if "LATE" in i["body"])
+    none = next(i for i in inbox if "NONE" in i["body"])
+    assert late["body"].endswith("Project: PRJ-07 · Dahej Utilities")
+    assert "Project" not in none["body"]
+    with tenant_session(org_id=b.org_id, org_kind=OrgKind.BUYER) as db:
+        kept = db.scalars(text("SELECT DISTINCT project FROM notification_deliveries")).all()
+    assert set(kept) == {"PRJ-07 · Dahej Utilities", None}
 
 
 def test_rights(acx: Acx) -> None:
