@@ -46,6 +46,7 @@ const BOXES = {
   saved: (p) => { const k = BOXES.savings(p); return k && ['Savings achieved', k[1], k[2]]; },
   behind: (p) => { const k = BOXES.delayed(p); return k && ['Delayed items', k[1], { ...k[2], note: `POs late or requirement ≤${p.needed_soon?.within_days ?? 15} d` }]; },
   negotiations: (p) => { const k = KPI.negotiations(p); return k && [k[0], k[1], { ...k[2], note: 'rounds in progress' }]; },
+  queue: (p) => { const k = BOXES.approvals(p); return k && [k[0], k[1], { ...k[2], note: short(chain(p.approvals).open_value_paise) }]; },
   ack: ({ purchase_orders: o }) => box(o, 'POs awaiting acknowledgement', String(o?.awaiting_acknowledgement), { icon: 'clock', tone: o?.awaiting_acknowledgement ? 'amb' : 'em', note: 'chase vendor', href: '#/orders' }),
   open: ({ open_requisitions: q }) => box(q, 'Open requisitions', String(q?.count), { icon: 'file', note: `${q?.critical} critical`, href: '#/requisitions' }),
   waiting: (p) => box(p.requisitions_awaiting_rfq !== undefined, 'Awaiting RFQ', String(p.requisitions_awaiting_rfq), { icon: 'clock', tone: p.requisitions_awaiting_rfq ? 'amb' : 'em', note: 'with procurement' }),
@@ -69,7 +70,7 @@ const LISTS = {
     { empty: 'No RFQ has enough responses yet.', acts: (r) => h('a.btn.em', { href: `#/comparison/${r.id}` }, 'Compare') }),
   progress: (p) => list('My requisitions in progress', p.open_requisitions, [requisition, ['Status', (r) => stage(r.stage)], need], '#/requisitions', { empty: 'Nothing is in progress.' }),
   receive: (p) => list('Deliveries to receive', p.to_receive, [['PO', (o) => two(o.number, o.vendor ?? 'Vendor', `#/orders/${o.id}`)], ['Due', (o) => h('div', null, date(o.due), o.days_late > 0 && h('small.bad', null, 'overdue'))],
-    ['Pending quantity', (o) => o.pending.map((l) => `${number(l.quantity)} ${l.uom}`).join(', '), 'num']], '#/receiving', { empty: 'No deliveries pending.' }),
+    ['Pending qty', (o) => o.pending.map((l) => `${number(l.quantity)} ${l.uom}`).join(', '), 'num']], '#/receiving', { empty: 'No deliveries pending.' }),
   invoices: (p) => list('Invoice queue', p.invoice_queue, [['Invoice', (i) => two(i.invoice_no, `${i.po_number} · ${i.vendor ?? 'Vendor'}`, `#/orders/invoice/${i.id}`)], ['total_paise', 'Amount'],
     ['Match', (i) => (i.match === 'passed' ? h('span.good', null, '✓ Pass') : i.match === 'mismatch' ? h('span.bad', null, '✕ Mismatch') : h('span.muted', null, 'Not checked yet'))], ['Status', (i) => (i.status === 'submitted' ? mark('blue', 'Submitted') : badge(i.status))]],
   '#/orders?tab=invoices', { empty: 'No open invoices.' }),
@@ -168,6 +169,12 @@ function lastMonths(rows, n) {
   return Array.from({ length: n }, (_, i) => new Date(Date.UTC(now.getFullYear(), now.getMonth() - (n - 1 - i), 1))).map((d) => ({
     text: d.toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' }), value: rows.find((r) => r.month === d.toISOString().slice(0, 7))?.committed_paise ?? 0 }));
 }
+/** The same figures with only the last `n` months in the month-by-month chart below. */
+const recent = (p, n) => {
+  const keep = (x) => x?.by_month && { ...x, by_month: x.by_month.filter((m) => m.month >= first) };
+  const first = [...new Set([...(p.committed?.by_month ?? []), ...(p.spend?.by_month ?? [])].map((m) => m.month))].sort().slice(-n)[0];
+  return { ...p, committed: keep(p.committed) ?? p.committed, spend: keep(p.spend) ?? p.spend };
+};
 const graphs = (names, ...given) => names.map((n) => GRAPHS[n](...given)).filter(Boolean).map(([title, note, picture]) => card(title, picture, null, note));
 
 /* ---------- the four dashboards ---------- */
@@ -175,7 +182,7 @@ const graphs = (names, ...given) => names.map((n) => GRAPHS[n](...given)).filter
 const VIEWS = {
   management: { boxes: [['budget', 'count', 'value', 'savings'], ['rfqs', 'approvals', 'coming', 'delayed']], lists: ['toSend', 'compare'], charts: ['budget', 'spend', 'trend', 'vendor', 'prices', 'cycle', 'holders'],
     more: [['stock', 'low', 'owed', 'overdue']], extra: ['past', 'savings'], parts: [attention, services, board] },
-  procurement: { boxes: [['toSend', 'rfqs', 'compare', 'negotiations'], ['approvals', 'ack', 'saved', 'behind']], lists: ['toSend', 'compare'], charts: ['cycle', 'prices', 'vendor', 'trend'],
+  procurement: { boxes: [['toSend', 'rfqs', 'compare', 'negotiations'], ['queue', 'ack', 'saved', 'behind']], lists: ['toSend', 'compare'], charts: ['cycle', 'prices', 'vendor', 'trend'],
     more: [], extra: ['requisitions', 'savings'], parts: [attention, services, board] },
   engineering: { boxes: [['open', 'waiting', 'due', 'closing']], lists: ['progress', 'receive'], charts: ['stages', 'budget'], more: [['stock', 'low', 'raised', 'mine']], extra: ['requisitions', 'assets'], parts: [services] },
   finance: { boxes: [['verify', 'mismatch', 'ready', 'mine']], lists: ['invoices'], charts: ['budget', 'payable'], more: [['owed', 'overdue', 'committed', 'services']], extra: ['trend', 'ageing'], parts: [services] },
@@ -185,14 +192,14 @@ const row = (table_, names, p) => { const found = names.map((n) => table_[n](p))
 const ask = (route, view) => get('analytics/dashboard', { view, project_id: route.params.get('project_id') ?? undefined, category: route.params.get('category') ?? undefined });
 
 /** One line, as in the prototype. The project is chosen in the top bar, which a phone hides. */
-function narrow(route, d, all, v) {
+function narrow(route, d, all) {
   const pick = (name, text, choices, usual, spec = 'select') => {
     const select = h(spec, { 'aria-label': text, onchange: (e) => { if (name === 'project_id') view.project = null; location.hash = route.link({ [name]: e.target.value }).slice(1); } }, choices.map(([id, words]) => h('option', { value: id }, words)));
     select.value = route.params.get(name) ?? usual;
     return select;
   };
   return h('div.filters.line1', { role: 'group', 'aria-label': 'Filters' }, h('span', null, 'Filters'),
-    pick('months', 'Purchase trend', [['6', 'Last 6 months'], ['3', 'Last 3 months']], '6'),
+    pick('months', 'Purchase trend', [['3', 'Last 3 months'], ['6', 'Last 6 months']], '6'),
     pick('category', 'Category', [['', 'All categories'], ...d.categories.map((c) => [c, c])], ''),
     pick('project_id', 'Project', [['', 'All projects'], ...all.map((x) => [x.id, `${x.code} · ${x.name}`])], '', 'select.phone'),
     h('span.say', null, 'Project filter: use the selector in the top bar · viewing as ', h('b', null, roles())));
@@ -207,11 +214,11 @@ async function body(route, d, all) {
   const [parts, lists, glance] = await Promise.all([
     Promise.all(v.parts.map((part) => part(p))), Promise.all(v.lists.map((n) => LISTS[n](p))),
     p.by_project && byProject(p.by_project).then((t) => card('Projects at a glance', t, null, 'time, budget and orders'))]);
-  const extra = [v.more.map((names) => row(KPI, names, p)), glance, drawn(v.extra, p, nameOf(all))].flat(3).filter(Boolean);
+  const extra = [v.more.map((names) => row(KPI, names, p)), glance, drawn(v.extra, recent(p, months), nameOf(all))].flat(3).filter(Boolean);
   const wide = (x) => x.classList.contains('kpis') || x === glance;
   return [
-    narrow(route, d, all, v),
-    d.not_by_category.length > 0 && muted('The category narrows requisitions, RFQs, purchase orders and invoices. Approvals, budgets, service orders and stock are not kept by category, so they stay whole.'),
+    narrow(route, d, all),
+    d.not_by_category.length > 0 && muted('The category narrows requisitions, RFQs, approvals, purchase orders and invoices. Budgets, service orders and stock are not kept by category, so they stay whole.'),
     parts, v.boxes.map((names) => row(BOXES, names, p)),
     h('div.grid2', null, lists), h('div.grid2', null, graphs(v.charts, p, months)),
     demo.logins.length > 0 && h('div.notice.sim.row', null, icon('alert'), h('div', null, 'All figures are generated from simulated demo data. Switch the person in ', h('b', null, 'Login as'), ' (top bar) to see how each department’s dashboard changes.')),
@@ -229,6 +236,7 @@ export async function dashboard(route) {
   const draw = () => body(route, d, all);
   return page(`${TITLES[d.view]} Dashboard`, `${[roles(), me.access.full_name].filter(Boolean).join(' · ')} · ${chosen ? `${chosen.code} – ${chosen.name}` : 'All projects'}`, [
     has('reporting.insights') && h('a.btn', { href: '#/reports' }, icon('bar'), 'Reports'),
-    has('requisitions.core') && can('requisitions.raise') && h('a.btn.primary', { href: '#/requisitions' }, icon('plus'), 'New requisition')],
+    // As in the prototype: Procurement buys what others ask for. The right itself is on the Requisitions screen.
+    (d.view !== 'procurement' || isRole('super_admin')) && has('requisitions.core') && can('requisitions.raise') && h('a.btn.primary', { href: '#/requisitions' }, icon('plus'), 'New requisition')],
   d.views.length > 1 ? tabs(route, d.views.map((v) => [v, TITLES[v], draw])) : loaded(draw));
 }

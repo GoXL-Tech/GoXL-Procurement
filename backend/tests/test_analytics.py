@@ -20,6 +20,7 @@ from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind, Principal
 from app.core.registry_state import get_registry
 from app.modules.analytics import service, sources
+from app.platform.workflow import service as workflow
 from tests.conftest import Org, World
 from tests.test_capex import BOQ, Wizard
 
@@ -219,6 +220,27 @@ def test_the_dashboard_can_be_narrowed_to_one_project(company: Company) -> None:
 def test_a_category_says_what_it_does_not_narrow(company: Company) -> None:
     assert company.view()["not_by_category"] == []
     assert "budget" in company.dashboard(category="Cement").json()["not_by_category"]
+
+
+def test_a_category_narrows_the_approvals(company: Company) -> None:
+    """Only what is about a requisition, an award or an invoice of that category counts."""
+    headers = company.person("procurement_officer")
+    raiser = company.world.principal(headers)
+    with tenant_session(org_id=company.org.id, org_kind=company.org.kind) as db:
+        workflow.start(
+            db,
+            raiser,
+            ladder="order",
+            owner_module="quotations",
+            subject_type="rfq",
+            subject_id=str(uuid.uuid4()),
+            amount_paise=1000,
+        )
+
+    whole = company.dashboard(headers=headers).json()["panels"]["approvals"]
+    assert whole["by_ladder"]["order"]["open"] == 1
+    cement = company.dashboard(headers=headers, category="Cement").json()["panels"]["approvals"]
+    assert (cement["open"], cement["by_ladder"]) == (0, {})
 
 
 def test_the_lists_need_the_permission_of_their_own_screen(company: Company) -> None:

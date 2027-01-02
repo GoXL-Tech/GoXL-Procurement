@@ -274,7 +274,10 @@ def _vendor_counts(db: Session, actor: Principal) -> dict[str, int] | None:
 
 
 def _approvals(
-    db: Session, actor: Principal, project_id: uuid.UUID | None = None
+    db: Session,
+    actor: Principal,
+    project_id: uuid.UUID | None = None,
+    subjects: set[str] | None = None,
 ) -> dict[str, Any] | None:
     """What is waiting for a decision, company-wide and for this one person (O-11).
 
@@ -286,11 +289,14 @@ def _approvals(
     It counts and values, and counts the open ones by the designation whose turn it is; it
     names nobody.
     """
-    summary = _call("approvals", db, actor, **_only(project_id))
+    only: dict[str, Any] = dict(_only(project_id))
+    if subjects is not None:
+        only["subjects"] = subjects
+    summary = _call("approvals", db, actor, **only)
     if summary is None:
         return None
     out = dict(summary)
-    mine = _call("approvals_mine", db, actor, **_only(project_id))
+    mine = _call("approvals_mine", db, actor, **only)
     if mine is not None:
         out["waiting_for_me"] = int(mine.get("count", 0))
         out["waiting_for_me_value_paise"] = int(mine.get("value_paise", 0))
@@ -499,9 +505,9 @@ def default_view(db: Session, actor: Principal) -> str:
     return views_for(db, actor)[0]
 
 
-# Kept whole when the screen is narrowed to a category: an approval, a bill or a budget is
-# not recorded against one, and stock and past purchases are not recorded against a project.
-NOT_BY_CATEGORY = ("approvals", "budget", "bills", "planner")
+# Kept whole when the screen is narrowed to a category: a bill or a budget is not recorded
+# against one, and stock and past purchases are not recorded against a project.
+NOT_BY_CATEGORY = ("budget", "bills", "planner")
 
 
 class _Asked:
@@ -539,8 +545,16 @@ class _Asked:
 
     # -- panels more than one dashboard shows
 
+    def _subjects(self) -> set[str] | None:
+        """What an approval of this category can be about: a requisition, an award, an
+        invoice. `None` when every category is shown."""
+        if self.category is None:
+            return None
+        rows = (self.desk.requisitions, self.desk.rfqs, self.invoices())
+        return {str(r["id"]) for found in rows for r in found or ()}
+
     def approvals(self) -> None:
-        found = _approvals(self.db, self.actor, self.project_id)
+        found = _approvals(self.db, self.actor, self.project_id, self._subjects())
         if found is not None:
             self.panels["approvals"] = found
             self.served += ("pending_approvals",)

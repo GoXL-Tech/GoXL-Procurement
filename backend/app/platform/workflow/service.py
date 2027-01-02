@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import replace
 from typing import Any
 
@@ -748,7 +749,11 @@ def _still_to_sign(db: Session, principal: Principal) -> dict[uuid.UUID, list[An
 
 
 def approvals_summary(
-    db: Session, principal: Principal, *, project_id: uuid.UUID | None = None
+    db: Session,
+    principal: Principal,
+    *,
+    project_id: uuid.UUID | None = None,
+    subjects: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """O-11: the approvals still open, counted and valued, scoped as the inbox is.
 
@@ -758,7 +763,8 @@ def approvals_summary(
     for clarification; `on_hold` counts open ones with a hold (GST and the like, which
     block approval). `waiting_for_me` is the person's own inbox. `waiting_on` counts the
     open ones by the designation whose turn it is; it names nobody. Amounts in paise.
-    With `project_id`, that project's only."""
+    With `project_id`, that project's only; with `subjects`, only requests about these
+    records."""
     empty: dict[str, Any] = {
         "scope": "none",
         "open": 0,
@@ -784,6 +790,8 @@ def approvals_summary(
     ).all()
     if project_id is not None:
         rows = [r for r in rows if r.project_id == project_id]
+    if subjects is not None:
+        rows = [r for r in rows if r.subject_id in subjects]
     everything = VIEW_ALL in principal.permissions
     later = {} if everything else _still_to_sign(db, principal)
     seen = [
@@ -825,7 +833,7 @@ def approvals_summary(
         by_ladder[t.ladder]["waiting_on"][t.role] = int(t.n)
     out["waiting_on"] = dict(waiting_on)
     out["oldest_open_at"] = seen[0].created_at.isoformat() if seen else None
-    mine = waiting_for(db, principal, project_id=project_id)
+    mine = waiting_for(db, principal, project_id=project_id, subjects=subjects)
     out["waiting_for_me"] = mine["count"]
     out["waiting_for_me_value_paise"] = mine["value_paise"]
     for ladder, count in mine["by_ladder"].items():
@@ -835,11 +843,20 @@ def approvals_summary(
 
 
 def waiting_for(
-    db: Session, principal: Principal, *, project_id: uuid.UUID | None = None
+    db: Session,
+    principal: Principal,
+    *,
+    project_id: uuid.UUID | None = None,
+    subjects: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """O-11: how many approvals wait for this one person, and what they are worth (the
     "My approvals" inbox, including what only a Super Admin can approve)."""
-    items = [i for i in inbox(db, principal) if project_id is None or i["project_id"] == project_id]
+    items = [
+        i
+        for i in inbox(db, principal)
+        if (project_id is None or i["project_id"] == project_id)
+        and (subjects is None or i["subject_id"] in subjects)
+    ]
     return {
         "count": len(items),
         "value_paise": sum(int(i["amount_paise"] or 0) for i in items),
