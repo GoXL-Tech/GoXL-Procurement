@@ -124,8 +124,8 @@ async function oneRfq(id) {
 
 export async function comparison(route) {
   if (!route.id) {
-    const rows = (await get('rfq')).filter((r) => ['open', 'closed'].includes(r.status));
-    return page('AI Quotation Comparison', 'Pick an RFQ to rank its quotations by landed rate.', null, card(null, await table(rows, ['number', 'description', ['project_id', 'Project'], ['quotation_deadline', 'Quote by'], 'status'], { open: (r) => `#/comparison/${r.id}`, empty: 'No RFQ has been released yet.' })));
+    const rows = await get('quotations/rfqs');
+    return page('AI Quotation Comparison', 'Pick an RFQ to rank its quotations by landed rate.', null, card(null, await table(rows, ['number', 'description', ['project_id', 'Project'], ['quotation_deadline', 'Quote by'], ['quotes', 'Quotations', 'num'], 'status'], { open: (r) => `#/comparison/${r.id}`, empty: 'No RFQ has been released yet.' })));
   }
   const c = await get(`quotations/rfqs/${route.id}/comparison`);
   c.quotes.sort((x, y) => (x.rank ?? 999) - (y.rank ?? 999));   // the lowest first; unranked last
@@ -133,7 +133,8 @@ export async function comparison(route) {
   const live = c.award && !['rejected', 'cancelled', 'withdrawn'].includes(c.award.status);
   const name = new Map((await allVendors()).map((v) => [v.vendor_org_id, v.vendor_name]));
   const award = (q) => act('Award', { primary: q.rank === 1, title: `Award to ${name.get(q.vendor_org_id) ?? 'this vendor'}`, ask: 'The award goes for approval. The purchase order is made once it is approved.',
-    fields: [{ name: 'reason', label: q.rank === 1 ? 'Reason' : 'Why not the lowest?', type: 'area', required: q.rank !== 1 && c.non_l1_reason_required },
+    fields: [q.exceptions.breaks.length > 0 && { name: 'exception_reason', label: 'Why buy it all the same?', type: 'area', required: true, help: `${q.exceptions.breaks.join('. ')}. The approvers see this and your reason.` },
+      { name: 'reason', label: q.rank === 1 ? 'Reason' : 'Why not the lowest?', type: 'area', required: q.rank !== 1 && c.non_l1_reason_required },
       c.counts.quotes < c.minimum_quotations && { name: 'below_min_quotes_reason', label: `Why with fewer than ${c.minimum_quotations} quotations?`, type: 'area', required: true }],
     run: (v) => post(`quotations/rfqs/${route.id}/award`, { quotation_id: q.id, ...filled(v) }), done: 'Sent for approval.' });
   return page(`Comparison · ${c.rfq.number}`, `${c.rfq.description} · ${number(c.rfq.quantity)} ${c.rfq.uom}`, [back('RFQs', '#/comparison'), badge(c.rfq.status),
@@ -144,7 +145,7 @@ export async function comparison(route) {
     ['Lowest to highest', c.counts.spread_over_l1_bp === null ? '—' : value('spread_bp', c.counts.spread_over_l1_bp), { icon: 'scale', note: 'gap between them' }],
     ['Saving against tender', short(c.counts.saving_against_tender_paise), { icon: 'trend', tone: (c.counts.saving_against_tender_paise ?? 0) < 0 ? 'red' : 'em', note: 'if the lowest is taken' }]]),
   c.quotes.length > 0 && aiCard('AI advice', `quotations/rfqs/${route.id}/comparison/advice`, 'Claude can say in simple words what to weigh besides the price. It sees the vendors only as L1, L2, L3, and it never chooses.'),
-  card('Comparative statement', await table(c.quotes, [['Rank', (q) => (q.rank ? h(`span.rank${q.rank === 1 ? '.first' : ''}`, null, `L${q.rank}`) : '—')], ['vendor_org_id', 'Vendor'], ['basic_rate_paise', 'Basic rate'], ['freight_paise', 'Freight'], ['other_charges_paise', 'Other charges'], ['landed_rate_paise', 'Landed rate'], ['gst_bp', 'GST'], ['total_paise', 'Total with GST'], ['delivery_days', 'Delivery (days)'], ['credit_days', 'Credit (days)'], ['advance_bp', 'Advance'], ['technical_compliance', 'Technical'], ['make_brand', 'Make'], ['negotiated', 'Negotiated'], ['above_reference', 'Above'], 'remarks'], {
+  card('Comparative statement', await table(c.quotes, [['Rank', (q) => (q.rank ? h(`span.rank${q.rank === 1 ? '.first' : ''}`, null, `L${q.rank}`) : '—')], ['vendor_org_id', 'Vendor'], ['basic_rate_paise', 'Basic rate'], ['freight_paise', 'Freight'], ['other_charges_paise', 'Other charges'], ['landed_rate_paise', 'Landed rate'], ['gst_bp', 'GST'], ['total_paise', 'Total with GST'], ['delivery_days', 'Delivery (days)'], ['credit_days', 'Credit (days)'], ['advance_bp', 'Advance'], ['technical_compliance', 'Technical'], ['make_brand', 'Make'], ['negotiated', 'Negotiated'], ['above_reference', 'Above'], ['Our rules', (q) => [...q.exceptions.breaks.map((b) => h('small.warn', null, b)), ...q.exceptions.notes.map((n) => h('small', null, n))]], 'remarks'], {
     empty: 'No vendor has quoted yet.', acts: (q) => can('quotations.award') && !live && c.rfq.status === 'open' && !q.expired && [award(q)] }), null, 'ranked by landed rate'),
   c.quotes.length > 0 && h('div.grid2', null,
     card('Landed rate', chart({ money: true, format: money, labels: c.quotes.map((q) => `${q.rank ? `L${q.rank} ` : ''}${name.get(q.vendor_org_id) ?? ''}`), sets: [{ name: 'Landed rate', color: PAL.em, values: c.quotes.map((q) => q.landed_rate_paise) }], legend: false })),

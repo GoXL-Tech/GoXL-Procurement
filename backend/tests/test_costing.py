@@ -241,7 +241,7 @@ def test_an_agreed_rule_changes_the_cost_and_a_proposed_one_does_not(site: Site)
             "Do not buy cement above Rs 380 per bag",
             {"kind": "price", "words": "cement", "rate_paise": 38000, "unit": "Bag"},
         ),
-        ("Buy TMT steel only from Tata", {"kind": "vendor", "words": "TMT steel", "vendor": "Tata"}),
+        ("Buy TMT steel only from Tata", {"kind": "vendor", "words": "TMT steel", "vendor": "Tata"}),  # noqa: E501
         ("Check the test certificate", {"kind": "note", "note": "Check the test certificate",
                                         "words": ""}),
     ],

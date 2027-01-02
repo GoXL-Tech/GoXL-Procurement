@@ -15,6 +15,7 @@ import * as overview from './screens/overview.js';
 import * as plan from './screens/plan.js';
 import * as source from './screens/source.js';
 import * as buy from './screens/buy.js';
+import * as cost from './screens/cost.js';
 import * as stock from './screens/stock.js';
 import * as money from './screens/money.js';
 import * as insights from './screens/insights.js';
@@ -28,7 +29,7 @@ const open = (id) => menu().some(([, items]) => items.some(([known]) => known ==
 const soon = (id, name, ...codes) => [id, name, preview, 'demo', null, ['super_admin', ...codes]];
 const [PM, PROJ, ENG, SITE, OFFICER, STORE, INCHARGE, BOSS, MONEY] = ['procurement_manager', 'project_manager', 'engineering_head', 'engineer_in_charge', 'procurement_officer', 'store_manager', 'store_in_charge', 'ceo', 'accounts_finance'];
 /** Not in the menu: opened from Start here and from Project & CAPEX Setup. */
-const BOQ = soon('boq', 'Add your BOQ');
+const BOQ = ['boq', 'Add your BOQ', cost.boq, 'costing.control', ['costing.create']];
 
 /* [address, name, screen, licence, any of these permissions]. No permission listed: anyone
  * in the company. The names are the prototype's own. */
@@ -49,10 +50,10 @@ const BUYER = [
     ['requisitions', 'Material Requisitions', plan.requisitions, 'requisitions.core', ['requisitions.view', 'requisitions.view_all']],
   ]],
   ['Cost & Control', [
-    soon('costing', 'Cost & Margin Control', PM, PROJ, ENG, BOSS, MONEY),
-    soon('rules', 'Our Rules', PM, PROJ, ENG, OFFICER, SITE, STORE, INCHARGE),
+    ['costing', 'Cost & Margin Control', cost.costing, 'costing.control', ['costing.view']],
+    ['rules', 'Our Rules', cost.rules, 'costing.rules', ['costing.rules.view']],
     soon('reconcile', 'Material Reconciliation', PM, PROJ, ENG, SITE, OFFICER, STORE, INCHARGE),
-    soon('revisions', 'BOQ Revisions & Extras', PM, PROJ, ENG, SITE, BOSS),
+    ['revisions', 'BOQ Revisions & Extras', cost.revisions, 'costing.revisions', ['costing.revisions.view']],
     soon('clientbill', 'Work Done & Client Billing', PM, PROJ, SITE, BOSS, MONEY),
   ]],
   ['Source', [
@@ -83,7 +84,7 @@ const BUYER = [
     soon('brand', 'Brand & Theme'),
     ['company', 'Company Registration', admin.company, null, ['organisations.configure']],
     ['setup', 'Project & CAPEX Setup', admin.setup, 'capex.setup', ['capex.view', 'capex.manage']],
-    ['teams', 'Project Teams', admin.teams, null, ['projects.view', 'projects.view_all']],
+    ['teams', 'Project Teams', admin.teams, null, null, ['super_admin']],
     ['workflow', 'Approval Workflow Setup', admin.workflow, null, ['workflow.setup']],
     ['config', 'Organisation Setup & Rules', admin.config, null, ['organisations.configure', 'access.manage']],
     ['access', 'Users & Access Control', admin.access, null, ['access.manage']],

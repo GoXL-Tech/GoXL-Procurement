@@ -43,6 +43,7 @@ from app.modules.rfq.public import (
     invitations_for_vendor,
     rfqs_of_requisition,
 )
+from app.modules.rfq.public import listing as rfq_listing
 from app.modules.vendors.public import approved_companies, party_refs
 from app.platform.ai_gateway import public as ai
 from app.platform.audit.public import record
@@ -365,6 +366,15 @@ def advice(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:
         data=keep,
         rfq_id=str(rfq_id),
     )
+
+
+def to_compare(db: Session, actor: Principal) -> list[dict[str, Any]]:
+    keep = ("id", "number", "description", "project_id", "quotation_deadline", "status")
+    rows = [
+        {k: r[k] for k in keep} for r in rfq_listing(db, actor) if r["status"] in ("open", "closed")
+    ]
+    counts = quote_counts(db, [uuid.UUID(str(r["id"])) for r in rows])
+    return [{**r, "quotes": counts.get(str(r["id"]), 0)} for r in rows]
 
 
 def comparison(db: Session, actor: Principal, rfq_id: uuid.UUID) -> dict[str, Any]:

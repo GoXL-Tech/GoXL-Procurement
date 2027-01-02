@@ -11,6 +11,7 @@ import sys
 
 settings = {k: v for k, v in os.environ.items() if k.startswith("GOXL_")}
 from sqlalchemy import text  # noqa: E402
+
 from tests import test_full_procurement as journey  # noqa: E402
 from tests.access_harness import PW, Acx  # noqa: E402
 from tests.conftest import TokenAuthenticator, World  # noqa: E402
@@ -21,6 +22,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.db import owner_engine  # noqa: E402
 from app.main import create_app  # noqa: E402
+from app.platform.relay.public import drain  # noqa: E402
 
 get_settings.cache_clear()
 if "/goxl_material_ui_" not in get_settings().database_owner_url:
@@ -204,8 +206,37 @@ with TestClient(create_app()) as client:
         },
     )
 
+    # -- a project from its BOQ, a rule in discussion and a change that waits
+    boq = (
+        "Item,Description,Unit,Qty,Rate,Amount\n"
+        "1,Providing and laying RCC M25 grade concrete in footings,Cum,100,8000,800000\n"
+        "2,Providing and fixing TMT reinforcement Fe500D,MT,10,90000,900000\n"
+        "3,Earth work excavation in ordinary soil,Cum,500,300,150000\n"
+    )
+    read = call("POST", "costing/drafts/text", json={"text": boq.replace(",", "  ")})
+    read = call("POST", "costing/drafts", files={"file": ("Shed BOQ.csv", boq.encode())})
+    made = call(
+        "POST",
+        f"costing/drafts/{read['id']}/project",
+        json={
+            "code": "BOQ-01",
+            "name": "Storage Shed, Dahej",
+            "business_model": "civil_infrastructure",
+            "duration_months": 6,
+            "start_date": day(5),
+        },
+    )
+    call("POST", "costing/rules", json={"kind": "waste", "words": "concrete", "amount": "3"})
+    call(
+        "POST",
+        f"costing/projects/{made['project_id']}/extras",
+        json={"description": "Extra plinth protection", "unit": "sqm", "quantity": "40"},
+    )
+    drain()
+
     out = {
         "pw": PW,
+        "boqProject": made["project_id"],
         "org": str(org),
         "project": ready.project_id,
         "item": ready.item_id,

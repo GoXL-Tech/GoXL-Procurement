@@ -27,6 +27,7 @@ export async function approvals(route) {
       a.you_raised_it && a.status === 'clarification' && decision(a.id, 'resubmit', 'Answer and send again', true), mineOpen && decision(a.id, 'withdraw', 'Withdraw', false),
       subjectLink(a) && link('What it is about', subjectLink(a), '.btn')],
     a.you_act_as_super_admin && a.you_can_act && h('p.notice', null, 'You are not this step’s approver: you would act as Super Admin, and it is recorded so.'),
+    a.warning && h('p.notice', null, h('b', null, 'Look at this before you approve'), a.warning),
     card('Request', await details(a, { only: ['amount_paise', 'project_id', 'raised_by', 'created_at', 'decided_at', 'hold_reason', 'round'] })), card('Steps', await approvalTrail(a)));
   }
   const columns = ['title', 'ladder', ['amount_paise', 'Amount'], ['project_id', 'Project'], ['raised_by', 'Raised by'], ['created_at', 'Raised'], 'status'];

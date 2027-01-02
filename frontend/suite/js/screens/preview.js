@@ -8,7 +8,7 @@ import { h } from '../ui.js';
 
 const DESIGN = '/prototype/meridian-procurement-suite.html';
 /** Our address -> the design's own name for the page. */
-const PAGES = { schedule: 'schedule', boq: 'setup', costing: 'costing', rules: 'rules', reconcile: 'reconcile', revisions: 'revisions', clientbill: 'clientbill', brand: 'brand' };
+const PAGES = { schedule: 'schedule', reconcile: 'reconcile', clientbill: 'clientbill', brand: 'brand' };
 const LIVE = { index: 'dashboard', 'setup-manual': 'setup' };
 const ROLES = { super_admin: 'super_admin', ceo: 'ceo', procurement_manager: 'proc_manager', procurement_officer: 'proc_officer', project_manager: 'project_manager', engineering_head: 'eng_head',
   engineer_in_charge: 'project_engineer', accounts_finance: 'accounts', store_manager: 'store_keeper', store_in_charge: 'store_incharge', department_head: 'dept_user' };

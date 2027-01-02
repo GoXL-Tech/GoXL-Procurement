@@ -21,7 +21,7 @@ const STEPS = [
 /** `open(id)`: may this person open that screen? `tour()`: starts the walk through the app. */
 export const home = (open, tour) => async (route) => {
   const { steps: found } = await get('analytics/start', { project_id: route.params.get('project_id') ?? undefined });
-  const steps = STEPS.filter(([id]) => open(id) && (isPreview(id) || found[id]));
+  const steps = STEPS.filter(([id, , , what]) => open(id) && (isPreview(id) || found[id] || !what));
   const todo = steps.filter(([id]) => found[id]?.waiting > 0);
   const next = todo[0];
   const lower = (text) => text[0].toLowerCase() + text.slice(1);
@@ -33,7 +33,7 @@ export const home = (open, tour) => async (route) => {
     h('div.grid21', null,
       Object.assign(card('From BOQ to payment', h('ol.flow', null, steps.map(([id, title, note, what], i) => h(`li${id === next?.[0] ? '.next' : ''}`, null,
         h('a', { href: `#/${id}` }, h('span.n', null, String(i + 1)), h('span.t', null, h('b', null, title), h('small', null, note)),
-          h('span.c', null, isPreview(id) ? h('small', null, 'preview') : [h('b', null, String(found[id].open)), h('small', null, what)])))))), { id: 'journey' }),
+          h('span.c', null, isPreview(id) ? h('small', null, 'preview') : what && [h('b', null, String(found[id].open)), h('small', null, what)])))))), { id: 'journey' }),
       Object.assign(card('Waiting for you', todo.length ? h('div.waits', null, todo.map(([id, title]) => h('a', { href: `#/${id}` }, h('b', null, String(found[id].waiting)), h('span', null, title))))
         : h('p.empty', null, icon('check'), ' You are all caught up.')), { id: 'waiting' })),
   ];

@@ -101,6 +101,13 @@ def my_quotes(ctx: VendorDep) -> list[dict[str, Any]]:
 # -- the buyer's side -------------------------------------------------------------------------
 
 
+@router.get("/rfqs", dependencies=[Licensed])
+def to_compare(ctx: ViewerDep) -> list[dict[str, Any]]:
+    """The RFQs sent out that this person may compare. It needs no RFQ right of its own:
+    engineers compare the quotes but do not work on the RFQ (role-screen-access.md)."""
+    return service.to_compare(ctx.db, ctx.principal)
+
+
 @router.get("/rfqs/{rfq_id}/comparison", dependencies=[Licensed])
 def comparison(rfq_id: uuid.UUID, ctx: ViewerDep) -> dict[str, Any]:
     """The comparative statement for one RFQ."""
