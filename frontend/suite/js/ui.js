@@ -65,7 +65,7 @@ export function page(title, sub, actions, ...body) {
   return [
     h('div.pagehead', null, h('div', null, h('h1', null, title), sub && h('p', null, sub)),
       h('div.acts', null, actions)),
-    ...body,
+    ...body.flat(3).filter((c) => c !== null && c !== undefined && c !== false),
   ];
 }
 export const card = (title, body, actions, note) => h('section.card', null,
@@ -329,7 +329,7 @@ function lines(f) {
   const add = (given = {}) => {
     const cells = f.fields.map((c) => field({ ...c, value: given[c.name] ?? c.value }));
     const row = { cells, given };
-    row.node = h('div.line', null, cells.map((c) => c.node),
+    row.node = h('div.line', null, f.head && h('strong.lineHead', null, f.head(given)), cells.map((c) => c.node),
       !f.fixed && h('button.link', { type: 'button', onclick: () => { rows.splice(rows.indexOf(row), 1); row.node.remove(); } }, 'Remove'));
     rows.push(row);
     body.append(row.node);
