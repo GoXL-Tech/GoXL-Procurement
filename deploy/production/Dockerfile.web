@@ -1,0 +1,8 @@
+# The screens and the way in: HTTPS, the page, and /api passed on to the back end at the same
+# address, which the sign-in cookie needs. Build from the repository root.
+FROM caddy:2-alpine
+COPY deploy/production/Caddyfile /etc/caddy/Caddyfile
+COPY frontend/suite /srv/suite
+COPY frontend/material-master /srv/material-master
+COPY frontend/notification-center /srv/notification-center
+COPY frontend/prototype /srv/prototype

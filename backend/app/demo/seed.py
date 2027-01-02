@@ -1449,7 +1449,7 @@ def main() -> int:
 
     from fastapi.testclient import TestClient
 
-    from app.demo import campus
+    from app.demo import campus, warehouse
     from app.main import create_app
 
     with TestClient(create_app(), base_url="https://demo.invalid") as client:
@@ -1499,6 +1499,7 @@ def main() -> int:
         accounts(f)
         deliver()
         history()
+        warehouse.fill(f)
         second = campus.fill(f)
     shown_passwords()
     with owner_engine().begin() as conn:

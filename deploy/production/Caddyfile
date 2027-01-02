@@ -1,0 +1,33 @@
+# {$GOXL_DOMAIN}: the address people type. Caddy gets and renews its certificate by itself.
+{$GOXL_DOMAIN} {
+	encode gzip
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy same-origin
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	handle /api/* {
+		request_body {
+			max_size 30MB
+		}
+		header Cache-Control "private, no-store"
+		reverse_proxy api:8000
+	}
+
+	@page path / /reset-password
+	handle @page {
+		root * /srv/suite
+		rewrite * /index.html
+		header Cache-Control no-cache
+		file_server
+	}
+
+	handle {
+		root * /srv
+		header Cache-Control no-cache
+		file_server
+	}
+}

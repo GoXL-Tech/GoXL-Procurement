@@ -501,7 +501,7 @@
    "labour_paise": 170000
   },
   {
-   "match": "brick|block|aac|autoclaved",
+   "match": "^(?!.*(plaster|punning).*(brick|block)).*(brick|block|aac|autoclaved)",
    "unit": "sqm",
    "material_paise": 85000,
    "labour_paise": 35000
