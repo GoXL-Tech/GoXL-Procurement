@@ -91,6 +91,8 @@ RIGHTS = {
     "store_manager": "requisitions.raise",
     "accounts_finance": "reporting.view history.view",
 }
+# A store in-charge opens the orders of their own project, and little else.
+ONLY = {"store_in_charge": "purchase_orders.view"}
 # Who takes a project role's turn, on each project.
 ON = {
     EPC: {"project_manager": "project", "site": "site", "store": "store"},
@@ -300,8 +302,8 @@ def company(
         json={"company_size": "medium", "business_model": model, "min_quotations": 2},
     )
     for p in staff:
-        if p.role in RIGHTS:
-            grant = (SEES + RIGHTS[p.role]).split()
+        if p.role in RIGHTS or p.role in ONLY:
+            grant = (ONLY.get(p.role) or SEES + RIGHTS[p.role]).split()
             f.put("admin", f"access/users/{f.ids[p.key]}/overrides", grant=grant)
     return org
 
