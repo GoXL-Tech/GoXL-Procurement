@@ -46,11 +46,11 @@ export async function ledger(route) {
   if (route.id) return party(route);
   const pay = can('payables.pay');
   const manage = can('payables.manage');
-  return page('Party Ledger & Payments', 'What is owed to each vendor, every payment, and the bank’s side of it.', [h('button.btn', { type: 'button', onclick: () => download('payables/parties.csv') }, 'Download CSV'),
+  return page('Party Ledger & Payments', 'What is owed to each vendor, every payment, and the bank’s side of it.', [h('button.btn', { type: 'button', onclick: () => download('payables/parties.csv', { project_id: route.params.get('project_id') }) }, 'Download CSV'),
     pay && act('Ask for an advance', { primary: true, ask: 'The payment goes for approval first.', fields: [vendorField(), { name: 'amount_paise', label: 'Amount (₹)', type: 'money', required: true }, projectField({ required: false }), { name: 'purpose' }], run: (v) => post('payables/payments', filled(v)), done: 'Sent for approval.' }),
     manage && act('Opening balance', { fields: [vendorField(), { name: 'amount_paise', label: 'Amount (₹)', type: 'money', required: true }, { name: 'direction', type: 'select', required: true, options: [['we_owe', 'We owe them'], ['advance', 'They hold our advance']] }, { name: 'as_on', type: 'date', required: true, value: today() }, { name: 'note' }], run: (v) => post('payables/opening-balances', filled(v)) })],
-  big(await get('payables/summary')), tabs(route, [
-    ['parties', 'Vendors', async () => search(await get('payables/parties'), (p) => [p.vendor_name, p.vendor_code, p.gstin, p.pan, human(p.vendor_type ?? '')], async (rows) => card(null, await table(rows, [['vendor_name', 'Vendor'], ['vendor_type', 'Type'], ['gstin', 'GSTIN'], ['billed_paise', 'Billed'], ['paid_paise', 'Paid'], ['tds_paise', 'TDS'], ['retention_held_paise', 'Retention held'], ['payable_paise', 'We owe'], ['advance_paise', 'Our advance'], ['last_payment_on', 'Last paid'], ['last_paid_to', 'To account']], { open: (p) => `#/ledger/${p.vendor_org_id}`, empty: 'No vendor found.' })), 'Name, code, GSTIN or PAN')],
+  big(await get('payables/summary', { project_id: route.params.get('project_id') })), tabs(route, [
+    ['parties', 'Vendors', async () => search(await get('payables/parties', { project_id: route.params.get('project_id') }), (p) => [p.vendor_name, p.vendor_code, p.gstin, p.pan, human(p.vendor_type ?? '')], async (rows) => card(null, await table(rows, [['vendor_name', 'Vendor'], ['vendor_type', 'Type'], ['gstin', 'GSTIN'], ['billed_paise', 'Billed'], ['paid_paise', 'Paid'], ['tds_paise', 'TDS'], ['retention_held_paise', 'Retention held'], ['payable_paise', 'We owe'], ['advance_paise', 'Our advance'], ['last_payment_on', 'Last paid'], ['last_paid_to', 'To account']], { open: (p) => `#/ledger/${p.vendor_org_id}`, empty: 'No vendor found.' })), 'Name, code, GSTIN or PAN')],
     ['payments', 'Payments', async () => [filters(route, [['status', 'Status', ['awaiting_approval', 'approved', 'released', 'rejected', 'cancelled', 'reversed']], ['vendor_org_id', 'Vendor', pick.vendors], ['bank_match', 'Bank', ['matched', 'unmatched']], ['without_utr', 'UTR', [['true', 'Missing']]]]),
       h('div.acts', null, h('button.btn', { type: 'button', onclick: () => download('payables/payments.csv', payFilter(route)) }, 'Download this list')), card(null, await table(await get('payables/payments', payFilter(route)), [['purpose', 'For'], ['vendor_org_id', 'Vendor'], 'kind', ['amount_paise', 'Amount'], 'paid_on', ['mode_name', 'Mode'], ['paid_from', 'Paid from'], ['UTR', (p) => p.utr ?? (p.missing_utr ? badge('overdue', 'Missing') : '—')], 'status', ['Bank', (p) => (p.amount_differs ? badge('overdue', `Bank says ${money(p.bank_amount_paise)}`) : p.bank_match ? badge(p.bank_match) : '—')]], { open: (p) => `#/ledger/payment/${p.id}` }))]],
     ['bank', 'Bank statement', async () => {
@@ -61,7 +61,7 @@ export async function ledger(route) {
     }],
   ]));
 }
-const payFilter = (route) => ({ ...Object.fromEntries(['status', 'vendor_org_id', 'bank_match'].map((k) => [k, route.params.get(k)])), without_utr: route.params.get('without_utr') === 'true' });
+const payFilter = (route) => ({ ...Object.fromEntries(['status', 'vendor_org_id', 'bank_match', 'project_id'].map((k) => [k, route.params.get(k)])), without_utr: route.params.get('without_utr') === 'true' });
 async function party(route) {
   const p = Object.fromEntries(['date_from', 'date_to', 'project_id'].map((k) => [k, route.params.get(k)]));
   const [l, all, bills] = await Promise.all([get(`payables/parties/${route.id}/ledger`, p), get('payables/parties'), get('payables/bills/pending', { vendor_org_id: route.id })]);
@@ -85,7 +85,7 @@ async function payment(id) {
 const G_STATUS = ['matched', 'value_mismatch', 'not_in_gstr2b', 'awaiting_gstr1', 'gstin_cancelled', 'gstin_suspended', 'not_checked', 'reconciled_manual'];
 export async function gst(route) {
   const pay = can('payables.pay');
-  const [s, conf] = await Promise.all([get('payables/gst/summary'), get('payables/gst/settings')]);
+  const [s, conf] = await Promise.all([get('payables/gst/summary', { project_id: route.params.get('project_id') }), get('payables/gst/settings')]);
   const { by_vendor: vendors, by_hsn: codes, ...boxesOf } = s;
   const of = ({ source_module, subject_type, subject_id }) => ({ source_module, subject_type, subject_id });
   return page('GST Verification', 'Which vendors’ invoices are in GSTR-2B, and what credit is at risk.', [

@@ -78,32 +78,88 @@ export const byProject = (rows) => table(rows, [
   ['High-risk clauses', (r) => String(r.tender_conditions?.high ?? '—')], 'status',
 ]);
 
-export async function ceo() {
-  const d = await get('analytics/ceo-summary');
+/* ---------- CEO Summary: the final design first, then what else the records can say ---------- */
+
+const MODEL = { epc: 'EPC contractor', civil_infrastructure: 'Civil & infrastructure contractor', manufacturing_capex: 'Manufacturing / plant capex', other: 'Other contractor / service company' };
+const HEALTH = { red: ['Red', 'bad'], watch: ['Watch', 'wait'], on_track: ['On track', 'good'] };
+const WAITS = [['engineer_in_charge', 'Engineer-in-charge'], ['engineering_head', 'Engineering Head'], ['procurement_manager', 'Procurement Manager'], ['accounts_finance', 'Accounts / Finance'], ['project_manager', 'Project Manager'], ['super_admin', 'Super Admin']];
+const late = (n) => (n ? h('b.bad', null, String(n)) : n === 0 ? '0' : '—');
+const RISK = {
+  overdue_item: (r) => [link(r.name, `#/planner?project=${r.project_id}`), ` ${r.about} – RFQ date passed ${many(r.days, 'day')} ago (${[r.project, r.department].filter(Boolean).join(', ')})`],
+  late_order: (r) => ['PO ', link(r.name, `#/orders/${r.id}`), ` delivery ${many(r.days, 'day')} late – ${r.about ?? ''}`],
+  above_capex: (r) => ['Lowest bid for ', link(r.name, `#/comparison/${r.id}`), ` is ${(r.above_bp / 100).toFixed(1)}% above CAPEX rate`],
+  invoice_mismatch: (r) => ['Invoice ', link(r.name, `#/orders/invoice/${r.id}`), ` fails three-way match (${r.about ?? ''})`],
+};
+
+const DEPARTMENTS = ['Civil', 'Mechanical', 'Piping', 'Electrical', 'EC / IT', 'Maintenance', 'Admin', 'Stores'];
+
+/** The same department of several projects is one line, as the design has it. */
+function byDepartment(rows) {
+  const all = new Map();
+  for (const r of rows) {
+    const d = all.get(r.name) ?? { name: r.name, allocation: 0, committed: null, open: 0, late: null };
+    d.allocation += r.allocation_paise ?? 0; d.open += r.requisitions_open;
+    if (r.committed_paise !== null) d.committed = (d.committed ?? 0) + r.committed_paise;
+    if (r.overdue_to_procure !== null) d.late = (d.late ?? 0) + r.overdue_to_procure;
+    all.set(r.name, d);
+  }
+  const at = (d) => { const i = DEPARTMENTS.indexOf(d.name); return i < 0 ? DEPARTMENTS.length : i; };
+  return [...all.values()].sort((a, b) => at(a) - at(b));
+}
+
+export async function ceo(route) {
+  const project_id = route.params.get('project_id') ?? undefined;
+  const d = await get('analytics/ceo-summary', { project_id });
   const t = d.headline;
-  const f = { ...d.figures, by_project: d.projects };
-  const rows = [
-    [KPI.capex(f), ['Committed', short(t.committed_paise), { icon: 'receipt', tone: 'em', note: t.committed_share_of_capex_bp === null ? 'on purchase orders' : `${Math.round(t.committed_share_of_capex_bp / 100)}% of CAPEX` }],
-      ['Savings against tender', short(t.achieved_saving_paise), { icon: 'shield', tone: 'em', note: 'achieved' }], ['Late to buy', String(t.overdue_to_procure ?? '—'), { icon: 'alert', tone: t.overdue_to_procure ? 'red' : 'em', note: 'items past their RFQ date' }],
-      ['Paid', short(t.paid_paise), { icon: 'wallet', tone: 'em', note: `of ${short(t.invoiced_paise)} invoiced` }]],
-    [['Purchase orders', String(t.live_orders ?? '—'), { icon: 'truck', note: `${t.orders_overdue ?? 0} late` }], ['Open RFQs', String(t.open_rfqs ?? '—'), { icon: 'send', note: 'collecting quotations' }],
-      ['Pending approvals', String(t.approvals_open ?? '—'), { icon: 'check', tone: t.approvals_open ? 'amb' : 'em', note: short(t.approvals_open_value_paise) }], ['Registered vendors', String(t.vendors_registered ?? '—'), { icon: 'users', note: `${t.vendors_approved ?? 0} approved` }]],
-    [['Bills overdue', short(t.bills_overdue_paise), { icon: 'alert', tone: t.bills_overdue ? 'red' : 'em', note: many(t.bills_overdue ?? 0, 'bill') }], ['Stock value', short(t.stock_value_paise), { icon: 'box', note: `${t.stock_low_or_finished ?? 0} low or finished` }],
-      ['Deliveries on time', t.vendor_on_time_pct === null || t.vendor_on_time_pct === undefined ? '—' : `${Math.round(t.vendor_on_time_pct)}%`, { icon: 'shield', note: 'all vendors' }], ['High-risk conditions', String(t.tender_conditions_high_risk ?? '—'), { icon: 'file', tone: t.tender_conditions_high_risk ? 'red' : 'em', note: `${t.tender_conditions_awaiting_decision ?? 0} to decide` }]],
+  const ordered = t.committed_paise !== undefined;   // a project without an order has committed and saved nothing
+  const projects = d.projects;
+  const f = { ...d.figures, by_project: projects };
+  const depts = byDepartment(d.departments);
+  const chain = t.order_approvals ?? {};
+  const n = (v) => String(v ?? '—');
+  const figures = [
+    [['Approved CAPEX', short(t.approved_capex_paise), { icon: 'wallet', note: many(t.projects, 'project') }],
+      ['Committed', short(t.committed_paise), { icon: 'receipt', tone: 'em', note: t.committed_share_of_capex_bp === null || t.committed_share_of_capex_bp === undefined ? 'on purchase orders' : `${Math.round(t.committed_share_of_capex_bp / 100)}% of CAPEX` }],
+      ['Savings vs tender', short(t.achieved_saving_paise ?? (ordered ? 0 : null)), { icon: 'shield', tone: 'em', note: 'achieved', up: true }],
+      ['LD exposure at risk', short(t.ld_exposure_paise), { icon: 'alert', tone: t.ld_exposure_paise ? 'red' : 'em', note: `${many(t.overdue_to_procure ?? 0, 'item')} overdue to procure` }]],
+    [['Purchase orders', n(t.orders_total), { icon: 'truck', note: `${t.orders_awaiting_delivery ?? 0} awaiting delivery` }], ['Open RFQs', n(t.open_rfqs), { icon: 'send', note: 'collecting quotations' }],
+      ['Pending approvals', n(chain.open), { icon: 'check', tone: chain.open ? 'amb' : 'em', note: short(chain.open_value_paise) }], ['Registered vendors', n(t.vendors_registered), { icon: 'users', note: `${t.vendors_approved ?? 0} approved` }]],
   ];
-  const dept = d.departments.filter((x) => x.allocation_paise);
-  return page('CEO Summary', 'One page for the whole company: every project, department and risk.', h('button.btn', { type: 'button', onclick: () => window.print() }, 'Print'),
-    h('section.aicard', null, h('h2', null, icon('spark'), `Executive summary · ${date(d.generated_at)}`), d.summary.length ? h('ul', null, d.summary.map((s) => h('li', null, s.text))) : muted('Nothing to report yet.'), h('small', null, 'Worked out from the records.')),
-    aiCard('In simple words', 'analytics/ceo-summary/explain', 'Claude can read all the figures on this page and say what matters most.'),
-    rows.map((r) => boxes(r.filter(Boolean))),
+  const more = [
+    ['Paid', short(t.paid_paise), { icon: 'wallet', tone: 'em', note: `of ${short(t.invoiced_paise)} invoiced` }], ['Bills overdue', short(t.bills_overdue_paise), { icon: 'alert', tone: t.bills_overdue ? 'red' : 'em', note: many(t.bills_overdue ?? 0, 'bill') }],
+    !project_id && ['Stock value', short(t.stock_value_paise), { icon: 'box', note: `${t.stock_low_or_finished ?? 0} low or finished` }],
+    ['All approvals waiting', n(t.approvals_open), { icon: 'check', note: `${short(t.approvals_open_value_paise)}, requisitions included` }],
+    ['Deliveries on time', t.vendor_on_time_pct === null || t.vendor_on_time_pct === undefined ? '—' : `${Math.round(t.vendor_on_time_pct)}%`, { icon: 'shield', note: 'all vendors' }],
+    ['High-risk conditions', n(t.tender_conditions_high_risk), { icon: 'file', tone: t.tender_conditions_high_risk ? 'red' : 'em', note: `${t.tender_conditions_awaiting_decision ?? 0} to decide` }],
+  ].filter(Boolean);
+  const say = (rows) => h('ul', null, rows.map((s) => h('li', null, s.text)));
+  const [glance, attention, scores, money_, shares] = await Promise.all([
+    table(projects, [
+      ['Project', (r) => h('div', null, link(r.code, `#/budget/${r.project_id}`), h('small', null, r.name))], ['Model', (r) => MODEL[r.business_model] ?? human(r.business_model)],
+      ['Time elapsed', (r) => meter(r.elapsed_bp, false, ` of ${r.duration_months} mo`)], ['CAPEX used', (r) => meter(r.capex_used_bp ?? (ordered && r.approved_capex_paise ? 0 : null), r.elapsed_bp !== null && r.capex_used_bp > r.elapsed_bp + 1500, ` of ${short(r.approved_capex_paise)}`)],
+      ['Savings', (r) => short(r.achieved_saving_paise ?? 0)], ['Overdue to procure', (r) => late(r.overdue_to_procure)], ['Late POs', (r) => n(r.late_orders)],
+      ['High-risk clauses', (r) => n(r.tender_conditions?.high ?? 0)], ['Health', (r) => (r.health ? h(`span.badge.${HEALTH[r.health][1]}`, null, HEALTH[r.health][0]) : '—')]]),
+    table(d.attention.slice(0, 9), [['Severity', (r) => h(`span.badge.${r.severity === 'high' ? 'bad' : 'wait'}`, null, human(r.severity))], ['Item', (r) => h('span', null, RISK[r.kind](r))]], { empty: 'Nothing needs attention.' }),
+    table(depts, [['Department', (x) => h('b', null, x.name)], ['CAPEX allocation', (x) => short(x.allocation)], ['Committed', (x) => short(x.committed)], ['Open requisitions', (x) => String(x.open)], ['Overdue to procure', (x) => late(x.late)]], { empty: 'No department yet.' }),
+    byProject(projects),
+    d.departments.length > 0 && table(d.departments, [['Department', (x) => x.name], ['project_code', 'Project'], ['CAPEX share', (x) => (x.capex_share_bp === null ? '—' : `${pct(x.capex_share_bp)}%`)], ['allocation_paise', 'Budget'], ['requisitions_raised', 'Requisitions'], ['requisitions_awaiting_approval', 'Waiting for approval']]),
+  ]);
+  return page('CEO Summary', 'One page for the whole company – every project, department and risk. Read-only.', [h('span.badge.ai', null, icon('spark'), ' AI summary'), h('button.btn', { type: 'button', onclick: () => window.print() }, 'Print')],
+    h('section.aicard', null, h('h2', null, icon('spark'), `Executive summary – ${date(d.generated_at)}`), d.executive.length ? say(d.executive) : muted('Nothing to report yet.')),
+    figures.map((r) => boxes(r)),
+    card('Projects at a glance', glance, null, 'schedule vs budget vs procurement health'),
     h('div.grid2', null,
-      card('Needs your attention', d.attention.length ? h('ul.attn', null, d.attention.map((x) => h('li', null, badge(x.severity === 'high' ? 'overdue' : 'pending', x.severity === 'high' ? 'High' : 'Medium'), ' ', link(x.text, `#/${x.page}${x.project_id ? (x.page === 'budget' ? `/${x.project_id}` : `?project=${x.project_id}`) : ''}`)))) : muted('Nothing needs attention.')),
-      Object.keys(d.approvals_waiting_on).length > 0 && card('Approvals waiting, by designation', bars(Object.entries(d.approvals_waiting_on).sort((a, b) => b[1] - a[1]).map(([role, n]) => ({ name: human(role), value: n, text: String(n) }))))),
-    card('Projects at a glance', await byProject(d.projects), null, 'time, budget and orders'),
-    h('div.grid2', null, drawn(['budget'], f, new Map()),
-      dept.length > 0 && card('Departments', chart({ money: true, labels: dept.map((x) => `${x.name} · ${x.project_code}`), sets: [{ name: 'Budget', values: dept.map((x) => x.allocation_paise), color: PAL.grey }] }), null, 'share of the CAPEX budget'),
-      drawn(['trend', 'vendor', 'ageing', 'assets'], f, new Map())),
-    d.departments.length > 0 && card('Department scorecard', await table(d.departments, [['Department', (x) => x.name], ['project_code', 'Project'], ['CAPEX share', (x) => (x.capex_share_bp === null ? '—' : `${pct(x.capex_share_bp)}%`)], ['allocation_paise', 'Budget'], ['requisitions_raised', 'Requisitions'], ['requisitions_awaiting_approval', 'Waiting for approval']])),
+      card('CAPEX vs committed by project', chart({ money: true, labels: projects.map((x) => x.code), sets: [{ name: 'Approved CAPEX', color: PAL.navy, values: projects.map((x) => x.approved_capex_paise) }, { name: 'Committed', color: PAL.em, values: projects.map((x) => x.committed_paise ?? 0) }] }), null, '₹ Cr'),
+      card('Department view', chart({ money: true, labels: depts.map((x) => x.name), sets: [{ name: 'Allocation', color: PAL.grey, values: depts.map((x) => x.allocation) }, { name: 'Committed', color: PAL.em, values: depts.map((x) => x.committed ?? 0) }] }), null, 'allocation vs committed')),
+    h('div.grid2', null, card('Needs CEO attention', attention, null, many(d.attention.length, 'item')),
+      card('Approvals waiting – by designation', chart({ labels: WAITS.map(([, name]) => name), sets: [{ name: 'Waiting', color: PAL.amb, values: WAITS.map(([role]) => chain.waiting_on?.[role] ?? 0) }] }))),
+    card('Department scorecard', scores),
+    h('h2.more', null, 'More from your records'),
+    aiCard('In simple words', `analytics/ceo-summary/explain${project_id ? `?project_id=${project_id}` : ''}`, 'Claude can read all the figures on this page and say what matters most.'),
+    d.also_attention.length > 0 && card('Also worth a look', h('ul.attn', null, d.also_attention.map((x) => h('li', null, h(`span.badge.${x.severity === 'high' ? 'bad' : 'wait'}`, null, human(x.severity)), ' ', link(x.text, `#/${x.page}${x.project_id ? (x.page === 'budget' ? `/${x.project_id}` : `?project=${x.project_id}`) : ''}`))))),
+    boxes(more), d.summary.length > 0 && card('In detail', say(d.summary), null, 'worked out from the records'),
+    h('div.grid2', null, drawn(['trend', 'vendor', 'ageing', 'assets'], f, new Map())),
+    card('Projects: ordered, invoiced and saved', money_), shares && card('Departments by project', shares),
     absent(d.not_available));
 }
 

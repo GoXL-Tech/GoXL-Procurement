@@ -46,9 +46,9 @@ from app.modules.planner import ports
 from app.platform.audit.public import record
 from app.platform.notifications.public import notify_many
 from app.platform.organisations.public import release_rule
+from app.platform.projects.public import department, members, require_visible
 from app.platform.projects.public import get as project_info
 from app.platform.projects.public import listing as projects
-from app.platform.projects.public import members, require_visible
 
 MODULE = "planner"
 CAPABILITY = "planner.schedule"
@@ -65,8 +65,8 @@ BP = Decimal(10_000)
 DEAD_REQUISITIONS = ("rejected", "withdrawn")
 
 _COLUMNS = (
-    "id, project_id, project_line_id, item_id, item_code, description, uom, quantity,"
-    " needed_on_site, lead_time_days, lead_time_source, note, added_by, added_at,"
+    "id, project_id, department_id, project_line_id, item_id, item_code, description, uom,"
+    " quantity, needed_on_site, lead_time_days, lead_time_source, note, added_by, added_at,"
     " updated_by, updated_at"
 )
 
@@ -102,6 +102,7 @@ def _view(row: Any) -> dict[str, Any]:
     return {
         "id": str(row.id),
         "project_id": str(row.project_id),
+        "department_id": str(row.department_id) if row.department_id else None,
         "project_line_id": str(row.project_line_id),
         "item_id": str(row.item_id),
         "item_code": row.item_code,
@@ -316,6 +317,14 @@ def _line(
     return found
 
 
+def _check_department(db: Session, project_id: uuid.UUID, department_id: uuid.UUID | None) -> None:
+    if department_id is None:
+        return
+    found = department(db, department_id)
+    if found is None or str(found.project_id) != str(project_id):
+        raise Conflict("that department does not belong to this project")
+
+
 def add(
     db: Session,
     actor: Principal,
@@ -326,6 +335,7 @@ def add(
     needed_on_site: dt.date,
     lead_time_days: int,
     note: str | None = None,
+    department_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """Put one material on the plan. The description and unit are copied now, so a later
     edit in Material Master does not rewrite a plan somebody worked to."""
@@ -335,6 +345,7 @@ def add(
     if lead_time_days < 0:
         raise Conflict("a lead time is a number of days, not a negative one")
     line = _line(db, actor, project_id, project_line_id)
+    _check_department(db, project_id, department_id)
 
     item_id = uuid.uuid4()
     try:
@@ -342,9 +353,9 @@ def add(
             text(
                 "INSERT INTO procurement_plan_items (id, org_id, project_id, project_line_id,"
                 " item_id, item_code, description, uom, quantity, needed_on_site,"
-                " lead_time_days, note, added_by, updated_by)"
+                " lead_time_days, note, department_id, added_by, updated_by)"
                 " VALUES (:id, :org, :p, :line, :item, :code, :desc, :uom, :qty, :needed,"
-                " :lead, :note, :by, :by)"
+                " :lead, :note, :dept, :by, :by)"
             ),
             {
                 "id": item_id,
@@ -359,6 +370,7 @@ def add(
                 "needed": needed_on_site,
                 "lead": lead_time_days,
                 "note": (note or "").strip() or None,
+                "dept": department_id,
                 "by": actor.user_id,
             },
         )
@@ -392,9 +404,10 @@ def change(
     needed_on_site: dt.date | None = None,
     lead_time_days: int | None = None,
     note: str | None = None,
+    department_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    """Change what the plan says. Only the four things a person decides."""
-    _mine(db, actor, item_id)
+    """Change what the plan says. Only the five things a person decides."""
+    row = _mine(db, actor, item_id)
     changes: dict[str, Any] = {}
     if quantity is not None:
         if quantity <= 0:
@@ -410,6 +423,9 @@ def change(
         changes["lead_time_source"] = "entered"
     if note is not None:
         changes["note"] = note.strip() or None
+    if department_id is not None:
+        _check_department(db, uuid.UUID(str(row.project_id)), department_id)
+        changes["department_id"] = department_id
     if not changes:
         raise Conflict("nothing was changed")
 

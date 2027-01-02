@@ -665,10 +665,10 @@ def invoice_view(db: Session, actor: Principal, inv: GstInvoice) -> dict[str, An
     )
 
 
-def summary(db: Session, actor: Principal) -> dict[str, Any]:
+def summary(db: Session, actor: Principal, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """Counts of screen 20: ITC eligible (matched), ITC at risk, vendors to chase, payments
     on GST hold; with the vendor GST compliance and HSN-wise summary tabs."""
-    rows = invoice_rows(db, actor)
+    rows = invoice_rows(db, actor, project_id=project_id)
     bad = [r for r in rows if r["status"] not in OK]
     vendors: dict[str, dict[str, Any]] = {}
     for r in rows:

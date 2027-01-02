@@ -134,10 +134,12 @@ export async function budget(route) {
     team && card('Team', await table(team.members, [['full_name', 'Name'], ['Roles', (m) => m.roles.map((r) => human(r.project_role)).join(', ')], 'status']), link('Manage the team', `#/teams?project=${p.id}`))]],
     ]));
   }
-  const all = await get('projects', { status: route.params.get('status') });
+  const only = route.params.get('project_id');
+  const all = (await get('projects', { status: route.params.get('status') })).filter((p) => !only || p.id === only);
   const of = new Map((plans ?? []).map((x) => [x.project_id, x]));
-  const line = plans ? await maybe('capex/control') : null;
-  const total = (k) => (plans?.length ? plans.reduce((s, x) => s + (x[k] ?? 0), 0) : null);
+  const shown = (plans ?? []).filter((x) => all.some((p) => p.id === x.project_id));
+  const line = (plans ? await maybe('capex/control') : null)?.filter((x) => !only || x.project_id === only);
+  const total = (k) => (shown.length ? shown.reduce((s, x) => s + (x[k] ?? 0), 0) : null);
   return page('Projects & Budget', 'Every project with its approved budget and what has been ordered.', manage && [
     act('New project', { primary: true, fields: [{ name: 'code', required: true, help: 'A short unique code.' }, ...projectFields(), { name: 'business_model', type: 'select', required: true, options: MODELS }],
       run: (v) => post('projects', v), after: (p) => go(`#/budget/${p.id}`) }),
@@ -168,10 +170,10 @@ const plainQty = (r) => value('quantity', r.quantity).replaceAll(',', '');
 
 /* ---------- Material Master: the screen already connected, shown here ---------- */
 
-export async function materialMaster() {
+export async function materialMaster(route) {
   document.getElementById('main').className = 'frame';
   await get('auth/session');   // so that an ended session is noticed here, not inside
-  return h('iframe', { src: '/material-master/index.html', title: 'Material Master' });
+  return h('iframe', { src: `/material-master/index.html${route.params.get('project_id') ? `#${route.params.get('project_id')}` : ''}`, title: 'Material Master' });
 }
 
 /* ---------- Service Master ---------- */
@@ -187,7 +189,7 @@ export function serviceMaster(route) {
     ['items', 'Services', async () => {
       const cats = await get('services/categories');
       const after = route.params.get('after');
-      const found = await get('services/items', { search: route.params.get('q'), category_id: route.params.get('category'), status: route.params.get('status'), after_code: after, limit: 100 });
+      const found = await get('services/items', { project_id: route.params.get('project_id'), search: route.params.get('q'), category_id: route.params.get('category'), status: route.params.get('status'), after_code: after, limit: 100 });
       const cat = new Map(cats.map((c) => [c.id, c.name]));
       return [filters(route, [['q', 'Search', 'text'], ['category', 'Category', cats.map((c) => [c.id, c.name])], ['status', 'Status', ['active', 'inactive']]]),
         card(`${found.total} services`, await table(found.items, [['service_code', 'Code'], 'title', ['Category', (s) => cat.get(s.category_id) ?? '—'], 'unit', ['sac_code', 'SAC'], 'scope_of_work', 'status'], {

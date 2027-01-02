@@ -201,8 +201,9 @@ register(name, reader)           wiring, called only by app.main.wire_analytics
 
 ## Added for the approved design v2.5 (2 Jan 2027)
 
-- **Needs your attention** on the CEO Summary: at most twelve lines read off the same figures,
-  each with the screen that explains it. "High" is over an approved budget, penalty at risk, a
-  condition a person rated high, or an overdue bill; the rest is "medium".
-- **Approvals waiting by designation**, and per project the items late to buy and the penalty at
-  risk. Project health as red, yellow or green still waits for the founder's rule.
+- **Needs CEO attention** lists the records themselves (`desk.attention`): items past their RFQ
+  date, late orders, bids above the CAPEX rate, invoices that do not match. **Also worth a look**
+  (`also_attention`) adds what has no single record: orders over the approved CAPEX, penalty at
+  risk, conditions a person rated high, overdue bills, low stock.
+- **Project health** is red with three items late to buy or any late order, watch with one or two
+  items late, otherwise on track. It is the design's rule, not one the founder has set.

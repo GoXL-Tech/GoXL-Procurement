@@ -12,12 +12,12 @@ const around = (...body) => h('div.gate', null,
 const frame = (title, note, ...body) => around(h('h1', { style: 'margin-bottom:14px' }, title), card(null, [note && h('p.muted', null, note), ...body]));
 
 /** The kinds of company a demonstration can be opened as: its name, what it shows, what its
- * modules are called and which are off. `project` is the one its screens open on. */
+ * modules are called and which are off. */
 const MARKET = 'Tender BOQ with quantity formulas, LD / long-lead planning, negotiation & reverse auction, market benchmarks.';
 const KINDS = {
-  mfg: { name: 'Manufacturer – plant capex', says: 'Capex package list, commissioning-driven planning, machinery RFQs with FAT terms, spares & warranty review. Demo project: Halol Press Line Expansion.', names: ['Capex Approval & Plan', 'Capex Package Setup'], project: 'MFG-002' },
+  mfg: { name: 'Manufacturer – plant capex', says: 'Capex package list, commissioning-driven planning, machinery RFQs with FAT terms, spares & warranty review. Demo project: Halol Press Line Expansion.', names: ['Capex Approval & Plan', 'Capex Package Setup'] },
   epc: { name: 'EPC contractor', says: `${MARKET} Demo project: Dahej Petrochemical Utilities Complex.`, names: ['Tender & Project Plan', 'Project & CAPEX Setup'] },
-  gen: { name: 'Generic contractor', says: 'Lean flow: RFQ → comparison → approval, fixed-price contract review. Market intelligence and negotiation are switched off. Demo project: Corporate Campus MEP & Fit-out.', names: ['Contract & Project Plan', 'Project Setup'], off: 'market, negotiation', project: 'DEMO-GEN' },
+  gen: { name: 'Generic contractor', says: 'Lean flow: RFQ → comparison → approval, fixed-price contract review. Market intelligence and negotiation are switched off. Demo project: Corporate Campus MEP & Fit-out.', names: ['Contract & Project Plan', 'Project Setup'], off: 'market, negotiation' },
 };
 
 /** The logins of the invented company. The back end gives none unless it runs a demonstration. */
@@ -25,7 +25,6 @@ export const demo = {
   logins: [],
   get kind() { const k = keep.get('demo'); return KINDS[k] ? k : 'epc'; },
   set kind(k) { keep.set('demo', k); },
-  get project() { return KINDS[demo.kind].project; },
   /** Those of the kind of company chosen on the sign-in page. */
   people: () => demo.logins.filter((p) => p.kinds.includes(demo.kind)),
   /** Whose login is in use: the same name may work for two of the companies. */

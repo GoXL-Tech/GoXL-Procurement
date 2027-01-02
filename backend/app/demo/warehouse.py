@@ -4,7 +4,7 @@ projects were begun before the company had a BOQ in the system, and they stay as
 
 from __future__ import annotations
 
-from app.demo.people import EPC, EVERYONE
+from app.demo.people import EPC
 from app.demo.seed import Filler, day, deliver
 
 CODE, MONTHS, BEGAN = "EPC-003", 9, -130
@@ -55,7 +55,7 @@ def fill(f: Filler) -> None:
         location="GIDC Savli, Vadodara, Gujarat",
     )["project_id"]
     f.ids[CODE] = made
-    for person in EVERYONE:
+    for person in f.firm.people:
         if person.role in ("project_manager", "engineer_in_charge") and EPC in person.projects:
             f.post(
                 "admin",

@@ -86,14 +86,18 @@ def _dump(items: list[AllocationIn]) -> list[dict[str, Any]]:
 
 
 @router.get("/bulk-orders/summary")
-def summary(ctx: ViewCtx) -> dict[str, Any]:
+def summary(ctx: ViewCtx, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """The four boxes at the top of the screen."""
-    return service.summary(ctx.db, ctx.principal)
+    return service.summary(ctx.db, ctx.principal, project_id)
 
 
 @router.get("/bulk-orders")
-def orders(ctx: ViewCtx, tab: Literal["active", "all"] = "all") -> list[dict[str, Any]]:
-    return service.listing(ctx.db, ctx.principal, tab=tab)
+def orders(
+    ctx: ViewCtx,
+    tab: Literal["active", "all"] = "all",
+    project_id: uuid.UUID | None = None,
+) -> list[dict[str, Any]]:
+    return service.listing(ctx.db, ctx.principal, tab=tab, project_id=project_id)
 
 
 @router.get("/bulk-orders/before-ordering")

@@ -104,9 +104,9 @@ class TermsIn(BaseModel):
 
 
 @router.get("/counts", dependencies=[Licensed])
-def counts(ctx: ViewerDep) -> dict[str, Any]:
+def counts(ctx: ViewerDep, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """Live orders and their value, awaiting acknowledgement, overdue."""
-    return service.counts(ctx.db, ctx.principal)
+    return service.counts(ctx.db, ctx.principal, project_id=project_id)
 
 
 @router.get("", dependencies=[Licensed])

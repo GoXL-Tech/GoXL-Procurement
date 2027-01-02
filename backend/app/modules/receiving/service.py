@@ -687,10 +687,15 @@ def confirm(
     return grn(db, actor, grn_id)
 
 
-def summary(db: Session, actor: Principal) -> dict[str, Any]:
+def of_project(rows: list[dict[str, Any]], project_id: uuid.UUID | None) -> list[dict[str, Any]]:
+    """The rows of one project, or all of them when none is chosen."""
+    return [r for r in rows if project_id is None or str(r["project_id"]) == str(project_id)]
+
+
+def summary(db: Session, actor: Principal, project_id: uuid.UUID | None = None) -> dict[str, Any]:
     """The screen's count boxes."""
-    expected = deliveries(db, actor)
-    history = grns(db, actor)
+    expected = of_project(deliveries(db, actor), project_id)
+    history = of_project(grns(db, actor), project_id)
     out: dict[str, Any] = {
         "expected_deliveries": len(expected),
         "overdue": sum(1 for d in expected if d["overdue"]),

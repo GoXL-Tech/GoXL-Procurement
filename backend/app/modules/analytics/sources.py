@@ -61,6 +61,7 @@ READERS = (
     "requisition_list",  # requisitions: the ones this person may open
     "rfq_list",  # rfq: the ones this person may open
     "rfq_vendors",  # rfq: who was invited
+    "comparison",  # quotations: one RFQ's quotes against its tender and CAPEX rates
     "quoted_vendors",  # quotations: who has answered
     "award_statuses",  # quotations: awards waiting for approval or approved
     "order_list",  # purchase_orders: the ones this person may open
@@ -109,8 +110,7 @@ ABSENT: dict[str, str] = {
         " rate on the materials ordered; the **planned** saving is on the CAPEX plan." + ASK
     ),
     "committed_by_department": (
-        "Committed value per department. A purchase order carries its project, not a"
-        " department, and no module publishes the department behind an order."
+        "Committed value per department, from the requisition behind each purchase order." + ASK
     ),
     "overdue_to_procure": (
         "Planned materials past the date to send their RFQ, and the liquidated damages that"

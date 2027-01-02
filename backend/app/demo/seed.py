@@ -1,7 +1,8 @@
-"""Fill an empty database with the invented company, once: `python -m app.demo.seed`.
+"""Fill an empty database with the invented companies, once: `python -m app.demo.seed`.
 
-The company is the reference prototype's: `meridian.json` holds its records, with every date
-as days from today, so that its screens and ours show the same figures on any day.
+They are the reference prototype's three kinds of company: `meridian.json` holds the records
+of their projects, with every date as days from today, so that its screens and ours show the
+same figures on any day. Each company gets the records of its own projects.
 
 Everything goes in through the API, as people would do it, so every module is connected to
 the next one here for the same reason it is in real use. Only these are written
@@ -29,17 +30,17 @@ from app.core.config import Environment, get_settings
 from app.core.db import owner_engine, tenant_session
 from app.core.principal import OrgKind
 from app.demo.people import (
-    CAMPUS_COMPANY,
     COMPANY,
     EPC,
-    EVERYONE,
+    FIRMS,
     GEN,
-    KEY_OF,
+    JAMNAGAR,
     MFG,
     PASSWORD,
+    PUNE,
     SELLERS,
     STORY,
-    Person,
+    Firm,
     Seller,
     email,
     passwords,
@@ -54,12 +55,6 @@ TODAY = dt.date.today()
 YEAR = (TODAY - dt.timedelta(days=30)).year  # when most of the story happened: its numbers
 LINKED_FROM = "2026-09-01"
 
-PROJECTS = {p["code"]: p for p in STORY["projects"]}
-ITEMS = {i["code"]: i for i in STORY["items"]}
-BOQ = {c: i for c, i in ITEMS.items() if not i.get("nonBoq")}
-MATERIALS = {c: i for c, i in BOQ.items() if not i.get("svc")}
-SERVICES = {c: i for c, i in BOQ.items() if i.get("svc")}
-REQUISITIONS = {r["no"]: r for r in STORY["reqs"]}
 # The official index each of these follows.
 INDEX = {
     "STL-001": "1314040004", "STL-002": "1314040000", "CEM-001": "1313050003",
@@ -77,7 +72,7 @@ SEES = (
 RIGHTS = {
     "ceo": "projects.view_all requisitions.view_all rfq.view_all quotations.view_all"
     " purchase_orders.view_all history.view reporting.view reporting.reports.view capex.view"
-    " payables.view invoices.view negotiation.view",
+    " payables.view invoices.view negotiation.view workflow.view_all",
     "procurement_manager": "history.view requisitions.raise rfq.create rfq.release quotations.award"
     " purchase_orders.cancel materials.manage services.manage vendors.manage reporting.import"
     " capex.view",
@@ -99,7 +94,8 @@ ON = {
     MFG: {"project_manager": "neha", "site": "meenal", "store": "imran"},
     GEN: {"project_manager": "project", "site": "site", "store": "store"},
 }
-# Who manages each store, and who takes material in there.
+ON |= {JAMNAGAR: ON[EPC], PUNE: ON[MFG]}
+# Who manages each store, and who takes material in there. The other stores say so themselves.
 KEEPERS = {
     "Dahej Site Store 1": ("store", "mahesh"),
     "Dahej Site Yard A": ("kiran", "chirag"),
@@ -154,12 +150,30 @@ def gstin(company: str, state: str) -> tuple[str, str]:
 
 
 class Filler:
-    """Makes the calls, and remembers who is who."""
+    """Fills one company: makes the calls, and remembers who is who. `first` filled the company
+    before it, whose vendors also sell to this one."""
 
-    def __init__(self, client: Any) -> None:
-        self.client = client
+    def __init__(self, client: Any, firm: Firm, first: Filler | None = None) -> None:
+        self.client, self.firm, self.first = client, firm, first
         self.who: dict[str, dict[str, str]] = {}
         self.ids: dict[str, str] = {}
+        self.projects = {p["code"]: p for p in self.story("projects", "code")}
+        self.items = {i["code"]: i for i in self.story("items")}
+        self.boq = {c: i for c, i in self.items.items() if not i.get("nonBoq")}
+        self.materials = {c: i for c, i in self.boq.items() if not i.get("svc")}
+        self.services = {c: i for c, i in self.boq.items() if i.get("svc")}
+        self.requisitions = {r["no"]: r for r in self.story("reqs")}
+        self.key_of = {p.name: p.key for p in firm.people}
+        users = {p.user_id: p.key for p in firm.people}
+        self.keepers = {
+            s["name"]: KEEPERS.get(s["name"])
+            or (users[s["manager"]], users.get(s["in_charge"] or "", ""))
+            for s in self.story("stores")
+        }
+
+    def story(self, name: str, by: str = "project") -> list[dict[str, Any]]:
+        """The records of this company's projects."""
+        return [row for row in STORY[name] if row[by] in self.firm.projects]
 
     def call(self, who: str, method: str, path: str, **kw: Any) -> Any:
         self.client.cookies.clear()
@@ -224,14 +238,13 @@ def numbered(function: str, written: str) -> Iterator[None]:
 # -- the company, its people and its vendors --------------------------------------------------
 
 
-def company(
-    f: Filler, name: str, staff: tuple[Person, ...], model: str = "epc", without: str = ""
-) -> uuid.UUID:
-    """A buyer with every module switched on but those in `without`, and its people."""
+def company(f: Filler) -> uuid.UUID:
+    """A buyer with every module it uses switched on, and its people."""
     from app.cli import bootstrap_platform
     from app.core.registry_state import get_registry
     from app.platform.identity.public import VerifiedContact, create_user
 
+    name, model, _, staff, without = f.firm
     platform, org = bootstrap_platform("GoXL"), uuid.uuid4()
     with owner_engine().begin() as conn:
         conn.execute(
@@ -299,7 +312,12 @@ def company(
         "admin",
         "PATCH",
         "organisation/rules",
-        json={"company_size": "medium", "business_model": model, "min_quotations": 2},
+        json={
+            "company_size": "medium",
+            "business_model": model,
+            "min_quotations": 2,
+            "plan_due_soon_days": 14,
+        },
     )
     for p in staff:
         if p.role in RIGHTS or p.role in ONLY:
@@ -309,13 +327,16 @@ def company(
 
 
 def projects(f: Filler) -> None:
-    for code, p in PROJECTS.items():
+    # The newest project is listed first, and the one with a history belongs there.
+    for code, p in reversed(f.projects.items()):
         draft = f.post(
             "admin",
             "capex/drafts",
             code=code,
             name=p["name"],
-            business_model="epc" if code == EPC else "manufacturing_capex",
+            business_model={"epc": "epc", "general_contractor": "other"}.get(
+                f.firm.model, "manufacturing_capex"
+            ),
             client=p["client"],
             contract_value_paise=paise(p["value"]),
             duration_months=p["months"],
@@ -325,7 +346,9 @@ def projects(f: Filler) -> None:
             target_saving_bp=round((1 - p["capex"] / p["tender"]) * 10_000),
         )["id"]
         left = p["tender"]
-        for item in (i for i in BOQ.values() if i["project"] == code):
+        for item in (i for i in f.boq.values() if i["project"] == code):
+            if p.get("sample") and item.get("svc"):
+                continue  # in those two documents the services come on top of the tender value
             left -= item["tender"] * item["approved"]
             f.post(
                 "admin",
@@ -337,15 +360,16 @@ def projects(f: Filler) -> None:
                 line_type="service" if item.get("svc") else "material",
                 item_code=item["code"],
             )
-        f.post(
-            "admin",
-            f"capex/drafts/{draft}/lines",
-            description="Balance of tender scope, not yet broken into items",
-            uom="Lot",
-            tender_rate_paise=paise(left),
-            quantity="1",
-            line_type="service",
-        )
+        if left >= 1:
+            f.post(
+                "admin",
+                f"capex/drafts/{draft}/lines",
+                description="Balance of tender scope, not yet broken into items",
+                uom="Lot",
+                tender_rate_paise=paise(left),
+                quantity="1",
+                line_type="service",
+            )
         f.put(
             "admin",
             f"capex/drafts/{draft}/departments",
@@ -353,7 +377,7 @@ def projects(f: Filler) -> None:
                 {
                     "name": d["name"],
                     "capex_share_bp": d["share"] * 100,
-                    "head_user_id": f.ids[KEY_OF[d["head"]]],
+                    "head_user_id": f.ids[f.key_of[d["head"]]],
                 }
                 for d in [
                     *(d for d in STORY["departments"] if d["project"] == code),
@@ -372,7 +396,7 @@ def projects(f: Filler) -> None:
                 quoted_text=c["term"],
                 risk=c["risk"].lower(),
             )
-        for person in EVERYONE:
+        for person in f.firm.people:
             if person.role not in ("super_admin", "ceo") and code in person.projects:
                 f.post(
                     "admin",
@@ -382,16 +406,17 @@ def projects(f: Filler) -> None:
                 )
         for d in f.call("admin", "GET", f"projects/{made}/departments"):
             f.ids[f"{code} {d['name']}"] = d["id"]
-        opening(f, code)
-    for s in STORY["stores"]:
+        if p["base"]["poCount"]:
+            opening(f, code)
+    for s in f.story("stores"):
         f.ids[s["name"]] = f.post(
             "admin",
             "inventory/stores",
             project_id=f.ids[s["project"]],
             name=s["name"],
             kind=s["kind"],
-            manager_user_id=f.ids[KEEPERS[s["name"]][0]],
-            in_charge_user_id=f.ids.get(KEEPERS[s["name"]][1]),
+            manager_user_id=f.ids[f.keepers[s["name"]][0]],
+            in_charge_user_id=f.ids.get(f.keepers[s["name"]][1]),
         )["id"]
     f.put(
         "admin",
@@ -433,7 +458,7 @@ def exact_budget(project: str, budget: int) -> None:
 
 def opening(f: Filler, code: str) -> None:
     """What the project had bought before the company used this system."""
-    base, first = PROJECTS[code]["base"], TODAY.replace(day=1)
+    base, first = f.projects[code]["base"], TODAY.replace(day=1)
     monthly = [paise(v) for v in base["monthly"]]
     months = [first]
     while len(months) < len(base["monthly"]):
@@ -471,7 +496,7 @@ def masters(f: Filler) -> None:
             )["id"]
         return groups[where + name]
 
-    for code, i in MATERIALS.items():
+    for code, i in f.materials.items():
         made = f.ids[code] = f.post(
             "admin",
             "materials/items",
@@ -488,7 +513,7 @@ def masters(f: Filler) -> None:
                 commodity_code=INDEX[code],
                 base_month=LINKED_FROM,
             )
-    for code, i in SERVICES.items():
+    for code, i in f.services.items():
         f.ids[code] = f.post(
             "admin",
             "services/items",
@@ -502,7 +527,7 @@ def masters(f: Filler) -> None:
 
 def rates(f: Filler) -> None:
     """The rates the buyer set by hand, over those the tender's quantities brought."""
-    for code, i in BOQ.items():
+    for code, i in f.boq.items():
         kind = "services" if i.get("svc") else "materials"
         market = i.get("std") or round(i["capex"] * 0.98, 2)
         line = f.put(
@@ -519,7 +544,7 @@ def rates(f: Filler) -> None:
 def openings(f: Filler) -> None:
     """What each project had bought before this system, 3% under the approved rate. Entered
     after the buying: as in the prototype, one request asks for more than is then left."""
-    for i in STORY["items"]:
+    for i in f.items.values():
         if i.get("before"):
             f.put(
                 "admin",
@@ -529,8 +554,15 @@ def openings(f: Filler) -> None:
             )
 
 
-def vendor(f: Filler, s: Seller, upto: str = "approved") -> None:
-    """Registers itself, is invited, checked by one person and approved by another."""
+def vendor(f: Filler, s: Seller) -> None:
+    """Registers itself, unless it has for the company before; is invited, checked by one
+    person and approved by another."""
+    if f.first:
+        f.who[s.key] = f.first.who[s.key]
+        for paper in ("", " gst_certificate", " pan_card", " account", " cheque"):
+            f.ids[s.key + paper] = f.first.ids[s.key + paper]
+        accept(f, s)
+        return
     asked = f.post("", "auth/otp/request", channel="email", destination=seller_email(s))
     sent = f.client.app.state.messaging.email.sent[-1].body
     code = re.search(r"\b(\d{6})\b", sent)
@@ -567,23 +599,7 @@ def vendor(f: Filler, s: Seller, upto: str = "approved") -> None:
             data={"doc_type": kind},
             files={"file": (f"{kind}.pdf", PDF + uuid.uuid4().bytes, "application/pdf")},
         )["id"]
-    rel = f.ids[f"rel {s.key}"] = f.post(
-        "admin", "vendors/relationships", gstin=tax_no, categories=list(s.categories)
-    )["id"]
-    if upto == "invited":
-        return
-    f.post(s.key, f"vendors/me/relationships/{rel}/accept")
-    if upto == "to check":
-        return
-    for kind in ("gst_certificate", "pan_card"):
-        f.post(
-            "manager", f"vendors/relationships/{rel}/documents/{f.ids[f'{s.key} {kind}']}/accept"
-        )
-    f.post("manager", f"vendors/relationships/{rel}/check/mark_checked")
-    if upto == "to approve":
-        return
-    f.post("admin", f"vendors/relationships/{rel}/approve")
-    account = f.post(
+    f.ids[f"{s.key} account"] = f.post(
         s.key,
         "vendors/me/bank-accounts",
         account_holder=s.company,
@@ -593,15 +609,31 @@ def vendor(f: Filler, s: Seller, upto: str = "approved") -> None:
         account_type="current",
         account_number=str(10**11 + len(f.ids)),
     )["id"]
-    cheque = f.call(
+    f.ids[f"{s.key} cheque"] = f.call(
         s.key,
         "POST",
         "vendors/me/documents",
-        data={"doc_type": "cancelled_cheque", "bank_account_id": account},
+        data={"doc_type": "cancelled_cheque", "bank_account_id": f.ids[f"{s.key} account"]},
         files={"file": ("cheque.pdf", PDF + uuid.uuid4().bytes, "application/pdf")},
-    )
-    f.post("admin", f"vendors/relationships/{rel}/documents/{cheque['id']}/accept")
-    f.post("admin", f"vendors/relationships/{rel}/bank-accounts/{account}/verify")
+    )["id"]
+    accept(f, s)
+
+
+def accept(f: Filler, s: Seller) -> None:
+    rel = f.ids[f"rel {s.key}"] = f.post(
+        "admin",
+        "vendors/relationships",
+        gstin=gstin(s.company, s.state)[0],
+        categories=list(s.categories),
+    )["id"]
+    here = f"vendors/relationships/{rel}"
+    f.post(s.key, f"vendors/me/relationships/{rel}/accept")
+    for kind in ("gst_certificate", "pan_card"):
+        f.post("manager", f"{here}/documents/{f.ids[f'{s.key} {kind}']}/accept")
+    f.post("manager", f"{here}/check/mark_checked")
+    f.post("admin", f"{here}/approve")
+    f.post("admin", f"{here}/documents/{f.ids[f'{s.key} cheque']}/accept")
+    f.post("admin", f"{here}/bank-accounts/{f.ids[f'{s.key} account']}/verify")
 
 
 # -- buying -----------------------------------------------------------------------------------
@@ -638,17 +670,17 @@ def approve(f: Filler, request: str, code: str, steps: int = 9, *, done: float =
         )
 
 
-def raised(no: str) -> float:
+def raised(f: Filler, no: str) -> float:
     """When it was asked for. Of two asked for on one day, the later in the list is newer."""
     if no in RAISED:
         return RAISED[no]
-    place = list(REQUISITIONS).index(no) / 1000
-    return float(REQUISITIONS[no]["createdAt"]) - 0.1 + place
+    place, asked = list(f.requisitions).index(no) / 1000, f.requisitions[no]
+    return float(asked["createdAt"]) - 0.1 + place
 
 
 def requisition(f: Filler, r: dict[str, Any], decided: float) -> str:
-    item, code = ITEMS[r["item"]], r["project"]
-    kind = "material" if r["item"] in MATERIALS else "small_store"
+    item, code = f.items[r["item"]], r["project"]
+    kind = "material" if r["item"] in f.materials else "small_store"
     extra: dict[str, Any] = {"item_id": f.ids[r["item"]]} if kind == "material" else {}
     if kind != "material":
         extra = {"description": item["desc"], "uom": UNIT.get(item["uom"], item["uom"])}
@@ -656,7 +688,7 @@ def requisition(f: Filler, r: dict[str, Any], decided: float) -> str:
         kind, extra["sac_code"] = "service", item["hsn"]
     if f"{code} {r['dept']}" in f.ids:
         extra["department_id"] = f.ids[f"{code} {r['dept']}"]
-    who = KEY_OF[r["by"]]
+    who = f.key_of[r["by"]]
     with numbered("requisitions_next_number", r["no"]):
         made = f.post(
             who,
@@ -674,21 +706,21 @@ def requisition(f: Filler, r: dict[str, Any], decided: float) -> str:
     f.ids[r["no"]] = str(made)
     f.post(who, f"requisitions/{made}/submit")
     asked = f.call("admin", "GET", f"requisitions/{made}")["approval_request_id"]
-    alter("requisitions", made, created_at=raised(r["no"]), required_by=r["requiredBy"])
-    alter("approval_requests", asked, created_at=raised(r["no"]))
+    alter("requisitions", made, created_at=raised(f, r["no"]), required_by=r["requiredBy"])
+    alter("approval_requests", asked, created_at=raised(f, r["no"]))
     if r["status"] != "Awaiting Approval":
         approve(f, asked, code, done=decided)
         alter("requisitions", made, decided_at=decided)
     return str(made)
 
 
-def calendar() -> dict[str, dict[str, float]]:
+def calendar(f: Filler) -> dict[str, dict[str, float]]:
     """When each RFQ passed each stage. The order dates are the prototype's; the days before
     them are shared out so that every stage takes, on average, what the prototype shows."""
     orders = {p["rfqId"]: p["issued"] for p in STORY["pos"] if "rfqId" in p}
     plans: dict[str, dict[str, float]] = {}
-    for r in STORY["rfqs"]:
-        at = plans[r["id"]] = {"raised": raised(r["reqNo"])}
+    for r in f.story("rfqs"):
+        at = plans[r["id"]] = {"raised": raised(f, r["reqNo"])}
         if r["id"] in orders:
             at["ordered"] = float(orders[r["id"]]) - 0.1
             at["awarded"] = at["ordered"] - ORDERING
@@ -717,7 +749,7 @@ def calendar() -> dict[str, dict[str, float]]:
 
 def buy(f: Filler, r: dict[str, Any], at: dict[str, float]) -> None:
     """One purchase through an RFQ, as far as the prototype's has gone."""
-    asked, code = REQUISITIONS[r["reqNo"]], REQUISITIONS[r["reqNo"]]["project"]
+    asked, code = f.requisitions[r["reqNo"]], r["project"]
     req = requisition(f, asked, at["decided"])
     alter("requisitions", req, created_at=at["raised"])
     invited = [v.lower() for v in r["invited"]]
@@ -743,7 +775,7 @@ def buy(f: Filler, r: dict[str, Any], at: dict[str, float]) -> None:
                 text("DELETE FROM rfq_vendors WHERE rfq_id = :r AND vendor_org_id = :v"),
                 {"r": rfq, "v": f.ids[spare[0]]},
             )
-    gst = GST.get(ITEMS[asked["item"]]["cat"], 1800)
+    gst = GST.get(f.items[asked["item"]]["cat"], 1800)
     po = next((p for p in STORY["pos"] if p.get("rfqId") == r["id"]), None)
     quotes = r["quotes"]
     if not quotes and po:  # the prototype keeps only the order; its rate was the quote
@@ -937,38 +969,33 @@ def negotiate(f: Filler, rfq: str, story: str, at: dict[str, float]) -> None:
 
 def buying(f: Filler) -> None:
     bulk = bulk_orders(f)
-    dates = calendar()
-    rfqs = {r["reqNo"]: r for r in STORY["rfqs"]}
-    called = {p["reqNo"]: p for p in STORY["pos"] if "bulkNo" in p}
-    for no, r in REQUISITIONS.items():
+    dates = calendar(f)
+    rfqs = {r["reqNo"]: r for r in f.story("rfqs")}
+    called = {p["reqNo"]: p for p in f.story("pos") if "bulkNo" in p}
+    for no, r in f.requisitions.items():
         if no in rfqs:
             buy(f, rfqs[no], dates[rfqs[no]["id"]])
         elif no in called:
             call_off(f, r, called[no], bulk[called[no]["bulkNo"]])
         else:
-            requisition(f, r, min(raised(no) + 1, -0.1))
+            requisition(f, r, min(raised(f, no) + 1, -0.1))
         print("Requisition", no, r["status"])
 
 
 def bulk_orders(f: Filler) -> dict[str, dict[str, Any]]:
-    # The second plant buys the same cement under its own code.
-    f.put(
-        "admin",
-        f"materials/projects/{f.ids[MFG]}/items/{f.ids['CEM-001']}",
-        tender_rate_paise=395_00,
-        capex_rate_paise=385_00,
-        benchmark_rate_paise=377_30,
-        approved_qty="3000",
-    )
     out: dict[str, dict[str, Any]] = {}
     for b in STORY["bulk"]:
+        sites = [a for a in b["allocations"] if a["project"] in f.projects]
+        if not sites:
+            continue
+        others = sum(a["qty"] for a in b["allocations"] if a not in sites)
         made = f.post(
             "manager",
             "bulk-orders",
-            item_id=f.ids[b["item"]],
+            item_id=f.ids[sites[0]["item"]],
             vendor_org_id=f.ids[b["vendor"].lower()],
-            reference_project_id=f.ids[ITEMS[b["item"]]["project"]],
-            quantity=str(b["qty"]),
+            reference_project_id=f.ids[sites[0]["project"]],
+            quantity=str(b["qty"] - others if sites[0]["item"] == b["item"] else sites[0]["qty"]),
             rate_paise=paise(b["rate"]),
             gst_bp=b["gstPct"] * 100,
             freight_per_unit_paise=paise(b["freightPerUnit"]),
@@ -983,11 +1010,11 @@ def bulk_orders(f: Filler) -> dict[str, dict[str, Any]]:
                     "store_id": f.ids[a["siteName"]],
                     "quantity": str(a["qty"]),
                 }
-                for a in b["allocations"]
+                for a in sites
             ],
         )
         if made.get("approval_request_id"):
-            approve(f, made["approval_request_id"], b["allocations"][0]["project"], done=-7)
+            approve(f, made["approval_request_id"], sites[0]["project"], done=-7)
         alter("bulk_orders", made["id"], created_at=b["createdAt"])
         out[b["no"]] = f.call("admin", "GET", f"bulk-orders/{made['id']}")
     return out
@@ -1016,10 +1043,10 @@ def call_off(f: Filler, r: dict[str, Any], po: dict[str, Any], bulk: dict[str, A
 
 def services(f: Filler) -> None:
     f.put("admin", "service-orders/standards", tds_section="194C_company", retention_bp=500)
-    for s in STORY["service_orders"]:
+    for s in f.story("service_orders"):
         code, seller = s["project"], s["vendor"].lower()
         item = next(
-            c for c, i in SERVICES.items() if i["project"] == code and i["desc"] == s["title"]
+            c for c, i in f.services.items() if i["project"] == code and i["desc"] == s["title"]
         )
         o = f.post(
             "officer",
@@ -1103,8 +1130,8 @@ def running_bill(
 
 
 def stock(f: Filler) -> None:
-    for s in STORY["stock"]:
-        keeper, store = KEEPERS[s["site"]][0], f.ids[s["site"]]
+    for s in (s for s in STORY["stock"] if s["site"] in f.keepers):
+        keeper, store = f.keepers[s["site"]][0], f.ids[s["site"]]
         held = f.call(keeper, "GET", f"inventory/stock?store_id={store}")
         there = next((h for h in held if h["item_code"] == s["item"]), None)
         if there:  # a delivery opened this card; the count brings it to the shelf's figure
@@ -1116,7 +1143,7 @@ def stock(f: Filler) -> None:
                 reason="Monthly stock count",
             )
             continue
-        known = {"material_item_id": f.ids[s["item"]]} if s["item"] in MATERIALS else {}
+        known = {"material_item_id": f.ids[s["item"]]} if s["item"] in f.materials else {}
         f.post(
             keeper,
             "inventory/stock",
@@ -1135,7 +1162,7 @@ def stock(f: Filler) -> None:
             ),
         )
     states = {"In use": "in_use", "Idle": "idle", "Under repair": "under_repair"}
-    for a in STORY["assets"]:
+    for a in f.story("assets"):
         made = f.post(
             "admin",
             "inventory/assets",
@@ -1157,7 +1184,7 @@ def stock(f: Filler) -> None:
             )
         else:
             f.post("admin", f"inventory/assets/{made['id']}/status", status=states[a["status"]])
-    for lot in STORY["reusable"]:
+    for lot in f.story("reusable"):
         made = f.post(
             "admin",
             "inventory/reusable",
@@ -1174,26 +1201,23 @@ def stock(f: Filler) -> None:
 
 
 def planning(f: Filler) -> None:
-    for code, qty, on_site, lead in (
-        ("CU-002", 4500, 54, 21),
-        ("VLV-001", 60, 61, 45),
-        ("PIP-001", 1100, 41, 30),
-        ("HYD-001", 4, 50, 60),
-        ("PLC-001", 3, 90, 70),
-        ("TLG-001", 120, 35, 14),
-    ):
-        f.post(
-            "officer",
-            f"planner/projects/{f.ids[ITEMS[code]['project']]}/items",
-            project_line_id=f.ids[f"line {code}"],
-            quantity=str(qty),
-            needed_on_site=day(on_site),
-            lead_time_days=lead,
-        )
+    """The prototype's plan. Its time to buy counts 21 days to compare and order as well."""
+    for code, p in f.projects.items():
+        for row in p["plan"]:
+            f.post(
+                "officer",
+                f"planner/projects/{f.ids[code]}/items",
+                project_line_id=f.ids[f"line {row['code']}"],
+                quantity=str(row["qty"]),
+                needed_on_site=day(row["needBy"]),
+                lead_time_days=row["needBy"] - row["rfqBy"],
+                department_id=f.ids[f"{code} {f.items[row['code']]['dept']}"],
+                note="The lead time includes 21 days to compare and order",
+            )
 
 
 def accounts(f: Filler) -> None:
-    for b in STORY["bills"]:
+    for b in f.story("bills"):
         f.post(
             "accounts",
             "payables/bills",
@@ -1232,6 +1256,9 @@ def prices(f: Filler) -> None:
         data={"confirm": "true"},
         files={"file": ("past-purchases.csv", PAST.read_bytes(), "text/csv")},
     )
+    if f.first:  # every company reads the same government prices
+        f.ids["prices"] = f.first.ids["prices"]
+        return
     from app.modules.market_rates.fetch import fetch_and_load
 
     platform = uuid.UUID(f.ids["platform"])
@@ -1249,6 +1276,7 @@ STATES = {
     "Telangana": "36", "West Bengal": "19",
 }  # fmt: skip
 WORKS = ("contractor", "service_provider")
+BASE = uuid.uuid4()  # the same firms for every company
 STANDING = {
     "Approved": "approved", "Pending Verification": "pending_check",
     "Blacklisted": "blacklisted", "Suspended": "suspended",
@@ -1271,7 +1299,7 @@ def vendor_base(f: Filler, org: uuid.UUID) -> None:
         first = f"{STATES[v['state']]}{pan}1Z"
         rows.append(
             {
-                "v": uuid.uuid4(), "r": uuid.uuid4(), "o": org, "by": f.ids["admin"],
+                "v": uuid.uuid5(BASE, v["id"]), "r": uuid.uuid4(), "o": org, "by": f.ids["admin"],
                 "name": v["name"], "gst": first + gstin_check_digit(first), "pan": pan,
                 "contact": v["contact"], "email": f"sales@{v['id'].lower()}.example",
                 "city": v["city"], "state": v["state"], "kind": kind,
@@ -1282,26 +1310,33 @@ def vendor_base(f: Filler, org: uuid.UUID) -> None:
                 **v["scores"],
             }
         )  # fmt: skip
+    firms = (
+        "INSERT INTO organisations (id, kind, name, status) VALUES (:v, 'vendor', :name, 'active')",
+        "INSERT INTO organisation_profiles (org_id, org_kind, legal_name, gstin, pan, city,"
+        " state, contact_name, contact_email) VALUES (:v, 'vendor', :name, :gst, :pan, :city,"
+        " :state, :contact, :email)",
+        "INSERT INTO vendor_profiles (org_id, display_name, gstin, pan, contact_name,"
+        " contact_email, city, state, vendor_kind, vendor_type, product_categories,"
+        " service_categories, registered_by_org)"
+        " VALUES (:v, :name, :gst, :pan, :contact, :email, :city, :state, :kind,"
+        " :trade, :goods, :works, :o)",
+    )
+    known = (
+        "INSERT INTO buyer_vendor_relationships (id, org_id, vendor_org_id, buyer_name,"
+        " status, initiated_by, categories, created_by, vendor_since)"
+        " VALUES (:r, :o, :v, :company, :status, 'buyer', :cats, :by, :since)"
+    )
+    record = (
+        "INSERT INTO vendor_opening_records (org_id, vendor_org_id, orders, price_pct,"
+        " delivery_pct, quality_pct, terms_pct, on_time_pct, updated_by) VALUES (:o, :v,"
+        " :orders, :price, :delivery, :quality, :terms, :on_time, :by)"
+    )
+    before = [row for row in rows if row["orders"]]
     with owner_engine().begin() as conn:
-        for written in (
-            "INSERT INTO organisations (id, kind, name, status) VALUES (:v, 'vendor', :name,"
-            " 'active')",
-            "INSERT INTO organisation_profiles (org_id, org_kind, legal_name, gstin, pan, city,"
-            " state, contact_name, contact_email) VALUES (:v, 'vendor', :name, :gst, :pan, :city,"
-            " :state, :contact, :email)",
-            "INSERT INTO vendor_profiles (org_id, display_name, gstin, pan, contact_name,"
-            " contact_email, city, state, vendor_kind, vendor_type, product_categories,"
-            " service_categories, registered_by_org)"
-            " VALUES (:v, :name, :gst, :pan, :contact, :email, :city, :state, :kind,"
-            " :trade, :goods, :works, :o)",
-            "INSERT INTO buyer_vendor_relationships (id, org_id, vendor_org_id, buyer_name,"
-            " status, initiated_by, categories, created_by, vendor_since)"
-            " VALUES (:r, :o, :v, :company, :status, 'buyer', :cats, :by, :since)",
-            "INSERT INTO vendor_opening_records (org_id, vendor_org_id, orders, price_pct,"
-            " delivery_pct, quality_pct, terms_pct, on_time_pct, updated_by) VALUES (:o, :v,"
-            " :orders, :price, :delivery, :quality, :terms, :on_time, :by)",
-        ):
-            conn.execute(text(written), [{**row, "company": COMPANY} for row in rows])
+        for written in firms if f.first is None else ():
+            conn.execute(text(written), rows)
+        conn.execute(text(known), [{**row, "company": f.firm.name} for row in rows])
+        conn.execute(text(record), before)
     print("Vendors known before:", len(rows))
 
 
@@ -1334,7 +1369,8 @@ HAPPENED = {
     "invoices.%": "SELECT submitted_at + interval '1 day' FROM purchase_invoices WHERE id = {id}",
     "bulk_orders.order_placed": "SELECT created_at FROM bulk_orders WHERE id = {id}",
     "bulk_orders.call_off_released": "SELECT released_at FROM bulk_call_offs"
-    " WHERE number = e.data->>'call_off'",
+    " WHERE number = e.data->>'call_off'"
+    " AND org_id = e.org_id",
     "service_orders.order_created": "SELECT created_at FROM service_orders WHERE id = {id}",
     "service_orders.order_acknowledged": "SELECT released_at + interval '4 hours'"
     " FROM service_orders WHERE id = {id}",
@@ -1430,6 +1466,37 @@ def shown_passwords() -> None:
     assert done == len(passwords()), done
 
 
+def fill(f: Filler) -> uuid.UUID:
+    """One company, from its first login to its last bill."""
+    print("--", f.firm.name)
+    org = company(f)
+    prices(f)
+    masters(f)
+    projects(f)
+    rates(f)
+    records = {v["id"].lower(): v for v in STORY["vendors"]}
+    for s in SELLERS:
+        vendor(f, s)
+        earlier = records[s.key]
+        f.put(
+            "admin",
+            f"vendors/relationships/{f.ids[f'rel {s.key}']}/opening-record",
+            orders=max(earlier["orders"], 1),
+            on_time_pct=earlier["onTime"],
+            **{f"{part}_pct": score for part, score in earlier["scores"].items()},
+        )
+    print("Vendors with a login:", len(SELLERS))
+    vendor_base(f, org)
+    buying(f)
+    openings(f)
+    services(f)
+    stock(f)
+    planning(f)
+    accounts(f)
+    deliver()
+    return org
+
+
 def main() -> int:
     settings = get_settings()
     if settings.environment is Environment.PRODUCTION or not settings.demo:
@@ -1449,65 +1516,28 @@ def main() -> int:
 
     from fastapi.testclient import TestClient
 
-    from app.demo import campus, warehouse
+    from app.demo import warehouse
     from app.main import create_app
 
+    made: dict[str, uuid.UUID] = {}
     with TestClient(create_app(), base_url="https://demo.invalid") as client:
-        f = Filler(client)
-        org = company(f, COMPANY, EVERYONE)
-        prices(f)
-        masters(f)
-        projects(f)
-        rates(f)
-        records = {v["id"].lower(): v for v in STORY["vendors"]}
-        for n, s in enumerate(SELLERS):
-            vendor(f, s)
-            earlier = records[s.key]
-            f.put(
-                "admin",
-                f"vendors/relationships/{f.ids[f'rel {s.key}']}/opening-record",
-                orders=max(earlier["orders"], 1),
-                on_time_pct=earlier["onTime"],
-                **{f"{part}_pct": earlier["scores"][part] for part in earlier["scores"]},
-            )
-            print("Vendor", n + 1, s.company)
-        vendor_base(f, org)
-        for waiting, name, person, upto in (
-            ("zenith", "Zenith Pumps Works", "Leela Nair", "to check"),
-            ("vertex", "Vertex Fasteners", "Arun Pillai", "to approve"),
-            ("coastal", "Coastal Paints & Coatings", "Rita Fernandes", "invited"),
-        ):
-            vendor(
-                f,
-                Seller(
-                    waiting,
-                    name,
-                    person,
-                    "Surat",
-                    "Gujarat",
-                    "material_supplier",
-                    "trader",
-                    ("Pumps",),
-                ),
-                upto,
-            )
-        buying(f)
-        openings(f)
-        services(f)
-        stock(f)
-        planning(f)
-        accounts(f)
-        deliver()
+        first: Filler | None = None
+        for firm in FIRMS:
+            f = Filler(client, firm, first)
+            made[firm.name] = fill(f)
+            first = first or f
         history()
-        warehouse.fill(f)
-        second = campus.fill(f)
+        assert first is not None
+        warehouse.fill(first)
     shown_passwords()
     with owner_engine().begin() as conn:
-        for made, name in ((second, CAMPUS_COMPANY), (org, COMPANY)):
+        # The one asked about above comes last: with it, the filling is complete.
+        for name in sorted(made, key=lambda n: n == COMPANY):
             conn.execute(
-                text("UPDATE organisations SET name = :n WHERE id = :i"), {"n": name, "i": made}
+                text("UPDATE organisations SET name = :n WHERE id = :i"),
+                {"n": name, "i": made[name]},
             )
-    print("Filled:", COMPANY)
+    print("Filled:", ", ".join(made))
     return 0
 
 

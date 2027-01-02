@@ -15,6 +15,9 @@ import datetime as dt
 import json
 from typing import Any
 
+from sqlalchemy import text
+
+from app.core.db import owner_engine
 from app.core.principal import OrgKind
 from app.core.registry_state import get_registry
 from app.platform.relay.public import drain
@@ -215,11 +218,21 @@ def test_one_purchase_from_need_to_payment(acx: Acx) -> None:
     assert (head["invoiced_paise"], head["paid_paise"]) == (total, total)
     assert head["stock_value_paise"] == held["value_paise"]
     assert head["bills_overdue"] == 0
+    with owner_engine().begin() as conn:  # the requisition was raised without naming one
+        conn.execute(
+            text(
+                "UPDATE requisitions SET department_id = (SELECT id FROM project_departments"
+                " WHERE project_id = :p) WHERE id = :r"
+            ),
+            {"p": ready.project_id, "r": ready.requisition_id},
+        )
     ceo = call("GET", "analytics/ceo-summary", admin)
     assert ceo["headline"]["achieved_saving_paise"] == saving
     assert ceo["projects"][0]["achieved_saving_paise"] == saving
     assert ceo["figures"]["negotiations"]["finalised"] == 1
-    assert {a["id"] for a in ceo["not_available"]} == {"committed_by_department", "project_health"}
+    assert ceo["not_available"] == []
+    assert ceo["projects"][0]["health"] == "on_track"
+    assert [d["committed_paise"] for d in ceo["departments"]] == [landed * CEMENT_QTY]
     boards = {
         name: call("GET", "analytics/dashboard", admin, params={"view": name})
         for name in ("management", "procurement", "engineering", "finance")

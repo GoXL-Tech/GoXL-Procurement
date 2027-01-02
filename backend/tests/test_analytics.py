@@ -279,6 +279,36 @@ def test_the_ceo_summary_is_not_the_dashboard_permission(company: Company) -> No
     assert company.dashboard(headers=manager).status_code == 200
 
 
+def test_the_ceo_summary_narrows_to_one_project(company: Company) -> None:
+    other = company.build(code=f"EPC-{uuid.uuid4().hex[:6].upper()}")
+    first = company.plan["project_id"]
+
+    both = company.ceo()
+    only = company.world.client.get(
+        f"{API}/ceo-summary", params={"project_id": first}, headers=company.headers
+    ).json()
+
+    assert {p["project_id"] for p in both["projects"]} == {first, other["project_id"]}
+    assert [p["project_id"] for p in only["projects"]] == [first]
+    assert {d["project_id"] for d in only["departments"]} == {first}
+    assert only["headline"]["projects"] == 1
+    assert (
+        only["headline"]["approved_capex_paise"] * 2 == both["headline"]["approved_capex_paise"]
+    ), "two projects with the same plan"
+    assert both["executive"][0]["text"].startswith("2 projects with approved CAPEX of ")
+    assert only["executive"][0]["text"].startswith("1 project with approved CAPEX of ")
+
+
+def test_a_project_of_another_company_is_not_in_the_ceo_summary(
+    company: Company, world: World
+) -> None:
+    for unknown in (Company(world).plan["project_id"], str(uuid.uuid4())):
+        found = world.client.get(
+            f"{API}/ceo-summary", params={"project_id": unknown}, headers=company.headers
+        )
+        assert found.status_code == 404
+
+
 def test_a_company_that_has_not_licensed_the_dashboard_is_not_told_it_exists(
     world: World,
 ) -> None:
@@ -611,19 +641,17 @@ def test_the_start_page_shows_only_the_steps_a_person_may_open(company: Company)
     assert "requisitions" in some
 
 
-def test_what_needs_the_ceo_is_read_off_the_figures() -> None:
-    from app.modules.analytics.service import _attention
+def test_what_else_needs_the_ceo_is_read_off_the_figures() -> None:
+    from app.modules.analytics.service import _also_attention
 
-    row = {"project_id": "p1", "code": "EPC-1", "approved_capex_paise": 100, "late_orders": 2}
-    row |= {"committed_paise": 150, "ld_exposure_paise": None, "overdue_to_procure": 1}
-    row |= {"tender_conditions": None}
-    found = _attention([row], {"bills_overdue": 1, "bills_overdue_paise": 5_00})
+    row = {"project_id": "p1", "code": "EPC-1", "approved_capex_paise": 100}
+    row |= {"committed_paise": 150, "ld_exposure_paise": None, "tender_conditions": None}
+    figures = {"bills_overdue": 1, "bills_overdue_paise": 5_00, "stock_low_or_finished": 2}
+    found = _also_attention([row], figures)
     assert [(x["severity"], x["page"]) for x in found] == [
         ("high", "budget"),
         ("high", "payables"),
-        ("medium", "planner"),
-        ("medium", "orders"),
+        ("medium", "inventory"),
     ]
-    assert found[2]["text"] == "EPC-1: 1 item past the date to send the RFQ."
-    quiet = {**row, "committed_paise": 50, "late_orders": 0, "overdue_to_procure": 0}
-    assert _attention([quiet], {}) == []
+    assert found[2]["text"] == "2 stock lines low or finished."
+    assert _also_attention([{**row, "committed_paise": 50}], {}) == []

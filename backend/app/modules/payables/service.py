@@ -650,6 +650,7 @@ def list_payments(
     vendor_org_id: uuid.UUID | None = None,
     without_utr: bool = False,
     bank_match: str | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> list[dict[str, Any]]:
     ids = db.scalars(
         text(
@@ -657,9 +658,10 @@ def list_payments(
             " WHERE (CAST(:v AS uuid) IS NULL OR vendor_org_id = :v)"
             " AND (NOT :nu OR (status = 'released' AND utr IS NULL))"
             " AND (CAST(:bm AS text) IS NULL OR (status = 'released' AND bank_match = :bm))"
+            " AND (CAST(:p AS uuid) IS NULL OR project_id = :p)"
             " ORDER BY created_at DESC LIMIT 500"
         ),
-        {"v": vendor_org_id, "nu": without_utr, "bm": bank_match},
+        {"v": vendor_org_id, "nu": without_utr, "bm": bank_match, "p": project_id},
     ).all()
     out = [payment_view(db, i) for i in ids]
     return [p for p in out if status is None or p["status"] == status]
@@ -733,8 +735,9 @@ def party_ledger(
 
 
 # Retention held back from a vendor's bills and not yet released, per vendor. It stays inside
-# the payable balance (post_bill), so it is told by the module that keeps it.
-RetentionSource = Callable[[Session], dict[uuid.UUID, int]]
+# the payable balance (post_bill), so it is told by the module that keeps it, for one project
+# when one is named.
+RetentionSource = Callable[[Session, uuid.UUID | None], dict[uuid.UUID, int]]
 _retention_sources: dict[str, RetentionSource] = {}
 
 
@@ -747,15 +750,17 @@ def unregister_retention_source(module: str) -> None:
     _retention_sources.pop(module, None)
 
 
-def retention_held(db: Session) -> dict[uuid.UUID, int]:
+def retention_held(db: Session, project_id: uuid.UUID | None = None) -> dict[uuid.UUID, int]:
     out: dict[uuid.UUID, int] = {}
     for source in list(_retention_sources.values()):
-        for vendor, paise in source(db).items():
+        for vendor, paise in source(db, project_id).items():
             out[vendor] = out.get(vendor, 0) + int(paise)
     return out
 
 
-def parties(db: Session, actor: Principal) -> list[dict[str, Any]]:
+def parties(
+    db: Session, actor: Principal, project_id: uuid.UUID | None = None
+) -> list[dict[str, Any]]:
     """Party-wise summary (screen 22): billed, paid, TDS, advance, balance payable (incl.
     retention held), last payment and payments without UTR, one line per vendor.
 
@@ -763,7 +768,9 @@ def parties(db: Session, actor: Principal) -> list[dict[str, Any]]:
     reversal both drop out, so a corrected mistake shows in neither column."""
     rows = db.execute(
         text(
-            "WITH live AS (SELECT * FROM ledger_entries e WHERE e.reverses_entry_id IS NULL"
+            "WITH mine AS (SELECT * FROM ledger_entries"
+            " WHERE CAST(:p AS uuid) IS NULL OR project_id = :p),"
+            " live AS (SELECT * FROM mine e WHERE e.reverses_entry_id IS NULL"
             " AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reverses_entry_id = e.id))"
             " SELECT a.vendor_org_id, a.credits, a.debits, a.last_payment,"
             " coalesce(l.billed, 0) AS billed, coalesce(l.paid, 0) AS paid,"
@@ -772,7 +779,7 @@ def parties(db: Session, actor: Principal) -> list[dict[str, Any]]:
             " FROM (SELECT vendor_org_id, sum(credit_paise) AS credits,"
             " sum(debit_paise) AS debits, max(entry_date) FILTER (WHERE entry_type IN"
             " ('payment', 'advance_payment', 'retention_released')) AS last_payment"
-            " FROM ledger_entries GROUP BY vendor_org_id) a"
+            " FROM mine GROUP BY vendor_org_id) a"
             " LEFT JOIN (SELECT vendor_org_id, sum(credit_paise) AS billed,"
             " sum(debit_paise) FILTER (WHERE entry_type IN ('payment', 'advance_payment',"
             " 'retention_released')) AS paid,"
@@ -781,17 +788,20 @@ def parties(db: Session, actor: Principal) -> list[dict[str, Any]]:
             " sum(debit_paise) FILTER (WHERE entry_type = 'retention_released')"
             " AS retention_paid FROM live GROUP BY vendor_org_id) l"
             " ON l.vendor_org_id = a.vendor_org_id"
-        )
+        ),
+        {"p": project_id},
     ).all()
     no_utr: dict[uuid.UUID, int] = dict(
         db.execute(
             text(
                 "SELECT vendor_org_id, count(*) FROM payables_payments"
-                " WHERE status = 'released' AND utr IS NULL GROUP BY vendor_org_id"
-            )
+                " WHERE status = 'released' AND utr IS NULL"
+                " AND (CAST(:p AS uuid) IS NULL OR project_id = :p) GROUP BY vendor_org_id"
+            ),
+            {"p": project_id},
         ).all()
     )
-    held = retention_held(db)
+    held = retention_held(db, project_id)
     refs = party_refs(db, actor.org_id, [r.vendor_org_id for r in rows])
     # Where the last payment went: the account the company had verified then.
     banks = {
@@ -839,9 +849,9 @@ def parties(db: Session, actor: Principal) -> list[dict[str, Any]]:
     return sorted(out, key=lambda p: (p["vendor_name"] or "").lower())
 
 
-def parties_csv(db: Session, actor: Principal) -> str:
+def parties_csv(db: Session, actor: Principal, project_id: uuid.UUID | None = None) -> str:
     """The party-wise summary as a spreadsheet (prototype "Export")."""
-    rows = parties(db, actor)
+    rows = parties(db, actor, project_id)
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(
@@ -875,9 +885,9 @@ def parties_csv(db: Session, actor: Principal) -> str:
     return out.getvalue()
 
 
-def summary(db: Session, actor: Principal) -> dict[str, int]:
+def summary(db: Session, actor: Principal, project_id: uuid.UUID | None = None) -> dict[str, int]:
     """The count boxes of screen 22, including how many payments match the bank."""
-    lines = parties(db, actor)
+    lines = parties(db, actor, project_id)
     list_payments(db)  # brings approval statuses up to date
     counts = db.execute(
         text(
@@ -885,13 +895,14 @@ def summary(db: Session, actor: Principal) -> dict[str, int]:
             " count(*) FILTER (WHERE status = 'released' AND utr IS NULL) AS without_utr,"
             " count(*) FILTER (WHERE status = 'awaiting_approval') AS awaiting_approval,"
             " count(*) FILTER (WHERE status = 'approved') AS ready_to_release"
-            " FROM payables_payments"
-        )
+            " FROM payables_payments WHERE CAST(:p AS uuid) IS NULL OR project_id = :p"
+        ),
+        {"p": project_id},
     ).one()
     from app.modules.payables.bank import counts as bank_counts
 
     return {
-        **bank_counts(db),
+        **bank_counts(db, project_id),
         "total_payable_paise": sum(p["payable_paise"] for p in lines),
         "advances_paise": sum(p["advance_paise"] for p in lines),
         "tds_paise": sum(p["tds_paise"] for p in lines),

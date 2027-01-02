@@ -259,10 +259,12 @@ def made_for(db: Session, requisition_ids: list[uuid.UUID]) -> list[dict[str, An
     return [dict(r) for r in rows.mappings()]
 
 
-def queue(db: Session, actor: Principal) -> list[dict[str, Any]]:
+def queue(
+    db: Session, actor: Principal, *, project_id: uuid.UUID | None = None
+) -> list[dict[str, Any]]:
     """The "Requisition queue" tab: approved requisitions with no live RFQ yet, and not
     already bought through one that has been closed since."""
-    approved = requisition_listing(db, actor, status="approved")
+    approved = requisition_listing(db, actor, status="approved", project_id=project_id)
     taken = {
         str(r.requisition_id)
         for r in db.execute(
@@ -305,11 +307,11 @@ def _bought(db: Session, requisition_ids: list[uuid.UUID]) -> set[uuid.UUID]:
     return {of[i] for i in awards.awarded(db, list(of))} | awards.called_off(db, requisition_ids)
 
 
-def counts(db: Session, actor: Principal) -> dict[str, int]:
+def counts(db: Session, actor: Principal, *, project_id: uuid.UUID | None = None) -> dict[str, int]:
     """The four count boxes at the top of the screen."""
-    rfqs = listing(db, actor)
+    rfqs = listing(db, actor, project_id=project_id)
     return {
-        "awaiting_rfq": len(queue(db, actor)),
+        "awaiting_rfq": len(queue(db, actor, project_id=project_id)),
         "open": sum(1 for r in rfqs if r["status"] == "open"),
         "pending_release": sum(1 for r in rfqs if r["status"] == "pending_release"),
         "closed": sum(1 for r in rfqs if r["status"] == "closed"),

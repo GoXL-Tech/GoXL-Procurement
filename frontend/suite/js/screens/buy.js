@@ -3,7 +3,7 @@ import { can, has } from '../me.js';
 import { pick, projects } from '../lookups.js';
 import { absent, act, badge, boxes, card, details, dialog, filled, filters, form, go, h, link, loaded, maybe, muted, page, table, tabs, toast } from '../ui.js';
 import { date, human, inWords, money, number, today, value } from '../format.js';
-import { back, payFields, projectField, reason, vendorField } from './common.js';
+import { back, payFields, projectField, reason, vendorField, within } from './common.js';
 
 const qtyOf = (r) => `${value('quantity', r.quantity)} ${r.uom ?? ''}`;
 
@@ -32,10 +32,10 @@ export async function approvals(route) {
   }
   const columns = ['title', 'ladder', ['amount_paise', 'Amount'], ['project_id', 'Project'], ['raised_by', 'Raised by'], ['created_at', 'Raised'], 'status'];
   const open = (a) => `#/approvals/${a.id}`;
-  return page('Approval Workflow', 'What waits for you, and where everything else stands.', null, boxes(await get('approvals/summary')), tabs(route, [
-    ['inbox', 'Waiting for me', async () => card(null, await table(await get('approvals/inbox'), columns, { open, empty: 'Nothing waits for you.' }))],
+  return page('Approval Workflow', 'What waits for you, and where everything else stands.', null, boxes(await get('approvals/summary', { project_id: route.params.get('project_id') })), tabs(route, [
+    ['inbox', 'Waiting for me', async () => card(null, await table(within(await get('approvals/inbox'), route), columns, { open, empty: 'Nothing waits for you.' }))],
     ['all', can('workflow.view_all') ? 'All' : 'Raised by me', async () => [filters(route, [['status', 'Status', ['pending', 'clarification', 'approved', 'rejected', 'withdrawn']], ['ladder', 'Kind', LADDERS], can('workflow.view_all') && ['mine', 'Raised by', [['true', 'Me']]]]),
-      card(null, await table(await get('approvals', { status: route.params.get('status'), ladder: route.params.get('ladder'), mine: !can('workflow.view_all') || route.params.get('mine') === 'true' }), columns, { open }))]],
+      card(null, await table(within(await get('approvals', { status: route.params.get('status'), ladder: route.params.get('ladder'), mine: !can('workflow.view_all') || route.params.get('mine') === 'true' }), route), columns, { open }))]],
     ['cover', 'Handed over', async () => card('Approvals handed to someone else', await table(await get('approvals/delegations'), [['from_user_id', 'Of'], ['to_user_id', 'Done by'], ['starts_on', 'From'], ['ends_on', 'Until'], 'reason', 'status'], {
       empty: 'Nobody’s approvals are handed over.', acts: (d) => can('workflow.setup') && !d.cancelled_at && [act('Stop', { ask: 'Stop this hand-over?', run: () => post(`approvals/delegations/${d.id}/cancel`) })] }),
     can('workflow.setup') && act('Hand over', { fields: [{ name: 'from_user_id', label: 'Approvals of', type: 'select', required: true, options: pick.people }, { name: 'to_user_id', label: 'Done by', type: 'select', required: true, options: pick.people }, { name: 'starts_on', label: 'From', type: 'date', required: true, value: today() }, { name: 'ends_on', label: 'Until', type: 'date', required: true }, reason(false)], run: (v) => post('approvals/delegations', v) }))],
@@ -104,18 +104,19 @@ async function fromRfq(id) {
 const allocations = (rows, projectNeeded = true) => ({ name: 'allocations', label: 'Shares by project', type: 'lines', start: 0, value: rows, more: 'Add a project', fields: [projectField({ required: projectNeeded }), { name: 'store_id', label: 'Site or store', type: 'select', depends: 'project_id', options: siteOptions }, { name: 'quantity', type: 'qty', required: true }] });
 export async function bulk(route) {
   if (route.id) return oneBulk(route.id);
-  const s = await get('bulk-orders/summary');
+  const project_id = route.params.get('project_id');
+  const s = await get('bulk-orders/summary', { project_id });
   const from = route.params.get('from') ? await fromRfq(route.params.get('from')) : {};
   const given = (f) => (f.name in from ? { ...f, value: from[f.name] ?? f.value } : f);
-  const list = (tab) => async () => card(null, await table(await get('bulk-orders', { tab }), ['number', 'description', ['vendor_name', 'Vendor'], ['Quantity', qtyOf], ['rate_paise', 'Rate'], ['discount_bp', 'Below normal'], ['saving_paise', 'Saving'], ['released_pct', 'Called off'], ['balance', 'Balance'], 'valid_till', 'status'], { open: (b) => `#/bulk/${b.id}` }));
+  const list = (tab) => async () => card(null, await table(await get('bulk-orders', { tab, project_id }), ['number', 'description', ['vendor_name', 'Vendor'], ['Quantity', qtyOf], ['rate_paise', 'Rate'], ['discount_bp', 'Below normal'], ['saving_paise', 'Saving'], ['released_pct', 'Called off'], ['balance', 'Balance'], 'valid_till', 'status'], { open: (b) => `#/bulk/${b.id}` }));
   return page('Bulk Orders & Call-offs', 'One rate for all projects, taken as each site needs it.', [can('bulk_orders.create') && has('rfq.core') && can('rfq.create') && bulkRfq(), can('bulk_orders.create') && act(from.number ? `Bulk order from ${from.number}` : 'New bulk order', { primary: true, submit: 'Place the order', fields: [
     { name: 'item_id', label: 'Material', type: 'select', required: true, options: pick.materials, wide: true }, vendorField(), { name: 'quantity', type: 'qty', required: true }, { name: 'rate_paise', label: 'Rate (₹)', type: 'money', required: true }, { name: 'gst_bp', label: 'GST %', type: 'pct', required: true, value: 1800 },
     projectField({ name: 'reference_project_id', label: 'Compare with the rate of', required: false }), { name: 'freight_per_unit_paise', label: 'Freight per unit (₹)', type: 'money' }, { name: 'advance_bp', label: 'Advance %', type: 'pct' }, { name: 'credit_days', label: 'Credit (days)', type: 'number' },
     { name: 'valid_till', type: 'date', required: true }, { name: 'call_off_notice_days', label: 'Notice (days)', type: 'number' }, { name: 'min_call_off_qty', label: 'Smallest call-off', type: 'qty' }, { name: 'terms', type: 'area' }, { name: 'worth', type: 'note', tell: worth }, allocations()].map(given),
   run: (v) => post('bulk-orders', filled(v)), after: (b) => go(`#/bulk/${b.id}`) })],
   boxes(s), tabs(route, [['active', 'Active', list('active')], ['all', 'All', list('all')],
-    ['calls', 'Call-offs', async () => card(null, await table(await get('bulk-orders/call-offs'), ['number', ['project_code', 'Project'], ['site_name', 'Store'], 'quantity', 'required_by', ['total_paise', 'Total'], ['po_number', 'Purchase order'], ['released_by', 'By'], ['released_at', 'When']], { empty: 'Nothing has been called off yet.' }))],
-    ['billing', 'Billing', async () => { const b = await get('bulk-orders/billing'); return [card(null, await billing(b.rows)), absent(b.not_available)]; }]]));
+    ['calls', 'Call-offs', async () => card(null, await table(within(await get('bulk-orders/call-offs'), route), ['number', ['project_code', 'Project'], ['site_name', 'Store'], 'quantity', 'required_by', ['total_paise', 'Total'], ['po_number', 'Purchase order'], ['released_by', 'By'], ['released_at', 'When']], { empty: 'Nothing has been called off yet.' }))],
+    ['billing', 'Billing', async () => { const b = await get('bulk-orders/billing'); return [card(null, await billing(within(b.rows, route))), absent(b.not_available)]; }]]));
 }
 /** Ask several vendors for a bulk rate; the approved award becomes the bulk order. */
 const bulkRfq = () => act('Ask vendors for a bulk rate', { submit: 'Save as draft', fields: [
@@ -148,11 +149,11 @@ export async function orders(route) {
   if (route.id) return purchaseOrder(route.id);
   const pos = can('purchase_orders.view', 'purchase_orders.view_all');
   const bills = has('invoices.core') && can('invoices.view', 'invoices.verify');
-  return page('POs, Delivery & Invoices', 'From the order to the vendor’s bill.', can('purchase_orders.terms') && act('Standard terms', { run: () => get('purchase-orders/terms'), after: (now) => dialog({ title: 'Terms on every new purchase order', body: form({ fields: TERMS.map(([name, label]) => ({ name, label, type: 'area', value: now[name] })), run: (v) => put('purchase-orders/terms', v).then(() => { document.querySelector('dialog[open]')?.close(); toast('Saved. Orders already sent keep their own terms.'); }) }) }) }), pos && loaded(async () => boxes(await get('purchase-orders/counts'))), tabs(route, [
+  return page('POs, Delivery & Invoices', 'From the order to the vendor’s bill.', can('purchase_orders.terms') && act('Standard terms', { run: () => get('purchase-orders/terms'), after: (now) => dialog({ title: 'Terms on every new purchase order', body: form({ fields: TERMS.map(([name, label]) => ({ name, label, type: 'area', value: now[name] })), run: (v) => put('purchase-orders/terms', v).then(() => { document.querySelector('dialog[open]')?.close(); toast('Saved. Orders already sent keep their own terms.'); }) }) }) }), pos && loaded(async () => boxes(await get('purchase-orders/counts', { project_id: route.params.get('project_id') }))), tabs(route, [
     pos && ['orders', 'Purchase orders', async () => [filters(route, [['show', 'Show', [['open', 'Open'], ['closed', 'Closed']]], ['project_id', 'Project', pick.projects], ['vendor_org_id', 'Vendor', pick.vendors]]),
       card(null, await table(await get('purchase-orders', { tab: route.params.get('show') ?? 'all', project_id: route.params.get('project_id'), vendor_org_id: route.params.get('vendor_org_id') }), poColumns, { open: (p) => `#/orders/${p.id}`, empty: 'No order yet. One is made when an award is approved.' }))]],
-    has('receiving.core') && can('receiving.view', 'receiving.record') && ['due', 'Deliveries', async () => card('Still to come', await table(await get('receiving/deliveries'), [['po_number', 'Order'], ['project_code', 'Project'], ['vendor_name', 'Vendor'], 'description', 'ordered', 'received', 'pending', ['delivery_due', 'Due'], ['overdue', 'Late'], ['dispatch_reference', 'Dispatched']], { open: (d) => (pos ? `#/orders/${d.po_id}` : null), empty: 'Every order has arrived.' }), link('Record a delivery', '#/receiving', '.btn'))],
-    bills && ['invoices', 'Invoices', async () => { const s = await get('invoices/summary'); return [boxes([['To act on', String(s.to_action)], ['Their value', money(s.to_action_paise)], ...Object.entries(s.by_status).map(([k, v]) => [human(k), String(v)])]),
+    has('receiving.core') && can('receiving.view', 'receiving.record') && ['due', 'Deliveries', async () => card('Still to come', await table(within(await get('receiving/deliveries'), route), [['po_number', 'Order'], ['project_code', 'Project'], ['vendor_name', 'Vendor'], 'description', 'ordered', 'received', 'pending', ['delivery_due', 'Due'], ['overdue', 'Late'], ['dispatch_reference', 'Dispatched']], { open: (d) => (pos ? `#/orders/${d.po_id}` : null), empty: 'Every order has arrived.' }), link('Record a delivery', '#/receiving', '.btn'))],
+    bills && ['invoices', 'Invoices', async () => { const s = await get('invoices/summary', { project_id: route.params.get('project_id') }); return [boxes([['To act on', String(s.to_action)], ['Their value', money(s.to_action_paise)], ...Object.entries(s.by_status).map(([k, v]) => [human(k), String(v)])]),
       filters(route, [['status', 'Status', ['to_action', 'submitted', 'mismatch', 'verified', 'approved', 'paid', 'returned']], ['project_id', 'Project', pick.projects]]),
       card(null, await table(await get('invoices', { status: route.params.get('status'), project_id: route.params.get('project_id') }), [['invoice_no', 'Invoice'], 'invoice_date', ['po_number', 'Order'], ['vendor_name', 'Vendor'], ['project_code', 'Project'], ['total_paise', 'Total'], 'due_date', 'status'], { open: (i) => `#/orders/invoice/${i.id}` }))]; }],
   ]));
@@ -215,7 +216,7 @@ export async function serviceOrders(route) {
   return page('Service Orders', 'Work orders, running-account bills and retention.', [
     can('service_orders.create') && act(asked ? `Order for ${asked.number}` : 'New service order', { primary: true, fields: [vendorField({ label: 'Contractor' }), ...orderFields(asked?.order)], run: (v) => post('service-orders', filled({ ...v, requisition_id: asked?.id })), after: (o) => go(`#/services/${o.id}`), submit: 'Save as draft' }),
     can('service_orders.standards') && act('TDS and retention', { fields: [{ name: 'tds_section', label: 'TDS', type: 'select', required: true, options: TDS }, { name: 'retention_bp', label: 'Retention %', type: 'pct', required: true }], run: (v) => put('service-orders/standards', v), submit: 'Save' })],
-  boxes(await get('service-orders/summary')), filters(route, [['status', 'Status', O_STATUS], ['project_id', 'Project', pick.projects], ['vendor_org_id', 'Vendor', pick.vendors], ['work_type', 'Kind', WORK], ['search', 'Find', 'text']]),
+  boxes(await get('service-orders/summary', { project_id: route.params.get('project_id') })), filters(route, [['status', 'Status', O_STATUS], ['project_id', 'Project', pick.projects], ['vendor_org_id', 'Vendor', pick.vendors], ['work_type', 'Kind', WORK], ['search', 'Find', 'text']]),
   card(null, await table((await get('service-orders', Object.fromEntries(['status', 'project_id', 'vendor_org_id'].map((k) => [k, route.params.get(k)])))).filter((o) => (!type || o.work_type === type) && (!find || `${o.order_no} ${o.title} ${o.site ?? ''} ${o.source_reference ?? ''}`.toLowerCase().includes(find))), [['order_no', 'Order'], 'title', ['Kind', workOf], ['vendor_org_id', 'Contractor'], ['project_id', 'Project'], 'site', ['end_date', 'To finish'], ['equipment', 'Equipment'], ['value_paise', 'Value'], ['billed_paise', 'Billed'], ['paid_paise', 'Paid'], ['bills_waiting', 'Bills waiting'], 'status'], { open: (o) => `#/services/${o.id}` })));
 }
 /** Quantities per order line; an empty line is left out. Used by the vendor's screen too. */

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import ConfigurationError, Settings, get_settings, validate_for_environment
 from app.demo import seed
-from app.demo.people import CAMPUS_PEOPLE, EVERYONE, KINDS, PASSWORD, logins
+from app.demo.people import FIRMS, KINDS, PASSWORD, logins
 from app.demo.people import passwords as shown_passwords
 from app.main import create_app
 from tests.conftest import EXTRA
@@ -30,10 +30,11 @@ def test_the_logins_are_shown_only_in_a_demonstration(monkeypatch: pytest.Monkey
 
 def test_each_kind_of_company_has_its_own_people() -> None:
     everyone = logins()
-    assert len(everyone) == len(EVERYONE) + len(CAMPUS_PEOPLE) + 1  # and one vendor
-    for kind, size in zip(KINDS, (24, 24, 23), strict=True):
+    assert len(everyone) == sum(len(f.people) for f in FIRMS) + 1  # and one vendor
+    for kind, firm in zip(KINDS, FIRMS, strict=True):
         people = [p for p in everyone if kind in p["kinds"]]
-        assert len({p["user_id"] for p in people}) == len(people) == size
+        assert len({p["user_id"] for p in people}) == len(people) == len(firm.people) + 1
+        assert {p["company"] for p in people if p["role"] != "Vendor"} == {firm.name}
         assert {p["group"] for p in people} == {"company", "team", "departments", "external"}
     assert len({p["identifier"] for p in everyone}) == len(everyone)
     assert shown_passwords() == {p["identifier"]: p["password"] for p in everyone}
