@@ -39,6 +39,7 @@ from app.modules.payables.service import (
     _entry,
     _reverse,
     pay_bill,
+    project_label,
 )
 from app.modules.vendors.public import party_refs
 from app.platform.notifications.public import (
@@ -740,6 +741,7 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
     bills: list[PendingBill] = _legacy_pending(db)
     for source in list(_sources.values()):
         bills.extend(source(db))
+    projects: dict[uuid.UUID | None, str | None] = {}
     out = []
     for b in bills:
         days_left = (b.due_date - ctx.today).days
@@ -749,6 +751,8 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
             kind, title, prio = "bill_due", f"Bill due in {days_left} days", "medium"
         else:
             continue
+        if b.project_id not in projects:
+            projects[b.project_id] = project_label(db, [b.project_id])
         out.append(
             ReminderEvent(
                 kind=kind,
@@ -758,7 +762,7 @@ def _reminders(db: Session, ctx: ScanContext) -> Sequence[ReminderEvent]:
                 recipients=REMINDER_TO,
                 priority=prio,
                 due_date=b.due_date,
-                project=str(b.project_id) if b.project_id else None,
+                project=projects[b.project_id],
                 reference=b.ref,
                 channels=("inapp", "email"),
             )

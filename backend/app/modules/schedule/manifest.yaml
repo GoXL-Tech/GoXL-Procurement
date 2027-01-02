@@ -1,0 +1,24 @@
+id: schedule
+name: Project Schedule
+version: 0.1.0
+kind: optional
+depends_on: [costing]   # the BOQ lines and what each needs
+capabilities:
+  - id: schedule.planning
+    name: A project schedule from its BOQ, with monthly material, manpower and progress
+    default: true
+permissions:
+  - id: schedule.view
+    description: See a project's schedule, its material and manpower by month, and its progress
+  - id: schedule.manage
+    description: Draft and change a schedule, freeze the baseline, and enter progress
+owns_tables:
+  - schedules
+  - schedule_activities
+  - schedule_documents
+api_prefix: /schedule
+document_purposes:
+  - id: schedule_document
+    types: [pdf, docx, xlsx, csv, txt, png, jpeg]
+    max_mb: 25
+docs: docs/implementation/module-specifications/schedule.md

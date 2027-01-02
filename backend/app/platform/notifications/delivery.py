@@ -100,6 +100,10 @@ class InAppChannel:
             return ChannelResult(FAILED, error=refused) if refused else ChannelResult(SENT)
         if user_id is None:
             return ChannelResult(FAILED, error="no person of this company to send it to")
+        body = event.message[:2000]
+        if event.project and event.project not in body:
+            # The inbox has no project of its own. Colleagues only: a vendor was told above.
+            body = f"{body[:1900]}\nProject: {event.project[:64]}"
         try:
             new_id = service.create(
                 db,
@@ -108,7 +112,7 @@ class InAppChannel:
                 source_module="notifications",
                 event_type=event.kind,
                 title=event.title[:200],
-                body=event.message[:2000],
+                body=body,
                 kind="action" if event.priority == "high" else "info",
                 subject_type=event.kind,
                 subject_id=(event.reference or event.key)[:64],

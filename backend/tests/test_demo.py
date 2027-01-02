@@ -3,28 +3,41 @@ production, and the filling refuses a database that holds anything."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import ConfigurationError, Settings, get_settings, validate_for_environment
 from app.demo import seed
-from app.demo.people import PASSWORD, STAFF, logins
+from app.demo.people import CAMPUS_PEOPLE, EVERYONE, KINDS, PASSWORD, logins
+from app.demo.people import passwords as shown_passwords
 from app.main import create_app
 from tests.conftest import EXTRA
 
 
-def shown(monkeypatch: pytest.MonkeyPatch, on: bool) -> list[dict[str, str]]:
+def shown(monkeypatch: pytest.MonkeyPatch, on: bool) -> list[dict[str, Any]]:
     monkeypatch.setattr(get_settings(), "demo", on)
     with TestClient(create_app(extra_packages=EXTRA)) as client:
-        answer: list[dict[str, str]] = client.get("/api/v1/demo/logins").json()["logins"]
+        answer: list[dict[str, Any]] = client.get("/api/v1/demo/logins").json()["logins"]
     return answer
 
 
 def test_the_logins_are_shown_only_in_a_demonstration(monkeypatch: pytest.MonkeyPatch) -> None:
     assert shown(monkeypatch, False) == []
     assert shown(monkeypatch, True) == logins()
-    assert len(logins()) > len(STAFF)
-    assert PASSWORD in str(logins())
+
+
+def test_each_kind_of_company_has_its_own_people() -> None:
+    everyone = logins()
+    assert len(everyone) == len(EVERYONE) + len(CAMPUS_PEOPLE) + 1  # and one vendor
+    for kind, size in zip(KINDS, (24, 24, 23), strict=True):
+        people = [p for p in everyone if kind in p["kinds"]]
+        assert len({p["user_id"] for p in people}) == len(people) == size
+        assert {p["group"] for p in people} == {"company", "team", "departments", "external"}
+    assert len({p["identifier"] for p in everyone}) == len(everyone)
+    assert shown_passwords() == {p["identifier"]: p["password"] for p in everyone}
+    assert PASSWORD not in str(everyone)
 
 
 def test_production_refuses_to_be_a_demonstration() -> None:

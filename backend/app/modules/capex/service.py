@@ -511,6 +511,73 @@ def create_everything(db: Session, actor: Principal, draft_id: uuid.UUID) -> dic
     return plan(db, project.id)
 
 
+def create_from_items(
+    db: Session,
+    actor: Principal,
+    *,
+    fields: dict[str, Any],
+    departments: list[dict[str, Any]],
+    items: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """The whole wizard in one go, for a module that already knows everything it asks: the
+    project, its departments, its CAPEX plan and the items the Masters are told about. The
+    caller has checked that the person may create projects."""
+    draft_id = uuid.UUID(start_draft(db, actor, fields)["id"])
+    set_draft_departments(db, actor, draft_id, departments)
+    replace_lines(db, actor, draft_id, items)
+    return create_everything(db, actor, draft_id)
+
+
+def set_plan_value(
+    db: Session, actor: Principal, project_id: uuid.UUID, tender_value_paise: int
+) -> None:
+    """An approved change of the BOQ changes what the project may spend: the plan, and every
+    department's amount at the share it already has. A project without a plan is left alone."""
+    row = db.execute(
+        text(
+            "SELECT id, tender_value_paise, target_saving_bp FROM capex_plans"
+            " WHERE project_id = :p FOR UPDATE"
+        ),
+        {"p": project_id},
+    ).one_or_none()
+    if row is None or row.tender_value_paise == tender_value_paise:
+        return
+    budget = money.after_saving_paise(tender_value_paise, row.target_saving_bp)
+    db.execute(
+        text(
+            "UPDATE capex_plans SET tender_value_paise = :t, capex_budget_paise = :b,"
+            " planned_saving_paise = :s WHERE id = :id"
+        ),
+        {
+            "t": tender_value_paise,
+            "b": budget,
+            "s": tender_value_paise - budget,
+            "id": row.id,
+        },
+    )
+    shares = db.execute(
+        text(
+            "SELECT id, share_bp FROM capex_allocations WHERE plan_id = :p"
+            " ORDER BY share_bp DESC, id"
+        ),
+        {"p": row.id},
+    ).all()
+    for part, amount in zip(shares, split(budget, [s.share_bp for s in shares]), strict=True):
+        db.execute(
+            text("UPDATE capex_allocations SET amount_paise = :a WHERE id = :id"),
+            {"a": amount, "id": part.id},
+        )
+    record(
+        db,
+        org_id=actor.org_id,
+        action="capex.plan_value_changed",
+        actor_user_id=actor.user_id,
+        subject_type="project",
+        subject_id=str(project_id),
+        data={"before_paise": row.tender_value_paise, "after_paise": tender_value_paise},
+    )
+
+
 def _confirmed_line(row: dict[str, Any], saving_bp: int) -> dict[str, Any]:
     """One BOQ line as the Masters need it. Its CAPEX rate is the tender rate less the
     plan's target saving, the same arithmetic as the budget itself."""
